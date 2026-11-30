@@ -18,6 +18,11 @@
 	    openEscape() makes the cars ahead of a player pull aside, so they can DRIVE AWAY.
 	  - Courtesy (Config.Jam.Yield*): drift toward the next lane and the NPC beside you there slides
 	    over and holds back, so the jam always leaves you room to move around.
+	  - Traffic wall (Config.Wall): on the main road every player is boxed in. The car in front
+	    rolls with the jam, one car sits behind, and a solid column holds each lane beside them. The
+	    wall opens only for a match being brought together (openWall), DRIVE AWAY / Rage Mode
+	    (openEscape), a Siren or a Nitro. Players side by side share a pocket: a few lanes of open
+	    road around them, walled in the same way. It replaces courtesy yielding for boxed players.
 	  - partLane() / paceAhead() / crawlSpeedAt() are the tools MatchService uses to bring two
 	    "looking to chat" players together. Everything works in lane distance (s, one axis shared by
 	    every lane of a road: see RoadNetwork), never world axes, so it follows whatever shape the
@@ -49,7 +54,7 @@ local VehicleService = require(script.Parent:WaitForChild("VehicleService"))
 local TC = Config.Traffic
 local JC = Config.Jam
 local SSC = Config.Standstill
-local CITY = Config.City
+local WC = Config.Wall
 
 -- Jam mode swaps in tighter spacing and a smaller, denser bubble.
 local JAM = JC.Enabled == true
@@ -65,6 +70,15 @@ local QUEUE_SPEED = 2 -- studs/s: slower than this, a car past a junction counts
 local TWO_PI = math.pi * 2
 local NPC_TAG = "RoadRageNPC"
 local NPC_GROUP = "RoadRageNPC"
+local WALL = JAM and WC.Enabled == true
+-- Players close enough to be neighbours (Config.Jam.ChatRadius) share a pocket, so no wall stands
+-- between two people talking, as long as the whole group fits in one pocket (TOGETHER_RANGE end to
+-- end when it forms: see updateWalls). A pocket only splits once its members are further apart than
+-- its own walls allow (someone pushing forward meets the front wall first), so it never splits while
+-- they're still inside it.
+local TOGETHER_RANGE = math.max(WC.TogetherRange, JC.ChatRadius)
+local TOGETHER_LANES = math.max(WC.TogetherLanes, math.floor(JC.ChatRadius / Config.Map.LaneWidth))
+local APART_RANGE = math.max(WC.ApartRange, TOGETHER_RANGE + 10, WC.PocketLength + 2 * WC.PocketGap + 6)
 
 local TrafficService = {}
 
@@ -83,6 +97,15 @@ local drifting = {} -- [Player] = { road, line, since, centredSince }: how long 
 local densityMultiplier, densityUntil = 1, 0
 local standstillFrom, standstillUntil = 0, 0 -- JamService's fender bender: the whole jam stops
 local surgeUntil, surgeSpeed = 0, 0 -- ...then flows for a moment
+local wallOpenUntil = {} -- [Player] = os.clock() until which their wall is open (Drive Away, match...)
+local walled = {} -- [Player] = the box (or pocket) they're in right now
+local pocketKey = {} -- [Player] = id of the group they were in last wall pass (pocket hysteresis)
+local wallPass = 0
+local liveBoxKeys = {} -- [box key] = true for every box built this pass (cars stay with their box)
+local idleSince = {} -- [Player] = os.clock() since they've sat still (an idle box frees the next lanes)
+local fillsThisPass = 0 -- wall-slot spawns this pass, server-wide (Config.Wall.FillPerPass)
+local recycleFailedPass = -1 -- the wall pass in which recycleFarCar last found nothing to retire
+local pocketFilters = {} -- (a, b) -> boolean: may these two share a pocket? (addPocketFilter)
 local nextId = 0
 local rootFolder: Instance = workspace
 local carsFolder: Instance = workspace
@@ -363,6 +386,8 @@ local function spawnCar(lane, s: number, personality, force: boolean?)
 		model, body, length, height = buildProceduralCar(personality)
 	end
 	local alignPosition, alignOrientation = rigCar(model, body, personality)
+	local _, extents = model:GetBoundingBox() -- aligned with the body (rigCar set the PrimaryPart)
+	local width = math.min(extents.X, extents.Z)
 	local cframe = LaneMath.cframeAt(lane.path, s, 0, height)
 	model:PivotTo(cframe)
 	alignPosition.Position = cframe.Position
@@ -382,6 +407,7 @@ local function spawnCar(lane, s: number, personality, force: boolean?)
 		alignOri = alignOrientation,
 		personality = personality,
 		length = length,
+		width = width,
 		height = height,
 		lane = lane,
 		group = group, -- which budget it counts toward (groupCount)
@@ -406,6 +432,7 @@ local function spawnCar(lane, s: number, personality, force: boolean?)
 		noLaneChangeUntil = 0,
 		crashedUntil = 0,
 		sirenSlowUntil = 0,
+		sirenSide = 1, -- which way it pulls over for a siren (right, unless a player or roadwork is there)
 		rubberUntil = 0, -- Rubbernecker staring at a player alongside...
 		rubberSpeed = 0, -- ...at that player's speed
 		partedUntil = 0, -- pulled aside for a player's DRIVE AWAY (openEscape)
@@ -418,13 +445,15 @@ local function spawnCar(lane, s: number, personality, force: boolean?)
 		yieldSide = 0, -- -1 / 1 = slide that way while yielding, 0 = stay in lane
 		yieldBrake = false,
 		holdUntil = 0, -- prefilled cars survive the bubble check until the player is tracked
-		-- road ends (approachLink / handOff)
-		link = nil, -- where this car goes at the end of its lane (one of lane.links)
-		waitSince = nil, -- os.clock() it started waiting for its way on to clear
-		turn = nil, -- rounding a corner: { p0, p1, p2, length, endS } (a curve on the new lane)
-		linkBlink = false, -- blinking for a turn or a merge
-		passSignal = nil, -- the amber light it was too close to stop for: it carries on through
+		escort = nil, -- { box, offset, steer, lean, front }: part of a traffic wall (see "Traffic wall")
+		escortKey = nil, -- the key of the box it walls, and its place there ("front", "rear", "left", "right")
+		escortRole = nil,
+		escortPass = 0, -- the wall pass that last claimed it
+		baseForce = nil, -- AlignPosition.MaxForce before a wall made it stronger
+		flushUntil = 0, -- moving up to make room for a pocket opening behind it
+		flushSpeed = 0,
 		wobblePhase = rng:NextNumber(0, math.pi * 2),
+		wobbleScale = 1, -- a Texting Driver's weave fades out while it's part of a traffic wall
 		-- bookkeeping
 		pinned = false, -- sabotage cars ignore the traffic bubble until expiresAt
 		expiresAt = nil,
@@ -516,10 +545,13 @@ local function buildOccupancy(now: number)
 			player = player,
 		})
 	end
+	-- A roadblock is one entry as long as the stretch it closes, so no NPC merges into a coned-off
+	-- lane halfway along it (it would end up stuck between the cones).
 	for _, blocker in blockers do
+		local length = math.max(2, blocker.sEnd - blocker.s)
 		for _, lane in blocker.road.lanes do
 			if blocker.laneIndex == nil or blocker.laneIndex == lane.index then
-				table.insert(occupancy[lane], { s = blocker.s, v = 0, length = 2, blocker = blocker })
+				table.insert(occupancy[lane], { s = blocker.s + length / 2, v = 0, length = length, blocker = blocker })
 			end
 		end
 	end
@@ -610,7 +642,7 @@ local function startLaneChange(car, target, now: number)
 end
 
 local function considerLaneChange(car, occupancy, now: number)
-	if car.toLane or now < car.noLaneChangeUntil or now < car.crashedUntil or now < car.stallUntil or now < car.partedUntil then
+	if car.escort or car.toLane or now < car.noLaneChangeUntil or now < car.crashedUntil or now < car.stallUntil or now < car.partedUntil then
 		return
 	end
 	-- Near a road end the car has picked (or is about to pick) its way on: changing lane there
@@ -625,7 +657,7 @@ local function considerLaneChange(car, occupancy, now: number)
 	end
 	local index = car.lane.index
 	local leader = car.leader
-	local blocked = leader ~= nil and leader.blocker ~= nil and (leader.s - car.s) < 150
+	local blocked = leader ~= nil and leader.blocker ~= nil and (leader.s - leader.length / 2 - car.s) < 150
 	local forced = blocked or now < car.wantsOutUntil
 	local currentAccel = accelBehind(car, leader, car.desired, car.s)
 	local safeDecel = 4 + (1 - p.politeness) * 26 -- rude drivers accept making you slam the brakes
@@ -640,7 +672,7 @@ local function considerLaneChange(car, occupancy, now: number)
 			local gain = 0
 			if ahead then
 				local gapAhead = ahead.s - car.s - (ahead.length + car.length) / 2
-				if gapAhead < p.minGap * 0.6 or (ahead.blocker and ahead.s - car.s < 150) then
+				if gapAhead < p.minGap * 0.6 or (ahead.blocker and ahead.s - ahead.length / 2 - car.s < 150) then
 					ok = false
 				end
 			end
@@ -723,15 +755,90 @@ local function behaviours(car, p, dt: number, now: number)
 	end
 end
 
+-- Where an opened stretch of `lane` (a Drive Away, a match corridor, a siren) has to end: just short
+-- of the first other player ahead of fromS in that lane. Whoever opened it can't get past that player
+-- anyway, and the cars beyond them are that player's own wall.
+local function clearUpTo(lane, fromS: number, toS: number, owner: Player?, now: number): number
+	for player, track in tracks do
+		if player ~= owner and track.lane == lane then
+			local s = track.s + track.v * (now - track.at)
+			if s > fromS then
+				toS = math.min(toS, s - (track.length or 15) / 2 - 2)
+			end
+		end
+	end
+	return toS
+end
+
+-- Is there something on that side of this car (-1 left, 1 right) that it mustn't be pushed into as it
+-- pulls aside: another player level with it in the next lane, or roadwork's cones closing that lane?
+local function sideBusy(car, side: number, owner: Player?, now: number): boolean
+	local lane = car.lane.road.lanes[car.lane.index + side]
+	if not lane then
+		return false -- the shoulder
+	end
+	for player, track in tracks do
+		if player ~= owner and track.lane == lane then
+			local ds = track.s + track.v * (now - track.at) - car.s
+			if math.abs(ds) < (car.length + (track.length or 15)) / 2 + 4 then
+				return true
+			end
+		end
+	end
+	for _, blocker in blockers do
+		if blocker.road == lane.road and blocker.laneIndex == lane.index and car.s > blocker.s - car.length and car.s < blocker.sEnd + car.length then
+			return true
+		end
+	end
+	return false
+end
+
+-- Which way a car pulls aside to make room (Drive Away, a match corridor): onto the shoulder in an edge
+-- lane, otherwise away from a player or roadwork beside it, otherwise `default`.
+local function asideSide(car, default: number, owner: Player?, now: number): number
+	local laneCount = #car.lane.road.lanes
+	if laneCount == 1 or car.lane.index == laneCount then
+		return 1
+	elseif car.lane.index == 1 then
+		return -1
+	end
+	local left, right = sideBusy(car, -1, owner, now), sideBusy(car, 1, owner, now)
+	if left ~= right then
+		return if left then 1 else -1
+	end
+	return default
+end
+
+-- Is this car holding somebody else's traffic wall right now? Another player's Drive Away, match
+-- corridor or siren never takes it: whoever it boxes in would lose their wall to an opening that
+-- isn't theirs. (ownBox: the opener's own box or pocket. Its cars do make way.)
+local function otherWall(car, ownBox, now: number): boolean
+	local escort = car.escort
+	return escort ~= nil and escort.box ~= ownBox and now < escort.box.aliveUntil
+end
+
 local function applySirens(now: number)
 	for player, untilTime in sirens do
 		local track = tracks[player]
 		if track and now < untilTime then
 			local trackS = track.s + track.v * (now - track.at)
+			-- Up to the next player in the lane, and never the cars holding someone else's box.
+			local reach = clearUpTo(track.lane, trackS, trackS + TC.SirenRange, player, now) - trackS
+			local ownBox = walled[player]
 			for _, car in cars do
-				if not car.dead and not car.flung and car.lane.road == track.road and (car.lane == track.lane or car.toLane == track.lane) then
+				if
+					not car.dead
+					and not car.flung
+					and car.lane.road == track.road
+					and (car.lane == track.lane or car.toLane == track.lane)
+					and not otherWall(car, ownBox, now)
+				then
 					local ds = car.s - trackS
-					if ds > 0 and ds < TC.SirenRange then
+					if ds > 0 and ds < reach then
+						if now >= car.sirenSlowUntil then
+							-- Just reached by the siren: pulls over to the right, unless a player or roadwork is there.
+							car.sirenSide = if sideBusy(car, 1, player, now) and not sideBusy(car, -1, player, now) then -1 else 1
+						end
 						car.wantsOutUntil = now + 0.5
 						car.sirenSlowUntil = now + 0.5
 						if car.nextDecision > now + 0.3 then
@@ -746,8 +853,9 @@ end
 
 -- "The traffic makes space for you": a player who drifts toward the next lane gets let in. The NPC
 -- level with them in that lane slides away from them, and it and the one behind hold back, so a
--- gap opens where the player is heading. Paid sabotage convoys (pinned) never yield, and racers
--- get no courtesy (noCourtesy): in a commute, traffic is still the villain.
+-- gap opens where the player is heading. Paid sabotage convoys (pinned) never yield, wall cars
+-- (Config.Wall) hold their slots, and racers get no courtesy (noCourtesy): in a commute, traffic is
+-- still the villain.
 local function applyCourtesy(now: number)
 	if not (JAM and JC.YieldEnabled) then
 		return
@@ -756,7 +864,8 @@ local function applyCourtesy(now: number)
 	for player, track in tracks do
 		local lateral = track.lateral
 		local drift = drifting[player]
-		if noCourtesy[player] then
+		if noCourtesy[player] or walled[player] then
+			-- Boxed in by the traffic wall: nobody makes room (that's the point of the wall).
 			drifting[player] = nil
 			continue
 		end
@@ -793,7 +902,7 @@ local function applyCourtesy(now: number)
 		end
 		local s = track.s + track.v * (now - track.at) -- every lane of a road shares one distance axis
 		for _, car in cars do
-			if not car.dead and not car.flung and not car.pinned and car.lane == target and not car.toLane and now >= car.partedUntil then
+			if not car.dead and not car.flung and not car.pinned and not car.escort and car.lane == target and not car.toLane and now >= car.partedUntil then
 				local ds = car.s - s
 				local level = (car.length + track.length) / 2 + 2
 				if ds > -(level + JC.YieldBehind) and ds < level then
@@ -860,7 +969,7 @@ local function targetCFrame(car, now: number): CFrame
 	end
 	local wobble = car.personality.wobble
 	if wobble then
-		cframe *= CFrame.new(math.sin(now * 0.9 + car.wobblePhase) * wobble, 0, 0)
+		cframe *= CFrame.new(math.sin(now * 0.9 + car.wobblePhase) * wobble * car.wobbleScale, 0, 0)
 	end
 	return cframe
 end
@@ -900,220 +1009,87 @@ local function jamCap(car, now: number): number
 	return cap
 end
 
---------------------------------------------------------------------------------------------------
--- Road ends: turning at corners, running off ramps, merging from on-ramps (lane.links, see RoadNetwork)
---------------------------------------------------------------------------------------------------
-
--- Where a car goes at the end of its lane: mostly right turns, some straight on, a few lefts.
-local function chooseLink(links)
-	if #links == 1 then
-		return links[1]
-	end
-	local odds = CITY.TurnOdds
-	local function weight(link): number
-		return if link.turn > 0 then odds.Right elseif link.turn < 0 then odds.Left else odds.Straight
-	end
-	local total = 0
-	for _, link in links do
-		total += weight(link)
-	end
-	local pick = rng:NextNumber() * total
-	for _, link in links do
-		pick -= weight(link)
-		if pick <= 0 then
-			return link
+-- Traffic wall: how a wall car moves. Each one has a slot, an offset (in lane distance) from its
+-- box's reference point, which moves with the boxed player(s).
+--   * The car in front drives like traffic, not like a car tied to your bumper: it rolls with the
+--     jam (its personality's stalls, brake checks and spite included) and eases off to wait for you
+--     as it gets ahead of its slot (stopped FrontLead past it, if you are). It never goes faster than
+--     the jam, so pushing on it can't drag the jam along, and its own leader holds the whole box to
+--     the jam's pace. If another car gets between it and you, it doesn't wait at all.
+--   * A pocket's front wall that hasn't reached its slot yet may beat the jam by up to FlushSpeed
+--     while the cars ahead of it move up, so the pocket opens.
+--   * The rear wall and the side columns hold the players' speed, closing up or dropping back to
+--     their slots (with the standstill's ramp, so they stop with everyone else).
+-- No wall car ever drives into the car (or player) in front of it. Behind a player it keeps a
+-- speed-dependent gap, because a player car can brake far harder than an NPC.
+local function escortAccel(car, escort, now: number, natural: number): number
+	local box = escort.box
+	local refV = math.max(0, box.refV)
+	local refS = box.refS + box.refV * (now - box.at)
+	local err = refS + escort.offset - car.s -- + = behind its slot
+	local band = WC.Band
+	local e = if err > band then err - band elseif err < -band then err + band else 0
+	local target
+	if escort.front then
+		-- natural: what it would do as plain traffic (simStep's wish speed: the jam's wave and the
+		-- fender bender, its stalls and spite, a match's pacing).
+		local follower = car.follower
+		local strangerBehind = follower ~= nil and follower.car ~= nil and follower.car.escortKey ~= box.key
+		if box.pocket and e > 0 and natural > 0 and now >= standstillUntil then
+			target = math.max(natural, math.min(refV + math.min(e * WC.Gain, WC.CatchUpSpeed), natural + WC.FlushSpeed))
+		elseif strangerBehind then
+			target = natural -- never waits for a box it isn't in front of (a car cut in, or got left behind)
+		else
+			-- One smooth law (no switch at the FrontLead edge), so its brake lights don't flicker while
+			-- you trail the jam: as fast as the jam near its slot, easing to your speed FrontLead past it.
+			target = math.min(natural, math.max(0, refV + math.max(-WC.FallBackSpeed, WC.Gain * (err + WC.FrontLead))))
 		end
-	end
-	return links[#links]
-end
-
--- Is the stretch a car would land on clear? NPCs get a margin unless the car has waited long enough
--- to take a tight gap (never one that overlaps a car). Players always get room, and more in front of
--- them, so an NPC never cuts in just ahead of someone. Roadwork or a train crossing there counts as
--- taken. `reach` (optional, going straight across a junction) is how far past toS the car needs room
--- to stop. There only a queue counts: a car driving away will be gone by the time it gets there,
--- unless it's rolling up to a stopped car (or a red light) close enough to end up stopped in that room.
-local function landingClear(car, link, now: number, tight: boolean, reach: number?): boolean
-	local lane = link.lane
-	local back = if link.corner then Config.Map.TurnRadius * 2 else 0 -- a turning car lands behind toS
-	local from, to = link.toS - back - car.length / 2, link.toS + car.length / 2
-	local roomTo = link.toS + (reach or car.length / 2) -- the far end of the room it needs
-	local margin = if tight then 0 else 6
-	local queueAt = math.huge -- with reach: where the nearest stopped thing past toS starts
-	for _, blocker in blockers do
-		if blocker.road == lane.road and (blocker.laneIndex == nil or blocker.laneIndex == lane.index) then
-			if blocker.kind ~= "Signal" and blocker.s - car.length < roomTo and blocker.sEnd + car.length > from then
-				return false
-			end
-			if reach and blocker.s > link.toS then
-				queueAt = math.min(queueAt, blocker.s)
-			end
-		end
-	end
-	for _, other in cars do
-		if other ~= car and not other.dead and not other.flung then
-			local s = if other.lane == lane then other.s elseif other.toLane == lane then other.s + other.toOffset else nil
-			if s then
-				if s + other.length / 2 + margin > from and s - other.length / 2 - margin < to then
-					return false
-				end
-				if reach and s > link.toS and other.v < QUEUE_SPEED then
-					queueAt = math.min(queueAt, s - other.length / 2)
-				end
-			end
-		end
-	end
-	for _, track in tracks do
-		if track.lane == lane then
-			local s = track.s + track.v * (now - track.at)
-			local front, rear = s + track.length / 2, s - track.length / 2
-			if front + 30 > from and rear - 6 < roomTo then
-				return false
-			end
-			if reach and s > link.toS and math.abs(track.v) < QUEUE_SPEED then
-				queueAt = math.min(queueAt, rear)
-			end
-		end
-	end
-	if queueAt == math.huge then
-		return true -- nothing stopped ahead: whoever is still rolling there will be gone
-	end
-	-- Everyone still rolling toward that queue stops behind it, a car length and a gap each. (Counting
-	-- them all, wherever they are now, can only make the queue look longer than it will be.)
-	local tail = queueAt
-	for _, other in cars do
-		if other ~= car and not other.dead and not other.flung and other.v >= QUEUE_SPEED then
-			local s = if other.lane == lane then other.s elseif other.toLane == lane then other.s + other.toOffset else nil
-			if s and s > link.toS and s - other.length / 2 < queueAt then
-				tail -= other.length + other.personality.minGap
-			end
-		end
-	end
-	for _, track in tracks do
-		if track.lane == lane and math.abs(track.v) >= QUEUE_SPEED then
-			local s = track.s + track.v * (now - track.at)
-			if s > link.toS and s - track.length / 2 < queueAt then
-				tail -= track.length + 6
-			end
-		end
-	end
-	return tail - margin >= roomTo
-end
-
--- Zipper merge: while a car waits to get onto a lane, the NPC about to roll into the stretch it would
--- land on holds back for a moment (the same brake courtesy gives players), so a gap opens for it.
--- Never a car already in that stretch (braking it would only keep the way blocked), nor one still
--- rounding a corner onto the lane.
-local function letIn(car, link, now: number)
-	local back = if link.corner then Config.Map.TurnRadius * 2 else 0 -- as in landingClear
-	local zoneFrom = link.toS - back - car.length / 2
-	local best, bestFront = nil, -math.huge
-	for _, other in cars do
-		if
-			other ~= car
-			and not other.dead
-			and not other.flung
-			and not other.pinned
-			and other.lane == link.lane
-			and not other.toLane
-			and not other.turn
-		then
-			local front = other.s + other.length / 2
-			if front + 6 <= zoneFrom and front > zoneFrom - 60 and front > bestFront then
-				best, bestFront = other, front
-			end
-		end
-	end
-	if best then
-		if now >= best.yieldUntil then
-			best.yieldSide = 0
-		end
-		best.yieldUntil = math.max(best.yieldUntil, now + 0.5)
-		best.yieldBrake = true
-	end
-end
-
--- Every step: near the end of a lane that leads on, the car picks where it's going (blinking for a
--- turn or a merge), slows for a corner, and waits while its way on is taken.
--- Returns (studs to an invisible stop line to brake for, or nil), (speed cap, or nil).
-local function approachLink(car, now: number): (number?, number?)
-	local cap = if car.turn and car.s < car.turn.endS then CITY.TurnSpeed else nil
-	local links = car.lane.links
-	if not links or #links == 0 or car.toLane then
-		return nil, cap
-	end
-	local link = car.link
-	if not link then
-		if car.s < car.lane.linkFrom - LINK_LOOKAHEAD then
-			return nil, cap
-		end
-		link = chooseLink(links)
-		car.link = link
-		car.waitSince = nil
-		if link.side ~= 0 and not car.personality.ghostBlinker then
-			setBlinker(car, link.side)
-			car.linkBlink = true
-		end
-	end
-	if link.turn ~= 0 and car.s > link.fromS - 40 then
-		cap = math.min(cap or math.huge, CITY.TurnSpeed)
-	end
-	local tight = car.waitSince ~= nil and now - car.waitSince >= CITY.MergeWaitSeconds
-	-- Going straight across a junction, it only sets off when there's room to stop past the crossing
-	-- street on the far side: a queue there must never leave it parked across the junction.
-	local reach = if link.corner == nil and link.side == 0 then Config.Map.LaneWidth + car.length + car.personality.minGap else nil
-	if landingClear(car, link, now, tight, reach) then
-		car.waitSince = nil
-		return nil, cap
-	end
-	-- Wait at the lights' stop line (or, once past it, where the hand-over starts). Only the first
-	-- car in the queue, with nothing between it and that line (a red light counts), asks for a gap
-	-- and starts the clock on taking a tight one.
-	local front = car.s + car.length / 2
-	local waitS = link.waitS or link.fromS
-	local waitAt = if front < waitS + 1 then waitS else link.fromS
-	local leader = car.leader
-	local first = leader == nil or leader.s - leader.length / 2 > waitAt + 1
-	if first and waitAt - front < 12 then
-		car.waitSince = car.waitSince or now
-		letIn(car, link, now)
-	end
-	return waitAt - front, cap
-end
-
--- Moves a car from the end of its lane onto the next one without moving it in the world: a turning
--- car follows a curve round the corner, a merging car keeps its sideways offset and eases over.
-local function handOff(car)
-	local link = car.link
-	car.link = nil
-	car.waitSince = nil
-	car.passSignal = nil
-	local group = groupOf(link.lane.road)
-	if group ~= car.group then
-		groupCount[car.group] -= 1
-		groupCount[group] += 1
-		car.group = group
-	end
-	local here = LaneMath.cframeAt(car.lane.path, car.s, car.lateral, 0).Position
-	local overshoot = math.max(0, car.s - link.fromS)
-	car.lane = link.lane
-	if link.corner then
-		local p2 = (LaneMath.sample(link.lane.path, link.toS))
-		local length = curveLength(here, link.corner, p2)
-		car.turn = { p0 = here, p1 = link.corner, p2 = p2, length = length, endS = link.toS }
-		car.s = link.toS - length + overshoot
-		car.lateral = 0
 	else
-		car.turn = nil
-		car.s = link.toS + overshoot
-		local centre, forward = LaneMath.sample(link.lane.path, car.s)
-		local right = forward:Cross(Vector3.yAxis)
-		car.lateral = if right.Magnitude > 1e-3 then (here - centre):Dot(right.Unit) else 0
+		target = math.clamp(refV + math.clamp(e * WC.Gain, -WC.FallBackSpeed, WC.CatchUpSpeed), 0, car.lane.speedLimit)
+		if now < standstillUntil then
+			target *= standstillFactor(now)
+		end
 	end
-	if not car.pinned then
-		local f = car.personality.speedFactor
-		car.desired = link.lane.speedLimit * rng:NextNumber(f[1], f[2])
+	local leader = car.leader
+	if leader then
+		local gap = leader.s - car.s - (leader.length + car.length) / 2
+		local room = gap - WC.GuardGap
+		if leader.player then
+			room -= car.v * WC.GuardHeadway
+		end
+		target = math.min(target, math.max(0, leader.v) + math.max(0, room) * WC.GuardGain)
 	end
+	if escort.front and now >= car.brakeFrom and now < car.brakeUntil then
+		return -TC.HardBrakeDecel * 0.6 -- a brake check, like any other car of that personality
+	end
+	return math.clamp((target - car.v) * WC.SpeedTracking, -TC.HardBrakeDecel, WC.Accel)
+end
+
+-- Where a wall car sits across its lane. Side columns lean toward the box, so nobody splits lanes
+-- between them. The cars in front and behind follow the boxed player's sideways position: toward a
+-- neighbouring lane they stay inside their own lane (the column there covers the rest), toward the
+-- road edge they follow the player out onto the shoulder. Nose to tail still counts as in front or
+-- behind (LevelSlack: car lengths are bounding boxes, and a car you push on lags its line). Only a
+-- player who is really level with it (alongside it in its lane) stops it: it holds where it is, so it
+-- never steers into them and never moves out of their way either.
+local function escortLateral(car, escort, now: number): number
+	local steer = escort.steer
+	if steer then
+		local track = tracks[steer]
+		if track and track.lateral and track.lane == car.lane then
+			local ds = car.s - (track.s + track.v * (now - track.at))
+			if math.abs(ds) < (car.length + track.length) / 2 - WC.LevelSlack then
+				return car.lateral
+			end
+			local half = car.width / 2
+			local laneReach = math.max(0, math.min(WC.BlockMaxShift, Config.Map.LaneWidth / 2 - half))
+			local edgeReach = math.max(laneReach, Config.Map.LaneWidth / 2 + WC.ShoulderReach - half - WC.ShoulderMargin)
+			local lowest = if car.lane.index == 1 then -edgeReach else -laneReach
+			local highest = if car.lane.index == #car.lane.road.lanes then edgeReach else laneReach
+			return math.clamp(track.lateral, lowest, highest)
+		end
+	end
+	return escort.lean or 0
 end
 
 -- Is this player in the car's lane, within one car length of it? A parted car waits for them.
@@ -1140,12 +1116,23 @@ local function simStep(dt: number, now: number)
 		if deviation > TC.CrashDeviation * 3 then
 			despawn(car)
 			continue
-		elseif deviation > TC.CrashDeviation and now > car.crashedUntil then
+		elseif deviation > TC.CrashDeviation and now > car.crashedUntil and not car.escort then
+			-- (Wall cars don't "crash": a ram mustn't open a hole in the wall. They push back harder instead.)
 			car.crashedUntil = now + TC.CrashDuration
 			car.v = 0
 		end
 
-		behaviours(car, p, dt, now)
+		-- Part of a traffic wall? Then it holds its slot instead of driving like a normal NPC. A car
+		-- pulled aside (Drive Away, a match corridor) leaves the wall at once; the next wall pass
+		-- releases it properly. The car in front keeps its personality (stalls, brake checks, a
+		-- Rubbernecker's stare): it's still traffic, just traffic you can't get round.
+		local escort = car.escort
+		if escort and (now >= escort.box.aliveUntil or now < car.partedUntil) then
+			escort = nil
+		end
+		if not escort or escort.front then
+			behaviours(car, p, dt, now)
+		end
 
 		-- Pulled aside for someone's DRIVE AWAY: stay out of the way until they're past (all of them,
 		-- when others took the car over while it was aside: partedAlso).
@@ -1189,6 +1176,11 @@ local function simStep(dt: number, now: number)
 		if now < car.paceUntil then
 			desired = math.min(desired, car.paceSpeed)
 		end
+		-- A pocket is opening behind this car: it moves up to make room (ignores the wave and pacing,
+		-- but never a fender bender: then nobody moves).
+		if now < car.flushUntil and now >= standstillUntil then
+			desired = math.max(desired, car.flushSpeed)
+		end
 		local yielding = now < car.yieldUntil
 		if yielding and car.yieldBrake then
 			desired = math.min(desired, JC.YieldSpeed)
@@ -1224,7 +1216,11 @@ local function simStep(dt: number, now: number)
 		if standstill and desired <= 0 then
 			accel = math.min(accel, -car.v / dt)
 		end
-		accel = math.clamp(accel, -TC.HardBrakeDecel, p.accel)
+		if escort then
+			accel = escortAccel(car, escort, now, desired)
+		else
+			accel = math.clamp(accel, -TC.HardBrakeDecel, p.accel)
+		end
 		car.v = math.max(0, car.v + accel * dt)
 		car.s += car.v * dt
 
@@ -1242,7 +1238,7 @@ local function simStep(dt: number, now: number)
 			end
 		end
 
-		setHazard(car, stopped or standstill)
+		setHazard(car, (stopped and (not escort or escort.front)) or standstill)
 		local braking = accel < -3 or car.v < 0.5
 		if braking ~= car.braking then
 			car.braking = braking
@@ -1279,12 +1275,14 @@ local function simStep(dt: number, now: number)
 		local targetLateral = 0
 		if parted then
 			targetLateral = car.partSide * JC.EscapeSideOffset
+		elseif escort then
+			targetLateral = escortLateral(car, escort, now)
 		elseif now < car.sirenSlowUntil and not car.toLane then
-			targetLateral = 5
+			targetLateral = 5 * car.sirenSide
 		elseif yielding and not car.toLane then
 			targetLateral = car.yieldSide * JC.YieldSideOffset
 		end
-		local lateralRate = if car.partSide ~= 0 then JC.EscapePartSpeed else 6
+		local lateralRate = if car.partSide ~= 0 then JC.EscapePartSpeed elseif escort then WC.BlockSteerSpeed else 6
 		car.lateral += math.clamp(targetLateral - car.lateral, -lateralRate * dt, lateralRate * dt)
 		if not parted and car.partSide ~= 0 and math.abs(car.lateral) < 0.3 then
 			car.partSide = 0
@@ -1302,6 +1300,11 @@ local function simStep(dt: number, now: number)
 			end
 		end
 
+		if p.wobble then
+			-- A Texting Driver stops weaving while it's a wall car: a 2-stud swing opens a gap a Mini
+			-- fits through. Eased in and out, so it never jumps sideways.
+			car.wobbleScale = math.clamp(car.wobbleScale + (if escort then -2 else 2) * dt, 0, 1)
+		end
 		local cframe = targetCFrame(car, now)
 		car.alignPos.Position = cframe.Position
 		car.alignOri.CFrame = cframe
@@ -1319,6 +1322,27 @@ local function updateTracks(now: number)
 		if model and root then
 			-- Height counts, so a car under the overpass stays on the lower road.
 			local best = RoadNetwork.project(root.Position)
+			local last = tracks[player]
+			local box = walled[player]
+			if
+				not best
+				and WALL
+				and last
+				and box
+				and not box.idle
+				and (not WC.MainRoadOnly or last.road == mainRoad)
+				and now - last.at <= WC.ShoulderTrackSeconds
+			then
+				-- Out on the hard shoulder, past where RoadNetwork counts you as in a lane: still on the
+				-- edge lane you left, so the traffic wall keeps you boxed and nobody drives round a box
+				-- on the shoulder. (The chain lasts as long as you stay on the shoulder.) Only while
+				-- you're boxed and active: anyone else on the shoulder (a racer, someone with their wall
+				-- open, someone parked there) is simply off the road, as before.
+				local s, distance = LaneMath.project(last.lane.path, root.Position)
+				if distance <= Config.Map.LaneWidth / 2 + WC.ShoulderReach and s > 0.5 and s < last.lane.path.length - 0.5 then
+					best = { road = last.road, lane = last.lane, s = s, distance = distance }
+				end
+			end
 			if best then
 				local centre, forward = LaneMath.sample(best.lane.path, best.s)
 				best.v = root.AssemblyLinearVelocity:Dot(forward)
@@ -1473,6 +1497,593 @@ local function pickSpawn(request, now: number): number?
 	return nil
 end
 
+--------------------------------------------------------------------------------------------------
+-- Traffic wall: the jam boxes every player in, and opens only when something earns it
+--------------------------------------------------------------------------------------------------
+
+local function releaseEscort(car)
+	car.escort = nil
+	car.escortKey = nil
+	car.escortRole = nil
+	if car.baseForce and not car.dead then
+		car.alignPos.MaxForce = car.baseForce
+	end
+end
+
+-- Can this NPC be (or stay) part of the wall of box `key` right now? Paid convoys (pinned) are never
+-- borrowed: a bought sabotage keeps doing its own job. Cars that are aside, crashed, flung or pulling
+-- over for a siren are busy. A car another box held last pass stays with that box while it exists,
+-- so two neighbours' walls never play tug of war over the same cars.
+local function wallCandidate(car, now: number, used, key: number): boolean
+	if
+		car.dead
+		or car.flung
+		or car.pinned
+		or car.toLane
+		or used[car]
+		or car.partSide ~= 0
+		or now < car.partedUntil
+		or now < car.crashedUntil
+		or now < car.sirenSlowUntil
+	then
+		return false
+	end
+	local owner = car.escortKey
+	return owner == nil or owner == key or car.escortPass ~= wallPass - 1 or not liveBoxKeys[owner]
+end
+
+local function assignEscort(car, box, offset: number, steer: Player?, lean: number, used, role: string)
+	used[car] = true
+	if not car.escort then
+		car.baseForce = car.baseForce or car.alignPos.MaxForce
+		car.alignPos.MaxForce = car.baseForce * WC.ForceFactor
+	end
+	car.escort = { box = box, offset = offset, steer = steer, lean = lean, front = role == "front" }
+	car.escortKey = box.key
+	car.escortRole = role
+	car.escortPass = wallPass
+	car.yieldUntil = 0
+	car.flushUntil = 0
+	car.holdUntil = math.max(car.holdUntil, box.at + 1) -- never despawned by the bubble while it's a wall
+	box.claimed += 1
+end
+
+-- How far from refS (dir 1 = ahead, -1 = behind) the first thing in `lane` is that a wall car can't
+-- be taken from or driven through: another player, a paid convoy car, a crashed car, roadwork or a
+-- train. WC.CaptureRange if there's nothing that close.
+local function obstacleDistance(lane, refS: number, dir: number, now: number, inBox): number
+	local best = WC.CaptureRange
+	for _, track in tracks do
+		if track.lane == lane and not inBox[track.player] then
+			local d = (track.s + track.v * (now - track.at) - refS) * dir
+			if d >= 0 and d < best then
+				best = d
+			end
+		end
+	end
+	for _, car in cars do
+		if not car.dead and not car.flung and (car.pinned or now < car.crashedUntil) then
+			local carS = if car.lane == lane then car.s elseif car.toLane == lane then car.s + car.toOffset else nil
+			if carS then
+				local d = (carS - refS) * dir
+				if d >= 0 and d < best then
+					best = d
+				end
+			end
+		end
+	end
+	for _, blocker in blockers do
+		if blocker.road == lane.road and (blocker.laneIndex == nil or blocker.laneIndex == lane.index) then
+			local d = if refS >= blocker.s and refS <= blocker.sEnd then 0 elseif dir > 0 then blocker.s - refS else refS - blocker.sEnd
+			if d >= 0 and d < best then
+				best = d
+			end
+		end
+	end
+	return best
+end
+
+-- Is a commute racer (a player NPCs give no courtesy to) in this lane between fromS and toS? Racers
+-- must meet ordinary traffic: never a wall, a parted corridor or a pace car.
+local function racerIn(lane, fromS: number, toS: number, now: number?): boolean
+	now = now or os.clock()
+	for player in noCourtesy do
+		local track = tracks[player]
+		if track and track.lane == lane then
+			local s = track.s + track.v * (now - track.at)
+			if s > fromS and s < toS then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+-- At the car cap: retire the ambient car farthest from every player, if it's far enough away that
+-- nobody sees it go. Walls are the game; empty road at the far end of a bubble isn't.
+local function recycleFarCar(now: number): boolean
+	local victim, victimDistance = nil, WC.RecycleMinDistance
+	for _, car in cars do
+		if not car.dead and not car.flung and not car.pinned and not car.escort and now >= car.holdUntil then
+			local nearest = math.huge
+			for _, track in tracks do
+				if track.road == car.lane.road then
+					nearest = math.min(nearest, math.abs(track.s + track.v * (now - track.at) - car.s))
+				end
+			end
+			if nearest > victimDistance then
+				victim, victimDistance = car, nearest
+			end
+		end
+	end
+	if not victim then
+		recycleFailedPass = wallPass
+		return false
+	end
+	despawn(victim)
+	compact()
+	return true
+end
+
+-- No car around for a slot: one is spawned out of sight (FillDistance away, never near a player)
+-- and drives up into it on a later pass. Never with `force`: the headroom above MaxCars belongs to
+-- paid convoys. At most FillPerPass spawns per pass for the whole server.
+local function fillSlot(lane, s: number, now: number)
+	if not WC.FillEmptySlots or fillsThisPass >= WC.FillPerPass then
+		return
+	end
+	-- At the cap, a fill needs a far car to retire, and once a pass has found none it won't find one
+	-- later in that pass (nothing moves during it): every other fill then costs nothing.
+	if #cars >= MAX_CARS and (#cars > MAX_CARS or recycleFailedPass == wallPass) then
+		return
+	end
+	if s < 10 or s > lane.path.length - 40 then
+		return
+	end
+	for _, track in tracks do
+		if track.road == lane.road and math.abs(track.s + track.v * (now - track.at) - s) < MIN_SPAWN_GAP then
+			return
+		end
+	end
+	if not spotClear(lane, s, SPAWN_RADIUS, now) then
+		return
+	end
+	-- Retiring a far car only helps if that brings us under the cap (paid convoys may be using the
+	-- headroom above it: checked above).
+	if #cars >= MAX_CARS and not recycleFarCar(now) then
+		return
+	end
+	local car = spawnCar(lane, s)
+	if car then
+		car.holdUntil = now + 3
+		fillsThisPass += 1
+	end
+end
+
+-- The NPC in `lane` nearest to refS, ahead of it (dir = 1) or behind it (dir = -1), that can join box
+-- `key`. Never one beyond an obstacle (it would have to drive through it to reach its slot), and never
+-- one level with the player at refS (it's beside them in the same lane). A car nose to tail with them
+-- isn't level (LevelSlack), and last pass's front (rear) car stays the front (rear) for as long as
+-- it's still ahead of (behind) them, so leaning on the car in front never hands it back to plain
+-- traffic. In a lane with no player in it (refLength 0) every car is simply ahead or behind.
+-- Second result: true when an obstacle closes that direction, so nothing should be spawned there.
+local function nearestInLane(lane, refS: number, dir: number, now: number, used, key: number, refLength: number, inBox)
+	local limit = obstacleDistance(lane, refS, dir, now, inBox)
+	local role = if dir > 0 then "front" else "rear"
+	local best, bestDistance = nil, limit
+	for _, car in cars do
+		if car.lane == lane and wallCandidate(car, now, used, key) then
+			local d = (car.s - refS) * dir
+			local kept = car.escortKey == key and car.escortRole == role and car.escortPass == wallPass - 1
+			local minD = if kept or refLength <= 0 then 0 else (car.length + refLength) / 2 - WC.LevelSlack
+			if d > minD and d < bestDistance then
+				best, bestDistance = car, d
+			end
+		end
+	end
+	return best, limit < WC.CaptureRange
+end
+
+-- Is this lane closed a little way ahead of s by something a player is meant to merge around
+-- (single-lane roadwork, or a paid convoy that isn't in every lane)? startsAhead: only a closure that
+-- still begins ahead of s counts (for the player's own lane: being beside or inside a closed stretch
+-- never opens anyone's wall). Without it, any closure over that stretch does (is a lane to merge
+-- into still open?).
+local function laneClosedAhead(lane, s: number, startsAhead: boolean): boolean
+	local range = WC.BlockedLookahead
+	for _, blocker in blockers do
+		if
+			blocker.road == lane.road
+			and blocker.laneIndex == lane.index
+			and blocker.sEnd > s
+			and blocker.s - s < range
+			and (blocker.s > s or not startsAhead)
+		then
+			return true
+		end
+	end
+	for _, car in cars do
+		if car.pinned and not car.dead and not car.flung and car.lane == lane and car.s > s and car.s - s < range then
+			return true
+		end
+	end
+	return false
+end
+
+-- A member whose lane is closed ahead gets their wall opened for this pass (courtesy then lets them
+-- merge, like the NPCs do), as long as a neighbouring lane is open. If every lane is closed (a Truck
+-- Wall, a train), everyone waits, boxed.
+local function mustMerge(track, s: number): boolean
+	if not laneClosedAhead(track.lane, s, true) then
+		return false
+	end
+	local lanes = track.road.lanes
+	for _, offset in { -1, 1 } do
+		local other = lanes[track.lane.index + offset]
+		if other and not laneClosedAhead(other, s, false) then
+			return true
+		end
+	end
+	return false
+end
+
+-- Builds one box (a lone player) or pocket (players side by side) and claims its wall cars.
+-- idle = every member has sat still for IdleSeconds: then only their own lanes stay walled (front
+-- and rear), so a parked or AFK player never holds up the lanes beside them.
+local function buildBox(group, now: number, used, idle: boolean)
+	local road = group[1].track.road
+	local laneCount = #road.lanes
+	local lo, hi, maxLength = math.huge, -math.huge, 0
+	local first, last = group[1], group[1] -- the members furthest back and furthest ahead
+	local key = math.huge
+	for _, member in group do
+		if member.s < first.s then
+			first = member
+		end
+		if member.s > last.s then
+			last = member
+		end
+		lo = math.min(lo, member.track.lane.index)
+		hi = math.max(hi, member.track.lane.index)
+		maxLength = math.max(maxLength, member.track.length or 15)
+		key = math.min(key, member.player.UserId)
+	end
+	-- The middle of the group's stretch of road (not the average: with three in a row the one at the
+	-- end must sit as deep inside the pocket as the other end does). updateWalls keeps that stretch
+	-- short enough for one pocket.
+	local minS, maxS = first.s, last.s
+	local c = (minS + maxS) / 2
+	local pocket = #group > 1
+	local inBox = {} -- [Player] = true for the members (they're never an obstacle to their own walls)
+	for _, member in group do
+		inBox[member.player] = true
+	end
+	local box = {
+		key = key,
+		road = road,
+		refS = c,
+		refV = (first.v + last.v) / 2, -- how fast c moves, so slots stay put between passes
+		at = now,
+		aliveUntil = now + WC.Interval * 3, -- wall cars let go by themselves if passes stop
+		pocket = pocket,
+		idle = idle,
+		claimed = 0,
+	}
+
+	-- A lone player's box is exactly their car. A pocket is PocketLength of road centred on the group,
+	-- NOT stretched to whoever is in front: someone pushing forward moves the centre half as fast as
+	-- they move, so they catch up with the front wall. (ApartRange is kept above the spread that
+	-- allows, so a pocket doesn't split before that.)
+	local half, frontGap, rearGap
+	if pocket then
+		half, frontGap, rearGap = WC.PocketLength / 2, WC.PocketGap, WC.PocketGap
+		if not idle then
+			-- "The lanes open up a bit": widen to PocketMinLanes, on the side with more road left.
+			while hi - lo + 1 < math.min(WC.PocketMinLanes, laneCount) do
+				if lo > 1 and (hi >= laneCount or lo - 1 >= laneCount - hi) then
+					lo -= 1
+				else
+					hi += 1
+				end
+			end
+		end
+		for _, member in group do
+			pocketKey[member.player] = key
+		end
+	else
+		half, frontGap, rearGap = maxLength / 2, WC.FrontGap, WC.RearGap
+	end
+	for _, member in group do
+		walled[member.player] = box
+	end
+
+	-- Inside lanes: the first car ahead holds the front wall, the first car behind holds the rear.
+	-- In a pocket's empty lanes, the cars inside it leave by the nearer end (PocketSplit): most move
+	-- up to the front wall, the ones near the back drop back to the rear wall.
+	local split = c - half * WC.PocketSplit
+	for laneIndex = lo, hi do
+		local lane = road.lanes[laneIndex]
+		local frontRef, rearRef, frontPlayer, rearPlayer = split, split, nil, nil
+		local frontLength, rearLength = 0, 0
+		for _, member in group do
+			if member.track.lane == lane then
+				if not frontPlayer or member.s > frontRef then
+					frontRef, frontPlayer, frontLength = member.s, member.player, member.track.length or 15
+				end
+				if not rearPlayer or member.s < rearRef then
+					rearRef, rearPlayer, rearLength = member.s, member.player, member.track.length or 15
+				end
+			end
+		end
+		if idle and not frontPlayer then
+			continue -- parked: the empty lanes keep flowing
+		end
+
+		local front, frontBlocked = nearestInLane(lane, frontRef, 1, now, used, key, frontLength, inBox)
+		if front then
+			local offset = half + frontGap + front.length / 2
+			assignEscort(front, box, offset, if WC.SteerBlock then frontPlayer else nil, 0, used, "front")
+			-- A pocket still opening: the cars ahead of its front wall move up to make room. Never in a
+			-- fender bender (nobody moves), never for a lone box (pushing the car in front mustn't
+			-- clear the lane ahead), never with a commute racer in that stretch (it'd be a free Siren).
+			if
+				pocket
+				and not idle
+				and now >= standstillUntil
+				and c + offset - front.s > WC.Band * 2
+				and not racerIn(lane, front.s, front.s + WC.FlushRange, now)
+			then
+				local flushSpeed = math.max(0, box.refV) + WC.FlushSpeed
+				for _, car in cars do
+					if car.lane == lane and not car.dead and not car.flung and not car.pinned and not car.escort then
+						local ds = car.s - front.s
+						if ds > 0 and ds < WC.FlushRange then
+							car.flushUntil = now + WC.Interval * 2.5
+							car.flushSpeed = flushSpeed
+						end
+					end
+				end
+			end
+		elseif not frontBlocked then
+			-- Spawned beyond the whole group (never in sight of another member), but no further out than
+			-- the stretch that was checked for obstacles.
+			fillSlot(lane, math.min(maxS + WC.FillDistance, frontRef + WC.CaptureRange), now)
+		end
+
+		local rear, rearBlocked = nearestInLane(lane, rearRef, -1, now, used, key, rearLength, inBox)
+		if rear then
+			local offset = -(half + rearGap + rear.length / 2 + math.max(0, box.refV) * WC.RearHeadway)
+			assignEscort(rear, box, offset, if WC.SteerBlock then rearPlayer else nil, 0, used, "rear")
+		elseif not rearBlocked then
+			fillSlot(lane, math.max(minS - WC.FillDistance, rearRef - WC.CaptureRange), now)
+		end
+	end
+
+	-- Side lanes: a solid column of cars, bumper to bumper, from past the front wall to past the rear.
+	if idle then
+		return
+	end
+	for _, side in { -1, 1 } do
+		local lane = road.lanes[if side < 0 then lo - 1 else hi + 1]
+		if not lane then
+			continue
+		end
+		local top = c + half + frontGap + WC.ColumnOverhang
+		local bottom = c - half - rearGap - WC.ColumnOverhang
+		local centre = (top + bottom) / 2
+		local above = centre + obstacleDistance(lane, centre, 1, now, inBox)
+		local below = centre - obstacleDistance(lane, centre, -1, now, inBox)
+		-- Something already walls that side (another player's car, a convoy truck, roadwork), or a
+		-- racer is coming up it: no column this pass. A racer must meet ordinary traffic, not a wall.
+		if above <= top + WC.ColumnClearance or below >= bottom - WC.ColumnClearance or racerIn(lane, bottom - WC.RacerLookback, top, now) then
+			continue
+		end
+		local role = if side < 0 then "left" else "right"
+		local list = {}
+		for _, car in cars do
+			if car.lane == lane and car.s > below and car.s < above and math.abs(car.s - centre) < WC.CaptureRange and wallCandidate(car, now, used, key) then
+				-- The cars already in this column keep their places unless a much closer one turns up,
+				-- so a truck at the tail doesn't get swapped out and shift every slot back a car.
+				local keep = car.escortKey == key and car.escortRole == role and car.escortPass == wallPass - 1
+				table.insert(list, { car = car, rank = math.abs(car.s - centre) - (if keep then WC.ColumnKeepBonus else 0) })
+			end
+		end
+		table.sort(list, function(a, b)
+			return a.rank < b.rank
+		end)
+		-- Enough cars, by their real lengths, to cover the whole side.
+		local picked, covered = {}, -WC.ColumnGap
+		for _, entry in list do
+			if covered >= top - bottom then
+				break
+			end
+			table.insert(picked, entry.car)
+			covered += entry.car.length + WC.ColumnGap
+		end
+		-- Front to back, in the order they already are: nobody has to overtake to reach their slot.
+		table.sort(picked, function(a, b)
+			return a.s > b.s
+		end)
+		local edge = top
+		for _, car in picked do
+			local slotS = edge - car.length / 2
+			assignEscort(car, box, slotS - c, nil, -side * WC.ColumnLean, used, role)
+			edge = slotS - car.length / 2 - WC.ColumnGap
+		end
+		local fillS = minS - WC.FillDistance -- behind the whole group, short of anything in the way
+		if covered < top - bottom and below < fillS then
+			fillSlot(lane, fillS, now)
+		end
+	end
+end
+
+-- May these two share a pocket? Every filter has a say (addPocketFilter). A filter that errors is
+-- ignored rather than stopping the wall pass.
+local function pocketAllowed(a: Player, b: Player): boolean
+	for _, filter in pocketFilters do
+		local ok, allowed = pcall(filter, a, b)
+		if ok and allowed == false then
+			return false
+		end
+	end
+	return true
+end
+
+-- Does a pocket filter keep any member of one group apart from any member of the other? (Groups
+-- are lists of indices into updateWalls' members.)
+local function keptApart(members, groupA, groupB): boolean
+	for _, x in groupA do
+		for _, y in groupB do
+			if not pocketAllowed(members[x].player, members[y].player) then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+-- One wall pass: group the players who can be boxed, build each box / pocket, and release every
+-- car that's no longer part of one.
+local function updateWalls(now: number)
+	wallPass += 1
+	fillsThisPass = 0
+	compact() -- accurate car counts for fillSlot (despawned cars leave `cars` only when compacted)
+	table.clear(walled)
+	table.clear(liveBoxKeys)
+	local used = {}
+	if WALL then
+		local standstill = now < standstillUntil
+		local members = {}
+		for player, track in tracks do
+			local s = track.s + track.v * (now - track.at)
+			-- Idle time (a fender bender doesn't count: everyone is stopped then).
+			if math.abs(track.v) < WC.IdleSpeed and not standstill then
+				idleSince[player] = idleSince[player] or now
+			elseif not standstill then
+				idleSince[player] = nil
+			end
+			if
+				not noCourtesy[player]
+				and now >= (wallOpenUntil[player] or 0)
+				and (not WC.MainRoadOnly or track.road == mainRoad)
+				and not mustMerge(track, s)
+			then
+				local since = idleSince[player]
+				local idle = since ~= nil and now - since >= WC.IdleSeconds
+				table.insert(members, { player = player, track = track, s = s, v = track.v, idle = idle })
+			end
+		end
+		for player in idleSince do
+			if not tracks[player] then
+				idleSince[player] = nil -- off the road, respawning or gone: starts afresh when back
+			end
+		end
+		-- Players close together (in lane distance: every lane of a road shares one s axis) share a
+		-- pocket. A parked or AFK player never shares one with active players (the pocket would hold
+		-- everyone beside them in place), and nor do two players kept apart by a pocket filter (a
+		-- mute or a block: see addPocketFilter).
+		local candidates = {}
+		for i = 1, #members do
+			for j = i + 1, #members do
+				local a, b = members[i], members[j]
+				if
+					a.idle == b.idle
+					and a.track.road == b.track.road
+					and math.abs(a.track.lane.index - b.track.lane.index) <= TOGETHER_LANES
+				then
+					local keyA = pocketKey[a.player]
+					local shared = keyA ~= nil and keyA == pocketKey[b.player]
+					local gap = math.abs(a.s - b.s)
+					if gap <= (if shared then APART_RANGE else TOGETHER_RANGE) and pocketAllowed(a.player, b.player) then
+						local idA, idB = a.player.UserId, b.player.UserId
+						table.insert(candidates, { i = i, j = j, gap = gap, shared = shared, lowId = math.min(idA, idB), highId = math.max(idA, idB) })
+					end
+				end
+			end
+		end
+		-- Joined pair by pair: pairs already sharing a pocket first (so it holds together), then the
+		-- closest. A group never grows longer, end to end, than one pocket can hold: TOGETHER_RANGE when
+		-- it forms or takes someone new in, APART_RANGE once everyone in it already shares the pocket.
+		-- Anyone further along gets their own box right beside it. (One long chain of players would
+		-- otherwise become one pocket with its ends outside its walls.) The order is fixed by position
+		-- and UserId, so the same players make the same groups pass after pass.
+		table.sort(candidates, function(x, y)
+			if x.shared ~= y.shared then
+				return x.shared
+			elseif x.gap ~= y.gap then
+				return x.gap < y.gap
+			elseif x.lowId ~= y.lowId then
+				return x.lowId < y.lowId
+			end
+			return x.highId < y.highId
+		end)
+		local parentOf, lowS, highS, keyOf, inGroup = {}, {}, {}, {}, {}
+		for i, member in members do
+			parentOf[i] = i
+			lowS[i], highS[i] = member.s, member.s
+			keyOf[i] = pocketKey[member.player] or false -- the pocket every member of this group was in last pass
+			inGroup[i] = { i } -- (per group root) its members' indices
+		end
+		local function find(i: number): number
+			while parentOf[i] ~= i do
+				parentOf[i] = parentOf[parentOf[i]]
+				i = parentOf[i]
+			end
+			return i
+		end
+		for _, pair in candidates do
+			local ra, rb = find(pair.i), find(pair.j)
+			if ra ~= rb then
+				local low, high = math.min(lowS[ra], lowS[rb]), math.max(highS[ra], highS[rb])
+				local same = keyOf[ra] ~= false and keyOf[ra] == keyOf[rb]
+				local ok = high - low <= (if same then APART_RANGE else TOGETHER_RANGE)
+				-- Nor through a third player: two people kept apart never end up in one group.
+				if ok and #pocketFilters > 0 and (#inGroup[ra] > 1 or #inGroup[rb] > 1) then
+					ok = not keptApart(members, inGroup[ra], inGroup[rb])
+				end
+				if ok then
+					parentOf[ra] = rb
+					lowS[rb], highS[rb] = low, high
+					keyOf[rb] = if same then keyOf[ra] else false
+					for _, x in inGroup[ra] do
+						table.insert(inGroup[rb], x)
+					end
+					inGroup[ra] = nil
+				end
+			end
+		end
+		local byRoot = {}
+		local groups = {} -- { { key = lowest member UserId, members = { member } } }
+		for i, member in members do
+			local root = find(i)
+			local group = byRoot[root]
+			if not group then
+				group = { key = math.huge, members = {} }
+				byRoot[root] = group
+				table.insert(groups, group)
+			end
+			table.insert(group.members, member)
+			group.key = math.min(group.key, member.player.UserId)
+		end
+		for _, group in groups do
+			liveBoxKeys[group.key] = true
+		end
+		-- A stable order, so the same box always gets first pick of contested cars.
+		table.sort(groups, function(a, b)
+			return a.key < b.key
+		end)
+		table.clear(pocketKey)
+		for _, group in groups do
+			buildBox(group.members, now, used, group.members[1].idle) -- a group is all idle or all active
+		end
+	end
+	for _, car in cars do
+		if car.escort and car.escortPass ~= wallPass then
+			releaseEscort(car)
+		end
+	end
+end
+
 local function cleanup(now: number)
 	for i = #blockers, 1, -1 do
 		local blocker = blockers[i]
@@ -1504,6 +2115,11 @@ local function cleanup(now: number)
 	for player in drifting do
 		if not player.Parent then
 			drifting[player] = nil
+		end
+	end
+	for player, untilTime in wallOpenUntil do
+		if now >= untilTime or not player.Parent then
+			wallOpenUntil[player] = nil
 		end
 	end
 end
@@ -1716,7 +2332,15 @@ local function anchoredPart(name: string, size: Vector3, cframe: CFrame, color: 
 	return part
 end
 
--- Closes the target's lane with cones a little way ahead of them.
+local function addCone(folder: Instance, name: string, lane, s: number, lateral: number)
+	local cone = anchoredPart(name, Vector3.new(3, 1.6, 1.6), LaneMath.cframeAt(lane.path, s, lateral, 1.5) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(255, 120, 0))
+	cone.Shape = Enum.PartType.Cylinder
+	cone.Parent = folder
+end
+
+-- Closes the target's lane with cones a little way ahead of them. Returns false (a purchase is then
+-- refunded as a token) if it can't: too near the end of the road, or another player is already in
+-- that stretch of the lane (they'd be fenced in).
 function TrafficService.addConstruction(target: Player, length: number, duration: number): boolean
 	local track = tracks[target]
 	if not track then
@@ -1727,15 +2351,26 @@ function TrafficService.addConstruction(target: Player, length: number, duration
 	if s0 + length > lane.path.length - 20 then
 		return false
 	end
+	for _, other in tracks do
+		if other.lane == lane and other.s > s0 - 15 and other.s < s0 + length + 5 then
+			return false
+		end
+	end
 	TrafficService.clearSpot(lane, s0 + length / 2, length / 2 + 10)
 	local folder = Instance.new("Folder")
 	folder.Name = "SurpriseRoadwork"
 	local barrier = anchoredPart("Barrier", Vector3.new(Config.Map.LaneWidth - 2, 3, 1), LaneMath.cframeAt(lane.path, s0, 0, 1.5), Color3.fromRGB(255, 140, 0))
 	barrier.Parent = folder
 	for d = 12, length, 12 do
-		local cone = anchoredPart("Cone", Vector3.new(3, 1.6, 1.6), LaneMath.cframeAt(lane.path, s0 + d, 0, 1.5) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(255, 120, 0))
-		cone.Shape = Enum.PartType.Cylinder
-		cone.Parent = folder
+		addCone(folder, "Cone", lane, s0 + d, 0)
+	end
+	-- A tight row of cones down both edges of the lane (gaps narrower than any car), so nobody slips
+	-- into the closed lane from beside it and drives past the jam inside it. Set in from the lane
+	-- edges, so the cars beside it clear them even while they make room for someone.
+	local edge = Config.Map.LaneWidth / 2 - WC.RoadworkFenceInset
+	for d = 0, length, WC.RoadworkFenceSpacing do
+		addCone(folder, "Fence", lane, s0 + d, -edge)
+		addCone(folder, "Fence", lane, s0 + d, edge)
 	end
 	folder.Parent = rootFolder
 	table.insert(blockers, {
@@ -1873,9 +2508,11 @@ function TrafficService.addTrainCrossing(road, s: number, duration: number): boo
 	return true
 end
 
--- NPCs in the player's lane ahead of them pull over for `duration` seconds.
+-- NPCs in the player's lane ahead of them pull over for `duration` seconds (up to the next player in
+-- the lane: applySirens).
 function TrafficService.addSiren(player: Player, duration: number)
 	sirens[player] = os.clock() + duration
+	TrafficService.openWall(player, duration + WC.OpenGrace) -- a paid Siren must not be boxed in
 end
 
 function TrafficService.setDensityMultiplier(multiplier: number, duration: number)
@@ -1928,7 +2565,9 @@ function TrafficService.onHonk(player: Player)
 	end
 	local now = os.clock()
 	for _, car in cars do
-		if not car.dead and not car.flung and (car.lane == track.lane or car.toLane == track.lane) then
+		-- Wall cars other than a front wall hold their slots, so they can't yield, spite or brake check.
+		local holding = car.escort and not car.escort.front
+		if not car.dead and not car.flung and not holding and (car.lane == track.lane or car.toLane == track.lane) then
 			local gap = car.s - track.s
 			if gap > 0 and gap < TC.HonkReactionRange then
 				local reaction = car.personality.honkReaction
@@ -1976,21 +2615,26 @@ end
 -- until the player is past. Returns how many cars moved. The 10-second clip: the jam parts and
 -- you squeeze out between two rows of blinking cars while your ex-neighbour sits there.
 -- dryRun = true only counts the cars that would move (so a paid Drive Away into an empty lane is free),
--- and returns a second count: cars that are already aside for SOMEONE ELSE (see below).
+-- and returns a second count: cars that are already aside for SOMEONE ELSE (see below). Third result:
+-- true when another player is in the lane within EscapeRange (the parting stops at them).
 -- Paid sabotage convoys (pinned cars) don't move: Drive Away isn't a free counter to a bought item.
-function TrafficService.openEscape(player: Player, duration: number, dryRun: boolean?): (number, number)
+-- Nor do the cars past the next player in the lane, or cars holding another player's traffic wall.
+function TrafficService.openEscape(player: Player, duration: number, dryRun: boolean?): (number, number, boolean)
 	local track = tracks[player]
 	if not track then
-		return 0, 0
+		return 0, 0, false
 	end
 	local now = os.clock()
 	local trackS = track.s + track.v * (now - track.at)
-	local laneCount = #track.road.lanes
+	-- Up to the next player in the lane (you can't get past them anyway), and never a car holding
+	-- someone else's box: their wall doesn't open because you're leaving.
+	local reach = clearUpTo(track.lane, trackS, trackS + JC.EscapeRange, player, now) - trackS
+	local ownBox = walled[player]
 	local ahead = {}
 	for _, car in cars do
-		if not car.dead and not car.flung and not car.pinned and car.lane == track.lane and not car.toLane then
+		if not car.dead and not car.flung and not car.pinned and car.lane == track.lane and not car.toLane and not otherWall(car, ownBox, now) then
 			local ds = car.s - trackS
-			if ds > 0 and ds < JC.EscapeRange then
+			if ds > 0 and ds < reach then
 				table.insert(ahead, car)
 			end
 		end
@@ -2008,20 +2652,17 @@ function TrafficService.openEscape(player: Player, duration: number, dryRun: boo
 				othersAside += 1
 			end
 		end
-		return inLane, othersAside
+		return inLane, othersAside, reach < JC.EscapeRange
 	end
+	-- The wall lets them go too: Drive Away, skip and Rage Mode are the earned ways out of the box.
+	wallOpenUntil[player] = math.max(wallOpenUntil[player] or 0, now + duration + WC.OpenGrace)
 	table.sort(ahead, function(a, b)
 		return a.s < b.s
 	end)
 	for i, car in ahead do
-		local side
-		if laneCount == 1 or track.lane.index == laneCount then
-			side = 1 -- rightmost lane: onto the right shoulder
-		elseif track.lane.index == 1 then
-			side = -1 -- leftmost lane: onto the left shoulder
-		else
-			side = if i % 2 == 1 then 1 else -1
-		end
+		-- Edge lanes onto the shoulder, middle lanes alternately left and right (away from a player
+		-- or roadwork beside the car).
+		local side = asideSide(car, if i % 2 == 1 then 1 else -1, player, now)
 		-- A car that's already aside (a match corridor, another Drive Away) stays on its side: swinging
 		-- it across the lane would put it in front of whoever is driving through.
 		if car.partSide == 0 then
@@ -2041,26 +2682,11 @@ function TrafficService.openEscape(player: Player, duration: number, dryRun: boo
 		end
 		car.partedUntil = math.max(car.partedUntil, now + duration)
 	end
-	return #ahead, 0
+	return #ahead, 0, reach < JC.EscapeRange
 end
 
 -- How far behind a parted or paced stretch a commute racer still counts as held up by it.
 local RACER_MARGIN = 80
-
--- Is a commute racer (a player NPCs give no courtesy to) in this lane between fromS and toS?
-local function racerIn(lane, fromS: number, toS: number): boolean
-	local now = os.clock()
-	for player in noCourtesy do
-		local track = tracks[player]
-		if track and track.lane == lane then
-			local s = track.s + track.v * (now - track.at)
-			if s > fromS and s < toS then
-				return true
-			end
-		end
-	end
-	return false
-end
 
 -- Can a player's car be dropped at distance s in this lane? Not inside a roadwork zone or train
 -- crossing (anchored cones and gates), and not where a paid sabotage convoy car would have to be
@@ -2104,31 +2730,36 @@ end
 -- Makes the NPCs between fromS and toS in a lane pull aside and wait (the same move as DRIVE AWAY),
 -- for `duration` seconds or until `owner` is past them. MatchService calls it every tick to keep a
 -- corridor open between two matched players. side: -1 / 1 forces which way they pull over, nil uses
--- the Drive Away rule (edge lanes onto the shoulder, middle lanes split both ways). A car that's
--- already aside keeps its side, so repeated calls never make it swing back and forth.
--- Returns how many cars are aside. Paid sabotage convoys (pinned) don't move.
+-- the Drive Away rule (edge lanes onto the shoulder, middle lanes split both ways, away from a player
+-- or roadwork beside them). A car that's already aside keeps its side, so repeated calls never make
+-- it swing back and forth. The stretch ends at the next player in the lane, and cars holding another
+-- player's traffic wall stay put. Returns how many cars are aside. Paid sabotage convoys (pinned)
+-- don't move.
 function TrafficService.partLane(lane, fromS: number, toS: number, duration: number, owner: Player?, side: number?): number
 	local now = os.clock()
-	local laneCount = #lane.road.lanes
 	local count = 0
+	-- Only up to the next player in the lane (the owner can't get past them, and the cars beyond are
+	-- their wall), and never the cars holding someone else's box.
+	toS = clearUpTo(lane, fromS, toS, owner, now)
+	local ownBox = if owner then walled[owner] else nil
 	-- Not while a commute racer is in (or just behind) this stretch: a parted lane is what the paid
 	-- Siren sells, and a racer shouldn't get one because two strangers matched ahead of them.
-	if racerIn(lane, fromS - RACER_MARGIN, toS) then
+	if toS <= fromS or racerIn(lane, fromS - RACER_MARGIN, toS) then
 		return 0
 	end
 	for _, car in cars do
-		if not car.dead and not car.flung and not car.pinned and car.lane == lane and not car.toLane and car.s > fromS and car.s < toS then
+		if
+			not car.dead
+			and not car.flung
+			and not car.pinned
+			and car.lane == lane
+			and not car.toLane
+			and car.s > fromS
+			and car.s < toS
+			and not otherWall(car, ownBox, now)
+		then
 			if car.partSide == 0 then
-				local pick = side
-				if not pick then
-					if laneCount == 1 or lane.index == laneCount then
-						pick = 1
-					elseif lane.index == 1 then
-						pick = -1
-					else
-						pick = if car.id % 2 == 1 then 1 else -1
-					end
-				end
+				local pick = side or asideSide(car, if car.id % 2 == 1 then 1 else -1, owner, now)
 				car.partSide = pick
 				setBlinker(car, pick)
 			end
@@ -2300,6 +2931,49 @@ function TrafficService.findClearSpotAhead(player: Player, distance: number): CF
 	return LaneMath.cframeAt(track.lane.path, s)
 end
 
+-- Opens this player's traffic wall for `seconds` (MatchService while it brings a pair together,
+-- SabotageService for a Nitro). Calling it again extends it. The wall closes again on its own.
+function TrafficService.openWall(player: Player, seconds: number)
+	if typeof(seconds) ~= "number" or seconds ~= seconds then
+		return
+	end
+	local untilTime = os.clock() + math.clamp(seconds, 0, WC.MaxOpenSeconds)
+	wallOpenUntil[player] = math.max(wallOpenUntil[player] or 0, untilTime)
+end
+
+-- "box" (boxed in alone), "pocket" (sharing an opened-up pocket with other players) or nil (free:
+-- the wall is off, open for them, they're racing, they're not on the main road, or no car is
+-- walling them in right now).
+function TrafficService.getWall(player: Player): string?
+	local box = walled[player]
+	if not box or box.claimed == 0 then
+		return nil
+	end
+	return if box.pocket then "pocket" else "box"
+end
+
+-- Has this player sat still for Config.Wall.IdleSeconds (parked or AFK)? Only tracked while the wall
+-- is on. JamService never drops a joining player beside them.
+function TrafficService.isIdle(player: Player): boolean
+	local since = idleSince[player]
+	return since ~= nil and os.clock() - since >= WC.IdleSeconds
+end
+
+-- Are these two players sharing a pocket right now? (JamService: muting or blocking someone you're
+-- walled in with gives you a free Drive Away, so nobody is ever stuck beside a person they blocked.)
+function TrafficService.sharesPocket(a: Player, b: Player): boolean
+	local box = walled[a]
+	return box ~= nil and box.pocket == true and walled[b] == box
+end
+
+-- Adds a rule for who may share a pocket: filter(a, b) returning false keeps them in boxes of their
+-- own (nothing then holds them side by side, so the jam's waves soon carry them apart). JamService:
+-- nobody shares one with someone either of them tuned out. MatchService: nor with someone either of
+-- them blocked. Called once, at start-up.
+function TrafficService.addPocketFilter(filter: (Player, Player) -> boolean)
+	table.insert(pocketFilters, filter)
+end
+
 --------------------------------------------------------------------------------------------------
 -- Lifecycle
 --------------------------------------------------------------------------------------------------
@@ -2323,7 +2997,7 @@ function TrafficService.start()
 		return
 	end
 	local step = 1 / TC.SimHz
-	local simAcc, trackAcc, manageAcc, debugAcc = 0, 0, 0, 0
+	local simAcc, trackAcc, manageAcc, wallAcc, debugAcc = 0, 0, 0, 0, 0
 	RunService.Heartbeat:Connect(function(dt)
 		local now = os.clock()
 		trackAcc += dt
@@ -2335,6 +3009,11 @@ function TrafficService.start()
 		if manageAcc >= TC.ManageInterval then
 			manageAcc = 0
 			manage(now)
+		end
+		wallAcc += dt
+		if wallAcc >= WC.Interval then
+			wallAcc = 0
+			updateWalls(now)
 		end
 		simAcc = math.min(simAcc + dt, step * 3)
 		while simAcc >= step do

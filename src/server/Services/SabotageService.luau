@@ -271,6 +271,11 @@ function Effects.client(item, attacker: Player, victim: Player): boolean
 	if params.physics then
 		params.serverPhysics = VehicleService.applyServerPhysics(victim, params.physics, params)
 	end
+	-- A bought speed boost (Nitro) opens the buyer's traffic wall for the boost, so it isn't swallowed
+	-- by the cars boxing them in. (It still doesn't part the lane: that's what Siren and Drive Away do.)
+	if item.kind == "Boost" and attacker == victim and params.physics == "push" then
+		TrafficService.openWall(victim, (tonumber(params.duration) or 1) + Config.Wall.BoostOpenExtra)
+	end
 	Effect:FireClient(victim, item.params.clientEffect, params)
 	return true
 end
