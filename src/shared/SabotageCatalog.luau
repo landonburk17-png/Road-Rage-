@@ -16,6 +16,13 @@
 	  blockable     Insurance blocks it and bounces it back (default: true for Player targets)
 	  revengeAllowed  can be used as a free revenge on whoever just sabotaged you
 	  announce      shows in everyone's kill feed (default true)
+	  requiresRoad  target (or buyer) must be on a commute road (default true). false = works anywhere
+	                the target is driving, e.g. Road_Rage_V2's free-roam city
+	  maxRange      studs; a "Player" item only reaches targets this close. Leader/Ahead/Behind then
+	                mean "the nearest driver in range"
+	  serverCooldown  seconds before ANYONE in the server can use it again
+	  mergedOnly    hidden and refused until Config.Economy.Unified is on (the ported CHAOS abilities)
+	  needsHost     name of a hook the host game registers through HostBridge (e.g. "destroyCar")
 
 	Add items with the /add-sabotage skill so the anti-grief guardrails stay intact.
 ]]
@@ -35,6 +42,11 @@ local function define(item)
 	if item.announce == nil then
 		item.announce = true
 	end
+	if item.requiresRoad == nil then
+		item.requiresRoad = true
+	end
+	item.mergedOnly = item.mergedOnly == true
+	assert(item.requiresRoad or item.target ~= "Player" or item.maxRange, item.id .. ": off-road Player items need a maxRange")
 	table.insert(Items, item)
 	return item
 end
@@ -193,6 +205,62 @@ define({
 	description = "Instantly swap places with a player who is ahead of you.",
 })
 
+-- Ported from Road_Rage_V2's CHAOS menu (Brake and EMP became EMP; Spin is Oil Slick).
+-- Hidden until Config.Economy.Unified is on. They keep CHAOS's 180-stud range and work in free roam.
+
+define({
+	id = "EMP",
+	name = "EMP",
+	emoji = "⚡",
+	kind = "Sabotage",
+	target = "Player",
+	effect = "client",
+	params = { clientEffect = "EMP", physics = "speedCap", maxSpeed = 3, duration = 4 },
+	robuxPrice = 25,
+	cashPrice = 250,
+	cooldown = 25,
+	revengeAllowed = true,
+	requiresRoad = false,
+	maxRange = 180,
+	mergedOnly = true,
+	description = "Fries the engine of a driver within 180 studs. They stall for 4 seconds.",
+})
+
+define({
+	id = "Launch",
+	name = "Launch",
+	emoji = "🦘",
+	kind = "Sabotage",
+	target = "Player",
+	effect = "client",
+	params = { clientEffect = "Launch", physics = "launch", launchSpeed = 75 },
+	robuxPrice = 25,
+	cashPrice = 300,
+	cooldown = 30,
+	revengeAllowed = true,
+	requiresRoad = false,
+	maxRange = 180,
+	mergedOnly = true,
+	description = "Sends a driver within 180 studs flying into the air.",
+})
+
+define({
+	id = "Explode",
+	name = "Explode",
+	emoji = "💣",
+	kind = "Sabotage",
+	target = "Player",
+	effect = "explode",
+	robuxPrice = 99,
+	cashPrice = 1200,
+	cooldown = 60,
+	requiresRoad = false,
+	maxRange = 180,
+	mergedOnly = true,
+	needsHost = "destroyCar",
+	description = "Blows up the car of a driver within 180 studs. They respawn in a couple of seconds.",
+})
+
 -- BOOST: helps yourself -------------------------------------------------------------------
 
 define({
@@ -282,6 +350,23 @@ define({
 	cashPrice = 2500,
 	cooldown = 120,
 	description = "A freight train blocks the road in front of the leader for 20 seconds. If YOU lead, it blocks everyone behind you.",
+})
+
+define({
+	id = "Nuke",
+	name = "Server Nuke",
+	emoji = "☢️",
+	kind = "Chaos",
+	target = "Server",
+	effect = "nuke",
+	params = { warning = 5 },
+	robuxPrice = 199,
+	cashPrice = 6000,
+	cooldown = 300,
+	serverCooldown = 180,
+	mergedOnly = true,
+	needsHost = "destroyCar",
+	description = "5-second countdown, then every car in the server explodes. Insurance, new players and anyone just hit are spared. Every victim gets free revenge on you.",
 })
 
 -- Indexes ---------------------------------------------------------------------------------

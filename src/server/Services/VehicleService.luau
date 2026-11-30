@@ -175,7 +175,7 @@ local function ensurePhysicsLoop()
 	end)
 end
 
--- Applies a physics effect to a server-simulated car: "spin" | "speedCap" | "push".
+-- Applies a physics effect to a server-simulated car: "spin" | "speedCap" | "push" | "launch".
 -- Returns false and does nothing when the driver's client owns the car (EffectsController
 -- handles those cars).
 function VehicleService.applyServerPhysics(player: Player, kind: string, params): boolean
@@ -195,6 +195,10 @@ function VehicleService.applyServerPhysics(player: Player, kind: string, params)
 		local duration = params.duration or 1.6
 		pauseConstraints(model, { "VectorForce", "LinearVelocity" }, duration)
 		pushes[player] = { perSecond = (params.boost or 90) / duration, untilTime = now + duration }
+	elseif kind == "launch" then
+		-- Same kick as Road_Rage_V2's old CHAOS Launch: an instant upward change in speed.
+		root:ApplyImpulse(Vector3.new(0, root.AssemblyMass * (params.launchSpeed or 75), 0))
+		return true
 	else
 		return false
 	end

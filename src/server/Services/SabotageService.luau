@@ -7,6 +7,9 @@
 	  - new players are protected for their first seconds in the server
 	  - Insurance blocks AND reflects; every victim gets a free revenge on their attacker
 	  - a Robux purchase that can't land is banked as a token, so nobody pays for nothing
+
+	With Config.Economy.Unified on, this also runs the ported CHAOS abilities (EMP, Launch, Explode,
+	Nuke) under the same guardrails, and processReceipt grants Robux cash packs (Config.Economy.CashPacks).
 ]]
 
 local DataStoreService = game:GetService("DataStoreService")
@@ -26,8 +29,10 @@ local DataService = require(script.Parent:WaitForChild("DataService"))
 local RageService = require(script.Parent:WaitForChild("RageService"))
 local TrafficService = require(script.Parent:WaitForChild("TrafficService"))
 local VehicleService = require(script.Parent:WaitForChild("VehicleService"))
+local HostBridge = require(script.Parent.Parent:WaitForChild("HostBridge"))
 
 local SC = Config.Sabotage
+local EC = Config.Economy
 local NEW_PLAYER_PROTECTION = if RunService:IsStudio() then 5 else SC.NewPlayerProtection
 
 local SabotageService = {}
@@ -38,7 +43,8 @@ local joinedAt = {} -- [Player] = os.clock()
 local intents = {} -- [Player] = { itemId, targetUserId, at } while the Robux prompt is open
 local revenge = {} -- [Player] = { attackerUserId, attackerName, untilTime }
 local grantedThisSession = {} -- [receiptKey] = true
-local grantingNow = {} -- [receiptKey] = true while a grant is in flight (blocks a duplicate callback)
+local receiptsInFlight = {} -- [receiptKey] = true while a cash pack is being granted
+local serverReadyAt = {} -- [itemId] = os.clock() time anyone can use it again (serverCooldown)
 
 local buyLimit = RateLimiter.new(3, 1)
 
@@ -116,6 +122,39 @@ local function anyOtherDriver(buyer: Player): Player?
 	return options[math.random(1, #options)]
 end
 
+-- Distance between two players' cars, or nil if either isn't driving.
+local function carDistance(a: Player, b: Player): number?
+	local _, rootA = VehicleService.getVehicle(a)
+	local _, rootB = VehicleService.getVehicle(b)
+	if not rootA or not rootB then
+		return nil
+	end
+	return (rootA.Position - rootB.Position).Magnitude
+end
+
+-- Host cars that just (re)spawned can't be exploded or nuked, so nobody gets spawn-killed.
+local function justSpawned(player: Player): boolean
+	local carAge = HostBridge.getHook("carAge")
+	if not carAge then
+		return false
+	end
+	local ok, age = pcall(carAge, player)
+	return ok and typeof(age) == "number" and age < EC.SpawnProtection
+end
+
+-- For ranged items (maxRange): the closest other driver within range who can be hit.
+local function nearestDriver(buyer: Player, range: number): Player?
+	local best, bestDistance = nil, range
+	local now = os.clock()
+	for _, other in Players:GetPlayers() do
+		if other ~= buyer and not protectionReason(other, now) and not justSpawned(other) then
+			local distance = carDistance(buyer, other)
+			if distance and distance <= bestDistance then
+				best, bestDistance = other, distance
+			end
+		end
+	end
+	return best
 -- A real UserId: a positive whole number. Rejects NaN, infinities and fractions before they reach
 -- GetPlayerByUserId, which can throw on garbage input.
 local function isUserId(value: any): boolean
@@ -141,13 +180,48 @@ end
 -- Returns (ok, reason, target). skipCooldown is used when Robux has already been paid.
 local function validate(buyer: Player, item, rawTarget: any, skipCooldown: boolean?): (boolean, string?, Player?)
 	local now = os.clock()
+	if item.mergedOnly and not EC.Unified then
+		return false, item.name .. " isn't in this version of the game", nil
+	end
+	if item.needsHost and not HostBridge.getHook(item.needsHost) then
+		return false, item.name .. " isn't hooked up yet", nil
+	end
+	local serverReady = serverReadyAt[item.id]
+	if serverReady and serverReady > now then
+		return false, string.format("%s was just used - the server needs %ds to recover", item.name, math.ceil(serverReady - now)), nil
+	end
 	if not skipCooldown then
 		local readyAt = cooldowns[buyer] and cooldowns[buyer][item.id]
 		if readyAt and readyAt > now then
 			return false, string.format("%s is recharging (%ds)", item.name, math.ceil(readyAt - now)), nil
 		end
 	end
-	if item.target == "Player" then
+	if item.target == "Player" and not item.requiresRoad then
+		-- Ported CHAOS items: work anywhere both players are driving, within maxRange.
+		local range = item.maxRange or math.huge
+		local target = if typeof(rawTarget) == "number" then Players:GetPlayerByUserId(rawTarget) else nearestDriver(buyer, range)
+		if not target or not target.Parent then
+			return false, string.format("Nobody you can hit is driving within %d studs", range), nil
+		end
+		if target == buyer then
+			return false, "You can't sabotage yourself... yet", nil
+		end
+		local distance = carDistance(buyer, target)
+		if not distance then
+			return false, "You both need to be driving", nil
+		end
+		if distance > range then
+			return false, string.format("%s is too far away (%d studs, max %d)", target.DisplayName, math.floor(distance), range), nil
+		end
+		local reason = protectionReason(target, now)
+		if reason then
+			return false, reason, nil
+		end
+		if justSpawned(target) then
+			return false, target.DisplayName .. " just respawned - give them a second", nil
+		end
+		return true, nil, target
+	elseif item.target == "Player" then
 		local target = resolveTarget(buyer, rawTarget)
 		if not target or not target.Parent then
 			return false, "Pick a target who's on the road", nil
@@ -276,6 +350,59 @@ function Effects.train(item, buyer: Player): boolean
 	return TrafficService.addTrainCrossing(track.road, s, item.params.duration)
 end
 
+-- Ported CHAOS: blows up the victim's car through the host game's own destroyCar.
+function Effects.explode(_item, _attacker: Player, victim: Player): boolean
+	local destroyCar = HostBridge.getHook("destroyCar")
+	if not destroyCar or not VehicleService.getVehicle(victim) then
+		return false
+	end
+	local ok, result = pcall(destroyCar, victim)
+	if not ok then
+		warn("[RoadRage] Host destroyCar failed: " .. tostring(result))
+	end
+	return ok and result ~= false
+end
+
+-- Ported CHAOS: a countdown, then every car explodes. Same guardrails as any sabotage: anyone
+-- protected (just joined, just hit, hit 4 times this minute) is spared, Insurance absorbs it,
+-- and every victim gets a free revenge on the nuker.
+function Effects.nuke(item, buyer: Player): boolean
+	local destroyCar = HostBridge.getHook("destroyCar")
+	if not destroyCar then
+		return false
+	end
+	local warning = item.params.warning or 5
+	Effect:FireAllClients("NukeWarning", { seconds = warning, from = buyer.DisplayName })
+	task.delay(warning, function()
+		local now = os.clock()
+		local hit, saved = 0, 0
+		for _, victim in Players:GetPlayers() do
+			if VehicleService.getVehicle(victim) then
+				if protectionReason(victim, now) or justSpawned(victim) then
+					saved += 1
+					toast(victim, "☢️ You were protected from the Nuke")
+				elseif DataService.useShield(victim) then
+					saved += 1
+					toast(victim, "🛡️ Your Insurance survived the Nuke!")
+				else
+					local ok, result = pcall(destroyCar, victim)
+					if ok and result ~= false then
+						hit += 1
+						markIncoming(victim, now)
+						if victim ~= buyer then
+							RageService.add(victim, Config.Rage.FromSabotaged, "sabotaged")
+							revenge[victim] = { attackerUserId = buyer.UserId, attackerName = buyer.DisplayName, untilTime = now + SC.RevengeWindow }
+							DataService.bump(victim, "timesSabotaged")
+						end
+					end
+				end
+			end
+		end
+		announce("nuke", string.format("☢️ %s's Nuke wrecked %d car%s (%d survived)", buyer.DisplayName, hit, if hit == 1 then "" else "s", saved))
+	end)
+	return true
+end
+
 --------------------------------------------------------------------------------------------------
 -- Running an item
 --------------------------------------------------------------------------------------------------
@@ -310,6 +437,9 @@ local function execute(buyer: Player, item, target: Player?): (boolean, string)
 		return false, "Couldn't do that right now - try again in a moment"
 	end
 	setCooldown(buyer, item)
+	if item.serverCooldown then
+		serverReadyAt[item.id] = now + item.serverCooldown
+	end
 
 	if item.target == "Player" and target then
 		markIncoming(target, now)
@@ -435,7 +565,60 @@ local function grantProduct(player: Player, item)
 	end
 end
 
-local function grantReceipt(receiptInfo, item, key: string)
+-- Robux cash packs (merged economy). The purchase id is saved inside the player's profile
+-- together with the new balance, and we only say PurchaseGranted once that save succeeds,
+-- so a pack can never be granted twice or lost.
+local function grantCashPack(receiptInfo, amount: number)
+	local key = receiptInfo.PlayerId .. "_" .. receiptInfo.PurchaseId
+	if grantedThisSession[key] then
+		return Enum.ProductPurchaseDecision.PurchaseGranted
+	end
+	if receiptsInFlight[key] then
+		return Enum.ProductPurchaseDecision.NotProcessedYet
+	end
+	local player = Players:GetPlayerByUserId(receiptInfo.PlayerId)
+	if not player or not DataService.waitFor(player, 10) or not DataService.isSaveable(player) or not DataService.isMigrated(player) then
+		-- Temporary (unsaved) data can't record the receipt, and until the old save is merged we can't
+		-- see its receipts. Roblox retries later (on their next join at the latest).
+		return Enum.ProductPurchaseDecision.NotProcessedYet
+	end
+	local purchaseId = tostring(receiptInfo.PurchaseId)
+	if DataService.hasReceipt(player, purchaseId) then
+		grantedThisSession[key] = true
+		return Enum.ProductPurchaseDecision.PurchaseGranted
+	end
+	receiptsInFlight[key] = true
+	DataService.setSpendLock(player, true)
+	DataService.addCash(player, amount)
+	DataService.addReceipt(player, purchaseId)
+	local saved = DataService.saveNow(player)
+	DataService.setSpendLock(player, false)
+	receiptsInFlight[key] = nil
+	if not saved then
+		DataService.addCash(player, -amount)
+		DataService.removeReceipt(player, purchaseId)
+		return Enum.ProductPurchaseDecision.NotProcessedYet
+	end
+	grantedThisSession[key] = true
+	toast(player, string.format("💵 +$%d added to your wallet. Thanks!", amount))
+	return Enum.ProductPurchaseDecision.PurchaseGranted
+end
+
+-- The game's ProcessReceipt once Config.Monetization.OwnProcessReceipt is true. Games that own
+-- ProcessReceipt themselves can forward to it instead. Returns NotProcessedYet for unknown products.
+function SabotageService.processReceipt(receiptInfo)
+	local packAmount = if EC.Unified then EC.CashPacks[receiptInfo.ProductId] else nil
+	if typeof(packAmount) == "number" and packAmount > 0 then
+		return grantCashPack(receiptInfo, math.floor(packAmount))
+	end
+	local item = Catalog.ByProductId[receiptInfo.ProductId]
+	if not item then
+		return Enum.ProductPurchaseDecision.NotProcessedYet
+	end
+	local key = receiptInfo.PlayerId .. "_" .. receiptInfo.PurchaseId
+	if grantedThisSession[key] then
+		return Enum.ProductPurchaseDecision.PurchaseGranted
+	end
 	if purchasesOk then
 		local ok, alreadyGranted = pcall(function()
 			return purchaseStore:GetAsync(key)
@@ -534,11 +717,8 @@ function SabotageService.start()
 	Remotes.func("BuyItem").OnServerInvoke = onBuy
 	if Config.Monetization.OwnProcessReceipt then
 		MarketplaceService.ProcessReceipt = SabotageService.processReceipt
-	elseif next(Catalog.ByProductId) ~= nil then
-		-- Products are set up but the host game owns ProcessReceipt. Unless its handler forwards
-		-- unknown products here, buyers are charged and Roblox keeps retrying a receipt nobody grants.
-		warn("[RoadRage] Sabotage items have productIds, but Config.Monetization.OwnProcessReceipt is false. "
-			.. "Make the host ProcessReceipt forward unknown products to SabotageService.processReceipt (see docs/MONETIZATION.md).")
+	elseif EC.Unified then
+		warn("[RoadRage] Config.Economy.Unified is on but Config.Monetization.OwnProcessReceipt is false - cash packs won't be granted. Turn it on and remove the host's ProcessReceipt.")
 	end
 	local function onJoin(player: Player)
 		joinedAt[player] = os.clock()

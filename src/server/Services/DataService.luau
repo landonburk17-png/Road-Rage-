@@ -1,6 +1,10 @@
 --[[
 	DataService: player save data (cash, tokens, shields, stats) and the best-commute leaderboard.
 
+	When Config.Economy.Unified is on this is also the game's ONE wallet: the host game
+	(Road_Rage_V2) reads and spends cash and car ownership through HostBridge, and each player's
+	old RoadRageV1 save is migrated in once (read-only, so turning Unified off is a clean rollback).
+
 	Simple and safe: UpdateAsync with retries, autosave, BindToClose.
 	If a player's data fails to load we give them a temporary profile and NEVER save it,
 	so a DataStore outage can't wipe real progress.
@@ -19,11 +23,17 @@ local Remotes = require(Shared:WaitForChild("Remotes"))
 local STORE_NAME = "RoadRage_Player_v1"
 local BOARD_NAME = "RoadRage_BestCommute_v1"
 local AUTOSAVE_SECONDS = 120
+local EC = Config.Economy
 
 local DataService = {}
 
 local profiles = {} -- [Player] = profile table
+local spendLocks = {} -- [Player] = true while a cash pack's save is in flight
 local unsaveable = {} -- [Player] = true when their load failed
+
+-- Fires (player, newCash) whenever a player's cash changes, so the host HUD can resync.
+local cashChanged = Instance.new("BindableEvent")
+DataService.CashChanged = cashChanged.Event
 
 local storeOk, store = pcall(function()
 	return DataStoreService:GetDataStore(STORE_NAME)
@@ -31,6 +41,12 @@ end)
 local boardOk, board = pcall(function()
 	return DataStoreService:GetOrderedDataStore(BOARD_NAME)
 end)
+local legacyOk, legacyStore = false, nil
+if EC.Unified then
+	legacyOk, legacyStore = pcall(function()
+		return DataStoreService:GetDataStore(EC.LegacyStoreName)
+	end)
+end
 if not storeOk then
 	warn("[RoadRage] DataStores unavailable (Studio: Game Settings > Security > Enable Studio Access to API Services). Using temporary data.")
 end
@@ -49,6 +65,12 @@ local function defaultProfile()
 		sabotagesLanded = 0,
 		timesSabotaged = 0,
 		lastDaily = 0,
+		-- Merged economy (Config.Economy). Harmless while Unified is off.
+		ownedCars = { [EC.StartingCar] = true },
+		selectedCar = EC.StartingCar,
+		migratedV1 = false,
+		receipts = {}, -- newest cash-pack purchase ids, oldest first
+		legacyReceipts = {}, -- [purchaseId] = true, copied from RoadRageV1 so old packs never re-grant
 	}
 end
 
@@ -154,6 +176,52 @@ local function grantDaily(player: Player, profile)
 	end)
 end
 
+-- Adds a player's old Road_Rage_V2 save (cash, cars, purchase ids) to their profile, once.
+-- Never writes RoadRageV1. If it can't be read, nothing changes and we try again next join.
+local function migrateLegacy(player: Player, profile)
+	if not EC.Unified or profile.migratedV1 or not legacyOk then
+		return
+	end
+	local ok, old = false, nil
+	for attempt = 1, 3 do
+		ok, old = pcall(function()
+			return legacyStore:GetAsync(tostring(player.UserId))
+		end)
+		if ok then
+			break
+		end
+		task.wait(attempt)
+	end
+	if not ok then
+		warn("[RoadRage] Couldn't read the old save for " .. player.Name .. " - will retry the merge next join.")
+		return
+	end
+	if type(old) == "table" then
+		local oldCash = tonumber(old.cash)
+		if oldCash and oldCash == oldCash and oldCash > 0 then
+			profile.cash += math.floor(math.min(oldCash, 1e9) * EC.LegacyCashRate)
+		end
+		if type(old.owned) == "table" then
+			for carId, owned in old.owned do
+				if type(carId) == "string" and owned == true then
+					profile.ownedCars[carId] = true
+				end
+			end
+		end
+		if type(old.selected) == "string" and profile.ownedCars[old.selected] then
+			profile.selectedCar = old.selected
+		end
+		if type(old.receipts) == "table" then
+			for purchaseId in old.receipts do
+				if type(purchaseId) == "string" then
+					profile.legacyReceipts[purchaseId] = true
+				end
+			end
+		end
+	end
+	profile.migratedV1 = true
+end
+
 local function load(player: Player)
 	local ok, saved = false, nil
 	if storeOk then
@@ -177,9 +245,22 @@ local function load(player: Player)
 			warn("[RoadRage] Could not load data for " .. player.Name .. " - temporary data, saving disabled.")
 		end
 	end
+	if ok then
+		-- Only real profiles migrate: a temporary one is never saved, so it would re-merge.
+		migrateLegacy(player, profile)
+		if not player.Parent then
+			return
+		end
+	end
+	-- Older saves predate these fields' contents; make sure the starter car is always owned.
+	profile.ownedCars[EC.StartingCar] = true
+	if not profile.ownedCars[profile.selectedCar] then
+		profile.selectedCar = EC.StartingCar
+	end
 	grantDaily(player, profile)
 	profiles[player] = profile
 	ensureLeaderstats(player)
+	cashChanged:Fire(player, profile.cash)
 end
 
 local function save(player: Player): boolean
@@ -221,17 +302,97 @@ function DataService.addCash(player: Player, amount: number)
 	if profile then
 		profile.cash = math.max(0, math.floor(profile.cash + amount))
 		updateLeaderstats(player)
+		cashChanged:Fire(player, profile.cash)
 	end
 end
 
 function DataService.spendCash(player: Player, amount: number): boolean
 	local profile = profiles[player]
-	if not profile or profile.cash < amount then
+	if not profile or spendLocks[player] or amount ~= amount or amount < 0 or profile.cash < amount then
 		return false
 	end
 	profile.cash -= amount
 	updateLeaderstats(player)
+	cashChanged:Fire(player, profile.cash)
 	return true
+end
+
+-- Cars (merged economy). Prices and car stats stay in the host game's RoadRageConfig.
+
+function DataService.ownsCar(player: Player, carId: string): boolean
+	local profile = profiles[player]
+	return profile ~= nil and profile.ownedCars[carId] == true
+end
+
+function DataService.unlockCar(player: Player, carId: string)
+	local profile = profiles[player]
+	if profile then
+		profile.ownedCars[carId] = true
+	end
+end
+
+function DataService.getOwnedCars(player: Player): { [string]: boolean }
+	local profile = profiles[player]
+	return if profile then table.clone(profile.ownedCars) else { [EC.StartingCar] = true }
+end
+
+function DataService.getSelectedCar(player: Player): string
+	local profile = profiles[player]
+	return if profile then profile.selectedCar else EC.StartingCar
+end
+
+function DataService.setSelectedCar(player: Player, carId: string): boolean
+	local profile = profiles[player]
+	if not profile or not profile.ownedCars[carId] then
+		return false
+	end
+	profile.selectedCar = carId
+	return true
+end
+
+-- Cash-pack purchase ids (idempotent ProcessReceipt). Old RoadRageV1 receipts count too.
+
+function DataService.hasReceipt(player: Player, purchaseId: string): boolean
+	local profile = profiles[player]
+	if not profile then
+		return false
+	end
+	return profile.legacyReceipts[purchaseId] == true or table.find(profile.receipts, purchaseId) ~= nil
+end
+
+function DataService.addReceipt(player: Player, purchaseId: string)
+	local profile = profiles[player]
+	if profile then
+		table.insert(profile.receipts, purchaseId)
+		while #profile.receipts > EC.MaxStoredReceipts do
+			table.remove(profile.receipts, 1)
+		end
+	end
+end
+
+function DataService.removeReceipt(player: Player, purchaseId: string)
+	local profile = profiles[player]
+	local index = profile and table.find(profile.receipts, purchaseId)
+	if index then
+		table.remove(profile.receipts, index)
+	end
+end
+
+-- While locked, spendCash refuses, so cash from a not-yet-saved purchase can't be spent and then
+-- lost if the save fails (which would let the Robux retry grant it twice).
+function DataService.setSpendLock(player: Player, locked: boolean)
+	spendLocks[player] = if locked then true else nil
+end
+
+-- True once the player's old RoadRageV1 save has been merged in (always true while Unified is off).
+function DataService.isMigrated(player: Player): boolean
+	local profile = profiles[player]
+	return profile ~= nil and (not EC.Unified or profile.migratedV1 == true)
+end
+
+-- True if this player's data is real (loaded from the DataStore) and can be saved.
+function DataService.isSaveable(player: Player): boolean
+	return profiles[player] ~= nil and not unsaveable[player] and storeOk
 end
 
 function DataService.addShields(player: Player, count: number)
@@ -323,6 +484,11 @@ function DataService.saveAsync(player: Player)
 	task.spawn(save, player)
 end
 
+-- Saves now and yields until done. Returns false if it couldn't be saved.
+function DataService.saveNow(player: Player): boolean
+	return save(player)
+end
+
 function DataService.init()
 	Players.PlayerAdded:Connect(load)
 	for _, player in Players:GetPlayers() do
@@ -332,6 +498,7 @@ function DataService.init()
 		save(player)
 		profiles[player] = nil
 		unsaveable[player] = nil
+		spendLocks[player] = nil
 	end)
 	game:BindToClose(function()
 		local pending = 0
