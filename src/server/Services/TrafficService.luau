@@ -795,20 +795,26 @@ local function behaviours(car, p, dt: number, now: number)
 	end
 end
 
--- Is this car holding somebody else's traffic wall right now? Another player's Drive Away, match
--- corridor or siren never takes it: whoever it boxes in would lose their wall to an opening that
--- isn't theirs. (ownBox: the opener's own box or pocket. Its cars do make way.)
+-- Is this car somebody else's wall right in front of or behind them (a front or rear car in a lane
+-- where that box has a player)? Another player's Drive Away, match corridor or siren never takes it:
+-- whoever it boxes in would lose their wall to an opening that isn't theirs. A side column or a
+-- pocket's empty-lane wall does make way, as a column already does for anyone who comes up beside
+-- its box: otherwise every box one lane over would stop everyone's opening. (ownBox: the opener's own
+-- box or pocket. Its cars make way too.)
 local function otherWall(car, ownBox, now: number): boolean
 	local escort = car.escort
-	return escort ~= nil and escort.box ~= ownBox and now < escort.box.aliveUntil
+	if escort == nil or escort.box == ownBox or now >= escort.box.aliveUntil then
+		return false
+	end
+	local lanes = escort.box.lanes
+	return lanes[car.lane] == true or (car.toLane ~= nil and lanes[car.toLane] == true)
 end
 
 -- Where an opened stretch of `lane` (a Drive Away, a match corridor, a siren) has to end: just short
--- of the first other player ahead of fromS in that lane, or of the first car holding someone else's
--- wall there (a box's front or rear car, a side column, a pocket's empty lane: otherWall). Whoever
--- opened it can't get past either, and nothing beyond is theirs to open. When the opener is in that
--- lane, "ahead" means in front of their nose: a player level with them (two narrow cars side by side
--- in one lane) isn't in their way.
+-- of the first other player ahead of fromS in that lane, or of that player's rear car (otherWall).
+-- Whoever opened it can't get past them, and their wall isn't theirs to open. When the opener is in
+-- that lane, "ahead" means in front of their nose: a player level with them (two narrow cars side by
+-- side in one lane) isn't in their way.
 local function clearUpTo(lane, fromS: number, toS: number, owner: Player?, now: number): number
 	local own = if owner then tracks[owner] else nil
 	local inLane = own ~= nil and own.lane == lane
@@ -2095,8 +2101,10 @@ local function buildBox(group, now: number, used, idle: boolean)
 	else
 		half, frontGap, rearGap = maxLength / 2, WC.FrontGap, WC.RearGap
 	end
+	box.lanes = {} -- [lane] = true: the lanes its players are in (otherWall)
 	for _, member in group do
 		walled[member.player] = box
+		box.lanes[member.track.lane] = true
 	end
 
 	-- Inside lanes: the first car ahead holds the front wall, the first car behind holds the rear.
@@ -2357,10 +2365,11 @@ local function updateWalls(now: number)
 		end
 		-- Joined pair by pair: pairs already sharing a pocket first (so it holds together), then the
 		-- closest. A group never grows longer, end to end, than one pocket can hold: TOGETHER_RANGE when
-		-- it forms or takes someone new in, APART_RANGE once everyone in it already shares the pocket.
-		-- Anyone further along gets their own box right beside it. (One long chain of players would
-		-- otherwise become one pocket with its ends outside its walls.) The order is fixed by position
-		-- and UserId, so the same players make the same groups pass after pass.
+		-- it forms, APART_RANGE once everyone in it already shares the pocket, and when it takes someone
+		-- new in, no longer than it already was (give or take JoinSlack). Anyone further along gets
+		-- their own box right beside it. (One long chain of players would otherwise become one pocket
+		-- with its ends outside its walls.) The order is fixed by position and UserId, so the same
+		-- players make the same groups pass after pass.
 		table.sort(candidates, function(x, y)
 			if x.shared ~= y.shared then
 				return x.shared
