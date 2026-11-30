@@ -11,8 +11,10 @@
 	jam buddies), and both lanes ahead of you roll at the same speed so you stay level.
 
 	Leaving
-	  - DRIVE AWAY is SKIP: free while matched (JamService asks us through its skip hook). Both of
-	    you go back in the queue and aren't paired again for a while.
+	  - DRIVE AWAY is SKIP (JamService asks us through its skip hook). Side by side it's free. Before
+	    you've met it still skips, but the lane only parts if your normal Drive Away charge is ready,
+	    so a match is never a way around Drive Away's cost. Both of you go back in the queue and
+	    aren't paired again for a while.
 	  - Toggle 🔍 off to leave the queue. Your match keeps looking.
 	  - Drift out of chat range for a few seconds and the match just ends: nobody is ever chased.
 
@@ -20,8 +22,10 @@
 	  - Only players who asked. Never someone who tuned the other out, never two players Roblox says
 	    can't chat with each other (unless both are on voice), and never a pair that just skipped.
 	  - A client that has the other player blocked in the Roblox menu passes on the match ("pass"),
-	    and that pair is never matched again this session. The other side only sees a match that
-	    fell through.
+	    and that pair is never matched again this session. A pass, and a tune-out of your match, look
+	    like an ordinary skip to the other side ("moved on", after a short random pause), and the
+	    queue count they see leaves out anyone they can't be paired with: a block or a mute is never
+	    given away.
 	  - Voice is 13+ and age-checked, so nothing here needs it: the match, the merge and the HUD are
 	    the same for a text-only player, who talks with quick chat (pillar 5).
 
@@ -52,9 +56,11 @@ local ENABLED = MC.Enabled and Config.Jam.Enabled
 
 local MatchService = {}
 
+local rng = Random.new()
+
 local seeking = {} -- [Player] = { since, readyAt }: everyone with the toggle on, matched or not
 local matchOf = {} -- [Player] = match
-local matches = {} -- { { a, b, state = "merging" | "together", createdAt, togetherAt, apartSince } }
+local matches = {} -- { { a, b, state = "merging" | "together", createdAt, togetherAt, apartSince, returnedAt, pendingEnd } }
 local avoid = {} -- [Player] = { [UserId] = os.clock() until which they aren't paired again }
 local toggledAt = {} -- [Player] = os.clock() of their last toggle
 local skipReadyAt = {} -- [Player] = os.clock() when their next free skip is allowed
@@ -127,14 +133,16 @@ end
 --------------------------------------------------------------------------------------------------
 
 -- What each side is told, per reason. `by` is the player whose action ended it (nil = nobody's).
--- "fellThrough" covers a timeout and a pass alike, so a pass (a Roblox block) is never revealed.
+-- A pass (a Roblox block) and a tune-out read as an ordinary skip to the other side. "fellThrough"
+-- only ever happens at GiveUpAfter, so using it for those would give the block or the mute away.
 local ENDINGS = {
 	skip = { mine = "skipped", theirs = "theySkipped", memory = MC.SkipMemory },
 	leave = { mine = "left", theirs = "theyLeft", memory = MC.LeaveMemory },
 	gone = { mine = "paused", theirs = "theyGone", memory = 0 },
 	drift = { mine = "drifted", theirs = "drifted", memory = MC.DriftMemory },
 	fellThrough = { mine = "fellThrough", theirs = "fellThrough", memory = MC.DriftMemory },
-	pass = { mine = "passed", theirs = "fellThrough", memory = math.huge },
+	pass = { mine = "passed", theirs = "theySkipped", memory = math.huge },
+	muted = { mine = "left", theirs = "theySkipped", memory = MC.DriftMemory },
 }
 
 local function endMatch(match, reason: string, by: Player?)
@@ -185,6 +193,11 @@ local function shuffle(match, g, now: number)
 	elseif g.sameRoad and g.gap < 0 then
 		aFirst = false -- b is behind a: b moves up
 	end
+	-- Never lift someone past a paid roadblock, train or convoy: a match isn't a free counter to a
+	-- bought sabotage. They wait it out (or the match is dropped at GiveUpAfter).
+	if g.sameRoad and TrafficService.paidObstacleBetween(g.track.road, g.track.s, g.track.s + g.gap) then
+		return
+	end
 	local order = if aFirst then { { a, b }, { b, a } } else { { b, a }, { a, b } }
 	for _, pair in order do
 		local mover, anchor = pair[1], pair[2]
@@ -197,12 +210,17 @@ local function shuffle(match, g, now: number)
 	end
 end
 
+-- Close enough, and early enough, for the lane to part so one of them drives up? (Otherwise the
+-- traffic shuffles one of them over.) Used by assist and by the HUD hint, so they can't disagree.
+local function canDriveUp(match, g, now: number): boolean
+	return g.sameRoad and math.abs(g.gap) <= MC.DriveUpRange and now - match.createdAt < MC.MergeTimeout
+end
+
 -- One assist pass for a pair that isn't side by side yet.
 local function assist(match, now: number)
 	local a, b = match.a, match.b
 	local g = geometry(a, b)
-	local canDriveUp = g.sameRoad and math.abs(g.gap) <= MC.DriveUpRange and now - match.createdAt < MC.MergeTimeout
-	if not canDriveUp then
+	if not canDriveUp(match, g, now) then
 		shuffle(match, g, now)
 		return
 	end
@@ -255,6 +273,15 @@ local function syncLanes(match)
 	TrafficService.paceAhead(match.b, MC.HoldRange, speed, duration)
 end
 
+-- Ends the match a moment from now. Used for a pass and a tune-out, so the other side's "moved on"
+-- never lands in the same instant as the block or the mute that caused it. Nothing brings the two
+-- together while it's pending.
+local function endSoon(match, reason: string, by: Player?, now: number)
+	if not match.pendingEnd then
+		match.pendingEnd = { reason = reason, by = by, at = now + rng:NextNumber(MC.QuietEndMin, MC.QuietEndMax) }
+	end
+end
+
 local function updateMatch(match, now: number)
 	local a, b = match.a, match.b
 	for _, player in { a, b } do
@@ -262,15 +289,39 @@ local function updateMatch(match, now: number)
 			endMatch(match, "gone", player)
 			return
 		end
+		if CommuteService.getRunInfo(player).state ~= "none" then
+			endMatch(match, "gone", player) -- started a commute: racers are never matched or moved
+			return
+		end
+	end
+	local pending = match.pendingEnd
+	if pending then
+		if now >= pending.at then
+			endMatch(match, pending.reason, pending.by)
+		end
+		return
+	end
+	for _, player in { a, b } do
 		if not eligible(player) then
-			-- Exploded, respawning, or just started a commute: give them a moment.
+			-- Exploded or respawning: give them a moment.
 			noCarSince[player] = noCarSince[player] or now
 			if now - noCarSince[player] > MC.NoCarGrace then
 				endMatch(match, "gone", player)
 			end
 			return
 		end
+		if noCarSince[player] then
+			match.returnedAt = now -- back in a new car, which can be anywhere (RageCity, another spot in the jam)
+		end
 		noCarSince[player] = nil
+	end
+	-- Tuned out your match (before or after meeting): the traffic stops holding you together. To them
+	-- it reads as an ordinary skip.
+	for _, player in { a, b } do
+		if JamService.isTunedOut(player, partnerOf(match, player)) then
+			endSoon(match, "muted", player, now)
+			return
+		end
 	end
 	local together = areNeighbors(a, b)
 	if match.state == "merging" then
@@ -284,16 +335,21 @@ local function updateMatch(match, now: number)
 					mic = JamService.hasMic(other) and JamService.hasMic(player),
 				})
 			end
-		elseif JamService.isTunedOut(a, b) or JamService.isTunedOut(b, a) or now - match.createdAt > MC.GiveUpAfter then
-			-- Tuned out before they met: stop bringing them together. It reads as a match that fell
-			-- through, so the mute isn't given away.
+		elseif now - match.createdAt > MC.GiveUpAfter then
 			endMatch(match, "fellThrough", nil)
 		else
 			assist(match, now)
 		end
 	elseif together then
 		match.apartSince = nil
+		match.returnedAt = nil
 		syncLanes(match)
+	elseif match.returnedAt and now - match.returnedAt <= MC.ApartGrace then
+		-- A respawn split them up (not a choice to leave): the traffic brings them back together.
+		match.state = "merging"
+		match.createdAt = now
+		match.apartSince = nil
+		match.returnedAt = nil
 	else
 		match.apartSince = match.apartSince or now
 		if now - match.apartSince > MC.ApartGrace then
@@ -306,17 +362,23 @@ end
 -- Pairing
 --------------------------------------------------------------------------------------------------
 
+-- Could these two ever be paired? false = no (skipped each other, a tune-out, or Roblox says they
+-- can't talk), nil = Roblox hasn't answered yet (asked in the background), true = yes.
+local function compatible(a: Player, b: Player, now: number): boolean?
+	if avoiding(a, b, now) or JamService.isTunedOut(a, b) or JamService.isTunedOut(b, a) then
+		return false
+	end
+	return JamService.canTalk(a, b)
+end
+
 -- Lower is better. nil = these two can't be paired (right now).
 local function pairScore(a: Player, b: Player, now: number): number?
-	if avoiding(a, b, now) or JamService.isTunedOut(a, b) or JamService.isTunedOut(b, a) then
+	if compatible(a, b, now) ~= true then
 		return nil
 	end
 	local g = geometry(a, b)
 	if not g.track and not g.otherTrack then
-		return nil -- neither is on the road: nobody to bring the other to
-	end
-	if JamService.canTalk(a, b) ~= true then
-		return nil -- can't talk to each other, or Roblox hasn't answered yet (asked in the background)
+		return nil -- neither is on the road: nobody to bring the other to (see tick)
 	end
 	local score = if g.sameRoad then math.abs(g.gap) else MC.OtherRoadPenalty
 	if JamService.hasMic(a) == JamService.hasMic(b) then
@@ -362,6 +424,7 @@ local function tick()
 		return x.UserId < y.UserId
 	end)
 	local taken = {}
+	local broughtIn = false
 	for _, a in pool do
 		if not taken[a] then
 			local best, bestScore = nil, math.huge
@@ -376,6 +439,17 @@ local function tick()
 			if best then
 				taken[a], taken[best] = true, true
 				createMatch(a, best, now)
+			elseif not broughtIn and not TrafficService.getTrack(a) then
+				-- Off the road (free-roaming RageCity), and so is everyone they could be paired with:
+				-- there's nobody to bring them to. Drop this one into the jam; the next pass pairs them.
+				-- One per pass, so two of them aren't dropped at two random spots at once.
+				for _, b in pool do
+					if b ~= a and not taken[b] and not TrafficService.getTrack(b) and compatible(a, b, now) == true then
+						broughtIn = true
+						JamService.join(a, true)
+						break
+					end
+				end
 			end
 		end
 	end
@@ -421,22 +495,26 @@ local function pass(player: Player, userId: any)
 		return
 	end
 	if partnerOf(match, player).UserId == userId then
-		endMatch(match, "pass", player)
+		endSoon(match, "pass", player, os.clock())
 	end
 end
 
--- JamService's skip hook. commit = false: "is this Drive Away a free skip?" commit = true: do it.
-local function skip(player: Player, commit: boolean): boolean
+-- JamService's skip hook. commit = false: "would this Drive Away skip a match?" commit = true: do it.
+-- Returns "free" (side by side: the parting costs nothing), "plain" (not met yet: the match is
+-- skipped, but the lane only parts on the normal Drive Away charge), or nil (no match to skip, or
+-- the skip cooldown is running: an ordinary Drive Away).
+local function skip(player: Player, commit: boolean): string?
 	local match = matchOf[player]
 	local now = os.clock()
-	if not match or now < (skipReadyAt[player] or 0) then
-		return false
+	if not match or match.pendingEnd or now < (skipReadyAt[player] or 0) then
+		return nil
 	end
+	local kind = if match.state == "together" then "free" else "plain"
 	if commit then
 		skipReadyAt[player] = now + MC.SkipCooldown
 		endMatch(match, "skip", player)
 	end
-	return true
+	return kind
 end
 
 --------------------------------------------------------------------------------------------------
@@ -452,9 +530,11 @@ function MatchService.getState(player: Player)
 	local record = seeking[player]
 	local match = matchOf[player]
 	if not match then
+		-- Only drivers this player could actually be paired with: counting someone who tuned them out
+		-- or passed on them would show "1 driver is looking" forever, and give the mute or block away.
 		local others = 0
 		for other in seeking do
-			if other ~= player and not matchOf[other] then
+			if other ~= player and not matchOf[other] and compatible(player, other, now) ~= false then
 				others += 1
 			end
 		end
@@ -462,7 +542,7 @@ function MatchService.getState(player: Player)
 			seeking = record ~= nil,
 			state = if not record then "idle" elseif eligible(player) then "searching" else "paused",
 			waited = if record then math.floor(now - record.since) else 0,
-			others = others, -- other drivers in the queue right now
+			others = others, -- other drivers in the queue right now that you could be paired with
 		}
 	end
 	local other = partnerOf(match, player)
@@ -476,6 +556,7 @@ function MatchService.getState(player: Player)
 		car = g.otherRoot, -- for the 💬 marker (nil on the client if that car isn't streamed in)
 		gap = if g.sameRoad then math.floor(g.gap + 0.5) else nil, -- studs along the road, + = they're ahead
 		laneOffset = if g.sameRoad then g.laneOffset else nil, -- lanes over, + = to your right
+		driveUp = canDriveUp(match, g, now), -- the lane is parting (false = the traffic shuffles you together)
 		seconds = if match.togetherAt then math.floor(now - match.togetherAt) else 0,
 		skipIn = math.max(0, math.ceil((skipReadyAt[player] or 0) - now)),
 	}

@@ -93,7 +93,9 @@ local chatReadyAt = {} -- [Player] = os.clock() when their next quick-chat line 
 
 local talkChecking = {} -- ["lowId:highId"] = true while a CanUsersChatAsync check for that pair is running
 local extraActions = {} -- [action name] = handler(player, arg): JamAction intents owned by other services
-local skipHook = nil -- MatchService: (player, commit) -> boolean. Is this Drive Away a free skip?
+local skipHook = nil -- MatchService: (player, commit) -> "free" | "plain" | nil. Does this Drive Away skip a match?
+local talkChecks = 0 -- CanUsersChatAsync checks running for canTalk right now (capped: MAX_TALK_CHECKS)
+local MAX_TALK_CHECKS = 6
 
 local windowBubbleAt = {} -- [Player toggler] = { [Player viewer] = os.clock() of the last window bubble shown }
 
@@ -276,7 +278,13 @@ local function spotBeside(player: Player, buddy: Player)
 	end
 	table.insert(options, { lane = track.lane, s = track.s - 30 })
 	for _, option in options do
-		if option.s > 20 and option.s < option.lane.path.length - 40 and not playerNear(option.lane, option.s, player) then
+		if
+			option.s > 20
+			and option.s < option.lane.path.length - 40
+			and not playerNear(option.lane, option.s, player)
+			-- Never onto roadwork cones or a train crossing, and never by deleting a paid convoy car.
+			and TrafficService.canPlaceAt(option.lane, option.s, JC.JoinPocket)
+		then
 			return option.lane, option.s
 		end
 	end
@@ -385,9 +393,15 @@ end
 --------------------------------------------------------------------------------------------------
 
 local function driveAway(player: Player)
-	-- Matched through "looking to chat"? Then this is a SKIP: always free, and MatchService puts
-	-- both players back in the queue. (false while the skip cooldown runs: then it's a normal Drive Away.)
-	local skipping = skipHook ~= nil and skipHook(player, false)
+	-- Matched through "looking to chat"? Then this is a SKIP, and MatchService puts both players back
+	-- in the queue. "free": side by side with your match, so the parting costs nothing. "plain": you
+	-- haven't met yet, so the match is skipped but the lane only parts on your normal free charge
+	-- (a match must never be a way around Drive Away's cost). nil: an ordinary Drive Away (no match,
+	-- or the skip cooldown is running). Racers never skip: a match made before the start line can't
+	-- buy them a free parted lane.
+	local skip = if skipHook ~= nil and not inCommute(player) then skipHook(player, false) else nil
+	local skipping = skip ~= nil
+	local freeSkip = skip == "free"
 	if not VehicleService.getVehicle(player) or not TrafficService.getTrack(player) then
 		if skipping then
 			skipHook(player, true)
@@ -410,7 +424,14 @@ local function driveAway(player: Player)
 		return -- nothing to part: don't burn the charge or the rage
 	end
 	local free = now >= (escapeReadyAt[player] or 0)
-	if not free and not skipping and not RageService.spend(player, JC.EscapeRageCost) then
+	if skip == "plain" and not free then
+		-- Skipping a match you haven't met, with the charge recharging: the skip goes through, but
+		-- nothing parts and no rage is spent.
+		lastEscape[player] = now
+		skipHook(player, true)
+		return
+	end
+	if not free and not freeSkip and not RageService.spend(player, JC.EscapeRageCost) then
 		toast(player, string.format(
 			"💨 Drive Away recharging (%ds), or build %d rage to force it",
 			math.ceil(escapeReadyAt[player] - now),
@@ -425,9 +446,9 @@ local function driveAway(player: Player)
 
 	local parted = TrafficService.openEscape(player, JC.EscapeDuration)
 	-- Racers only get the parted lane, not the shove: Drive Away is for leaving people, not a free Nitro.
-	-- Same for a skip made while the free charge is recharging: the lane parts, but no shove.
-	local paidWithRage = not free and not skipping
-	local boost = if inCommute(player) or (skipping and not free) then 0 else JC.EscapeBoost
+	-- Same for a free skip made while the charge is recharging: the lane parts, but no shove.
+	local paidWithRage = not free and not freeSkip
+	local boost = if inCommute(player) or (freeSkip and not free) then 0 else JC.EscapeBoost
 	local serverPhysics = boost > 0
 		and VehicleService.applyServerPhysics(player, "push", {
 			boost = boost,
@@ -1423,9 +1444,9 @@ function JamService.registerAction(action: string, handler: (Player, any) -> ())
 	extraActions[action] = handler
 end
 
--- MatchService's say in DRIVE AWAY: hook(player, false) answers "would this be a free skip?",
--- hook(player, true) carries the skip out.
-function JamService.setSkipHook(hook: (Player, boolean) -> boolean)
+-- MatchService's say in DRIVE AWAY: hook(player, false) answers "would this skip a match?" with
+-- "free", "plain" or nil (see driveAway), and hook(player, true) carries the skip out.
+function JamService.setSkipHook(hook: (Player, boolean) -> string?)
 	skipHook = hook
 end
 
@@ -1463,12 +1484,16 @@ function JamService.canTalk(a: Player, b: Player): boolean?
 	if known ~= nil then
 		return known
 	end
+	-- A few at a time: a full queue of text-only players would otherwise ask about every pair at once.
+	-- The rest are asked on later passes (the matchmaker calls this again every tick).
 	local key = first.UserId .. ":" .. second.UserId
-	if not talkChecking[key] then
+	if not talkChecking[key] and talkChecks < MAX_TALK_CHECKS then
 		talkChecking[key] = true
+		talkChecks += 1
 		task.spawn(function()
 			canChatWith(first, second) -- never throws: chatAnswer wraps the web call in pcall
 			talkChecking[key] = nil
+			talkChecks -= 1
 		end)
 	end
 	return nil

@@ -46,8 +46,8 @@ Quick chat is a custom preset system, so Roblox's [preset-system guidelines](htt
 Matchmaking never needs voice and never touches audio. It only decides who ends up next to whom.
 - Players opt in with the 🔍 toggle. Nobody who didn't ask is ever matched or moved.
 - A pair is only made when `JamService.canTalk` says they can actually talk: both have voice (`AudioDeviceInput`), or `TextChatService:CanUsersChatAsync` allows it. A player with no voice and chat off is told matching can't help them and pointed at honks and snacks.
-- The server can't read Roblox block lists, so the client passes on a match with someone it has blocked (`JamAction "pass"`), and that pair is never matched again that session. **Check in a live server** that `CanUsersChatAsync` also returns false for blocked pairs; the client pass covers it either way.
-- Tune-outs are respected both ways, and a tune-out made while the traffic is still bringing two players together drops the match as "fell through".
+- The server can't read Roblox block lists, so the client passes on a match with someone it has blocked (`JamAction "pass"`), and that pair is never matched again that session. The pass is retried once a second until the server drops the match, because the block list can load after the match is made. **Check in a live server** that `CanUsersChatAsync` also returns false for blocked pairs; the client pass covers it either way.
+- Tune-outs are respected both ways. Tuning out your match ends it 1.5-3.5 s later, and the other side sees the same "moved on" as an ordinary skip. The queue count a player sees leaves out anyone they can't be paired with, so a block or a mute never shows there either.
 - A matched pair prefers voice with voice and text with text (`SameMicBonus`), but mixed pairs still match and use quick chat.
 
 ### Window up / window down (`JamService`, `Config.Window`)

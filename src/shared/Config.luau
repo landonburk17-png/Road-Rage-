@@ -139,6 +139,7 @@ Config.Jam = {
 	YieldBehind = 18, -- studs behind you (past your bumper) that also hold back
 	YieldSeconds = 0.8, -- how long a car keeps yielding after you stop drifting
 	YieldMaxSeconds = 5, -- sitting off-centre longer than this stops holding the next lane up
+	YieldRearmSeconds = 2, -- ...until you've spent this long back in the middle of your lane
 	YieldSideOffset = 4, -- studs the car beside you slides away
 	YieldSpeed = 0, -- speed cap for the cars holding back
 }
@@ -147,8 +148,8 @@ Config.Match = {
 	-- Looking to chat (MatchService): chat rooms in bumper-to-bumper traffic. Flip the 🔍 toggle and
 	-- the server pairs you with another driver who's also looking, then the TRAFFIC brings you
 	-- together: the lane between you parts so one of you can drive up, or the jam shuffles you in
-	-- beside them if they're far away. Drive Away is "skip": it's free while matched and puts you
-	-- both back in the queue. Works with or without voice. Needs Config.Jam.Enabled.
+	-- beside them if they're far away. Drive Away is "skip": free once you're side by side, and it puts
+	-- you both back in the queue. Works with or without voice. Needs Config.Jam.Enabled.
 	Enabled = true,
 	TickInterval = 0.5, -- matchmaking + merge assist pass
 	SeekToggleCooldown = 1,
@@ -169,7 +170,9 @@ Config.Match = {
 	-- Ending a match.
 	ApartGrace = 8, -- seconds out of chat range before a match counts as drifted apart
 	NoCarGrace = 6, -- seconds without a car (exploded, respawning) before the match is dropped
-	SkipCooldown = 6, -- seconds between free skips
+	SkipCooldown = 6, -- seconds between skips
+	QuietEndMin = 1.5, -- a pass (Roblox block) or a tune-out ends the match this many seconds later...
+	QuietEndMax = 3.5, -- ...at random, so the other side can't tell it from an ordinary skip
 	SkipRequeueDelay = 4, -- the skipper drives off first, then gets a new match
 	PartnerRequeueDelay = 2,
 	SkipMemory = 240, -- two players who skipped each other aren't paired again for this long

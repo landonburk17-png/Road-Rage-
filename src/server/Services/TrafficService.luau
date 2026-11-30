@@ -784,18 +784,32 @@ local function applyCourtesy(now: number)
 	local threshold = Config.Map.LaneWidth * JC.YieldLateral
 	for player, track in tracks do
 		local lateral = track.lateral
-		if noCourtesy[player] or math.abs(lateral) < threshold then
+		local drift = drifting[player]
+		if noCourtesy[player] then
 			drifting[player] = nil
+			continue
+		end
+		if math.abs(lateral) < threshold then
+			-- One centred moment must not start a fresh YieldMaxSeconds window (wobbling on the line
+			-- would hold the next lane up for good): the drift is only forgotten after a real spell
+			-- back in the middle of the lane.
+			if drift then
+				drift.centredSince = drift.centredSince or now
+				if now - drift.centredSince >= JC.YieldRearmSeconds then
+					drifting[player] = nil
+				end
+			end
 			continue
 		end
 		local side = if lateral > 0 then 1 else -1
 		-- Room is made for a lane change, not for parking on the line: after YieldMaxSeconds off-centre
-		-- the lane beside you carries on, until you've been back in the middle of yours.
-		local drift = drifting[player]
+		-- the lane beside you carries on, until you've been back in the middle of yours. (Crossing into
+		-- the next lane flips the side, which starts a new drift: that's a real lane change.)
 		if not drift or drift.side ~= side then
-			drift = { side = side, since = now }
+			drift = { side = side, since = now, centredSince = nil }
 			drifting[player] = drift
 		end
+		drift.centredSince = nil
 		if now - drift.since > JC.YieldMaxSeconds then
 			continue
 		end
@@ -809,9 +823,23 @@ local function applyCourtesy(now: number)
 				local ds = car.s - s
 				local level = (car.length + track.length) / 2 + 2
 				if ds > -(level + JC.YieldBehind) and ds < level then
-					car.yieldUntil = now + JC.YieldSeconds
-					car.yieldSide = if ds > -level then side else 0
-					car.yieldBrake = ds <= 0 -- a car that's mostly ahead just keeps rolling out of the way
+					local expires = now + JC.YieldSeconds
+					local slide = if ds > -level then side else 0
+					local brake = ds <= 0 -- a car that's mostly ahead just keeps rolling out of the way
+					if car.yieldUntil == expires then
+						-- A second player asked this car for room in the same pass. Never slide toward
+						-- either of them (one on each side): stay in lane and hold back instead.
+						if slide ~= 0 and car.yieldSide ~= 0 and slide ~= car.yieldSide then
+							slide = 0
+							brake = true
+						elseif slide == 0 then
+							slide = car.yieldSide
+						end
+						brake = brake or car.yieldBrake
+					end
+					car.yieldUntil = expires
+					car.yieldSide = slide
+					car.yieldBrake = brake
 				end
 			end
 		end
@@ -1535,7 +1563,15 @@ function TrafficService.openEscape(player: Player, duration: number, dryRun: boo
 		end
 	end
 	if dryRun then
-		return #ahead
+		-- Cars that are already aside (someone else's Drive Away, or a match corridor) don't count:
+		-- nobody is charged for a lane that's already open.
+		local inLane = 0
+		for _, car in ahead do
+			if now >= car.partedUntil then
+				inLane += 1
+			end
+		end
+		return inLane
 	end
 	table.sort(ahead, function(a, b)
 		return a.s < b.s
@@ -1549,10 +1585,14 @@ function TrafficService.openEscape(player: Player, duration: number, dryRun: boo
 		else
 			side = if i % 2 == 1 then 1 else -1
 		end
-		car.partSide = side
-		car.partedUntil = now + duration
+		-- A car that's already aside (a match corridor, another Drive Away) stays on its side: swinging
+		-- it across the lane would put it in front of whoever is driving through.
+		if car.partSide == 0 then
+			car.partSide = side
+			setBlinker(car, side)
+		end
+		car.partedUntil = math.max(car.partedUntil, now + duration)
 		car.partedBy = player
-		setBlinker(car, side)
 	end
 	return #ahead
 end
@@ -1562,6 +1602,60 @@ end
 -- roads measure distance only has to be made here.
 function TrafficService.distanceOnLane(lane, position: Vector3): number
 	return (LaneMath.project(lane.path, position))
+end
+
+-- Is a commute racer (a player NPCs give no courtesy to) in this lane between fromS and toS?
+local function racerIn(lane, fromS: number, toS: number): boolean
+	local now = os.clock()
+	for player in noCourtesy do
+		local track = tracks[player]
+		if track and track.lane == lane then
+			local s = track.s + track.v * (now - track.at)
+			if s > fromS and s < toS then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+-- Can a player's car be dropped at distance s in this lane? Not inside a roadwork zone or train
+-- crossing (anchored cones and gates), and not where a paid sabotage convoy car would have to be
+-- deleted to make room. Ordinary NPCs don't count: the caller clears those (clearSpot).
+function TrafficService.canPlaceAt(lane, s: number, radius: number): boolean
+	for _, blocker in blockers do
+		if blocker.road == lane.road and (blocker.laneIndex == nil or blocker.laneIndex == lane.index) then
+			if s > blocker.s - 40 and s < blocker.sEnd + 20 then
+				return false
+			end
+		end
+	end
+	for _, car in cars do
+		if not car.dead and not car.flung and car.pinned then
+			local carS = if car.lane == lane then car.s elseif car.toLane == lane then car.s + car.toOffset else nil
+			if carS and math.abs(carS - s) < radius then
+				return false
+			end
+		end
+	end
+	return true
+end
+
+-- Is there a paid obstacle (roadwork, a train crossing, or a pinned sabotage convoy) on this road
+-- between two distances? MatchService won't shuffle a player past one.
+function TrafficService.paidObstacleBetween(road, s1: number, s2: number): boolean
+	local from, to = math.min(s1, s2), math.max(s1, s2)
+	for _, blocker in blockers do
+		if blocker.road == road and blocker.sEnd > from and blocker.s < to then
+			return true
+		end
+	end
+	for _, car in cars do
+		if not car.dead and not car.flung and car.pinned and car.lane.road == road and car.s > from and car.s < to then
+			return true
+		end
+	end
+	return false
 end
 
 -- Makes the NPCs between fromS and toS in a lane pull aside and wait (the same move as DRIVE AWAY),
@@ -1574,6 +1668,11 @@ function TrafficService.partLane(lane, fromS: number, toS: number, duration: num
 	local now = os.clock()
 	local laneCount = #lane.road.lanes
 	local count = 0
+	-- Not while a commute racer is in (or just behind) this stretch: a parted lane is what the paid
+	-- Siren sells, and a racer shouldn't get one because two strangers matched ahead of them.
+	if racerIn(lane, fromS - 80, toS) then
+		return 0
+	end
 	for _, car in cars do
 		if not car.dead and not car.flung and not car.pinned and car.lane == lane and not car.toLane and car.s > fromS and car.s < toS then
 			if car.partSide == 0 then
@@ -1590,8 +1689,11 @@ function TrafficService.partLane(lane, fromS: number, toS: number, duration: num
 				car.partSide = pick
 				setBlinker(car, pick)
 			end
+			-- Someone else's Drive Away still has these cars: they keep waiting for that player.
+			if car.partedBy == nil or car.partedBy == owner or now >= car.partedUntil then
+				car.partedBy = owner
+			end
 			car.partedUntil = math.max(car.partedUntil, now + duration)
-			car.partedBy = owner
 			count += 1
 		end
 	end
@@ -1608,6 +1710,9 @@ function TrafficService.paceAhead(player: Player, range: number, speed: number, 
 	local now = os.clock()
 	local trackS = track.s + track.v * (now - track.at)
 	local count = 0
+	if racerIn(track.lane, trackS, trackS + range) then
+		return 0 -- never box in a commute racer
+	end
 	for _, car in cars do
 		if not car.dead and not car.flung and not car.pinned and car.lane == track.lane then
 			local ds = car.s - trackS

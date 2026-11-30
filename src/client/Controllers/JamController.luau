@@ -78,6 +78,19 @@ local function send(action: string, arg: any?)
 	Remotes.event("JamAction"):FireServer(action, arg)
 end
 
+local passSentAt = -math.huge -- os.clock() of our last "pass", so the retry runs about once a second
+
+-- Matched with someone we have blocked in the Roblox menu: pass on the match, and keep passing until
+-- the server drops it (the block list can arrive after MATCH FOUND, and JamAction's rate limit can
+-- swallow a message). Called on every State packet and whenever the block list changes.
+local function passIfBlocked()
+	local id = matchState and matchState.userId
+	if id and blockedIds[id] and os.clock() - passSentAt >= 1 then
+		passSentAt = os.clock()
+		send("pass", id)
+	end
+end
+
 local function formatSeconds(seconds: number): string
 	return string.format("%d:%02d", seconds // 60, seconds % 60)
 end
@@ -412,6 +425,9 @@ end
 
 -- The 💬 marker over your match's car, visible from far away and through traffic.
 local function refreshMarker(m)
+	if marker and not marker.Parent then
+		marker = nil -- removed behind our back (a PlayerGui reset on respawn): build a new one
+	end
 	local car = if m and m.userId and typeof(m.car) == "Instance" and m.car:IsA("BasePart") and m.car:IsDescendantOf(workspace) then m.car else nil
 	if not car then
 		if marker then
@@ -423,6 +439,7 @@ local function refreshMarker(m)
 	if not marker then
 		marker = UI.new("BillboardGui", {
 			Name = "RoadRageMatchMarker",
+			ResetOnSpawn = false, -- the host respawns the character after every explosion and garage swap
 			Size = UDim2.fromOffset(200, 40),
 			StudsOffset = Vector3.new(0, 14, 0),
 			AlwaysOnTop = true,
@@ -442,12 +459,21 @@ local function refreshMarker(m)
 		marker.Parent = player:FindFirstChildOfClass("PlayerGui") -- BillboardGuis don't render inside a ScreenGui
 	end
 	marker.Adornee = car
-	marker.Label.Text = "💬 " .. tostring(m.name)
+	local label = marker:FindFirstChild("Label")
+	if label then
+		label.Text = "💬 " .. tostring(m.name)
+	end
 end
 
 local function refreshMatch()
 	local m = matchState
 	local pill = refs.matchPill
+	passIfBlocked()
+	if m and m.userId and blockedIds[m.userId] then
+		-- Matched with someone you blocked: the pass is on its way. Until the server drops the match,
+		-- show the queue instead of them (no pill, no marker).
+		m = { seeking = true, state = "searching", waited = 0, others = 0 }
+	end
 	refreshMarker(m)
 	-- Hidden behind the chat panel (same slot) and during a commute (you can't be matched while racing).
 	local commuteState = hud().state and hud().state.commute and hud().state.commute.state or "none"
@@ -473,7 +499,7 @@ local function refreshMatch()
 		pill.BackgroundColor3 = Color3.fromRGB(40, 120, 200)
 	elseif m.state == "merging" then
 		local hint
-		if m.gap == nil then
+		if m.gap == nil or not m.driveUp then
 			hint = "the traffic is shuffling you together"
 		elseif m.gap > 0 then
 			hint = "the lane is parting: drive up"
@@ -658,6 +684,7 @@ local function refreshBlockedIds()
 				blockedIds[id] = true
 			end
 		end
+		passIfBlocked()
 	end
 end
 
@@ -676,10 +703,7 @@ local function watchBlocks()
 					local id = blockedUserId(who)
 					if id then
 						blockedIds[id] = if blocked then true else nil
-						-- Blocked the driver you're matched with: pass on the match right away.
-						if blocked and matchState and matchState.userId == id then
-							send("pass", id)
-						end
+						passIfBlocked() -- blocked the driver you're matched with: pass on the match right away
 					end
 				end)
 			end
@@ -916,8 +940,7 @@ end
 
 function EVENTS.MatchFound(data)
 	if blockedIds[data.userId] then
-		send("pass", data.userId) -- someone you blocked in the Roblox menu: never matched with you
-		return
+		return -- someone you blocked in the Roblox menu: passIfBlocked passes on the match, silently
 	end
 	hud().banner("💬 MATCH FOUND: " .. tostring(data.name), C.Good, 2.5)
 	hud().toast("🚦 The traffic is bringing you together. Look for the 💬 over their car", C.Good)
