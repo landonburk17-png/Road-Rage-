@@ -174,6 +174,8 @@ local function makeRow(item, parent: Instance, order: number)
 	rows[item.id] = r
 end
 
+local refresh
+
 local function build()
 	local gui = UI.new("ScreenGui", { Name = "RoadRageShop", ResetOnSpawn = false, ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 10, Parent = player:WaitForChild("PlayerGui") })
 	panel = UI.new("Frame", {
@@ -225,6 +227,7 @@ local function build()
 		button.Activated:Connect(function()
 			category = kind
 			list.CanvasPosition = Vector2.zero
+			refresh()
 		end)
 	end
 	list = UI.new("ScrollingFrame", {
@@ -253,7 +256,7 @@ local function build()
 	setTarget("Leader")
 end
 
-local function refresh()
+refresh = function()
 	local state = hud().state
 	if not panel or not panel.Visible or not state then
 		return
