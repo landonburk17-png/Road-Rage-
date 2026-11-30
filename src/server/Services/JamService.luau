@@ -434,12 +434,14 @@ local function driveAway(player: Player)
 		return
 	end
 	local inLane, othersAside, playerAhead = TrafficService.openEscape(player, JC.EscapeDuration, true)
-	if inLane == 0 then
-		-- Nothing to part: don't burn the charge or the rage. Cars already aside for someone else's
-		-- Drive Away or a match corridor only wait for THAT player, so they'd pull back in on top of
-		-- you once they're past: they wait for you too (free, the lane was already open, and no shove).
-		-- Not for a racer: a racer is never handed a parted lane for free.
-		if othersAside > 0 and not inCommute(player) then
+	if inLane == 0 or playerAhead then
+		-- Nothing to part, or another player (or the traffic walling them in) right in front, where the
+		-- parting always stops (closer than Config.Jam.EscapeMinReach): don't burn the charge or the
+		-- rage, and no shove into them. Cars already aside for someone else's Drive Away or a match
+		-- corridor only wait for THAT player, so they'd pull back in on top of you once they're past:
+		-- they wait for you too (free, the lane was already open, and no shove). Not for a racer: a
+		-- racer is never handed a parted lane for free.
+		if othersAside > 0 and not playerAhead and not inCommute(player) then
 			lastEscape[player] = now
 			TrafficService.openEscape(player, JC.EscapeDuration)
 		end
@@ -447,8 +449,7 @@ local function driveAway(player: Player)
 			lastEscape[player] = now
 			skipHook(player, true) -- nothing to part, but the skip still counts
 		elseif playerAhead then
-			-- Another player is right in front (the parting always stops at them): nothing to part.
-			toast(player, "🚗 Someone's right in front of you in this lane. Switch lanes first!")
+			toast(player, "🚗 Another player is in the way right in front of you. Switch lanes first!")
 		else
 			toast(player, "💨 The lane ahead is already clear. Floor it!")
 		end
