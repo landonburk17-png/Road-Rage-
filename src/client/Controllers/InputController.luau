@@ -1,5 +1,5 @@
 --[[
-	InputController: honk, rage, shop, quick chat, Drive Away, window, snack and balloon on keyboard, gamepad and the
+	InputController: honk, rage, shop, quick chat, Drive Away, looking to chat, window, snack and balloon on keyboard, gamepad and the
 	on-screen buttons.
 	Key bindings live in Config.Controls.
 ]]
@@ -68,6 +68,8 @@ function Input.start(ctx)
 				jam.driveAway()
 			elseif key == keys.Window or key == keys.GamepadWindow then
 				jam.toggleWindow()
+			elseif key == keys.Seek or key == keys.GamepadSeek then
+				jam.toggleSeek()
 			elseif key == keys.PassSnack then
 				jam.passNearest("snack")
 			elseif key == keys.Balloon then

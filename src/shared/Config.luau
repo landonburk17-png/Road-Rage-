@@ -88,7 +88,7 @@ Config.Jam = {
 	-- Stop-and-go waves. NPC speed is capped somewhere between CrawlMin and CrawlMax by a wave that
 	-- rolls backwards up the road, like a real jam. Each lane is out of phase with its neighbours,
 	-- so the other lane always looks faster (pillar 1), and gaps open that you can drive away through.
-	CrawlMin = 2,
+	CrawlMin = 5, -- never quite stopped: the jam always slow-rolls (only a fender bender stops it dead)
 	CrawlMax = 24,
 	WaveLength = 420, -- studs from one stop to the next
 	WavePeriod = 18, -- seconds for one stop-and-go cycle
@@ -144,6 +144,59 @@ Config.Jam = {
 	PrefillRadius = 160, -- fill this much jam around a player who joins, so they never land in an empty road
 	JoinEndMargin = 400, -- never join someone this close to the end of the road
 	StuckRageMultiplier = 0.5, -- everyone crawls in a jam, so crawling fills rage slower
+
+	-- Courtesy: the traffic makes space for you. Drift toward the next lane and the NPC beside you
+	-- there slides over and holds back so you can move around. Racers and paid convoys are excluded.
+	YieldEnabled = true,
+	YieldLateral = 0.25, -- x Map.LaneWidth off your lane centre counts as "heading for the next lane"
+	YieldBehind = 18, -- studs behind you (past your bumper) that also hold back
+	YieldSeconds = 0.8, -- how long a car keeps yielding after you stop drifting
+	YieldMaxSeconds = 5, -- sitting off-centre longer than this stops holding the next lane up
+	YieldRearmSeconds = 2, -- ...until you've spent this long back in the middle of your lane
+	YieldSideOffset = 4, -- studs the car beside you slides away
+	YieldSpeed = 0, -- speed cap for the cars holding back
+}
+
+Config.Match = {
+	-- Looking to chat (MatchService): chat rooms in bumper-to-bumper traffic. Flip the 🔍 toggle and
+	-- the server pairs you with another driver who's also looking, then the TRAFFIC brings you
+	-- together: the lane between you parts so one of you can drive up, or the jam shuffles you in
+	-- beside them if they're far away. Drive Away is "skip": free once you're side by side, and it puts
+	-- you both back in the queue. Works with or without voice. Needs Config.Jam.Enabled.
+	Enabled = true,
+	TickInterval = 0.5, -- matchmaking + merge assist pass
+	SeekToggleCooldown = 1,
+	MinWait = 2, -- seconds in the queue before you can be paired (also the pause after toggling)
+
+	-- Bringing a pair together.
+	DriveUpRange = 220, -- closer than this along the road: the lane parts and you drive up
+	MergeTimeout = 25, -- not side by side after this long: the traffic shuffles one of you over
+	GiveUpAfter = 60, -- still not together: the match is dropped and both keep looking
+	ShuffleDelay = 2.5, -- seconds after "match found" before a shuffle (time to read the banner)
+	ShuffleCooldown = 15, -- per player, between shuffles
+	CorridorSeconds = 2, -- how long parted cars wait after the last assist tick
+	SlotRadius = 14, -- studs each way kept clear beside the driver who's waiting
+	HoldRange = 60, -- NPCs this far ahead of a waiting / matched driver are paced
+	HoldSpeed = 3, -- ...to this speed while their match catches up
+	SyncLanes = true, -- once together, both lanes ahead of the pair roll at the slower lane's speed
+
+	-- Ending a match.
+	ApartGrace = 8, -- seconds out of chat range before a match counts as drifted apart
+	NoCarGrace = 6, -- seconds without a car (exploded, respawning) before the match is dropped
+	SkipCooldown = 6, -- seconds between skips
+	QuietEndMin = 1.5, -- a pass (Roblox block) or a tune-out ends the match this many seconds later...
+	QuietEndMax = 3.5, -- ...at random, so the other side can't tell it from an ordinary skip
+	SkipRequeueDelay = 4, -- the skipper drives off first, then gets a new match
+	PartnerRequeueDelay = 2,
+	SkipMemory = 240, -- two players who skipped each other aren't paired again for this long
+	DriftMemory = 45, -- ...after drifting apart or a match that never came together
+	LeaveMemory = 60, -- ...after one of them stopped looking
+
+	-- Picking who to pair. Lower score wins: studs apart along the road, adjusted by these.
+	SameMicBonus = 150, -- prefer voice with voice and text with text
+	OtherRoadPenalty = 5000, -- someone on another road (or not on a road yet) is the last pick
+
+	MarkerDistance = 700, -- studs from which you can see the 💬 marker over your match's car
 }
 
 Config.Window = {
@@ -294,6 +347,8 @@ Config.Controls = {
 	PassSnack = Enum.KeyCode.Y, -- 🍩 to the nearest driver beside you
 	Balloon = Enum.KeyCode.T, -- 💦 at the nearest driver beside you
 	GamepadWindow = Enum.KeyCode.DPadDown,
+	Seek = Enum.KeyCode.M, -- 🔍 looking to chat on / off (M for match)
+	GamepadSeek = Enum.KeyCode.ButtonL3,
 }
 
 Config.Sounds = {

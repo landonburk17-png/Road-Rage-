@@ -11,6 +11,7 @@ local Remotes = require(Shared:WaitForChild("Remotes"))
 local CommuteService = require(script.Parent:WaitForChild("CommuteService"))
 local DataService = require(script.Parent:WaitForChild("DataService"))
 local JamService = require(script.Parent:WaitForChild("JamService"))
+local MatchService = require(script.Parent:WaitForChild("MatchService"))
 local RageService = require(script.Parent:WaitForChild("RageService"))
 local SabotageService = require(script.Parent:WaitForChild("SabotageService"))
 local TrafficService = require(script.Parent:WaitForChild("TrafficService"))
@@ -40,6 +41,7 @@ function StateService.start()
 					cooldowns = SabotageService.getCooldowns(player),
 					hostLinked = HostBridge.isLinked(), -- host registered its hooks (Explode/Nuke usable)
 					jam = JamService.getState(player), -- neighbours, Drive Away charge, join button
+					match = MatchService.getState(player), -- looking to chat: queue, match, where they are
 				})
 			end
 		end
