@@ -1,7 +1,7 @@
 # Economy merge: edits to the original Road_Rage_V2 scripts
 
-**Draft. Don't paste these until Landon has approved the merge plan.** They are the only changes
-to the team's own scripts. Everything on the add-on side is already in `src/` behind
+**Approved by Landon on 2026-11-30 (plan as written: 1:1 cash, new shop prices, Nuke kept).**
+They are the only changes to the team's own scripts. Everything on the add-on side is already in `src/` behind
 `Config.Economy.Unified`.
 
 Each edit is "find this exact line, replace it with this". The lines come from the snapshot in
