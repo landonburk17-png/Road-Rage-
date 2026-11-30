@@ -1,0 +1,12 @@
+{
+  "name": "road-rage-luau-check",
+  "private": true,
+  "description": "Syntax + undefined-global check for src/**/*.luau without Roblox Studio (tree-sitter-luau). Install with: npm install --ignore-scripts",
+  "scripts": {
+    "check": "node check.js ../../src"
+  },
+  "devDependencies": {
+    "tree-sitter-luau": "1.2.0",
+    "web-tree-sitter": "0.24.7"
+  }
+}
