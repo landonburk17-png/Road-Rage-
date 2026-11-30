@@ -58,6 +58,77 @@ Config.Traffic = {
 	ShowDriverLabels = true, -- floating "Sunday Driver" style tags over the annoying NPCs
 }
 
+Config.Jam = {
+	-- The social traffic jam (JamService + JamController). The jam IS the game: traffic crawls
+	-- bumper to bumper, you pull up beside other players to talk (proximity voice or quick chat),
+	-- and if you don't like who you're stuck next to, you DRIVE AWAY.
+	-- Enabled = false brings back the old free-flowing highway (everything below is ignored).
+	Enabled = true,
+
+	-- Traffic while the jam is on (these override the matching Config.Traffic values).
+	SpacingAverage = 26, -- studs between NPC cars in a lane: about one car length + a few studs
+	AheadWindow = 300,
+	BehindWindow = 110,
+	MinSpawnGapToPlayer = 90,
+	SpawnClearRadius = 26, -- a new NPC needs this much room (centre to centre; trucks are 34 long)
+	MaxCars = 100,
+
+	-- Stop-and-go waves. NPC speed is capped somewhere between CrawlMin and CrawlMax by a wave that
+	-- rolls backwards up the road, like a real jam. Each lane is out of phase with its neighbours,
+	-- so the other lane always looks faster (pillar 1), and gaps open that you can drive away through.
+	CrawlMin = 2,
+	CrawlMax = 24,
+	WaveLength = 420, -- studs from one stop to the next
+	WavePeriod = 18, -- seconds for one stop-and-go cycle
+	LanePhaseOffset = 0.27, -- 0..1 of a cycle between neighbouring lanes
+
+	-- Neighbours: who you're stuck next to.
+	ChatRadius = 45, -- studs. Inside this you're "next to" someone. Keep it under the voice range.
+	MaxNeighborsShown = 3,
+	ScanInterval = 0.25,
+	PairGrace = 2, -- seconds out of range before a pairing ends
+	NewNeighborCooldown = 20, -- don't re-announce the same neighbour within this many seconds
+
+	-- Quick chat (the non-voice way to talk). Lines live in shared/QuickChat.
+	QuickChatCooldown = 1.5,
+	BubbleRange = 120, -- who sees your quick-chat bubble
+	BubbleSeconds = 4,
+
+	-- DRIVE AWAY: the traffic in front of you pulls aside for a few seconds so you can leave.
+	-- One free use per EscapeCooldown; otherwise it costs EscapeRageCost rage (rage is a resource).
+	EscapeCooldown = 35,
+	EscapeRageCost = 20,
+	EscapeMinInterval = 3,
+	EscapeDuration = 4,
+	EscapeRange = 110, -- NPCs this far ahead of you in your lane pull aside
+	EscapeSideOffset = 7.5, -- how far they pull aside (studs from their lane centre)
+	EscapePartSpeed = 12, -- studs/s sideways
+	EscapeBoost = 45, -- extra studs/s pushed into your car
+	DroveAwayWindow = 6, -- a pairing that ends this soon after a Drive Away counts as "drove away"
+	RageFromDitched = 6, -- rage for the player who got left behind
+	RageFromNeighborHonk = 1.5, -- rage when a neighbour honks at you
+
+	-- Jam buddies: a small cash drip for sticking next to the same player.
+	BuddyInterval = 15,
+	BuddyCash = 5,
+	BuddyMaxCashPerMinute = 20,
+	BuddyMinProgress = 20, -- you must have crept this many studs down the road since the last payout (no AFK farming)
+	DitchMinSeconds = 5, -- a pairing must last this long before leaving counts as "drove away from you"
+
+	-- Getting into the jam.
+	AutoJoinOnSpawn = true, -- a freshly spawned car is dropped into the jam (next to a player if any)
+	AutoJoinDelay = 2.5,
+	-- Fell or drove off the jam road? After this many seconds you're put back, but only if you were in
+	-- the jam within RejoinMemory seconds and are still near the road (RageCity free-roam is left alone).
+	AutoRejoinAfterOffRoad = 8, -- 0 = off
+	RejoinMemory = 20,
+	RejoinMaxDistance = 60, -- studs from the nearest lane
+	JoinPocket = 32, -- studs kept free of NPCs (centre to centre) where a joining car lands
+	PrefillRadius = 160, -- fill this much jam around a player who joins, so they never land in an empty road
+	JoinEndMargin = 400, -- never join someone this close to the end of the road
+	StuckRageMultiplier = 0.5, -- everyone crawls in a jam, so crawling fills rage slower
+}
+
 Config.Rage = {
 	Max = 100,
 	DecayPerSecond = 1.5,
@@ -148,6 +219,10 @@ Config.Controls = {
 	GamepadHonk = Enum.KeyCode.ButtonX,
 	GamepadRage = Enum.KeyCode.ButtonY,
 	GamepadShop = Enum.KeyCode.DPadUp,
+	QuickChat = Enum.KeyCode.G, -- opens the quick-chat panel; then 1-9 / 0 sends a line
+	DriveAway = Enum.KeyCode.F,
+	GamepadQuickChat = Enum.KeyCode.DPadLeft,
+	GamepadDriveAway = Enum.KeyCode.DPadRight,
 }
 
 Config.Sounds = {

@@ -22,6 +22,10 @@ local RC = Config.Rage
 
 local RageService = {}
 
+-- Fires with (player) after every accepted honk. JamService uses it: honking at the player next
+-- to you annoys them (a little rage for them).
+RageService.Honked = Instance.new("BindableEvent")
+
 local rage = {} -- [Player] = 0..Max
 local ready = {} -- [Player] = true when Rage Mode can be triggered
 local ragingUntil = {} -- [Player] = os.clock() time
@@ -47,6 +51,18 @@ function RageService.add(player: Player, amount: number, _reason: string?)
 		ready[player] = true
 		Effect:FireClient(player, "RageReady", {})
 	end
+end
+
+-- Spends rage on something (DRIVE AWAY). Returns false if there isn't enough, or during Rage Mode.
+-- Spending from a full meter also clears "ready", so Rage Mode has to be earned again.
+function RageService.spend(player: Player, amount: number): boolean
+	local value = rage[player] or 0
+	if amount <= 0 or value < amount or (ragingUntil[player] or 0) > os.clock() then
+		return false
+	end
+	rage[player] = value - amount
+	ready[player] = nil
+	return true
 end
 
 function RageService.reset(player: Player)
@@ -115,6 +131,7 @@ local function onHonk(player: Player)
 	showHonk(root, clown)
 	RageService.add(player, RC.FromHonk, "honk")
 	TrafficService.onHonk(player)
+	RageService.Honked:Fire(player)
 end
 
 -- level = how loud the player is yelling, 0..1, measured on their own device.
@@ -158,6 +175,11 @@ local function onActivate(player: Player)
 	glow.Parent = model
 	Debris:AddItem(glow, RC.RageModeDuration)
 
+	-- In the jam, Rage Mode is the ultimate way out: the lane ahead parts as well.
+	if TrafficService.isJam() then
+		TrafficService.openEscape(player, RC.RageModeDuration)
+	end
+
 	task.spawn(function()
 		while os.clock() < untilTime and player.Parent do
 			TrafficService.flingNear(player, RC.RageModeFlingRadius)
@@ -195,14 +217,16 @@ function RageService.start()
 		rage[player], ready[player], ragingUntil[player], clownUntil[player] = nil, nil, nil, nil
 	end)
 
-	-- Passive rage from crawling in traffic, and slow decay otherwise.
+	-- Passive rage from crawling in traffic, and slow decay otherwise. In the jam everyone crawls
+	-- all the time, so it fills slower there (Config.Jam.StuckRageMultiplier).
+	local stuckRate = RC.FromStuckPerSecond * (if TrafficService.isJam() then Config.Jam.StuckRageMultiplier else 1)
 	task.spawn(function()
 		while true do
 			local dt = task.wait(0.5)
 			for _, player in Players:GetPlayers() do
 				local track = TrafficService.getTrack(player)
 				if track and math.abs(track.v) < RC.StuckSpeed then
-					RageService.add(player, RC.FromStuckPerSecond * dt, "stuck")
+					RageService.add(player, stuckRate * dt, "stuck")
 				elseif not ready[player] and (rage[player] or 0) > 0 then
 					rage[player] = math.max(0, rage[player] - RC.DecayPerSecond * dt)
 				end

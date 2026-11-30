@@ -12,6 +12,9 @@
 	  - Player cars are obstacles inside the simulation: NPCs follow, tailgate, brake-check and
 	    cut off real players.
 	  - Cars only exist in a "traffic bubble" around drivers, so the server stays cheap.
+	  - Jam mode (Config.Jam.Enabled): traffic is packed bumper to bumper and every NPC's speed is
+	    capped by a stop-and-go wave that rolls backwards up the road, out of phase per lane.
+	    openEscape() makes the cars ahead of a player pull aside, so they can DRIVE AWAY.
 ]]
 
 local CollectionService = game:GetService("CollectionService")
@@ -29,6 +32,18 @@ local LaneMath = require(Shared:WaitForChild("LaneMath"))
 local VehicleService = require(script.Parent:WaitForChild("VehicleService"))
 
 local TC = Config.Traffic
+local JC = Config.Jam
+
+-- Jam mode swaps in tighter spacing and a smaller, denser bubble.
+local JAM = JC.Enabled == true
+local SPACING = if JAM then JC.SpacingAverage else TC.SpacingAverage
+local AHEAD_WINDOW = if JAM then JC.AheadWindow else TC.AheadWindow
+local BEHIND_WINDOW = if JAM then JC.BehindWindow else TC.BehindWindow
+local MIN_SPAWN_GAP = if JAM then JC.MinSpawnGapToPlayer else TC.MinSpawnGapToPlayer
+local SPAWN_RADIUS = if JAM then JC.SpawnClearRadius else 30
+local MAX_CARS = if JAM then JC.MaxCars else TC.MaxCars
+local MAX_CARS_HARD = math.max(TC.MaxCarsHard, MAX_CARS + 10)
+local TWO_PI = math.pi * 2
 local NPC_TAG = "RoadRageNPC"
 local NPC_GROUP = "RoadRageNPC"
 
@@ -385,7 +400,7 @@ end
 --------------------------------------------------------------------------------------------------
 
 local function spawnCar(lane, s: number, personality, force: boolean?)
-	if #cars >= (if force then TC.MaxCarsHard else TC.MaxCars) then
+	if #cars >= (if force then MAX_CARS_HARD else MAX_CARS) then
 		return nil
 	end
 	personality = personality or DriverPersonalities.pick(rng)
@@ -436,6 +451,10 @@ local function spawnCar(lane, s: number, personality, force: boolean?)
 		noLaneChangeUntil = 0,
 		crashedUntil = 0,
 		sirenSlowUntil = 0,
+		partedUntil = 0, -- pulled aside for a player's DRIVE AWAY (openEscape)
+		partSide = 0, -- -1 = left, 1 = right, 0 = in lane
+		partedBy = nil,
+		holdUntil = 0, -- prefilled cars survive the bubble check until the player is tracked
 		wobblePhase = rng:NextNumber(0, math.pi * 2),
 		-- bookkeeping
 		pinned = false, -- sabotage cars ignore the traffic bubble until expiresAt
@@ -449,6 +468,9 @@ local function spawnCar(lane, s: number, personality, force: boolean?)
 		leaderB = nil,
 		follower = nil,
 	}
+	if JAM then
+		car.v = math.min(car.v, JC.CrawlMax)
+	end
 	if personality.ghostBlinker then
 		car.blinker = if rng:NextNumber() < 0.5 then -1 else 1
 		model:SetAttribute("Blinker", car.blinker)
@@ -605,7 +627,7 @@ local function startLaneChange(car, target, now: number)
 end
 
 local function considerLaneChange(car, occupancy, now: number)
-	if car.toLane or now < car.noLaneChangeUntil or now < car.crashedUntil or now < car.stallUntil then
+	if car.toLane or now < car.noLaneChangeUntil or now < car.crashedUntil or now < car.stallUntil or now < car.partedUntil then
 		return
 	end
 	local p = car.personality
@@ -736,6 +758,15 @@ local function targetCFrame(car, now: number): CFrame
 	return cframe
 end
 
+-- Jam mode: the speed cap at this car's spot. A sine wave in (distance, time) whose crests roll
+-- backwards up the road, so traffic bunches, stops, then creeps forward. Squaring it makes the
+-- slow part of each cycle last longer than the fast part, which is how real jams feel.
+local function jamCap(car, now: number): number
+	local phase = car.s / JC.WaveLength + now / JC.WavePeriod + car.lane.index * JC.LanePhaseOffset
+	local k = 0.5 + 0.5 * math.sin(phase * TWO_PI)
+	return JC.CrawlMin + (JC.CrawlMax - JC.CrawlMin) * k * k
+end
+
 local function simStep(dt: number, now: number)
 	applySirens(now)
 	local occupancy = buildOccupancy(now)
@@ -757,6 +788,18 @@ local function simStep(dt: number, now: number)
 
 		behaviours(car, p, dt, now)
 
+		-- Pulled aside for someone's DRIVE AWAY: stay out of the way until they're past.
+		local parted = now < car.partedUntil
+		if parted and car.partedBy then
+			local escaper = tracks[car.partedBy]
+			if escaper and escaper.lane == car.lane then
+				local ds = (escaper.s + escaper.v * (now - escaper.at)) - car.s
+				if math.abs(ds) < car.length then
+					car.partedUntil = math.max(car.partedUntil, now + 0.4)
+				end
+			end
+		end
+
 		local desired = car.desired
 		if now < car.distractedUntil then
 			desired *= 0.45
@@ -770,7 +813,10 @@ local function simStep(dt: number, now: number)
 		if now < car.sirenSlowUntil then
 			desired *= 0.8
 		end
-		local stopped = now < car.crashedUntil or now < car.stallUntil
+		if JAM and not car.pinned then
+			desired = math.min(desired, jamCap(car, now))
+		end
+		local stopped = now < car.crashedUntil or now < car.stallUntil or parted
 		if stopped then
 			desired = 0
 		end
@@ -817,8 +863,22 @@ local function simStep(dt: number, now: number)
 		end
 
 		-- Pull over to the right when a siren is behind and there's no lane to escape into.
-		local targetLateral = if now < car.sirenSlowUntil and not car.toLane then 5 else 0
-		car.lateral += math.clamp(targetLateral - car.lateral, -6 * dt, 6 * dt)
+		-- Parted cars move fast and far enough that a player can drive between them.
+		local targetLateral = 0
+		if parted then
+			targetLateral = car.partSide * JC.EscapeSideOffset
+		elseif now < car.sirenSlowUntil and not car.toLane then
+			targetLateral = 5
+		end
+		local lateralRate = if car.partSide ~= 0 then JC.EscapePartSpeed else 6
+		car.lateral += math.clamp(targetLateral - car.lateral, -lateralRate * dt, lateralRate * dt)
+		if not parted and car.partSide ~= 0 and math.abs(car.lateral) < 0.3 then
+			car.partSide = 0
+			car.partedBy = nil
+			if not p.ghostBlinker then
+				setBlinker(car, 0)
+			end
+		end
 
 		local cframe = targetCFrame(car, now)
 		car.alignPos.Position = cframe.Position
@@ -868,14 +928,28 @@ local function windowsFor(road, now: number)
 	for _, track in tracks do
 		if track.road == road then
 			local s = track.s + track.v * (now - track.at)
-			table.insert(windows, { s - TC.BehindWindow, s + TC.AheadWindow })
+			table.insert(windows, { s - BEHIND_WINDOW, s + AHEAD_WINDOW })
 			table.insert(playerS, s)
 		end
 	end
 	if #windows == 0 and road == mainRoad then
 		table.insert(windows, { 0, TC.AmbientWindow })
 	end
-	return { windows = windows, playerS = playerS }
+	-- Merge overlapping windows. Players bunched together (the whole point of the jam) would
+	-- otherwise each ask for the same cars, inflate the total and thin the traffic out.
+	table.sort(windows, function(a, b)
+		return a[1] < b[1]
+	end)
+	local merged = {}
+	for _, w in windows do
+		local last = merged[#merged]
+		if last and w[1] <= last[2] then
+			last[2] = math.max(last[2], w[2])
+		else
+			table.insert(merged, { w[1], w[2] })
+		end
+	end
+	return { windows = merged, playerS = playerS }
 end
 
 local function countIn(lane, from: number, to: number): number
@@ -919,12 +993,12 @@ local function pickSpawn(request, now: number): number?
 		local s = rng:NextNumber(from, request.to)
 		local farFromPlayers = true
 		for _, playerS in request.playerS do
-			if math.abs(playerS - s) < TC.MinSpawnGapToPlayer then
+			if math.abs(playerS - s) < MIN_SPAWN_GAP then
 				farFromPlayers = false
 				break
 			end
 		end
-		if farFromPlayers and spotClear(request.lane, s, 30, now) then
+		if farFromPlayers and spotClear(request.lane, s, SPAWN_RADIUS, now) then
 			return s
 		end
 	end
@@ -967,7 +1041,7 @@ local function manage(now: number)
 
 	-- 1) Despawn cars that left every bubble.
 	for _, car in cars do
-		if not car.dead and not car.flung and not car.pinned then
+		if not car.dead and not car.flung and not car.pinned and now >= car.holdUntil then
 			local inside = false
 			for _, w in bubbles[car.lane.road].windows do
 				if car.s >= w[1] - 60 and car.s <= w[2] + 60 then
@@ -990,14 +1064,14 @@ local function manage(now: number)
 				local from = math.max(5, w[1])
 				local to = math.min(lane.path.length - 30, w[2])
 				if to > from then
-					local wanted = (to - from) / TC.SpacingAverage * multiplier
+					local wanted = (to - from) / SPACING * multiplier
 					totalWanted += wanted
 					table.insert(requests, { lane = lane, from = from, to = to, wanted = wanted, playerS = bubble.playerS })
 				end
 			end
 		end
 	end
-	local scale = if totalWanted > TC.MaxCars then TC.MaxCars / totalWanted else 1
+	local scale = if totalWanted > MAX_CARS then MAX_CARS / totalWanted else 1
 
 	-- 3) Top up the emptiest stretches, a few cars per pass.
 	local spawned = 0
@@ -1271,6 +1345,97 @@ function TrafficService.onHonk(player: Player)
 			end
 		end
 	end
+end
+
+-- Is the bumper-to-bumper jam on? (Config.Jam.Enabled)
+function TrafficService.isJam(): boolean
+	return JAM
+end
+
+-- DRIVE AWAY: every NPC up to Config.Jam.EscapeRange ahead of the player in their lane pulls
+-- aside (alternating left/right, or toward the road edge in an edge lane) and waits, hazards on,
+-- until the player is past. Returns how many cars moved. The 10-second clip: the jam parts and
+-- you squeeze out between two rows of blinking cars while your ex-neighbour sits there.
+-- dryRun = true only counts the cars that would move (so a paid Drive Away into an empty lane is free).
+-- Paid sabotage convoys (pinned cars) don't move: Drive Away isn't a free counter to a bought item.
+function TrafficService.openEscape(player: Player, duration: number, dryRun: boolean?): number
+	local track = tracks[player]
+	if not track then
+		return 0
+	end
+	local now = os.clock()
+	local trackS = track.s + track.v * (now - track.at)
+	local laneCount = #track.road.lanes
+	local ahead = {}
+	for _, car in cars do
+		if not car.dead and not car.flung and not car.pinned and car.lane == track.lane and not car.toLane then
+			local ds = car.s - trackS
+			if ds > 0 and ds < JC.EscapeRange then
+				table.insert(ahead, car)
+			end
+		end
+	end
+	if dryRun then
+		return #ahead
+	end
+	table.sort(ahead, function(a, b)
+		return a.s < b.s
+	end)
+	for i, car in ahead do
+		local side
+		if laneCount == 1 or track.lane.index == laneCount then
+			side = 1 -- rightmost lane: onto the right shoulder
+		elseif track.lane.index == 1 then
+			side = -1 -- leftmost lane: onto the left shoulder
+		else
+			side = if i % 2 == 1 then 1 else -1
+		end
+		car.partSide = side
+		car.partedUntil = now + duration
+		car.partedBy = player
+		setBlinker(car, side)
+	end
+	return #ahead
+end
+
+-- Packs NPC cars around distance s on a road (every lane), leaving a pocket at (keepLane, keepS).
+-- Used right before dropping a player into the jam, so they land in full traffic instead of the
+-- empty patch the spawn rules would otherwise leave around them. Returns how many cars it added.
+function TrafficService.prefillAround(road, s: number, radius: number, keepLane, keepS: number, joiner: Player?): number
+	local now = os.clock()
+	local count = 0
+	-- Never pop a car right in front of another player who's already driving here.
+	local others = {}
+	for player, track in tracks do
+		if player ~= joiner and track.road == road then
+			table.insert(others, { lane = track.lane, s = track.s + track.v * (now - track.at) })
+		end
+	end
+	local function inFrontOfSomeone(lane, at: number): boolean
+		for _, other in others do
+			if other.lane == lane and at > other.s and at - other.s < MIN_SPAWN_GAP then
+				return true
+			end
+		end
+		return false
+	end
+	for _, lane in road.lanes do
+		local to = math.min(lane.path.length - 40, s + radius)
+		local at = math.max(10, s - radius) + rng:NextNumber(0, SPACING * 0.5)
+		while at < to do
+			local pocket = lane == keepLane and math.abs(at - keepS) < JC.JoinPocket
+			if not pocket and not inFrontOfSomeone(lane, at) and spotClear(lane, at, SPAWN_RADIUS, now) then
+				local car = spawnCar(lane, at)
+				if not car then
+					return count -- hit the car cap
+				end
+				car.holdUntil = now + 3
+				count += 1
+			end
+			at += SPACING * rng:NextNumber(1, 1.3)
+		end
+	end
+	return count
 end
 
 -- A free spot roughly `distance` studs ahead of the player (for Airlift). Clears one if needed.

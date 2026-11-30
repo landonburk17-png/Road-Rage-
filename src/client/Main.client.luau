@@ -13,6 +13,7 @@ local ORDER = {
 	"InputController",
 	"VoiceRageController",
 	"TrafficVisualsController",
+	"JamController",
 }
 
 local loaded = {}

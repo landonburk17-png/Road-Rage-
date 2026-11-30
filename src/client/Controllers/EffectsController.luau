@@ -286,6 +286,17 @@ function Effects.Nitro(data)
 	toast("🔥 NITRO!")
 end
 
+-- DRIVE AWAY from the jam: the lane ahead parts (server side) and we get a shove forward.
+function Effects.DriveAway(data)
+	local duration = data.duration or 1.2
+	if not data.serverPhysics then
+		push(data.boost or 45, duration)
+	end
+	fovKick(84, duration)
+	shake(1.5, 0.3)
+	toast(if data.paidWithRage then "💨 DRIVE AWAY! (paid with rage)" else "💨 DRIVE AWAY!", Color3.fromRGB(255, 190, 80))
+end
+
 function Effects.Siren(data)
 	local duration = data.duration or 10
 	local red, blue = Color3.fromRGB(255, 30, 30), Color3.fromRGB(30, 80, 255)
