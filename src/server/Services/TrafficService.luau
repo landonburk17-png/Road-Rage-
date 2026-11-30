@@ -530,7 +530,15 @@ local function buildOccupancy(now: number)
 			if car then
 				local ahead = list[i + 1]
 				if ahead and ahead.blocker and ahead.blocker == car.passSignal then
-					ahead = list[i + 2] -- too close to stop when the light turned amber: carry on
+					-- Too close to stop when the light turned amber: it carries on through. Unless it
+					-- has since stopped short of the line anyway (held for its way on, stalled) or
+					-- slowed enough to stop easily: then the red holds it like everyone else.
+					local room = ahead.s - (entry.s + car.length / 2)
+					if room > 0 and (car.v < 0.5 or room >= car.v * car.v / (2 * car.personality.decel) + 6) then
+						car.passSignal = nil
+					else
+						ahead = list[i + 2]
+					end
 				end
 				if entry.ghost then
 					car.leaderB = ahead
@@ -916,12 +924,20 @@ end
 
 -- Is the stretch a car would land on clear? NPCs get a margin unless the car has waited long enough
 -- to take a tight gap (never one that overlaps a car). Players always get room, and more in front of
--- them, so an NPC never cuts in just ahead of someone.
-local function landingClear(car, link, now: number, tight: boolean): boolean
+-- them, so an NPC never cuts in just ahead of someone. Roadwork or a train crossing there counts as
+-- taken. `reach` (optional) is how far past toS the stretch runs (default: the car's front).
+local function landingClear(car, link, now: number, tight: boolean, reach: number?): boolean
 	local lane = link.lane
 	local back = if link.corner then Config.Map.TurnRadius * 2 else 0 -- a turning car lands behind toS
-	local from, to = link.toS - back - car.length / 2, link.toS + car.length / 2
+	local from, to = link.toS - back - car.length / 2, link.toS + (reach or car.length / 2)
 	local margin = if tight then 0 else 6
+	for _, blocker in blockers do
+		if blocker.kind ~= "Signal" and blocker.road == lane.road and (blocker.laneIndex == nil or blocker.laneIndex == lane.index) then
+			if blocker.s - car.length < to and blocker.sEnd + car.length > from then
+				return false
+			end
+		end
+	end
 	for _, other in cars do
 		if other ~= car and not other.dead and not other.flung then
 			local s = if other.lane == lane then other.s elseif other.toLane == lane then other.s + other.toOffset else nil
@@ -1001,7 +1017,10 @@ local function approachLink(car, now: number): (number?, number?)
 		cap = math.min(cap or math.huge, CITY.TurnSpeed)
 	end
 	local tight = car.waitSince ~= nil and now - car.waitSince >= CITY.MergeWaitSeconds
-	if landingClear(car, link, now, tight) then
+	-- Going straight across a junction, it only sets off when there's room to stop past the crossing
+	-- street on the far side: a queue there must never leave it parked across the junction.
+	local reach = if link.corner == nil and link.side == 0 then Config.Map.LaneWidth + car.length + car.personality.minGap else nil
+	if landingClear(car, link, now, tight, reach) then
 		car.waitSince = nil
 		return nil, cap
 	end
@@ -1264,16 +1283,44 @@ end
 -- Traffic bubble: spawn and despawn around drivers
 --------------------------------------------------------------------------------------------------
 
+-- Is any driver downtown, or close enough to see it? Then every downtown road has traffic at once
+-- (they're short and all linked), so cars never vanish as they turn onto a street that's switched off.
+local function downtownActive(): boolean
+	for _, track in tracks do
+		if track.road.kind ~= "highway" then
+			return true
+		end
+		if track.position then
+			for _, road in roads do
+				if road.kind ~= "highway" then
+					for _, lane in road.lanes do
+						local _, distance = LaneMath.project(lane.path, track.position)
+						if distance < CITY.TrafficRadius then
+							return true
+						end
+					end
+				end
+			end
+		end
+	end
+	return false
+end
+
 -- Which stretches of a road need traffic right now. A highway keeps the jam around each driver on it
 -- (and beside drivers on a ramp or downtown street nearby, so it doesn't vanish next to them).
--- Downtown roads are short: the whole road has traffic while any driver is near it.
-local function windowsFor(road, now: number)
+-- Downtown roads have traffic along their whole length while downtown is active (downtownActive).
+local function windowsFor(road, now: number, cityActive: boolean)
 	local windows, playerS = {}, {}
 	local highway = road.kind == "highway"
+	if not highway and cityActive then
+		table.insert(windows, { 0, road.length })
+	end
 	for _, track in tracks do
 		if track.road == road then
 			local s = track.s + track.v * (now - track.at)
-			table.insert(windows, if highway then { s - BEHIND_WINDOW, s + AHEAD_WINDOW } else { 0, road.length })
+			if highway then
+				table.insert(windows, { s - BEHIND_WINDOW, s + AHEAD_WINDOW })
+			end
 			table.insert(playerS, s)
 		elseif track.position then
 			local s, distance = 0, math.huge
@@ -1283,11 +1330,12 @@ local function windowsFor(road, now: number)
 					s, distance = laneS, laneDistance
 				end
 			end
-			-- A driver on another highway (crossing over or under this one) has their own jam: this
-			-- one only keeps traffic beside drivers on a ramp or downtown street.
-			local watching = not (highway and track.road.kind == "highway")
-			if watching and distance < (if highway then CITY.HighwayViewRadius else CITY.TrafficRadius) then
-				table.insert(windows, if highway then { s - BEHIND_WINDOW, s + BEHIND_WINDOW } else { 0, road.length })
+			-- A highway keeps traffic beside drivers on a ramp or downtown street nearby (a driver on
+			-- another highway, crossing over or under, has their own jam). Right beside it, on a ramp
+			-- sharing its asphalt, they see as far ahead as from inside the jam.
+			if highway and track.road.kind ~= "highway" and distance < CITY.HighwayViewRadius then
+				local ahead = if distance < Config.Map.LaneWidth * 2.5 then AHEAD_WINDOW else BEHIND_WINDOW
+				table.insert(windows, { s - BEHIND_WINDOW, s + ahead })
 			end
 			if distance < MIN_SPAWN_GAP then
 				table.insert(playerS, s) -- right beside this road: no cars pop into existence next to them
@@ -1407,8 +1455,9 @@ local function manage(now: number)
 	local multiplier = if now < densityUntil then densityMultiplier else 1
 
 	local bubbles = {}
+	local cityActive = downtownActive()
 	for _, road in roads do
-		bubbles[road] = windowsFor(road, now)
+		bubbles[road] = windowsFor(road, now, cityActive)
 	end
 
 	-- 1) Despawn cars that left every bubble.
@@ -1493,6 +1542,24 @@ end
 -- are: jam-only things (fender benders, joining, neighbours) check this, or track.road == mainRoad.
 function TrafficService.isJamRoad(road): boolean
 	return road ~= nil and jamRoads[road] == true
+end
+
+-- Is this driver on a ramp lane running right beside a jam road, where the two share asphalt (an
+-- exit's lane before its gate, an on-ramp's last stretch)? For the jam's purposes they're still in it.
+function TrafficService.isBesideJam(track): boolean
+	if not track or track.road.kind ~= "ramp" then
+		return false
+	end
+	local position = track.position or (LaneMath.sample(track.lane.path, track.s))
+	for road in jamRoads do
+		for _, lane in road.lanes do
+			local _, distance = LaneMath.project(lane.path, position)
+			if distance < Config.Map.LaneWidth * 2.5 then
+				return true
+			end
+		end
+	end
+	return false
 end
 
 function TrafficService.getRoads()
@@ -1613,20 +1680,45 @@ end
 
 local TRAIN_LENGTH = 520 -- studs, when the ground either side of the road is clear that far
 local TRAIN_MIN_LENGTH = 60 -- shorter than this and there's no train: the crossing is refused
+local TRAIN_PROBE_STEP = 5 -- studs between the lane points trainClearance checks
 
--- How far from the road's centre the ground along `across` stays clear of every other road (and of
--- this road further along, round a bend) at train height, up to `reach`. The train sweeps through
--- whatever is in that band, cars included, so it must never cross downtown or a ramp.
-local function trainClearance(road, s: number, centre: Vector3, across: Vector3, reach: number): number
-	for d = 0, reach, 15 do
-		for _, up in { 1, 12 } do
-			local hit = RoadNetwork.project(centre + across * d + Vector3.new(0, up, 0))
-			if hit and (hit.road ~= road or math.abs(hit.s - s) > 40) then
-				return d
+-- How far from the road's centre the ground on each side (along `across`, then `-across`) stays
+-- clear of every other road, and of this road further along round a bend, at train height, up to
+-- `reach`. The train sweeps through whatever is in that band, cars included, so it must never cross
+-- downtown or a ramp. It walks every lane in short steps, ends included, so a junction corner where
+-- two streets stop counts too.
+local function trainClearance(road, s: number, centre: Vector3, across: Vector3, reach: number): (number, number)
+	local flatAcross = Vector3.new(across.X, 0, across.Z)
+	flatAcross = if flatAcross.Magnitude > 1e-3 then flatAcross.Unit else Vector3.xAxis
+	local plus, minus = reach, reach
+	for _, other in roads do
+		for _, lane in other.lanes do
+			local points, cum = lane.path.points, lane.path.cum
+			for i = 1, #points - 1 do
+				local a, b = points[i], points[i + 1]
+				local pieces = math.max(1, math.ceil((b - a).Magnitude / TRAIN_PROBE_STEP))
+				for k = 0, pieces do
+					local t = k / pieces
+					local laneS = cum[i] + (cum[i + 1] - cum[i]) * t
+					if other ~= road or math.abs(laneS - s) > 40 then
+						local offset = a:Lerp(b, t) - centre
+						if offset.Y > -8 and offset.Y < 16 then -- a car there would meet the train's body
+							local flat = Vector3.new(offset.X, 0, offset.Z)
+							local along = flat:Dot(flatAcross)
+							if (flat - flatAcross * along).Magnitude < Config.Map.LaneWidth then
+								if along >= 0 then
+									plus = math.min(plus, along)
+								else
+									minus = math.min(minus, -along)
+								end
+							end
+						end
+					end
+				end
 			end
 		end
 	end
-	return reach
+	return plus, minus
 end
 
 -- A freight train crosses the whole road at distance s. Everyone waits. Everyone rages.
@@ -1649,8 +1741,8 @@ function TrafficService.addTrainCrossing(road, s: number, duration: number): boo
 	-- It runs from fully off the road on one side to fully off it on the other, so it needs clear
 	-- ground its own length past the road edge both ways; a shorter train fits a tighter spot.
 	local reach = roadWidth / 2 + TRAIN_LENGTH
-	local clear = math.min(trainClearance(road, s, centre, across, reach), trainClearance(road, s, centre, -across, reach))
-	local trainLength = math.min(TRAIN_LENGTH, clear - roadWidth / 2 - 10)
+	local clearOneSide, clearOtherSide = trainClearance(road, s, centre, across, reach)
+	local trainLength = math.min(TRAIN_LENGTH, math.min(clearOneSide, clearOtherSide) - roadWidth / 2 - 10)
 	if trainLength < TRAIN_MIN_LENGTH then
 		return false
 	end

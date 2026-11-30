@@ -31,8 +31,8 @@ Config.Demo = {
 	--   "Winding"  curves, a river bridge, a loop that crosses over itself, a tunnel (about 5,900 studs)
 	--   "Straight" the original 3,000-stud highway
 	Layout = "City",
-	Origin = Vector3.new(2500, 1, 0), -- where the map sits (Winding and Straight start here, City's downtown
-	-- corner is here). Move it if it overlaps your map.
+	Origin = Vector3.new(2500, 1, 0), -- where the map sits (Winding and Straight start here; for City it's
+	-- layout (0, 0): downtown's south-west corner is 600 studs toward -Z). Move it if it overlaps your map.
 	Heading = 0, -- degrees, turns the whole map; 0 = Winding and Straight start toward -Z. The City map
 	-- spreads about 1,250 studs toward -X, 600 toward +X, 1,200 toward -Z and 450 toward +Z from Origin.
 	Lanes = 4,

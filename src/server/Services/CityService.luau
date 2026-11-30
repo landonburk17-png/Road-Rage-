@@ -61,7 +61,7 @@ local PATROL_EVERY = 0.5 -- seconds between downtown checks
 local PASS_ZONE = 20 -- studs before an open gate from where a driver counts as going through it
 local SEND_BACK_EVERY = 3 -- seconds: at most one send-back per player this often
 local RETURN_STEP = 20 -- studs to step back when the spot to return a player to is taken
-local RETURN_TRIES = 10
+local RETURN_PLAYER_GAP = 24 -- studs: never return a car this close to another player's car in that lane
 local CLOSED_TOAST = "⛔ Downtown's closed! Back into the jam you go 🚗"
 
 local CityService = {}
@@ -76,6 +76,7 @@ local exits = {} -- [exit name] = road: ramps that leave the main road
 local onRamps = {} -- [road] = distance from which the on-ramp runs right beside the main road
 local shortcuts = {}
 local passes = {} -- [Player] = true: came downtown through an open gate (or an ungated exit)
+local justPlaced = {} -- { { lane, s, at } }: where players were just put back (their tracks lag a moment)
 local lastMain = {} -- [Player] = { lane, s, at }: their last spot on the jam road
 local sentBackAt = {} -- [Player] = os.clock() of their last send-back
 
@@ -326,45 +327,83 @@ end
 -- Patrol: nobody gets downtown without an open gate
 --------------------------------------------------------------------------------------------------
 
+-- Is another player's car in this lane within RETURN_PLAYER_GAP of distance s? Counts the spots
+-- other players were put back at a moment ago, before their tracks catch up.
+local function playerNear(lane, s: number, exclude: Player, now: number): boolean
+	for _, spot in justPlaced do
+		if spot.lane == lane and now - spot.at < 2 and math.abs(spot.s - s) < RETURN_PLAYER_GAP then
+			return true
+		end
+	end
+	for _, other in Players:GetPlayers() do
+		if other ~= exclude then
+			local track = TrafficService.getTrack(other)
+			if track and track.lane == lane and math.abs(track.s + track.v * (now - track.at) - s) < RETURN_PLAYER_GAP then
+				return true
+			end
+		end
+	end
+	return false
+end
+
 -- Puts a player back on the jam road where they last were (or, with no recent spot, the nearest
--- bit of it), never onto roadwork or a paid convoy, and tells them why.
+-- bit of it), and tells them why. Never onto roadwork, a train, a paid convoy or another player's
+-- car: it tries every lane at that distance, then steps back (never ahead: no shortcut through
+-- here) toward the start of the road until a spot is free.
 local function sendBack(player: Player, track, now: number)
 	if now - (sentBackAt[player] or -math.huge) < SEND_BACK_EVERY then
 		return
 	end
-	sentBackAt[player] = now
 	local main = RoadNetwork.getMainRoad()
 	local last = lastMain[player]
-	local lane, s = nil, 0
+	local first, s = nil, 0
 	if last and now - last.at < CITY.ReturnMemorySeconds then
-		lane, s = last.lane, last.s
+		first, s = last.lane, last.s
 	else
 		local position = (LaneMath.sample(track.lane.path, track.s))
 		local best = math.huge
 		for _, candidate in main.lanes do
 			local candidateS, distance = LaneMath.project(candidate.path, position)
 			if distance < best then
-				best, lane, s = distance, candidate, candidateS
+				best, first, s = distance, candidate, candidateS
 			end
 		end
 	end
-	if not lane then
+	if not first then
 		return
 	end
-	s = math.clamp(s, 30, math.max(30, lane.path.length - 60))
-	local found = false
-	for _ = 1, RETURN_TRIES do
-		if TrafficService.canPlaceAt(lane, s, RETURN_STEP) then
-			found = true
+	local lanes = { first } -- their own lane first; every lane shares one distance axis
+	for _, lane in main.lanes do
+		if lane ~= first then
+			table.insert(lanes, lane)
+		end
+	end
+	s = math.clamp(s, 30, math.max(30, first.path.length - 60))
+	local spotLane = nil
+	while true do
+		for _, lane in lanes do
+			if TrafficService.canPlaceAt(lane, s, RETURN_STEP) and not playerNear(lane, s, player, now) then
+				spotLane = lane
+				break
+			end
+		end
+		if spotLane or s <= 30 then
 			break
 		end
-		s = math.max(30, s - RETURN_STEP) -- back, never ahead: no shortcut through here
+		s = math.max(30, s - RETURN_STEP)
 	end
-	if not found then
-		return -- a paid roadblock or convoy right there: try again in a moment
+	if not spotLane then
+		return -- nowhere free all the way back to the start: try again on the next check
 	end
-	TrafficService.clearSpot(lane, s, RETURN_STEP)
-	if VehicleService.placeOnLane(player, LaneMath.cframeAt(lane.path, s)) then
+	TrafficService.clearSpot(spotLane, s, RETURN_STEP)
+	if VehicleService.placeOnLane(player, LaneMath.cframeAt(spotLane.path, s)) then
+		sentBackAt[player] = now
+		for i = #justPlaced, 1, -1 do
+			if now - justPlaced[i].at >= 2 then
+				table.remove(justPlaced, i)
+			end
+		end
+		table.insert(justPlaced, { lane = spotLane, s = s, at = now })
 		Effect:FireClient(player, "Toast", { text = CLOSED_TOAST })
 	end
 end

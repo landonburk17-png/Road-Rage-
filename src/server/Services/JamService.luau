@@ -1012,10 +1012,11 @@ end
 -- Fender bender: the whole jam stops; a honk chorus clears it
 --------------------------------------------------------------------------------------------------
 
--- In the jam right now: on the main road, not downtown (downtown keeps moving in a fender bender).
+-- In the jam right now: on the jam road, or on a ramp lane right beside it (an exit's lane before its
+-- gate). Not downtown: downtown keeps moving in a fender bender.
 local function inJam(player: Player): boolean
 	local track = TrafficService.getTrack(player)
-	return track ~= nil and TrafficService.isJamRoad(track.road)
+	return track ~= nil and (TrafficService.isJamRoad(track.road) or TrafficService.isBesideJam(track))
 end
 
 local function playersInJam()
