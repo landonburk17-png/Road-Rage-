@@ -321,7 +321,8 @@ local function pickJoinSpot(player: Player, road)
 	for _ = 1, 8 do
 		local lane = lanes[rng:NextInteger(1, #lanes)]
 		local s = rng:NextNumber(150, math.max(200, road.length * 0.35))
-		if not playerNear(lane, s, player) then
+		-- Same rule as spotBeside: never onto roadwork or a train crossing, never by deleting a paid convoy.
+		if not playerNear(lane, s, player) and TrafficService.canPlaceAt(lane, s, JC.JoinPocket) then
 			return lane, s, nil
 		end
 	end
@@ -360,6 +361,8 @@ function JamService.join(player: Player, auto: boolean?): boolean
 	if not VehicleService.placeOnLane(player, LaneMath.cframeAt(lane.path, s)) then
 		return false
 	end
+	-- A pending auto-join must not fire before the traffic has tracked the new spot (a second teleport).
+	joinAt[player] = nil
 	offRoadSince[player] = nil
 	joinedJamAt[player] = os.clock()
 	JamEvent:FireClient(player, "Joined", { buddy = if buddy then buddy.DisplayName else nil })
@@ -383,6 +386,7 @@ function JamService.placeBeside(player: Player, buddy: Player): boolean
 	if not VehicleService.placeOnLane(player, LaneMath.cframeAt(lane.path, s)) then
 		return false
 	end
+	joinAt[player] = nil -- same as join: no second teleport from a pending auto-join
 	offRoadSince[player] = nil
 	joinedJamAt[player] = os.clock()
 	return true
@@ -412,16 +416,30 @@ local function driveAway(player: Player)
 	end
 	local now = os.clock()
 	if now - (lastEscape[player] or -math.huge) < JC.EscapeMinInterval then
+		if skipping then
+			-- Matched right after an ordinary Drive Away: too soon to part the lane again, but the skip
+			-- itself still goes through (the button said SKIP).
+			skipHook(player, true)
+		end
 		return
 	end
-	if TrafficService.openEscape(player, JC.EscapeDuration, true) == 0 then
+	local inLane, othersAside = TrafficService.openEscape(player, JC.EscapeDuration, true)
+	if inLane == 0 then
+		-- Nothing to part: don't burn the charge or the rage. Cars already aside for someone else's
+		-- Drive Away or a match corridor only wait for THAT player, so they'd pull back in on top of
+		-- you once they're past: they wait for you too (free, the lane was already open, and no shove).
+		-- Not for a racer: a racer is never handed a parted lane for free.
+		if othersAside > 0 and not inCommute(player) then
+			lastEscape[player] = now
+			TrafficService.openEscape(player, JC.EscapeDuration)
+		end
 		if skipping then
 			lastEscape[player] = now
 			skipHook(player, true) -- nothing to part, but the skip still counts
 		else
 			toast(player, "💨 The lane ahead is already clear. Floor it!")
 		end
-		return -- nothing to part: don't burn the charge or the rage
+		return
 	end
 	local free = now >= (escapeReadyAt[player] or 0)
 	if skip == "plain" and not free then
