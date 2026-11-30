@@ -117,7 +117,7 @@ The algorithm and your retention both live or die here.
 
 ## Maps (backlog)
 
-1. **Interstate** (the demo highway, done): straight 4-lane gridlock.
+1. **The Commute** (the demo road, done, `RoadLayout.Layouts.Winding`): about 5,900 studs of 4-lane gridlock that S-bends, climbs onto a cable bridge over a river, loops 270° and crosses over its own approach (overpass above, underpass below), then curves through a lit tunnel under a hill. Every landmark is a 10-second clip: the jam frozen on the bridge, the player you just ditched passing under you, everyone honking in the tunnel. `Config.Demo.Layout = "Straight"` brings back the old straight Interstate.
 2. **Downtown Grid:** traffic lights, pedestrians, double-parked delivery vans.
 3. **The Bridge:** drawbridge events, one-lane merges, a toll plaza.
 4. **School Zone:** speed traps, crossing guards, buses that stop *everywhere*.
@@ -141,6 +141,7 @@ Each map is a new `Workspace.RoadRage.Roads.<Road>` with lanes. The traffic syst
 | Yell-to-rage (mic loudness) | ⚠️ Built, needs testing on a real voice account |
 | HUD, shop UI, screen and camera effects, mobile buttons | ✅ Built (functional, not art-directed) |
 | Demo highway builder | ✅ Built |
+| Winding demo road (2026-11-30): curves, river bridge, self-crossing overpass/underpass, tunnel. `RoadNetwork` loads roads and gives every lane one shared distance axis, height-aware lane matching, neighbours ignore cars on another level, commute par 6:00 | ⚠️ Built, needs Studio test (drive the loop and the tunnel; check traffic under the overpass) |
 | Economy + menu merge prep: one wallet (HostBridge), RoadRageV1 migration, cash packs in our ProcessReceipt, CHAOS abilities ported (EMP, Launch, Explode, Nuke) | ⚠️ Built, off until `Config.Economy.Unified` + host script edits (see `docs/MONETIZATION.md`) |
 | Anti-exploit pass: remote arg checks, receipt lock, save sanitizing, commute teleport check | ✅ Built (2026-11-30), needs Studio test |
 | SabotageService repaired (2026-11-30): the PR #3 merge had dropped an `end` (the add-on server could not start at all) and left a second, broken `processReceipt`. Both fixed; one receipt handler with the in-flight lock and the cash-pack branch. A Robux sabotage that can't land for a player whose save didn't load now waits for Roblox to redeliver it instead of banking a token that would never be saved | ⚠️ Fixed, needs Studio test |

@@ -5,6 +5,14 @@
 	A Path is an ordered list of points plus cumulative distances, so we can ask
 	"where is the point s studs along this lane?"  -> sample / cframeAt
 	"how far along the lane is this position?"     -> project
+
+	Stations: by default s is the lane's own length. A road can instead give every lane the same
+	`stations` (distances measured along the road's centreline, see RoadNetwork), so s means the
+	same spot across the road in every lane, even on curves where the inner lane is shorter.
+	The traffic sim compares s between lanes (gaps, lane changes, "alongside"), so this matters.
+
+	Height: project() counts height difference, so a car on a road that passes under another
+	road (or through a tunnel under a hill) never snaps to the road above it.
 ]]
 
 export type Path = {
@@ -16,12 +24,27 @@ export type Path = {
 local LaneMath = {}
 
 local CORNER_BLEND = 12 -- studs over which the facing direction blends around a corner
+-- project(): a car's root sits a few studs above the road surface, so height differences inside
+-- this band are free. Beyond it they count HEIGHT_WEIGHT times as much as horizontal distance.
+-- Roads stacked on top of each other are 25+ studs apart, so (25 - 8) x 4 = 68 studs: the far lane of
+-- your own road (42 studs over) still beats the road above or below you.
+local HEIGHT_BAND = 8
+local HEIGHT_WEIGHT = 4
 
-function LaneMath.build(points: { Vector3 }): Path
+-- `stations` (optional): cumulative distance for each point, shared by all lanes of a road.
+-- Must start at 0, be the same length as `points`, and never decrease.
+function LaneMath.build(points: { Vector3 }, stations: { number }?): Path
 	assert(#points >= 2, "LaneMath.build needs at least 2 points")
 	local cum = { 0 }
-	for i = 2, #points do
-		cum[i] = cum[i - 1] + (points[i] - points[i - 1]).Magnitude
+	if stations then
+		assert(#stations == #points, "LaneMath.build: stations and points differ in length")
+		for i = 2, #points do
+			cum[i] = math.max(stations[i] - stations[1], cum[i - 1])
+		end
+	else
+		for i = 2, #points do
+			cum[i] = cum[i - 1] + (points[i] - points[i - 1]).Magnitude
+		end
 	end
 	return { points = points, cum = cum, length = cum[#points] }
 end
@@ -56,10 +79,12 @@ function LaneMath.sample(path: Path, s: number): (Vector3, Vector3)
 	local points, cum = path.points, path.cum
 	local a, b = points[i], points[i + 1]
 	local segLen = cum[i + 1] - cum[i]
-	if segLen < 1e-6 then
-		return a, -Vector3.zAxis
+	local segDir = direction(a, b)
+	if segLen < 1e-6 or segDir == nil then
+		return a, segDir or -Vector3.zAxis
 	end
-	local forward = (b - a) / segLen
+	local segForward: Vector3 = segDir
+	local forward: Vector3 = segForward
 	local position = a:Lerp(b, (s - cum[i]) / segLen)
 
 	-- Blend the direction near corners so cars turn smoothly instead of snapping.
@@ -78,7 +103,7 @@ function LaneMath.sample(path: Path, s: number): (Vector3, Vector3)
 		end
 	end
 	if forward.Magnitude < 1e-3 then
-		forward = (b - a) / segLen
+		forward = segForward
 	end
 	return position, forward.Unit
 end
@@ -93,8 +118,9 @@ function LaneMath.cframeAt(path: Path, s: number, lateral: number?, height: numb
 	return CFrame.fromMatrix(position + right * (lateral or 0) + up * (height or 0), right, up, -forward)
 end
 
--- Closest point on the path to `position` (ignoring height).
--- Returns s (distance along the path) and the horizontal distance away from it.
+-- Closest point on the path to `position`. Matches horizontally, then adds any height difference
+-- beyond HEIGHT_BAND, so the road you're actually on wins over a road above or below you.
+-- Returns s (distance along the path) and that distance away from it.
 function LaneMath.project(path: Path, position: Vector3): (number, number)
 	local bestS, bestDistSq = 0, math.huge
 	local points, cum = path.points, path.cum
@@ -105,7 +131,8 @@ function LaneMath.project(path: Path, position: Vector3): (number, number)
 		local lenSq = abX * abX + abZ * abZ
 		local t = if lenSq > 0 then math.clamp((apX * abX + apZ * abZ) / lenSq, 0, 1) else 0
 		local dx, dz = apX - abX * t, apZ - abZ * t
-		local distSq = dx * dx + dz * dz
+		local dy = math.max(0, math.abs(position.Y - (a.Y + (b.Y - a.Y) * t)) - HEIGHT_BAND) * HEIGHT_WEIGHT
+		local distSq = dx * dx + dz * dz + dy * dy
 		if distSq < bestDistSq then
 			bestDistSq = distSq
 			bestS = cum[i] + (cum[i + 1] - cum[i]) * t

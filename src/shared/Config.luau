@@ -18,10 +18,22 @@ Config.Map = {
 }
 
 Config.Demo = {
-	BuildIfMissing = true, -- builds a 4-lane test highway if Workspace.RoadRage.Roads doesn't exist yet
-	Origin = Vector3.new(2500, 1, 0), -- start of the demo road (it runs toward -Z). Move it if it overlaps your map.
+	-- Builds a road (DemoMapBuilder) if Workspace.RoadRage.Roads doesn't exist yet.
+	BuildIfMissing = true,
+	-- Which shape from shared/RoadLayout: "Winding" (curves, a river bridge, a loop that crosses over
+	-- itself, a tunnel; about 5,900 studs) or "Straight" (the original 3,000-stud highway).
+	Layout = "Winding",
+	Origin = Vector3.new(2500, 1, 0), -- start of the demo road. Move it if it overlaps your map.
+	Heading = 0, -- degrees; 0 = the road starts toward -Z. The Winding road spreads about 750 studs
+	-- toward -X, 550 toward +X and 3,350 toward -Z from Origin.
 	Lanes = 4,
-	Length = 3000,
+	Step = 12, -- studs between centreline samples (smaller = smoother curves, more parts)
+	Shoulder = 8, -- studs of shoulder on each side of the lanes
+	WallHeight = 14, -- invisible side walls. Must stay under the gap to a road passing overhead
+	TunnelHeight = 22, -- tunnel ceiling above the road
+	PillarSpacing = 48, -- studs between pillar pairs under raised road
+	BuildGround = true, -- a grass ground and the river under the demo road
+	MinRoadGap = 25, -- the builder warns when two stretches of road are closer than this in height where they cross
 }
 
 Config.Vehicle = {
@@ -84,6 +96,7 @@ Config.Jam = {
 
 	-- Neighbours: who you're stuck next to.
 	ChatRadius = 45, -- studs. Inside this you're "next to" someone. Keep it under the voice range.
+	NeighborMaxHeightGap = 12, -- studs. A car on the overpass above you isn't your neighbour
 	MaxNeighborsShown = 3,
 	RowTapGuard = 0.5, -- seconds a neighbour row ignores taps after it changes hands (no mis-taps)
 	ScanInterval = 0.25,
@@ -203,9 +216,9 @@ Config.Rage = {
 Config.Commute = {
 	StartOffset = 60, -- where the timer starts if there's no Workspace.RoadRage.StartLine part
 	FinishOffset = 60, -- distance before the road's end if there's no FinishLine part
-	ParTime = 180, -- seconds; beat it to clock in "on time"
+	ParTime = 360, -- seconds; beat it to clock in "on time" (the Winding road is ~5,900 studs of jam)
 	ClockStartMinutes = 8 * 60 + 45, -- the in-game clock starts at 8:45 AM...
-	ClockSecondsPerRealSecond = 5, -- ...so 180 real seconds lands exactly on 9:00 AM
+	ClockSecondsPerRealSecond = 2.5, -- ...so 360 real seconds lands exactly on 9:00 AM (Straight road: 180 and 5)
 	BaseReward = 100,
 	OnTimeBonusPerSecond = 2,
 	SabotageHitBonus = 15,
