@@ -14,6 +14,8 @@ local Remotes = require(Shared:WaitForChild("Remotes"))
 
 local VehicleService = {}
 
+local lastTeleport = setmetatable({}, { __mode = "k" }) -- [Player] = os.clock() of our last placeOnLane
+
 -- The outermost Model containing `inst`, stopping below Workspace and folders.
 local function carModelFor(inst: Instance): Model?
 	local model = inst:FindFirstAncestorWhichIsA("Model")
@@ -90,9 +92,17 @@ function VehicleService.placeOnLane(player: Player, laneCFrame: CFrame): boolean
 			part.AssemblyAngularVelocity = Vector3.zero
 		end
 	end
+	lastTeleport[player] = os.clock()
 	-- If the driver's client owns the car's physics, it zeroes momentum on its side too.
 	Remotes.event("Effect"):FireClient(player, "Teleported", {})
 	return true
+end
+
+-- Seconds since the server last teleported this player's car (math.huge if never).
+-- CommuteService uses it to tell our own teleports apart from an exploiter's.
+function VehicleService.secondsSinceTeleport(player: Player): number
+	local at = lastTeleport[player]
+	return if at then os.clock() - at else math.huge
 end
 
 --------------------------------------------------------------------------------------------------

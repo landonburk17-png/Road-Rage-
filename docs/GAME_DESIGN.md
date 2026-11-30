@@ -111,6 +111,7 @@ Each map is a new `Workspace.RoadRage.Roads.<Road>` with lanes. The traffic syst
 | Yell-to-rage (mic loudness) | ⚠️ Built, needs testing on a real voice account |
 | HUD, shop UI, screen and camera effects, mobile buttons | ✅ Built (functional, not art-directed) |
 | Demo highway builder | ✅ Built |
+| Anti-exploit pass: remote arg checks, receipt lock, save sanitizing, commute teleport check | ✅ Built (2026-11-30), needs Studio test |
 | Developer Products created and IDs filled in | ❌ You do this in Creator Hub |
 | Horn/siren/train sound IDs | ❌ Fill in `Config.Sounds` |
 | FTUE tooltips, garage, cosmetics, job titles, more maps | ❌ Backlog |
