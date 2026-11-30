@@ -10,6 +10,7 @@ local Shared = ReplicatedStorage:WaitForChild("RoadRage")
 local Remotes = require(Shared:WaitForChild("Remotes"))
 local CommuteService = require(script.Parent:WaitForChild("CommuteService"))
 local DataService = require(script.Parent:WaitForChild("DataService"))
+local JamService = require(script.Parent:WaitForChild("JamService"))
 local RageService = require(script.Parent:WaitForChild("RageService"))
 local SabotageService = require(script.Parent:WaitForChild("SabotageService"))
 local TrafficService = require(script.Parent:WaitForChild("TrafficService"))
@@ -38,6 +39,7 @@ function StateService.start()
 					revenge = SabotageService.getRevenge(player),
 					cooldowns = SabotageService.getCooldowns(player),
 					hostLinked = HostBridge.isLinked(), -- host registered its hooks (Explode/Nuke usable)
+					jam = JamService.getState(player), -- neighbours, Drive Away charge, join button
 				})
 			end
 		end

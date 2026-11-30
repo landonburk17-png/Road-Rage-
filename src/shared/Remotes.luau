@@ -3,8 +3,8 @@
 	Remotes: every network message, named in one place.
 	The server creates them when this module is first required; clients wait for them.
 
-	Server -> client:  State, Standings, Announce, Effect
-	Client -> server:  Honk, VoiceRage, ActivateRage, StartCommute, BuyItem (RemoteFunction)
+	Server -> client:  State, Standings, Announce, Effect, JamEvent
+	Client -> server:  Honk, VoiceRage, ActivateRage, StartCommute, JamAction, BuyItem (RemoteFunction)
 
 	Every client -> server message is type-checked and rate-limited on the server.
 ]]
@@ -13,7 +13,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
 local FOLDER_NAME = "RoadRageRemotes"
-local EVENTS = { "State", "Standings", "Announce", "Effect", "Honk", "VoiceRage", "ActivateRage", "StartCommute" }
+local EVENTS = { "State", "Standings", "Announce", "Effect", "Honk", "VoiceRage", "ActivateRage", "StartCommute", "JamAction", "JamEvent" }
 local FUNCTIONS = { "BuyItem" }
 
 local folder: Instance

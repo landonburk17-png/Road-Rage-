@@ -1,5 +1,6 @@
 --[[
-	InputController: honk, rage and shop on keyboard, gamepad and the on-screen buttons.
+	InputController: honk, rage, shop, quick chat and Drive Away on keyboard, gamepad and the
+	on-screen buttons.
 	Key bindings live in Config.Controls.
 ]]
 
@@ -56,6 +57,16 @@ function Input.start(ctx)
 			Input.rage()
 		elseif key == keys.Shop or key == keys.GamepadShop then
 			controllers.ShopController.toggle()
+		elseif Config.Jam.Enabled and controllers.JamController then
+			local jam = controllers.JamController
+			local line = if jam.isChatOpen() then jam.lineForKey(key) else nil
+			if line then
+				jam.sendLine(line)
+			elseif key == keys.QuickChat or key == keys.GamepadQuickChat then
+				jam.toggleChat()
+			elseif key == keys.DriveAway or key == keys.GamepadDriveAway then
+				jam.driveAway()
+			end
 		end
 	end)
 end

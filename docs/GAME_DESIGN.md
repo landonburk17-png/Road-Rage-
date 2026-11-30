@@ -16,14 +16,33 @@ Every feature has to serve at least one of these. If it serves none, cut it.
 
 ## Core loop
 
+**The traffic jam is the game.** Traffic is bumper to bumper. You crawl up beside other players, close enough to talk (proximity voice, or quick chat and honks without voice). If you like them, you ride the jam together. If you don't, you **DRIVE AWAY**.
+
 | Timescale | Loop |
 |---|---|
-| **10 seconds** | Get stuck → honk / yell → NPC reacts (yields, gets spiteful, brake-checks you) → find a gap → floor it |
+| **10 seconds** | Pull up next to someone → "👋 Hey neighbor!" / yell / honk → hang out, or hit DRIVE AWAY and squeeze out as the jam parts |
+| **30 seconds** | Get stuck → honk / yell → NPC reacts (yields, gets spiteful, brake-checks you) → the next lane starts moving → merge |
 | **1 commute (~3 min)** | START COMMUTE → on-ramp → weave, sabotage, survive → clock in at EXIT 42 → cash + time + kill-feed glory |
 | **Session (20-40 min)** | Commute again → spend cash on sabotages/boosts → get revenge → chase a PB → "one more run" |
 | **Week** | Daily rewards → weekly update / event (Mega Rush Hour, new map, new NPC) → leaderboards reset |
 
 ## Systems
+
+### The jam (`JamService` + `JamController` + TrafficService jam mode)
+The social core. All numbers are in `Config.Jam` (`Enabled = false` brings back the free-flowing highway).
+
+| Piece | How it works | Pillar | The 10-second clip |
+|---|---|---|---|
+| **Bumper-to-bumper traffic** | NPC spacing drops to about one car length, and every NPC's speed is capped by a stop-and-go wave that rolls backwards up the road. Each lane is out of phase, so the other lane always looks faster. | 1 | Your lane is dead stopped while the next lane creeps past you. Again. |
+| **Neighbours** | Anyone within `ChatRadius` studs is "next to" you. A card shows who, which side, how long, and 🎙 if they have voice. "Alex pulled up on your left!" | 2 | A stranger rolls up, you both hit 👋, then argue about who's later for work. |
+| **Quick chat** | 10 preset lines (`shared/QuickChat`) pop as a bubble over your car for players nearby. Preset text, so no filtering needed. Keys: G, then 1-9/0. | 5 | "🙄 Nice blinker" bubble over the car that just cut you off. |
+| **DRIVE AWAY** | The NPCs ahead in your lane pull aside, hazards on, and wait until you're past. Free every 35 s, or pay 20 rage (nothing is charged if the lane ahead is already clear). Racers get the parted lane but not the shove, and paid sabotage convoys don't move. The player you left gets a "drove away from you. Rude." and a little rage. | 2, 3, 4 | The jam parts like a curtain and you squeeze out while your ex-neighbour sits there. |
+| **Tune out** | A personal mute per neighbour: their voice stops reaching you (AudioDeviceInput access list), their bubbles hide, their honks stop filling your rage. Roblox's mute/block still work. | 5 + safety | n/a: this is the "I don't like you" button that isn't drama. |
+| **Jam buddies** | +💢5 every 15 s side by side with the same player, only if you crept forward since the last payout (capped at 20/min, no AFK farming). | 2 | "We've been stuck together 4 minutes, we're best friends now." |
+| **Neighbour honks** | Honking with someone next to you adds a little rage to them. | 2, 3 | Honk wars between two cars that can't go anywhere. |
+| **Join the jam** | Cars are dropped into the jam on spawn, right beside another player when there is one, with traffic packed in around them. Fall or drive off the jam road (outside a commute) and you're put back after 8 s. Driving off into RageCity to free-roam is left alone, and so is a garage swap there. A JOIN THE JAM button covers the rest. | 2 | Respawn and land next to the player who just exploded you. |
+
+**Rage hooks:** crawling fills rage at half the usual rate in the jam (everyone crawls), being ditched and being honked at add a little, DRIVE AWAY can spend it, and **Rage Mode** parts the lane ahead as well as launching cars: the ultimate bust-out.
 
 ### The commute (`CommuteService`)
 - START COMMUTE drops your car behind the on-ramp line. The timer starts when you cross `StartLine` and stops at `FinishLine`.
@@ -108,6 +127,8 @@ Each map is a new `Workspace.RoadRage.Roads.<Road>` with lanes. The traffic syst
 | Commute loop, timer, rewards, standings, leaderboard writes | ✅ Built |
 | Sabotage shop (16 items), tokens, cash, Robux flow, Insurance, revenge, anti-grief caps | ✅ Built |
 | Rage meter, honk, Rage Mode (car launching) | ✅ Built |
+| The jam: bumper-to-bumper stop-and-go traffic, neighbours card, quick chat, DRIVE AWAY, tune out, jam buddies, auto-join beside another player | ⚠️ Built (2026-11-30), needs Studio test and tuning |
+| Tune out (per-player voice block via `AudioDeviceInput` access list) | ⚠️ Built, needs testing with two voice accounts in a live server |
 | Yell-to-rage (mic loudness) | ⚠️ Built, needs testing on a real voice account |
 | HUD, shop UI, screen and camera effects, mobile buttons | ✅ Built (functional, not art-directed) |
 | Demo highway builder | ✅ Built |
@@ -116,7 +137,7 @@ Each map is a new `Workspace.RoadRage.Roads.<Road>` with lanes. The traffic syst
 | Developer Products created and IDs filled in | ❌ You do this in Creator Hub |
 | Horn/siren/train sound IDs | ❌ Fill in `Config.Sounds` |
 | FTUE tooltips, garage, cosmetics, job titles, more maps | ❌ Backlog |
-| Window up/down voice muffling, megaphone, quick-chat wheel | ❌ Backlog (`VOICE_CHAT.md`) |
+| Window up/down voice muffling, megaphone | ❌ Backlog (`VOICE_CHAT.md`) |
 | CaptureService share prompts, invites, analytics funnel | ❌ Backlog (`VIRAL_PLAYBOOK.md`) |
 
 None of this has run in Studio yet. Run `/playtest` before trusting it.

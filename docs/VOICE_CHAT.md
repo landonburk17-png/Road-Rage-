@@ -11,7 +11,9 @@ Rule: **every voice feature ships with a non-voice equivalent.**
 |---|---|
 | Yelling at the driver beside you | Honk + floating "📯 HONK!" bubble (built) |
 | Yell-to-rage (mic fills the rage meter) | Honk, sabotages and traffic fill it too (built) |
-| Window down to yell (planned) | Quick-chat wheel: "MOVE!", "Nice blinker 🙄", "SUNDAY DRIVER 👵", "😤" (planned) |
+| Talking to the player stuck next to you | Quick chat: 10 preset lines as bubbles over your car (built, `shared/QuickChat`) |
+| Window down to yell (planned) | Quick chat "😤 MOVE!" and honks (built) |
+| Muting someone you don't like | Tune out hides their bubbles and honk rage too (built) |
 
 ## Setup in Studio
 1. Game Settings → Communication → turn on **Microphone** (voice chat) for the experience.
@@ -25,6 +27,14 @@ Rule: **every voice feature ships with a non-voice equivalent.**
 ### Proximity voice in cars
 Default Roblox spatial voice comes from each player's character, and characters sit in the cars. Pulling up next to someone puts you in earshot. That's the core "yell at the guy next to you" moment, and it costs zero code.
 
+### The jam: who you can hear (`JamService`)
+The whole game is built around voice range. Traffic is bumper to bumper, so you spend most of the game within earshot of someone. The "STUCK NEXT TO" card lists everyone inside `Config.Jam.ChatRadius` (45 studs). Keep that radius a bit under the real voice range so "next to you" on the HUD means you can actually hear each other. **Check the default voice range in Studio** (the `AudioEmitter` under a character and its distance attenuation) and adjust `ChatRadius` to match.
+
+- **🎙 icon:** shown when the neighbour has an `AudioDeviceInput` (Roblox only creates one for voice-eligible players).
+- **🔇 Tune out:** sets the speaker's `AudioDeviceInput.AccessType = Deny` and `SetUserIdAccessList({...listeners who tuned them out})`, so their voice stops reaching you only. It also hides their quick-chat bubbles and stops their honks adding to your rage. It's a personal mute, not a report. Roblox's own mute, block and report stay one tap away in the Roblox menu. **Verify with two voice accounts in a live server:** if the access list doesn't block audio, the bubbles and honk parts still work and the voice part needs a different approach (for example a client-side `AudioInteractionGroup` change).
+- **Drive away** is the main answer to someone you don't want to hear: leave their range.
+- Nothing here records, stores or transmits audio.
+
 ### Yell-to-rage (`src/client/Controllers/VoiceRageController.luau`)
 - Wires an `AudioAnalyzer` to **your own** `AudioDeviceInput` and reads `RmsLevel` 4x per second.
 - Loudness above `Config.Rage.VoiceThreshold` is sent to the server as a single number from 0 to 1. The server clamps it, rate-limits it, and adds rage.
@@ -36,9 +46,8 @@ Default Roblox spatial voice comes from each player's character, and characters 
 
 1. **Window up / window down.** Toggle with a key. When the window is up, your voice is muffled to everyone else: insert an `AudioFilter` (low-pass) or `AudioEqualizer` between your `AudioDeviceInput` and the `AudioEmitter` the default voice setup creates. Roll the window down to really let someone have it. It's a great ritual and very clip-able.
 2. **Megaphone game pass.** Longer voice range (`AudioEmitter` distance attenuation), **not** louder. Add an `AudioCompressor`/limiter so nobody can blast ears.
-3. **Quick-chat wheel** for non-voice players: preset rage lines that pop over your car as speech bubbles. Preset text only, so no filtering is needed.
-4. **Voice-reactive horn:** a "HONK" bubble that scales with how loud you yell.
-5. **Car radio** (cosmetic): only audio you own or Roblox-made library audio.
+3. **Voice-reactive horn:** a "HONK" bubble that scales with how loud you yell.
+4. **Car radio** (cosmetic): only audio you own or Roblox-made library audio.
 
 Always look up the current Audio API docs before building these (`rbx-docs-search` via the Roblox Studio MCP, or create.roblox.com). The Audio API is newer and changes often.
 
