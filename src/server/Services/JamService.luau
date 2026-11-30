@@ -1269,17 +1269,25 @@ local function updatePairings(player: Player, list, now: number)
 			local track = TrafficService.getTrack(player)
 			-- Pay only if you've actually crept forward since the last payout (two parked alts earn nothing).
 			-- One way only: you earn nothing beside someone you tuned out, but they still earn beside
-			-- you, so the mute stays invisible to them.
+			-- you, so the mute stays invisible to them. Progress is measured along the jam (a ramp lane
+			-- beside it counts at the spot level with you), and only on the road it was last measured
+			-- on: distances on two roads can't be compared.
+			local road, s = TrafficService.jamSpot(track)
+			if track and not road then
+				road, s = track.road, track.s
+			end
 			if
 				track
 				and TrafficService.getTrack(other)
 				and not isTunedOut(player, other)
-				and (record.lastS == nil or track.s - record.lastS >= JC.BuddyMinProgress)
+				and (record.lastS == nil or (road == record.lastRoad and s - record.lastS >= JC.BuddyMinProgress))
 			then
 				payBuddy(player, other, (ticks - record.paid) * JC.BuddyCash, not record.everPaid)
 				record.everPaid = true
 			end
-			record.lastS = if track then track.s else record.lastS
+			if track then
+				record.lastS, record.lastRoad = s, road
+			end
 			record.paid = ticks
 		end
 	end

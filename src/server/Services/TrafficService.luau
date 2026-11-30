@@ -61,6 +61,7 @@ local SPAWN_RADIUS = if JAM then JC.SpawnClearRadius else 30
 local MAX_CARS = if JAM then JC.MaxCars else TC.MaxCars
 local MAX_CARS_HARD = math.max(TC.MaxCarsHard, MAX_CARS + 10)
 local LINK_LOOKAHEAD = 60 -- studs before a road end where a car picks its way on and starts checking it
+local QUEUE_SPEED = 2 -- studs/s: slower than this, a car past a junction counts as the start of a queue
 local TWO_PI = math.pi * 2
 local NPC_TAG = "RoadRageNPC"
 local NPC_GROUP = "RoadRageNPC"
@@ -534,7 +535,7 @@ local function buildOccupancy(now: number)
 					-- Too close to stop when the light turned amber: it carries on through. Unless it
 					-- has since stopped short of the line anyway (held for its way on, stalled) or
 					-- slowed enough to stop easily: then the red holds it like everyone else.
-					local room = ahead.s - (entry.s + car.length / 2)
+					local room = ahead.s - ahead.length / 2 - (entry.s + car.length / 2) -- to where the entry starts
 					if room > 0 and (car.v < 0.5 or room >= car.v * car.v / (2 * car.personality.decel) + 6) then
 						car.passSignal = nil
 					else
@@ -929,24 +930,36 @@ end
 -- Is the stretch a car would land on clear? NPCs get a margin unless the car has waited long enough
 -- to take a tight gap (never one that overlaps a car). Players always get room, and more in front of
 -- them, so an NPC never cuts in just ahead of someone. Roadwork or a train crossing there counts as
--- taken. `reach` (optional) is how far past toS the stretch runs (default: the car's front).
+-- taken. `reach` (optional, going straight across a junction) is how far past toS the car needs room
+-- to stop. There only a queue counts: a car driving away will be gone by the time it gets there,
+-- unless it's rolling up to a stopped car (or a red light) close enough to end up stopped in that room.
 local function landingClear(car, link, now: number, tight: boolean, reach: number?): boolean
 	local lane = link.lane
 	local back = if link.corner then Config.Map.TurnRadius * 2 else 0 -- a turning car lands behind toS
-	local from, to = link.toS - back - car.length / 2, link.toS + (reach or car.length / 2)
+	local from, to = link.toS - back - car.length / 2, link.toS + car.length / 2
+	local roomTo = link.toS + (reach or car.length / 2) -- the far end of the room it needs
 	local margin = if tight then 0 else 6
+	local queueAt = math.huge -- with reach: where the nearest stopped thing past toS starts
 	for _, blocker in blockers do
-		if blocker.kind ~= "Signal" and blocker.road == lane.road and (blocker.laneIndex == nil or blocker.laneIndex == lane.index) then
-			if blocker.s - car.length < to and blocker.sEnd + car.length > from then
+		if blocker.road == lane.road and (blocker.laneIndex == nil or blocker.laneIndex == lane.index) then
+			if blocker.kind ~= "Signal" and blocker.s - car.length < roomTo and blocker.sEnd + car.length > from then
 				return false
+			end
+			if reach and blocker.s > link.toS then
+				queueAt = math.min(queueAt, blocker.s)
 			end
 		end
 	end
 	for _, other in cars do
 		if other ~= car and not other.dead and not other.flung then
 			local s = if other.lane == lane then other.s elseif other.toLane == lane then other.s + other.toOffset else nil
-			if s and s + other.length / 2 + margin > from and s - other.length / 2 - margin < to then
-				return false
+			if s then
+				if s + other.length / 2 + margin > from and s - other.length / 2 - margin < to then
+					return false
+				end
+				if reach and s > link.toS and other.v < QUEUE_SPEED then
+					queueAt = math.min(queueAt, s - other.length / 2)
+				end
 			end
 		end
 	end
@@ -954,12 +967,37 @@ local function landingClear(car, link, now: number, tight: boolean, reach: numbe
 		if track.lane == lane then
 			local s = track.s + track.v * (now - track.at)
 			local front, rear = s + track.length / 2, s - track.length / 2
-			if front + 30 > from and rear - 6 < to then
+			if front + 30 > from and rear - 6 < roomTo then
 				return false
+			end
+			if reach and s > link.toS and math.abs(track.v) < QUEUE_SPEED then
+				queueAt = math.min(queueAt, rear)
 			end
 		end
 	end
-	return true
+	if queueAt == math.huge then
+		return true -- nothing stopped ahead: whoever is still rolling there will be gone
+	end
+	-- Everyone still rolling toward that queue stops behind it, a car length and a gap each. (Counting
+	-- them all, wherever they are now, can only make the queue look longer than it will be.)
+	local tail = queueAt
+	for _, other in cars do
+		if other ~= car and not other.dead and not other.flung and other.v >= QUEUE_SPEED then
+			local s = if other.lane == lane then other.s elseif other.toLane == lane then other.s + other.toOffset else nil
+			if s and s > link.toS and s - other.length / 2 < queueAt then
+				tail -= other.length + other.personality.minGap
+			end
+		end
+	end
+	for _, track in tracks do
+		if track.lane == lane and math.abs(track.v) >= QUEUE_SPEED then
+			local s = track.s + track.v * (now - track.at)
+			if s > link.toS and s - track.length / 2 < queueAt then
+				tail -= track.length + 6
+			end
+		end
+	end
+	return tail - margin >= roomTo
 end
 
 -- Zipper merge: while a car waits to get onto a lane, the NPC about to roll into the stretch it would
@@ -1564,22 +1602,37 @@ function TrafficService.isJamRoad(road): boolean
 	return road ~= nil and jamRoads[road] == true
 end
 
--- Is this driver on a ramp lane running right beside a jam road, where the two share asphalt (an
--- exit's lane before its gate, an on-ramp's last stretch)? For the jam's purposes they're still in it.
-function TrafficService.isBesideJam(track): boolean
-	if not track or track.road.kind ~= "ramp" then
-		return false
+-- Where a driver is along the jam: (road, s) on the jam road they're on, or, on a ramp lane running
+-- right beside one where the two share asphalt (an exit's lane before its gate, an on-ramp's last
+-- stretch), the spot level with them on that jam road. nil anywhere else. So stepping onto a ramp lane
+-- isn't a way round anything that's measured along the jam (paid obstacles, buddy progress).
+function TrafficService.jamSpot(track): (any, number?)
+	if not track then
+		return nil, nil
+	end
+	if jamRoads[track.road] then
+		return track.road, track.s
+	end
+	if track.road.kind ~= "ramp" then
+		return nil, nil
 	end
 	local position = track.position or (LaneMath.sample(track.lane.path, track.s))
+	local bestRoad, bestS, bestDistance = nil, nil, Config.Map.LaneWidth * 2.5
 	for road in jamRoads do
 		for _, lane in road.lanes do
-			local _, distance = LaneMath.project(lane.path, position)
-			if distance < Config.Map.LaneWidth * 2.5 then
-				return true
+			local s, distance = LaneMath.project(lane.path, position)
+			if distance < bestDistance then
+				bestRoad, bestS, bestDistance = road, s, distance
 			end
 		end
 	end
-	return false
+	return bestRoad, bestS
+end
+
+-- Is this driver on a ramp lane right beside a jam road (see jamSpot)? For the jam's purposes
+-- they're still in it.
+function TrafficService.isBesideJam(track): boolean
+	return track ~= nil and not jamRoads[track.road] and TrafficService.jamSpot(track) ~= nil
 end
 
 function TrafficService.getRoads()
