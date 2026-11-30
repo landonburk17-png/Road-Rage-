@@ -61,7 +61,7 @@ local rng = Random.new()
 
 local seeking = {} -- [Player] = { since, readyAt }: everyone with the toggle on, matched or not
 local matchOf = {} -- [Player] = match
-local matches = {} -- { { a, b, state = "merging" | "together", createdAt, togetherAt, apartSince, returnedAt, pendingEnd } }
+local matches = {} -- { { a, b, state = "merging" | "together", createdAt, togetherAt, apartSince, returnedAt, pendingEnd, passedBy } }
 local avoid = {} -- [Player] = { [UserId] = os.clock() until which they aren't paired again }
 local toggledAt = {} -- [Player] = os.clock() of their last toggle
 local skipReadyAt = {} -- [Player] = os.clock() when their next free skip is allowed
@@ -170,6 +170,7 @@ local function endMatch(match, reason: string, by: Player?)
 		if player.Parent then
 			JamEvent:FireClient(player, "MatchEnded", {
 				reason = if player == by then ending.mine else ending.theirs,
+				userId = other.UserId, -- every match event carries it, so a client can hide a player it blocked
 				name = other.DisplayName,
 				seeking = record ~= nil,
 			})
@@ -202,10 +203,18 @@ local function shuffle(match, g, now: number)
 	local order = if aFirst then { { a, b }, { b, a } } else { { b, a }, { a, b } }
 	for _, pair in order do
 		local mover, anchor = pair[1], pair[2]
-		if now >= (shuffleReadyAt[mover] or 0) and TrafficService.getTrack(anchor) and JamService.placeBeside(mover, anchor) then
+		local moverTrack, anchorTrack = TrafficService.getTrack(mover), TrafficService.getTrack(anchor)
+		-- Moving to another road leaves every paid obstacle ahead of the mover behind, the same free
+		-- counter as lifting them past it. That one stays put (the other one may still go to them).
+		-- Paid obstacles spawn well inside AheadWindow of their target.
+		local leavesPaidObstacle = moverTrack ~= nil
+			and anchorTrack ~= nil
+			and moverTrack.road ~= anchorTrack.road
+			and TrafficService.paidObstacleBetween(moverTrack.road, moverTrack.s, moverTrack.s + Config.Jam.AheadWindow)
+		if not leavesPaidObstacle and now >= (shuffleReadyAt[mover] or 0) and anchorTrack and JamService.placeBeside(mover, anchor) then
 			shuffleReadyAt[mover] = now + MC.ShuffleCooldown
-			JamEvent:FireClient(mover, "Shuffled", { name = anchor.DisplayName, moved = true })
-			JamEvent:FireClient(anchor, "Shuffled", { name = mover.DisplayName, moved = false })
+			JamEvent:FireClient(mover, "Shuffled", { userId = anchor.UserId, name = anchor.DisplayName, moved = true })
+			JamEvent:FireClient(anchor, "Shuffled", { userId = mover.UserId, name = mover.DisplayName, moved = false })
 			return
 		end
 	end
@@ -283,6 +292,24 @@ local function endSoon(match, reason: string, by: Player?, now: number)
 	end
 end
 
+-- Side by side: the neighbours card takes over. Nobody is told while their own pass or tune-out is
+-- quietly ending the match (a passer's HUD hides it, and a muter just turned the other one off).
+local function setTogether(match, now: number)
+	match.state = "together"
+	match.togetherAt = now
+	local quietBy = if match.pendingEnd then match.pendingEnd.by else nil
+	for _, player in { match.a, match.b } do
+		if player ~= quietBy and not (match.passedBy and match.passedBy[player]) then
+			local other = partnerOf(match, player)
+			JamEvent:FireClient(player, "MatchTogether", {
+				userId = other.UserId,
+				name = other.DisplayName,
+				mic = JamService.hasMic(other) and JamService.hasMic(player),
+			})
+		end
+	end
+end
+
 local function updateMatch(match, now: number)
 	local a, b = match.a, match.b
 	for _, player in { a, b } do
@@ -296,9 +323,24 @@ local function updateMatch(match, now: number)
 		end
 	end
 	local pending = match.pendingEnd
+	if pending and pending.reason == "muted" and pending.by and not JamService.isTunedOut(pending.by, partnerOf(match, pending.by)) then
+		-- Tuned back in before the quiet end landed (a mis-tap): nothing happened, and the other side
+		-- was never told anything. But a pass that came in during the pause rode on this end (endSoon
+		-- keeps the first one): it still stands, so it gets its own quiet end.
+		match.pendingEnd = nil
+		local passer = if match.passedBy then next(match.passedBy) else nil
+		if passer then
+			endSoon(match, "pass", passer, now)
+		end
+		pending = match.pendingEnd
+	end
 	if pending then
 		if now >= pending.at then
 			endMatch(match, pending.reason, pending.by)
+		elseif match.state == "merging" and areNeighbors(a, b) then
+			-- They meet during the pause. To the player who mustn't learn of the block or the mute it
+			-- must look like any meeting (the toast, a free SKIP), but the traffic does nothing more.
+			setTogether(match, now)
 		end
 		return
 	end
@@ -311,8 +353,11 @@ local function updateMatch(match, now: number)
 			end
 			return
 		end
-		if noCarSince[player] then
-			match.returnedAt = now -- back in a new car, which can be anywhere (RageCity, another spot in the jam)
+		if noCarSince[player] and match.state == "together" and not match.apartSince then
+			-- Lost the car mid-chat and back in a new one, which can be anywhere (RageCity, another spot
+			-- in the jam). Only if they were still side by side when it went: the host destroys a car
+			-- at once, so apartSince is set only if someone was already driving off, and nobody is chased.
+			match.returnedAt = now
 		end
 		noCarSince[player] = nil
 	end
@@ -327,15 +372,7 @@ local function updateMatch(match, now: number)
 	local together = areNeighbors(a, b)
 	if match.state == "merging" then
 		if together then
-			match.state = "together"
-			match.togetherAt = now
-			for _, player in { a, b } do
-				local other = partnerOf(match, player)
-				JamEvent:FireClient(player, "MatchTogether", {
-					name = other.DisplayName,
-					mic = JamService.hasMic(other) and JamService.hasMic(player),
-				})
-			end
+			setTogether(match, now)
 		elseif now - match.createdAt > MC.GiveUpAfter then
 			endMatch(match, "fellThrough", nil)
 		else
@@ -495,8 +532,17 @@ local function pass(player: Player, userId: any)
 	if typeof(userId) ~= "number" or userId ~= userId or not match then
 		return
 	end
-	if partnerOf(match, player).UserId == userId then
-		endSoon(match, "pass", player, os.clock())
+	local partner = partnerOf(match, player)
+	if partner.UserId == userId then
+		local now = os.clock()
+		-- Never paired again this session, recorded now: a skip, a leave, a disconnect or an earlier
+		-- tune-out can end the match before the quiet end does. Nobody can see it yet: avoid only
+		-- affects pairing and the queue count, and neither applies while they're matched.
+		remember(player, partner, math.huge, now)
+		-- A set: in a mutual block both clients pass, and both HUDs already hide the match.
+		match.passedBy = match.passedBy or {}
+		match.passedBy[player] = true
+		endSoon(match, "pass", player, now)
 	end
 end
 
@@ -504,10 +550,14 @@ end
 -- Returns "free" (side by side: the parting costs nothing), "plain" (not met yet: the match is
 -- skipped, but the lane only parts on the normal Drive Away charge), or nil (no match to skip, or
 -- the skip cooldown is running: an ordinary Drive Away).
+-- A pass or a tune-out waiting out its quiet pause changes nothing for the other player: if their SKIP
+-- turned into a paid Drive Away during those seconds, they could tell a block or a mute had just
+-- happened. The passer's own HUD already shows no match, so for them it's an ordinary Drive Away
+-- (the pass ends the match on its own, and pass() has stored its memory).
 local function skip(player: Player, commit: boolean): string?
 	local match = matchOf[player]
 	local now = os.clock()
-	if not match or match.pendingEnd or now < (skipReadyAt[player] or 0) then
+	if not match or now < (skipReadyAt[player] or 0) or (match.passedBy and match.passedBy[player]) then
 		return nil
 	end
 	local kind = if match.state == "together" then "free" else "plain"
@@ -560,6 +610,9 @@ function MatchService.getState(player: Player)
 		driveUp = canDriveUp(match, g, now), -- the lane is parting (false = the traffic shuffles you together)
 		seconds = if match.togetherAt then math.floor(now - match.togetherAt) else 0,
 		skipIn = math.max(0, math.ceil((skipReadyAt[player] or 0) - now)),
+		-- You passed on them (a Roblox block): your HUD keeps hiding the match until it ends, even if
+		-- you unblock them meanwhile, because your Drive Away stays an ordinary one (see skip).
+		passed = match.passedBy ~= nil and match.passedBy[player] == true,
 	}
 end
 
