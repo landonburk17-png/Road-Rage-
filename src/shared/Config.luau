@@ -332,6 +332,49 @@ Config.Integration = {
 	HornAction = "horn",
 }
 
+Config.AutoDrive = {
+	-- 🚗 AUTO DRIVE (AutoDriveService + AutoDriveController): your car crawls along with the jam by
+	-- itself (stays in lane, matches the jam, keeps a gap) so you can talk. Any drive input takes the
+	-- wheel back. Needs a server-simulated car (Road_Rage_V2's). Enabled = false hides it.
+	Enabled = true,
+	Key = Enum.KeyCode.Q, -- toggle (keyboard)
+	GamepadKey = Enum.KeyCode.ButtonR3,
+	MaxMinutes = 10, -- turns itself off after this, so nobody idles all night on the host's driving cash
+	MaxSpeed = 24, -- studs/s, never faster (Config.Jam.CrawlMax)
+	CrawlMargin = 2, -- may go this much over the jam's crawl speed where it is, to keep up with the car ahead
+	StopGap = 5, -- studs of clear road kept to whatever is ahead (bumper to bumper)
+	GapGain = 0.9, -- target speed = (gap - StopGap) * GapGain, so it eases in instead of braking hard
+	EndMargin = 40, -- stops this far before the end of a road
+	PlanHz = 10, -- how often steering and speed are re-planned (the constraints are written every step)
+	-- Steering (pure pursuit toward a point on the lane centre ahead)
+	LookAhead = 10, -- studs
+	LookAheadPerSpeed = 0.6, -- extra studs per stud/s of speed
+	LookAheadMax = 24,
+	SteerGain = 2.2,
+	MaxYawRate = 1.85, -- rad/s, the host's own full-lock steering rate
+	FullSteerSpeed = 15, -- the host scales steering by speed / 15 ...
+	MinSteerFactor = 0.25, -- ...we keep a little at a crawl so it can straighten up at 2 studs/s
+	WrongWayDegrees = 100, -- facing further off the lane than this: hand the wheel back
+	-- Speed control: the host rig's own numbers (ServerScriptService.RoadRage)
+	Accel = 2.5,
+	UprightGain = 5,
+	GroundProbe = 2.4,
+	HostSpinYaw = 7, -- the AngularVelocity.Y the host writes during a CHAOS Spin
+	HostStopSeconds = { Brake = 3, EMP = 5 }, -- CHAOS that stops a car, and for how long
+	PauseCooldown = 6, -- one Brake / EMP pause per target per this many seconds
+	InputDeadzone = 0.05,
+	-- What's ahead: box casts along the lane through these folders (Workspace.RoadRage or Workspace)
+	SenseFolders = { "TrafficCars", "RageCars", "SurpriseRoadwork", "FreightTrain" },
+	SenseRange = 45,
+	SenseSegments = 3,
+	SenseWidth = 0.6, -- fraction of a lane width
+	SenseHeight = 3,
+	-- Wedged: wanted to move but gained less than StuckDistance in StuckSeconds
+	StuckSpeed = 3,
+	StuckDistance = 3,
+	StuckSeconds = 6,
+}
+
 Config.Controls = {
 	Honk = Enum.KeyCode.H,
 	Rage = Enum.KeyCode.R,

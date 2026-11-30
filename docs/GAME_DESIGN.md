@@ -141,6 +141,7 @@ Each map is a new `Workspace.RoadRage.Roads.<Road>` with lanes. The traffic syst
 | Move quick chat to Roblox **Quick Words** (Roblox requires preset phrases to go through Quick Words by May 2027; set up in Creator Hub → Configure → Chat → Quick Words, no code API documented yet) | ❌ Needs a decision before May 2027 |
 | Window up/down, 🍩 snacks, 💦 water balloons, 🚨 fender bender + honk chorus, Rubbernecker + Lost Tourist NPCs | ⚠️ Built (2026-11-30), needs Studio test. Window voice muffling needs two voice accounts in a live server |
 | 🔍 Looking to chat: matchmaking queue, lane parting / shuffle to bring a pair together, ⏭ skip, 💬 marker, lane sync; courtesy lane-yielding; jam always slow-rolls | ⚠️ Built (2026-11-30), not play-tested. Needs 2+ players in Studio (Test → Start, 2 players). Tune `Config.Match` and `Config.Jam.Yield*` |
+| 🚗 Auto Drive (2026-11-30): toggle (bottom-centre pill, Q, R3) that crawls your car with the jam on its own (lane keeping, jam speed, gap to the car ahead); any drive input takes the wheel back; off in commute races, 10 min limit, CHAOS Spin/Brake/EMP still land. `AutoDriveService` writes the host rig's VectorForce/AngularVelocity in PreSimulation, no host edits | ⚠️ Built, not play-tested. Tune `Config.AutoDrive` (steering on the bends, stop gap) |
 | Chat rooms of 3-4 (today a match is a pair), auto-look on join | ❌ Backlog |
 | Yell-to-rage (mic loudness) | ⚠️ Built, needs testing on a real voice account |
 | HUD, shop UI, screen and camera effects, mobile buttons | ✅ Built (functional, not art-directed) |
