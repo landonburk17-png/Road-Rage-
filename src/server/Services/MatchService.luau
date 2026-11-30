@@ -299,8 +299,9 @@ local function setTogether(match, now: number)
 	match.togetherAt = now
 	local quietBy = if match.pendingEnd then match.pendingEnd.by else nil
 	for _, player in { match.a, match.b } do
-		if player ~= quietBy and not (match.passedBy and match.passedBy[player]) then
-			local other = partnerOf(match, player)
+		local other = partnerOf(match, player)
+		-- Nor a second muter, whose tune-out rides on the first quiet end (endSoon keeps one).
+		if player ~= quietBy and not (match.passedBy and match.passedBy[player]) and not JamService.isTunedOut(player, other) then
 			JamEvent:FireClient(player, "MatchTogether", {
 				userId = other.UserId,
 				name = other.DisplayName,
