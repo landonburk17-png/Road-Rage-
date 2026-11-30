@@ -22,6 +22,12 @@
 	    "looking to chat" players together. Everything works in lane distance (s, one axis shared by
 	    every lane of a road: see RoadNetwork), never world axes, so it follows whatever shape the
 	    road takes.
+	  - Downtown (roads with Kind Ramp or Street): lighter traffic with its own budget
+	    (Config.City), only while a driver is near, and never part of the jam (no stop-and-go cap, no
+	    fender bender). At the end of a lane a car carries on along lane.links: it turns round the
+	    corner onto the crossing street, runs off a ramp into a street, or merges from an on-ramp into
+	    the highway, waiting for a gap (the car behind the gap holds back to let it in).
+	    setSignal() holds NPCs at a stop line: CityService uses it for traffic lights and exit gates.
 ]]
 
 local CollectionService = game:GetService("CollectionService")
@@ -42,6 +48,7 @@ local VehicleService = require(script.Parent:WaitForChild("VehicleService"))
 local TC = Config.Traffic
 local JC = Config.Jam
 local SSC = Config.Standstill
+local CITY = Config.City
 
 -- Jam mode swaps in tighter spacing and a smaller, denser bubble.
 local JAM = JC.Enabled == true
@@ -52,6 +59,7 @@ local MIN_SPAWN_GAP = if JAM then JC.MinSpawnGapToPlayer else TC.MinSpawnGapToPl
 local SPAWN_RADIUS = if JAM then JC.SpawnClearRadius else 30
 local MAX_CARS = if JAM then JC.MaxCars else TC.MaxCars
 local MAX_CARS_HARD = math.max(TC.MaxCarsHard, MAX_CARS + 10)
+local LINK_LOOKAHEAD = 60 -- studs before a road end where a car picks its way on and starts checking it
 local TWO_PI = math.pi * 2
 local NPC_TAG = "RoadRageNPC"
 local NPC_GROUP = "RoadRageNPC"
@@ -77,6 +85,9 @@ local nextId = 0
 local rootFolder: Instance = workspace
 local carsFolder: Instance = workspace
 local templates = {} -- optional custom NPC car models: ServerStorage.RoadRage.NpcCars
+local jamRoads = {} -- [road] = true: highways while the jam is on (stop-and-go cap, fender benders)
+local carCap, hardCap = MAX_CARS, MAX_CARS_HARD -- raised by downtown's budget when the map has a downtown
+local signalBlockers = {} -- ["<road>@<s>"] = blocker: red lights and closed gates (setSignal)
 
 local function newId(): number
 	nextId += 1
@@ -93,6 +104,16 @@ local function loadRoads()
 	RoadNetwork.load()
 	roads = RoadNetwork.getRoads()
 	mainRoad = RoadNetwork.getMainRoad()
+	local hasCity = false
+	for _, road in roads do
+		if road.kind == "highway" then
+			jamRoads[road] = if JAM then true else nil
+		else
+			hasCity = true
+		end
+	end
+	carCap = MAX_CARS + (if hasCity then CITY.MaxCars else 0)
+	hardCap = math.max(TC.MaxCarsHard, carCap + 10)
 end
 
 local function loadTemplates()
@@ -319,7 +340,7 @@ end
 --------------------------------------------------------------------------------------------------
 
 local function spawnCar(lane, s: number, personality, force: boolean?)
-	if #cars >= (if force then MAX_CARS_HARD else MAX_CARS) then
+	if #cars >= (if force then hardCap else carCap) then
 		return nil
 	end
 	personality = personality or DriverPersonalities.pick(rng)
@@ -381,6 +402,11 @@ local function spawnCar(lane, s: number, personality, force: boolean?)
 		yieldSide = 0, -- -1 / 1 = slide that way while yielding, 0 = stay in lane
 		yieldBrake = false,
 		holdUntil = 0, -- prefilled cars survive the bubble check until the player is tracked
+		-- road ends (approachLink / handOff)
+		link = nil, -- where this car goes at the end of its lane (one of lane.links)
+		waitSince = nil, -- os.clock() it started waiting for its way on to clear
+		turn = nil, -- rounding a corner: { p0, p1, p2, length, endS } (a curve on the new lane)
+		linkBlink = false, -- blinking for a turn or a merge
 		wobblePhase = rng:NextNumber(0, math.pi * 2),
 		-- bookkeeping
 		pinned = false, -- sabotage cars ignore the traffic bubble until expiresAt
@@ -755,13 +781,43 @@ local function applyCourtesy(now: number)
 	end
 end
 
+-- A point on the curve a turning car follows (quadratic Bezier), and the direction it faces there.
+local function curvePoint(p0: Vector3, p1: Vector3, p2: Vector3, t: number): (Vector3, Vector3)
+	local a = p0:Lerp(p1, t)
+	local b = p1:Lerp(p2, t)
+	return a:Lerp(b, t), b - a
+end
+
+local function curveLength(p0: Vector3, p1: Vector3, p2: Vector3): number
+	local length, previous = 0, p0
+	for i = 1, 8 do
+		local point = curvePoint(p0, p1, p2, i / 8)
+		length += (point - previous).Magnitude
+		previous = point
+	end
+	return length
+end
+
 local function targetCFrame(car, now: number): CFrame
-	local cframe = LaneMath.cframeAt(car.lane.path, car.s, car.lateral, car.height)
-	if car.toLane then
-		local other = LaneMath.cframeAt(car.toLane.path, car.s + car.toOffset, car.lateral, car.height)
-		local t = math.clamp(car.changeT / car.changeDuration, 0, 1)
-		local smooth = t * t * (3 - 2 * t)
-		cframe = cframe:Lerp(other, smooth) * CFrame.Angles(0, math.sin(t * math.pi) * 0.12 * -car.blinker, 0)
+	local cframe
+	local turn = car.turn
+	if turn and car.s < turn.endS then
+		-- Rounding a corner (handOff): follow the curve onto the new lane, facing along it.
+		local t = math.clamp(1 - (turn.endS - car.s) / turn.length, 0, 1)
+		local point, tangent = curvePoint(turn.p0, turn.p1, turn.p2, t)
+		if tangent.Magnitude < 1e-3 then
+			tangent = turn.p2 - turn.p0
+		end
+		local position = point + Vector3.yAxis * car.height
+		cframe = CFrame.lookAt(position, position + tangent)
+	else
+		cframe = LaneMath.cframeAt(car.lane.path, car.s, car.lateral, car.height)
+		if car.toLane then
+			local other = LaneMath.cframeAt(car.toLane.path, car.s + car.toOffset, car.lateral, car.height)
+			local t = math.clamp(car.changeT / car.changeDuration, 0, 1)
+			local smooth = t * t * (3 - 2 * t)
+			cframe = cframe:Lerp(other, smooth) * CFrame.Angles(0, math.sin(t * math.pi) * 0.12 * -car.blinker, 0)
+		end
 	end
 	local wobble = car.personality.wobble
 	if wobble then
@@ -803,6 +859,154 @@ local function jamCap(car, now: number): number
 		return cap + (math.max(cap, surgeSpeed) - cap) * t
 	end
 	return cap
+end
+
+--------------------------------------------------------------------------------------------------
+-- Road ends: turning at corners, running off ramps, merging from on-ramps (lane.links, see RoadNetwork)
+--------------------------------------------------------------------------------------------------
+
+-- Where a car goes at the end of its lane: mostly right turns, some straight on, a few lefts.
+local function chooseLink(links)
+	if #links == 1 then
+		return links[1]
+	end
+	local odds = CITY.TurnOdds
+	local function weight(link): number
+		return if link.turn > 0 then odds.Right elseif link.turn < 0 then odds.Left else odds.Straight
+	end
+	local total = 0
+	for _, link in links do
+		total += weight(link)
+	end
+	local pick = rng:NextNumber() * total
+	for _, link in links do
+		pick -= weight(link)
+		if pick <= 0 then
+			return link
+		end
+	end
+	return links[#links]
+end
+
+-- Is the stretch a car would land on clear? NPCs get a margin unless the car has waited long enough
+-- to take a tight gap (never one that overlaps a car). Players always get room, and more in front of
+-- them, so an NPC never cuts in just ahead of someone.
+local function landingClear(car, link, now: number, tight: boolean): boolean
+	local lane = link.lane
+	local back = if link.corner then Config.Map.TurnRadius * 2 else 0 -- a turning car lands behind toS
+	local from, to = link.toS - back - car.length / 2, link.toS + car.length / 2
+	local margin = if tight then 0 else 6
+	for _, other in cars do
+		if other ~= car and not other.dead and not other.flung then
+			local s = if other.lane == lane then other.s elseif other.toLane == lane then other.s + other.toOffset else nil
+			if s and s + other.length / 2 + margin > from and s - other.length / 2 - margin < to then
+				return false
+			end
+		end
+	end
+	for _, track in tracks do
+		if track.lane == lane then
+			local s = track.s + track.v * (now - track.at)
+			local front, rear = s + track.length / 2, s - track.length / 2
+			if front + 30 > from and rear - 6 < to then
+				return false
+			end
+		end
+	end
+	return true
+end
+
+-- Zipper merge: while a car waits to get onto a lane, the NPC about to roll up to the spot holds back
+-- for a moment (the same brake courtesy gives players), so a gap opens for it.
+local function letIn(car, link, now: number)
+	local best = nil
+	for _, other in cars do
+		if
+			other ~= car
+			and not other.dead
+			and not other.flung
+			and not other.pinned
+			and other.lane == link.lane
+			and not other.toLane
+			and other.s <= link.toS - car.length / 2
+			and other.s > link.toS - 60
+			and (best == nil or other.s > best.s)
+		then
+			best = other
+		end
+	end
+	if best then
+		if now >= best.yieldUntil then
+			best.yieldSide = 0
+		end
+		best.yieldUntil = math.max(best.yieldUntil, now + 0.5)
+		best.yieldBrake = true
+	end
+end
+
+-- Every step: near the end of a lane that leads on, the car picks where it's going (blinking for a
+-- turn or a merge), slows for a corner, and waits while its way on is taken.
+-- Returns (studs to an invisible stop line to brake for, or nil), (speed cap, or nil).
+local function approachLink(car, now: number): (number?, number?)
+	local cap = if car.turn and car.s < car.turn.endS then CITY.TurnSpeed else nil
+	local links = car.lane.links
+	if not links or #links == 0 or car.toLane then
+		return nil, cap
+	end
+	local link = car.link
+	if not link then
+		if car.s < car.lane.linkFrom - LINK_LOOKAHEAD then
+			return nil, cap
+		end
+		link = chooseLink(links)
+		car.link = link
+		car.waitSince = nil
+		if link.side ~= 0 and not car.personality.ghostBlinker then
+			setBlinker(car, link.side)
+			car.linkBlink = true
+		end
+	end
+	if link.turn ~= 0 and car.s > link.fromS - 40 then
+		cap = math.min(cap or math.huge, CITY.TurnSpeed)
+	end
+	local tight = car.waitSince ~= nil and now - car.waitSince >= CITY.MergeWaitSeconds
+	if landingClear(car, link, now, tight) then
+		car.waitSince = nil
+		return nil, cap
+	end
+	if link.fromS - car.s < car.length + 12 then
+		car.waitSince = car.waitSince or now
+		letIn(car, link, now)
+	end
+	return link.fromS - car.s - car.length / 2, cap
+end
+
+-- Moves a car from the end of its lane onto the next one without moving it in the world: a turning
+-- car follows a curve round the corner, a merging car keeps its sideways offset and eases over.
+local function handOff(car)
+	local link = car.link
+	car.link = nil
+	car.waitSince = nil
+	local here = LaneMath.cframeAt(car.lane.path, car.s, car.lateral, 0).Position
+	local overshoot = math.max(0, car.s - link.fromS)
+	car.lane = link.lane
+	if link.corner then
+		local p2 = (LaneMath.sample(link.lane.path, link.toS))
+		local length = curveLength(here, link.corner, p2)
+		car.turn = { p0 = here, p1 = link.corner, p2 = p2, length = length, endS = link.toS }
+		car.s = link.toS - length + overshoot
+		car.lateral = 0
+	else
+		car.turn = nil
+		car.s = link.toS + overshoot
+		local centre, forward = LaneMath.sample(link.lane.path, car.s)
+		local right = forward:Cross(Vector3.yAxis)
+		car.lateral = if right.Magnitude > 1e-3 then (here - centre):Dot(right.Unit) else 0
+	end
+	if not car.pinned then
+		local f = car.personality.speedFactor
+		car.desired = link.lane.speedLimit * rng:NextNumber(f[1], f[2])
+	end
 end
 
 local function simStep(dt: number, now: number)
@@ -852,7 +1056,8 @@ local function simStep(dt: number, now: number)
 		if now < car.sirenSlowUntil then
 			desired *= 0.8
 		end
-		if JAM and not car.pinned then
+		local jamRoad = jamRoads[car.lane.road] == true
+		if jamRoad and not car.pinned then
 			desired = math.min(desired, jamCap(car, now))
 		end
 		-- After the jam cap, so it still bites in the jam: holds the lane behind it to your speed.
@@ -866,12 +1071,18 @@ local function simStep(dt: number, now: number)
 		if yielding and car.yieldBrake then
 			desired = math.min(desired, JC.YieldSpeed)
 		end
+		-- Road ends: slow for the corner, and stop short if the way on is taken.
+		local hold, turnCap = approachLink(car, now)
+		if turnCap then
+			desired = math.min(desired, turnCap)
+		end
 		local stopped = now < car.crashedUntil or now < car.stallUntil or parted
 		if stopped then
 			desired = 0
 		end
-		-- Fender bender standstill: everyone stops, hazards on. Paid convoys too: nobody's going anywhere.
-		local standstill = JAM and now < standstillUntil
+		-- Fender bender standstill: everyone in the jam stops, hazards on. Paid convoys too: nobody's
+		-- going anywhere. Downtown keeps moving.
+		local standstill = jamRoad and now < standstillUntil
 		if standstill and car.pinned then
 			desired *= standstillFactor(now)
 		end
@@ -879,6 +1090,9 @@ local function simStep(dt: number, now: number)
 		local accel = accelBehind(car, car.leader, desired, car.s)
 		if car.toLane then
 			accel = math.min(accel, accelBehind(car, car.leaderB, desired, car.s + car.toOffset))
+		end
+		if hold then
+			accel = math.min(accel, idm(p, car.v, desired, hold, car.v))
 		end
 		if now >= car.brakeFrom and now < car.brakeUntil then
 			accel = -TC.HardBrakeDecel * 0.6
@@ -899,6 +1113,7 @@ local function simStep(dt: number, now: number)
 				car.s += car.toOffset
 				car.toLane = nil
 				car.toOffset = 0
+				car.link = nil -- picked for the old lane's end
 				if not p.ghostBlinker then
 					setBlinker(car, 0)
 				end
@@ -912,9 +1127,16 @@ local function simStep(dt: number, now: number)
 			car.model:SetAttribute("Braking", braking)
 		end
 
-		if car.s >= car.lane.path.length - 3 then
-			despawn(car)
+		if car.link and not car.toLane then
+			if car.s >= car.link.fromS then
+				handOff(car) -- on to the next road
+			end
+		elseif car.s >= car.lane.path.length - 3 then
+			despawn(car) -- the road ends here
 			continue
+		end
+		if car.turn and car.s >= car.turn.endS then
+			car.turn = nil
 		end
 
 		if now >= car.nextDecision then
@@ -937,6 +1159,13 @@ local function simStep(dt: number, now: number)
 		if not parted and car.partSide ~= 0 and math.abs(car.lateral) < 0.3 then
 			car.partSide = 0
 			car.partedBy = nil
+			if not p.ghostBlinker then
+				setBlinker(car, 0)
+			end
+		end
+		-- Turned the corner, or finished merging: blinker off.
+		if car.linkBlink and not car.link and not car.turn and math.abs(car.lateral) < 0.3 then
+			car.linkBlink = false
 			if not p.ghostBlinker then
 				setBlinker(car, 0)
 			end
@@ -966,6 +1195,7 @@ local function updateTracks(now: number)
 				local right = forward:Cross(Vector3.yAxis)
 				best.lateral = if right.Magnitude > 1e-3 then (root.Position - centre):Dot(right.Unit) else 0
 				best.length = VehicleService.getLength(model)
+				best.position = root.Position -- other roads nearby keep traffic for this driver (windowsFor)
 				best.at = now
 				best.player = player
 				best.model = model
@@ -980,13 +1210,25 @@ end
 -- Traffic bubble: spawn and despawn around drivers
 --------------------------------------------------------------------------------------------------
 
+-- Which stretches of a road need traffic right now. A highway keeps the jam around each driver on it
+-- (and beside drivers on a ramp or downtown street nearby, so it doesn't vanish next to them).
+-- Downtown roads are short: the whole road has traffic while any driver is near it.
 local function windowsFor(road, now: number)
 	local windows, playerS = {}, {}
+	local highway = road.kind == "highway"
 	for _, track in tracks do
 		if track.road == road then
 			local s = track.s + track.v * (now - track.at)
-			table.insert(windows, { s - BEHIND_WINDOW, s + AHEAD_WINDOW })
+			table.insert(windows, if highway then { s - BEHIND_WINDOW, s + AHEAD_WINDOW } else { 0, road.length })
 			table.insert(playerS, s)
+		elseif track.position then
+			local s, distance = LaneMath.project(road.lanes[1].path, track.position)
+			if distance < (if highway then CITY.HighwayViewRadius else CITY.TrafficRadius) then
+				table.insert(windows, if highway then { s - BEHIND_WINDOW, s + BEHIND_WINDOW } else { 0, road.length })
+			end
+			if distance < MIN_SPAWN_GAP then
+				table.insert(playerS, s) -- right beside this road: no cars pop into existence next to them
+			end
 		end
 	end
 	if #windows == 0 and road == mainRoad then
@@ -1122,34 +1364,44 @@ local function manage(now: number)
 		end
 	end
 
-	-- 2) How many cars does each stretch of lane want? Scale everything to the server cap.
-	local requests, totalWanted = {}, 0
+	-- 2) How many cars does each stretch of lane want? Highways (the jam) and downtown each scale to
+	-- their own budget, and the jam is topped up first, so downtown never thins the jam out.
+	local highways = { budget = MAX_CARS, wanted = 0, requests = {} }
+	local downtown = { budget = CITY.MaxCars, wanted = 0, requests = {} }
 	for _, road in roads do
+		-- Nothing ever appears past an exit gate: the exit stays empty until it opens for someone.
+		if road.gateS then
+			continue
+		end
+		local group = if road.kind == "highway" then highways else downtown
+		local spacing = if road.kind == "street" then CITY.StreetSpacing elseif road.kind == "ramp" then CITY.RampSpacing else SPACING
 		local bubble = bubbles[road]
 		for _, lane in road.lanes do
 			for _, w in bubble.windows do
 				local from = math.max(5, w[1])
-				local to = math.min(lane.path.length - 30, w[2])
+				local to = math.min(lane.linkFrom - 30, w[2]) -- never inside a turn or a merge
 				if to > from then
-					local wanted = (to - from) / SPACING * multiplier
-					totalWanted += wanted
-					table.insert(requests, { lane = lane, from = from, to = to, wanted = wanted, playerS = bubble.playerS })
+					local wanted = (to - from) / spacing * multiplier
+					group.wanted += wanted
+					table.insert(group.requests, { lane = lane, from = from, to = to, wanted = wanted, playerS = bubble.playerS })
 				end
 			end
 		end
 	end
-	local scale = if totalWanted > MAX_CARS then MAX_CARS / totalWanted else 1
 
 	-- 3) Top up the emptiest stretches, a few cars per pass.
 	local spawned = 0
-	for _, request in requests do
-		if spawned >= TC.SpawnPerTick then
-			break
-		end
-		if countIn(request.lane, request.from, request.to) < math.floor(request.wanted * scale) then
-			local s = pickSpawn(request, now)
-			if s and spawnCar(request.lane, s) then
-				spawned += 1
+	for _, group in { highways, downtown } do
+		local scale = if group.wanted > group.budget then group.budget / group.wanted else 1
+		for _, request in group.requests do
+			if spawned >= TC.SpawnPerTick then
+				return
+			end
+			if countIn(request.lane, request.from, request.to) < math.floor(request.wanted * scale) then
+				local s = pickSpawn(request, now)
+				if s and spawnCar(request.lane, s) then
+					spawned += 1
+				end
 			end
 		end
 	end
@@ -1524,7 +1776,7 @@ end
 -- deleted to make room. Ordinary NPCs don't count: the caller clears those (clearSpot).
 function TrafficService.canPlaceAt(lane, s: number, radius: number): boolean
 	for _, blocker in blockers do
-		if blocker.road == lane.road and (blocker.laneIndex == nil or blocker.laneIndex == lane.index) then
+		if blocker.kind ~= "Signal" and blocker.road == lane.road and (blocker.laneIndex == nil or blocker.laneIndex == lane.index) then
 			if s > blocker.s - 40 and s < blocker.sEnd + 20 then
 				return false
 			end
@@ -1546,7 +1798,7 @@ end
 function TrafficService.paidObstacleBetween(road, s1: number, s2: number): boolean
 	local from, to = math.min(s1, s2), math.max(s1, s2)
 	for _, blocker in blockers do
-		if blocker.road == road and blocker.sEnd > from and blocker.s < to then
+		if blocker.kind ~= "Signal" and blocker.road == road and blocker.sEnd > from and blocker.s < to then
 			return true
 		end
 	end
@@ -1627,9 +1879,9 @@ function TrafficService.paceAhead(player: Player, range: number, speed: number, 
 end
 
 -- The speed NPC traffic is allowed at distance s in a lane right now (the jam's stop-and-go wave,
--- fender bender and surge included). Outside jam mode it's just the lane's speed limit.
+-- fender bender and surge included). Outside jam mode, and downtown, it's just the lane's speed limit.
 function TrafficService.crawlSpeedAt(lane, s: number): number
-	if not JAM then
+	if not jamRoads[lane.road] then
 		return lane.speedLimit
 	end
 	return jamCap({ s = s, lane = lane }, os.clock())
@@ -1639,6 +1891,28 @@ end
 -- for commute racers.)
 function TrafficService.setCourtesy(player: Player, on: boolean)
 	noCourtesy[player] = if on then nil else true
+end
+
+-- A stop line across every lane of `road` at distance s: while `red`, NPCs stop before it (amber
+-- counts as red). CityService uses it for traffic lights and closed exit gates. Players aren't
+-- held: the gate arm stops them, and running a red light is their call.
+function TrafficService.setSignal(road, s: number, red: boolean)
+	if not road then
+		return
+	end
+	local key = road.name .. "@" .. string.format("%.1f", s)
+	local blocker = signalBlockers[key]
+	if red and not blocker then
+		blocker = { id = newId(), road = road, laneIndex = nil, s = s, sEnd = s, untilTime = math.huge, kind = "Signal", parts = {} }
+		signalBlockers[key] = blocker
+		table.insert(blockers, blocker)
+	elseif not red and blocker then
+		signalBlockers[key] = nil
+		local index = table.find(blockers, blocker)
+		if index then
+			table.remove(blockers, index)
+		end
+	end
 end
 
 -- Packs NPC cars around distance s on a road (every lane), leaving a pocket at (keepLane, keepS).

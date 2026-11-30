@@ -1,8 +1,16 @@
 --!strict
 --[[
-	RoadLayout: the shape of the demo road, as a list of pieces (content, like the catalogs).
+	RoadLayout: the shape of the demo map (content, like the catalogs).
 
-	DemoMapBuilder turns a layout into asphalt, barriers, bridges, tunnels and lane waypoints.
+	A map is a list of roads. Each road is a highway, a ramp (exit or on-ramp) or a two-way city
+	street, drawn either as pieces (straights and curves, like a turtle) or as corner points that
+	get rounded into curves. Maps.City is the default: one long jammed highway that wraps around a
+	small downtown on all four sides (so the jam always looks onto it), then climbs back over its own
+	start, crosses a river bridge and ends through a tunnel. Two exits lead into the downtown grid
+	(traffic lights, sidewalks, buildings) and two on-ramps lead back out. Maps.Winding and
+	Maps.Straight are the older single-highway maps (their pieces are in Layouts).
+
+	DemoMapBuilder turns a map into asphalt, barriers, bridges, tunnels and lane waypoints.
 	Traffic never reads this file: it only reads the lane waypoints the builder writes, so a
 	hand-built map works the same way.
 
@@ -71,6 +79,201 @@ RoadLayout.Layouts = {
 	Winding = Winding,
 } :: { [string]: { Piece } }
 
+--------------------------------------------------------------------------------------------------
+-- Maps: several connected roads
+--------------------------------------------------------------------------------------------------
+
+-- A corner point for RoadLayout.fromPoints. x/z are studs from the map origin (-z = north),
+-- h is the height reached by the straight that ends here, r rounds this corner into a curve, and
+-- f is the feature of the straight that STARTS here.
+export type Point = { x: number, z: number, h: number?, r: number?, f: string? }
+
+export type RoadSpec = {
+	name: string,
+	kind: "highway" | "ramp" | "street",
+	lanes: number?, -- highways and ramps (a street is always one lane each way)
+	main: boolean?, -- the jam road: commutes, auto-join, standstills
+	speedLimit: number?,
+	points: { Point }?,
+	pieces: { Piece }?, -- instead of points: start + heading + pieces
+	start: Vector3?, -- (x, height, z) from the map origin, with pieces
+	heading: number?, -- degrees, with pieces
+	radius: number?, -- default corner radius for points
+	next: string?, -- NPCs reaching the end continue onto this road
+	nextLane: string?, -- "right" (merge into the rightmost lane) or "left"; default keeps the lane
+	signalGroup: string?, -- streets: which traffic light phase they follow ("NS" or "EW")
+}
+
+export type Map = {
+	roads: { RoadSpec },
+	blocks: { { number } }?, -- city blocks for buildings: { x1, z1, x2, z2 } from the map origin
+	-- Street ends that lead somewhere specific: "<street>_<N|S|E|W>" (the direction that road
+	-- drives) = road name. Every other street end turns onto the crossing street by itself.
+	streetNext: { [string]: string }?,
+}
+
+local function wrapAngle(a: number): number
+	while a > math.pi do
+		a -= 2 * math.pi
+	end
+	while a <= -math.pi do
+		a += 2 * math.pi
+	end
+	return a
+end
+
+-- Turns corner points into pieces. Returns (start, headingDegrees, pieces).
+function RoadLayout.fromPoints(points: { Point }, defaultRadius: number?): (Vector3, number, { Piece })
+	assert(#points >= 2, "RoadLayout.fromPoints needs at least 2 points")
+	local headings, lengths = {}, {}
+	for i = 1, #points - 1 do
+		local dx, dz = points[i + 1].x - points[i].x, points[i + 1].z - points[i].z
+		headings[i] = math.atan2(dx, -dz) -- forward = (sin h, -cos h)
+		lengths[i] = math.sqrt(dx * dx + dz * dz)
+	end
+	-- How far each corner's curve eats into the straights on both sides.
+	local turns, tangents = {}, {}
+	for i = 2, #points - 1 do
+		turns[i] = wrapAngle(headings[i] - headings[i - 1])
+		local radius = points[i].r or defaultRadius or 0
+		tangents[i] = radius * math.tan(math.abs(turns[i]) / 2)
+	end
+	local pieces: { Piece } = {}
+	local height = points[1].h or 0
+	for i = 1, #points - 1 do
+		local cut = (tangents[i] or 0) + (tangents[i + 1] or 0)
+		if cut > lengths[i] + 0.01 then
+			warn(string.format("[RoadRage] RoadLayout: corner radius too big for the %d-stud straight at point %d", math.floor(lengths[i]), i))
+		end
+		local length = math.max(1, lengths[i] - cut)
+		height = points[i + 1].h or height
+		table.insert(pieces, { kind = "straight", length = length, height = height, feature = points[i].f })
+		local turn = turns[i + 1]
+		if turn and math.abs(turn) > 1e-4 then
+			table.insert(pieces, {
+				kind = "curve",
+				angle = math.deg(turn),
+				radius = points[i + 1].r or defaultRadius or 0,
+				height = height,
+			})
+		end
+	end
+	return Vector3.new(points[1].x, points[1].h or 0, points[1].z), math.deg(headings[1]), pieces
+end
+
+-- Downtown: a compact 2x2-block grid. Avenues run north-south, streets east-west, all two-way.
+local AVENUES = { 0, 200, 400 } -- x
+local STREETS = { -600, -800, -1000 } -- z (south to north)
+
+local function cityMap(): Map
+	local roads: { RoadSpec } = {}
+	-- The long road wraps around downtown on all four sides (north up the west side, east along
+	-- the north, south down the east, west along the south), then climbs back over its own start,
+	-- crosses the river bridge and ends through the tunnel. Bumper to bumper the whole way.
+	table.insert(roads, {
+		name = "Highway",
+		kind = "highway",
+		lanes = 4,
+		main = true,
+		radius = 150,
+		points = {
+			{ x = -160, z = 450, h = 0 },
+			{ x = -160, z = -1160 }, -- west side: Exit 1 into downtown
+			{ x = 560, z = -1160 }, -- north side: on-ramp from downtown
+			{ x = 560, z = -440 }, -- east side: Exit 2 into downtown
+			{ x = -60, z = -440, r = 100 }, -- south side: on-ramp from downtown
+			{ x = -60, z = 250, h = 28, r = 120 }, -- climb, then fly over the start of the road
+			{ x = -300, z = 250, h = 28, f = "bridge" },
+			{ x = -650, z = 250, h = 28 },
+			{ x = -1200, z = 250, h = 0 },
+			{ x = -1200, z = -250, f = "tunnel" },
+			{ x = -1200, z = -750 },
+			{ x = -1200, z = -950 },
+		},
+	})
+	-- Exits and on-ramps: one per side, each a short one-lane ramp along the highway's right
+	-- shoulder (downtown is always on the right) that curves off to a street corner. Ramps start or
+	-- end in the middle of the intersection they join, so traffic flows straight on.
+	-- Exit 1 (west side, s ~1,200) and Exit 2 (east side, s ~2,500) lead in; the on-ramps (north
+	-- side, s ~1,950, and south side, s ~3,350) lead out. So downtown is a shortcut forward AND a
+	-- way back: from Exit 2 you can rejoin the jam 550 studs behind.
+	table.insert(roads, {
+		name = "Exit 1",
+		kind = "ramp",
+		lanes = 1,
+		speedLimit = 40,
+		radius = 50,
+		next = "E800_E",
+		points = { { x = -121, z = -560 }, { x = -121, z = -793 }, { x = 0, z = -793 } },
+	})
+	table.insert(roads, {
+		name = "On-ramp N",
+		kind = "ramp",
+		lanes = 1,
+		speedLimit = 40,
+		radius = 50,
+		next = "Highway",
+		nextLane = "right",
+		points = { { x = 207, z = -1000 }, { x = 207, z = -1121 }, { x = 380, z = -1121 } },
+	})
+	table.insert(roads, {
+		name = "Exit 2",
+		kind = "ramp",
+		lanes = 1,
+		speedLimit = 40,
+		radius = 50,
+		next = "E800_W",
+		points = { { x = 521, z = -980 }, { x = 521, z = -807 }, { x = 400, z = -807 } },
+	})
+	table.insert(roads, {
+		name = "On-ramp S",
+		kind = "ramp",
+		lanes = 1,
+		speedLimit = 40,
+		radius = 50,
+		next = "Highway",
+		nextLane = "right",
+		points = { { x = 193, z = -600 }, { x = 193, z = -479 }, { x = 80, z = -479 } },
+	})
+	-- Streets and avenues. Each becomes two one-lane roads, <name>_N/_S or <name>_E/_W.
+	for _, x in AVENUES do
+		table.insert(roads, {
+			name = "A" .. x,
+			kind = "street",
+			speedLimit = 35,
+			signalGroup = "NS",
+			points = { { x = x, z = STREETS[1] }, { x = x, z = STREETS[#STREETS] } },
+		})
+	end
+	for _, z in STREETS do
+		table.insert(roads, {
+			name = "E" .. -z,
+			kind = "street",
+			speedLimit = 35,
+			signalGroup = "EW",
+			points = { { x = AVENUES[1], z = z }, { x = AVENUES[#AVENUES], z = z } },
+		})
+	end
+	local blocks = {}
+	for i = 1, #AVENUES - 1 do
+		for j = 1, #STREETS - 1 do
+			table.insert(blocks, { AVENUES[i], STREETS[j + 1], AVENUES[i + 1], STREETS[j] })
+		end
+	end
+	return {
+		roads = roads,
+		blocks = blocks,
+		-- The middle avenue feeds both on-ramps, so downtown traffic drains back into the jam.
+		streetNext = { A200_N = "On-ramp N", A200_S = "On-ramp S" },
+	}
+end
+
+RoadLayout.Maps = {
+	City = cityMap(),
+	Winding = { roads = { { name = "DemoRoad", kind = "highway", lanes = 4, main = true, pieces = Winding } } },
+	Straight = { roads = { { name = "DemoHighway", kind = "highway", lanes = 4, main = true, pieces = Straight } } },
+} :: { [string]: Map }
+
 -- Height profile inside one piece: linear in the middle, eased at both ends so the slope never
 -- jumps. t is 0..1 along the piece, ease is the eased fraction at each end (0 < ease <= 0.5).
 local function ramp(t: number, ease: number): number
@@ -84,11 +287,13 @@ local function ramp(t: number, ease: number): number
 end
 
 -- Samples the centreline every `step` studs (roughly; each piece is split evenly).
--- `origin` is where the road starts; `headingDegrees` 0 = the road starts toward -Z.
-function RoadLayout.sample(pieces: { Piece }, origin: Vector3, headingDegrees: number?, step: number?): { Sample }
+-- `origin` is where the road starts, at ground level; `headingDegrees` 0 = the road starts toward
+-- -Z; `startHeight` is the road's height above the ground at its start (piece heights are above
+-- the ground too).
+function RoadLayout.sample(pieces: { Piece }, origin: Vector3, headingDegrees: number?, step: number?, startHeight: number?): { Sample }
 	local stepLength = step or 12
 	local heading = 0 -- built facing -Z, then rotated by headingDegrees below
-	local x, z, height, s = 0, 0, 0, 0
+	local x, z, height, s = 0, 0, startHeight or 0, 0
 	local raw = { { x = x, z = z, height = height, s = s, feature = nil :: string? } }
 
 	for _, piece in pieces do

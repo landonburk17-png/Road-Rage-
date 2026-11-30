@@ -52,8 +52,14 @@ Workspace
 - Put a waypoint every 50-100 studs on straights and every 10-20 studs through curves. Lanes in the same road should run parallel.
 - Roads can curve, climb, cross over each other (keep 25+ studs between stacked roads) and run through tunnels. Give every lane of a road the **same number of waypoints**, side by side: then all lanes share one distance axis and traffic stays aligned through curves.
 - Optional road attribute `Features` (for example `bridge:1000-1320;tunnel:4900-5570`, distances along the road) lets the code tell what stretch a spot is on, and keeps freight trains off bridges and out of tunnels.
-- No roads yet? The demo builder makes one from `shared/RoadLayout` (`Config.Demo.Layout`: `"Winding"` or `"Straight"`).
+- No roads yet? The demo builder makes a map from `shared/RoadLayout` (`Config.Demo.Layout`: `"City"`, `"Winding"` or `"Straight"`). `"City"` is the default: the long jammed road wraps around a small downtown with exits, on-ramps, streets and traffic lights.
 - Traffic flows from waypoint 1 to N. For a two-way road, make two roads, one per direction.
+- Several connected roads (what the City map writes, all optional road attributes):
+  - `Kind`: `Highway` (default, where the jam is), `Ramp` or `Street` (downtown: lighter traffic, no jam).
+  - `Main = true` on the jam road (commutes, joining, standstills). `Config.Map.MainRoadName` overrides it.
+  - `Next` (a road name): NPCs reaching the end of this road carry on onto it. `NextLane = "right"` or `"left"` picks the lane they merge into. A `Street` without `Next` turns onto whichever street it ends at.
+  - `Signals` (for example `183:NS;383:NS`): stop lines at those distances, each following a traffic light group. `CityService` runs the lights, and lights `Signal` models with a `SignalGroup` attribute in `Workspace.RoadRage.CitySignals`.
+  - `Gate` (a distance): a boom gate closes this road (an exit into downtown) until `CityService.openExit` lifts it. Put the gate Model (attributes `Road`, `GateS`; parts `Arm`, `Board`) in `Workspace.RoadRage.ExitGates`.
 - Lane folders should contain only waypoints. They're hidden automatically when the game runs.
 - Once your roads exist, set `Config.Demo.BuildIfMissing = false`.
 

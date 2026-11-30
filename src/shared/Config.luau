@@ -12,20 +12,29 @@ Config.Debug = false -- prints traffic counts and purchase diagnostics to the Ou
 Config.Map = {
 	RootFolderName = "RoadRage", -- Workspace.RoadRage
 	RoadsFolderName = "Roads", -- Workspace.RoadRage.Roads.<RoadName>.Lane1..LaneN.<waypoint parts 1..N>
-	MainRoadName = "", -- road used for commutes ("" = first road found)
+	MainRoadName = "", -- the jam road (commutes, joining, standstills). "" = the road with Main = true, else the first one
 	DefaultSpeedLimit = 60, -- used when a lane/road has no SpeedLimit attribute
 	LaneWidth = 14, -- distance between lane centres; a car within 0.75x this of a lane is "in" it
+	-- Where roads join (road attribute Next, or a street ending at another street), NPCs turn along a
+	-- curve this many studs from the corner, and merge over at most MergeLength studs.
+	TurnRadius = 10,
+	MergeLength = 80,
 }
 
 Config.Demo = {
 	-- Builds a road (DemoMapBuilder) if Workspace.RoadRage.Roads doesn't exist yet.
 	BuildIfMissing = true,
-	-- Which shape from shared/RoadLayout: "Winding" (curves, a river bridge, a loop that crosses over
-	-- itself, a tunnel; about 5,900 studs) or "Straight" (the original 3,000-stud highway).
-	Layout = "Winding",
-	Origin = Vector3.new(2500, 1, 0), -- start of the demo road. Move it if it overlaps your map.
-	Heading = 0, -- degrees; 0 = the road starts toward -Z. The Winding road spreads about 750 studs
-	-- toward -X, 550 toward +X and 3,350 toward -Z from Origin.
+	-- Which map from shared/RoadLayout.Maps:
+	--   "City"     (default) the long road wraps around a small downtown on all four sides, with 2 exits
+	--              and 2 on-ramps, then flies back over its own start, crosses a river bridge and ends
+	--              through a tunnel. About 6,350 studs of jam. See Config.City.
+	--   "Winding"  curves, a river bridge, a loop that crosses over itself, a tunnel (about 5,900 studs)
+	--   "Straight" the original 3,000-stud highway
+	Layout = "City",
+	Origin = Vector3.new(2500, 1, 0), -- where the map sits (Winding and Straight start here, City's downtown
+	-- corner is here). Move it if it overlaps your map.
+	Heading = 0, -- degrees, turns the whole map; 0 = Winding and Straight start toward -Z. The City map
+	-- spreads about 1,250 studs toward -X, 600 toward +X, 1,200 toward -Z and 450 toward +Z from Origin.
 	Lanes = 4,
 	Step = 12, -- studs between centreline samples (smaller = smoother curves, more parts)
 	Shoulder = 8, -- studs of shoulder on each side of the lanes
@@ -34,6 +43,37 @@ Config.Demo = {
 	PillarSpacing = 48, -- studs between pillar pairs under raised road
 	BuildGround = true, -- a grass ground and the river under the demo road
 	MinRoadGap = 25, -- the builder warns when two stretches of road are closer than this in height where they cross
+}
+
+Config.City = {
+	-- Downtown (the City map; CityService + TrafficService). The long road is still the jam; downtown
+	-- is a small grid inside its loop, close enough that the highway always looks onto it. The exits
+	-- into downtown are closed by boom gates, so downtown isn't a way out of the jam: a gate opens only
+	-- when CityService.openExit() is called (a match route through downtown). Turn ExitsGated off to
+	-- drive downtown freely while testing.
+	ExitsGated = true,
+	GateOpenSeconds = 45, -- an opened gate stays up at least this long, then closes once nobody is under it
+
+	-- Traffic lights: the NS and EW streets take turns.
+	GreenSeconds = 16,
+	AmberSeconds = 3, -- NPCs treat amber as red (they stop if they can)
+	AllRedSeconds = 1.5,
+
+	-- NPC traffic on streets and ramps (the highway keeps Config.Jam's numbers).
+	MaxCars = 30, -- downtown's own budget, on top of the jam's MaxCars, so the jam is never thinned out for it
+	TrafficRadius = 320, -- downtown roads have traffic while a driver is this close (studs)
+	HighwayViewRadius = 180, -- a driver downtown or on a ramp this close to the highway keeps the jam beside them
+	StreetSpacing = 55, -- average studs between NPC cars on a street
+	RampSpacing = 45,
+	TurnSpeed = 14, -- NPCs slow to this round a corner
+	TurnOdds = { Right = 5, Straight = 3, Left = 2 }, -- where NPCs go at the end of a street (relative odds)
+	MergeWaitSeconds = 4, -- an NPC waiting to merge takes any gap without margin after this long
+
+	-- Buildings.
+	BuildingSeed = 2026, -- same seed = same skyline every time
+	BuildingHeight = { 30, 150 }, -- studs, min and max
+	SidewalkWidth = 8,
+	RampShoulder = 4, -- studs of shoulder on each side of a ramp lane
 }
 
 Config.Vehicle = {
@@ -269,9 +309,9 @@ Config.Rage = {
 Config.Commute = {
 	StartOffset = 60, -- where the timer starts if there's no Workspace.RoadRage.StartLine part
 	FinishOffset = 60, -- distance before the road's end if there's no FinishLine part
-	ParTime = 360, -- seconds; beat it to clock in "on time" (the Winding road is ~5,900 studs of jam)
+	ParTime = 450, -- seconds; beat it to clock in "on time" (the City road is ~6,350 studs of jam)
 	ClockStartMinutes = 8 * 60 + 45, -- the in-game clock starts at 8:45 AM...
-	ClockSecondsPerRealSecond = 2.5, -- ...so 360 real seconds lands exactly on 9:00 AM (Straight road: 180 and 5)
+	ClockSecondsPerRealSecond = 2, -- ...so 450 real seconds lands exactly on 9:00 AM (Winding: 360 and 2.5, Straight: 180 and 5)
 	BaseReward = 100,
 	OnTimeBonusPerSecond = 2,
 	SabotageHitBonus = 15,

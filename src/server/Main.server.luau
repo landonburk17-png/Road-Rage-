@@ -17,6 +17,7 @@ require(Services:WaitForChild("DemoMapBuilder")).buildIfMissing()
 local ORDER = {
 	"DataService",
 	"TrafficService",
+	"CityService",
 	"RageService",
 	"CommuteService",
 	"SabotageService",

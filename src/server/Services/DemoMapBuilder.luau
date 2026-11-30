@@ -1,15 +1,24 @@
 --[[
 	DemoMapBuilder: the first time the game runs without Workspace.RoadRage.Roads, this builds the
-	demo road from a layout in shared/RoadLayout (Config.Demo.Layout), so traffic works in any place.
+	demo map from shared/RoadLayout (Config.Demo.Layout), so traffic works in any place.
 
-	The Winding layout twists left and right, climbs over a river on a cable bridge, loops around
-	and crosses over its own approach (an overpass and an underpass), and curves through a lit
-	tunnel under a hill. It writes the same thing a hand-built map has: Workspace.RoadRage.Roads.
-	<Road>.Lane1..LaneN waypoint folders, plus StartLine / FinishLine markers. The road model's
-	Features attribute ("bridge:1012-1332;...") lets RoadNetwork.featureAt() name each stretch.
+	The City map (default): one long jammed highway that wraps around a small downtown on all four
+	sides, then flies back over its own start, crosses a river on a cable bridge and ends through a
+	lit tunnel. Exits and on-ramps tie the highway to the downtown streets, which have sidewalks,
+	buildings and traffic lights. The Winding and Straight maps are the older single-road layouts.
 
-	Every lane gets a waypoint at the same centreline samples, so RoadNetwork can give the lanes one
-	shared distance axis. Straight runs are merged into single long parts to keep the part count low.
+	It writes what a hand-built map has (see README > Map setup):
+	  Workspace.RoadRage.Roads.<Road>.Lane1..LaneN   waypoint folders, plus road attributes:
+	      Kind (Highway / Ramp / Street), Main, Next, NextLane, Signals, Gate, Features, SpeedLimit
+	  Workspace.RoadRage.StartLine / FinishLine       commute markers on the main road
+	  Workspace.RoadRage.CitySignals                  traffic-light heads (CityService runs them)
+	  Workspace.RoadRage.ExitGates                    boom gates on the exits (CityService)
+	A two-way street becomes two one-lane roads, <street>_N and <street>_S (or _E and _W).
+
+	Every lane of a road gets a waypoint at the same centreline samples, so RoadNetwork can give the
+	lanes one shared distance axis. Straight runs merge into single long parts to keep the part
+	count low. Barriers, walls and sidewalks leave gaps wherever another road joins at the same
+	level (ramps peeling off, streets meeting), so roads connect without hand-placed openings.
 
 	Set Config.Demo.BuildIfMissing = false once your own roads are set up.
 ]]
@@ -23,16 +32,24 @@ local RoadLayout = require(Shared:WaitForChild("RoadLayout"))
 local DemoMapBuilder = {}
 
 local DEMO = Config.Demo
+local CITY = Config.City
+local LANE_WIDTH = Config.Map.LaneWidth
 local ASPHALT = Color3.fromRGB(48, 48, 52)
 local CONCRETE = Color3.fromRGB(170, 170, 165)
 local DARK_CONCRETE = Color3.fromRGB(110, 110, 108)
+local SIDEWALK = Color3.fromRGB(190, 188, 180)
 local GRASS = Color3.fromRGB(86, 140, 70)
 local STEEL = Color3.fromRGB(90, 90, 95)
 local BRIDGE_RED = Color3.fromRGB(196, 72, 40)
-local RAISED = 0.5 -- studs above the origin before a stretch counts as raised (gets a deck)
+local SIGN_GREEN = Color3.fromRGB(20, 110, 60)
+local YELLOW_PAINT = Color3.fromRGB(240, 200, 40)
+local WHITE = Color3.new(1, 1, 1)
+local RAISED = 0.5 -- studs above the ground before a stretch counts as raised (gets a deck)
 local PILLAR_MIN = 8 -- below this, raised road sits on a solid embankment instead of pillars
 local COLLINEAR = 0.99999 -- direction dot product above which neighbouring chunks merge into one part
 local MAX_PART = 2000 -- Roblox parts are at most 2048 studs long
+local SAME_LEVEL = 6 -- studs: roads closer than this in height meet (junction) rather than stack
+local CELL = 64 -- spatial index cell size
 
 local function part(parent: Instance, name: string, size: Vector3, cframe: CFrame, color: Color3, material: Enum.Material?): Part
 	local p = Instance.new("Part")
@@ -54,7 +71,7 @@ local function decor(p: BasePart)
 	p.CanTouch = false
 end
 
-local function sign(target: BasePart, face: Enum.NormalId, text: string)
+local function sign(target: BasePart, face: Enum.NormalId, text: string, color: Color3?): TextLabel
 	local gui = Instance.new("SurfaceGui")
 	gui.Face = face
 	gui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
@@ -62,12 +79,13 @@ local function sign(target: BasePart, face: Enum.NormalId, text: string)
 	local label = Instance.new("TextLabel")
 	label.Size = UDim2.fromScale(1, 1)
 	label.BackgroundTransparency = 1
-	label.TextColor3 = Color3.new(1, 1, 1)
+	label.TextColor3 = color or WHITE
 	label.Font = Enum.Font.FredokaOne
 	label.TextScaled = true
 	label.Text = text
 	label.Parent = gui
 	gui.Parent = target
+	return label
 end
 
 --------------------------------------------------------------------------------------------------
@@ -78,7 +96,7 @@ local function offsetPoint(sample, lateral: number, up: number): Vector3
 	return sample.position + sample.right * lateral + Vector3.yAxis * up
 end
 
--- Interpolated centre position, forward and right at distance s.
+-- Interpolated centreline frame at distance s (LookVector = along the road, RightVector = right).
 local function frameAt(samples, s: number): CFrame
 	local lo, hi = 1, #samples
 	while hi - lo > 1 do
@@ -166,7 +184,112 @@ local function segmentFeature(samples, i: number): string?
 end
 
 --------------------------------------------------------------------------------------------------
--- Pieces of scenery
+-- Where roads meet: a spatial index of every road's centreline segments
+--------------------------------------------------------------------------------------------------
+
+local function cellKey(x: number, z: number): string
+	return math.floor(x / CELL) .. ":" .. math.floor(z / CELL)
+end
+
+local function buildIndex(builts)
+	local cells = {}
+	for _, built in builts do
+		local pad = built.outerHalf + 10
+		local samples = built.samples
+		for i = 1, #samples - 1 do
+			local a, b = samples[i].position, samples[i + 1].position
+			local x0, x1 = math.min(a.X, b.X) - pad, math.max(a.X, b.X) + pad
+			local z0, z1 = math.min(a.Z, b.Z) - pad, math.max(a.Z, b.Z) + pad
+			for cx = math.floor(x0 / CELL), math.floor(x1 / CELL) do
+				for cz = math.floor(z0 / CELL), math.floor(z1 / CELL) do
+					local key = cx .. ":" .. cz
+					local list = cells[key]
+					if not list then
+						list = {}
+						cells[key] = list
+					end
+					table.insert(list, { built = built, i = i })
+				end
+			end
+		end
+	end
+	return cells
+end
+
+-- Horizontal distance from a point to segment a-b, and how far along it (0..1) the closest point is.
+local function flatDistance(point: Vector3, a: Vector3, b: Vector3): (number, number)
+	local abx, abz = b.X - a.X, b.Z - a.Z
+	local apx, apz = point.X - a.X, point.Z - a.Z
+	local lenSq = abx * abx + abz * abz
+	local t = if lenSq > 0 then math.clamp((apx * abx + apz * abz) / lenSq, 0, 1) else 0
+	local dx, dz = apx - abx * t, apz - abz * t
+	return math.sqrt(dx * dx + dz * dz), t
+end
+
+-- Is `point` on another road's asphalt (widened by `extra`) at about the same height?
+local function onOtherRoad(cells, self, point: Vector3, extra: number): boolean
+	for _, entry in cells[cellKey(point.X, point.Z)] or {} do
+		local other = entry.built
+		if other ~= self then
+			local a, b = other.samples[entry.i].position, other.samples[entry.i + 1].position
+			local d, t = flatDistance(point, a, b)
+			if d < other.asphaltHalf + extra and math.abs(point.Y - (a.Y + (b.Y - a.Y) * t)) < SAME_LEVEL then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+-- Is any road (at any height, sidewalks included) within `extra` studs of this ground point?
+local function nearAnyRoad(cells, point: Vector3, extra: number): boolean
+	for _, entry in cells[cellKey(point.X, point.Z)] or {} do
+		local other = entry.built
+		local d = flatDistance(point, other.samples[entry.i].position, other.samples[entry.i + 1].position)
+		if d < other.outerHalf + extra then
+			return true
+		end
+	end
+	return false
+end
+
+-- Is there a lower stretch of road (this one further along, or another) under this point? Keeps
+-- pillars out of underpasses and streets.
+local function overLowerRoad(cells, self, point: Vector3, fromS: number, height: number): boolean
+	for _, entry in cells[cellKey(point.X, point.Z)] or {} do
+		local other = entry.built
+		local sample = other.samples[entry.i]
+		if (other ~= self or math.abs(sample.s - fromS) > 80) and sample.height < height - 10 then
+			local d = flatDistance(point, sample.position, other.samples[entry.i + 1].position)
+			if d < other.outerHalf + 6 then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+-- One flag per sample: does this side's edge (lateral studs from the centre) run into another
+-- road at the same level? Barriers, walls and sidewalks leave a gap there.
+local function edgeBlocked(cells, built, lateral: number, extra: number): { boolean }
+	local blocked = {}
+	for i, sample in built.samples do
+		blocked[i] = onOtherRoad(cells, built, offsetPoint(sample, lateral, 0), extra)
+	end
+	return blocked
+end
+
+local function openWhere(blocked: { boolean }, also: ((number) -> boolean)?)
+	return function(i: number): boolean
+		if blocked[i] or blocked[i + 1] then
+			return false
+		end
+		return also == nil or also(i)
+	end
+end
+
+--------------------------------------------------------------------------------------------------
+-- Highway scenery: supports, tunnel, bridge
 --------------------------------------------------------------------------------------------------
 
 local function gantry(parent: Instance, name: string, cframe: CFrame, width: number, text: string, color: Color3)
@@ -181,26 +304,14 @@ local function gantry(parent: Instance, name: string, cframe: CFrame, width: num
 end
 
 local function marker(parent: Instance, name: string, cframe: CFrame, width: number)
-	local p = part(parent, name, Vector3.new(width, 1, 1), cframe * CFrame.new(0, 0.5, 0), Color3.new(1, 1, 1))
+	local p = part(parent, name, Vector3.new(width, 1, 1), cframe * CFrame.new(0, 0.5, 0), WHITE)
 	p.Transparency = 1
 	decor(p)
 end
 
--- Is there another, lower stretch of road under this point? (Keeps pillars out of the underpass.)
-local function overRoad(samples, point: Vector3, fromS: number, height: number, halfWidth: number): boolean
-	for _, other in samples do
-		if math.abs(other.s - fromS) > 60 and other.height < height - 10 then
-			local d = Vector3.new(point.X - other.position.X, 0, point.Z - other.position.Z).Magnitude
-			if d < halfWidth + 10 then -- clear of the barrier, the wall and the sample spacing
-				return true
-			end
-		end
-	end
-	return false
-end
-
-local function buildSupports(parent: Instance, samples, roadWidth: number, groundY: number)
-	local halfWidth = roadWidth / 2
+local function buildSupports(parent: Instance, cells, built, groundY: number)
+	local samples = built.samples
+	local roadWidth = built.asphaltHalf * 2
 	-- Concrete deck under any raised road.
 	strip(parent, samples, {
 		name = "Deck",
@@ -224,14 +335,14 @@ local function buildSupports(parent: Instance, samples, roadWidth: number, groun
 			part(parent, "Embankment", Vector3.new(roadWidth, thickness, (b - a).Magnitude + 0.3), cframe, CONCRETE, Enum.Material.Concrete)
 		end
 	end
-	-- Pillar pairs under high stretches.
+	-- Pillar pairs under high stretches (the bridge has its own towers).
 	local nextS = 0
 	for _, sample in samples do
 		if sample.height >= PILLAR_MIN and sample.s >= nextS and sample.feature ~= "bridge" then
 			nextS = sample.s + DEMO.PillarSpacing
 			for _, side in { -1, 1 } do
-				local top = offsetPoint(sample, side * (halfWidth - 6), -4)
-				if not overRoad(samples, top, sample.s, sample.height, halfWidth) then
+				local top = offsetPoint(sample, side * (built.asphaltHalf - 6), -4)
+				if not overLowerRoad(cells, built, top, sample.s, sample.height) then
 					local height = top.Y - groundY + 2
 					part(parent, "Pillar", Vector3.new(5, height, 5), CFrame.new(top.X, top.Y - height / 2, top.Z), CONCRETE, Enum.Material.Concrete)
 				end
@@ -339,7 +450,7 @@ local function buildBridge(parent: Instance, samples, roadWidth: number, groundY
 			local mid = frameAt(samples, (fromS + toS) / 2)
 			local across = Vector3.new(mid.RightVector.X, 0, mid.RightVector.Z).Unit
 			local riverCFrame = CFrame.fromMatrix(Vector3.new(mid.Position.X, groundY - 0.3, mid.Position.Z), across, Vector3.yAxis)
-			local water = part(parent, "River", Vector3.new(1100, 1, math.min(160, toS - fromS - 80)), riverCFrame, Color3.fromRGB(45, 120, 185), Enum.Material.Glass)
+			local water = part(parent, "River", Vector3.new(1000, 1, math.min(160, toS - fromS - 80)), riverCFrame, Color3.fromRGB(45, 120, 185), Enum.Material.Glass)
 			water.Transparency = 0.15
 			water.Reflectance = 0.2
 			water.CanCollide = false
@@ -347,11 +458,305 @@ local function buildBridge(parent: Instance, samples, roadWidth: number, groundY
 	end
 end
 
-local function buildGround(parent: Instance, samples, groundY: number)
+--------------------------------------------------------------------------------------------------
+-- Roads by kind
+--------------------------------------------------------------------------------------------------
+
+-- Concrete barrier + invisible wall along both sides, with gaps where another road joins.
+local function barriers(parent: Instance, cells, built, also: ((number) -> boolean)?)
+	local blockedBySide = {}
+	for _, side in { -1, 1 } do
+		local lateral = side * (built.asphaltHalf + 1)
+		local blocked = edgeBlocked(cells, built, lateral, 1.5)
+		blockedBySide[side] = blocked
+		strip(parent, built.samples, {
+			name = "Barrier",
+			lateral = lateral,
+			top = 3,
+			width = 2,
+			thickness = 3,
+			color = CONCRETE,
+			material = Enum.Material.Concrete,
+			include = openWhere(blocked),
+		})
+		strip(parent, built.samples, {
+			name = "InvisibleWall",
+			lateral = lateral,
+			top = DEMO.WallHeight,
+			width = 2,
+			thickness = DEMO.WallHeight - 3,
+			color = WHITE,
+			transparency = 1,
+			include = openWhere(blocked, also),
+		})
+	end
+	return blockedBySide
+end
+
+local function edgeLines(parent: Instance, cells, built)
+	for _, side in { -1, 1 } do
+		local lateral = side * built.lanesWidth / 2
+		strip(parent, built.samples, {
+			name = "EdgeLine",
+			lateral = lateral,
+			top = 0.05,
+			width = 0.6,
+			thickness = 0.1,
+			color = if side < 0 then YELLOW_PAINT else WHITE,
+			decor = true,
+			include = openWhere(edgeBlocked(cells, built, lateral, -0.5)),
+		})
+	end
+end
+
+local function buildHighway(parent: Instance, cells, built, groundY: number)
+	local samples = built.samples
+	strip(parent, samples, { name = "Asphalt", width = built.asphaltHalf * 2, thickness = 1, color = ASPHALT, material = Enum.Material.Asphalt })
+	barriers(parent, cells, built, function(i)
+		return segmentFeature(samples, i) ~= "tunnel" -- the tunnel walls do that job
+	end)
+	edgeLines(parent, cells, built)
+	-- Dashed lane dividers.
+	local length = samples[#samples].s
+	for i = 1, built.lanes - 1 do
+		local x = -built.lanesWidth / 2 + i * LANE_WIDTH
+		for s = 10, length - 10, 40 do
+			local dash = part(parent, "Dash", Vector3.new(0.5, 0.1, 12), frameAt(samples, s) * CFrame.new(x, 0.03, 0), WHITE)
+			decor(dash)
+		end
+	end
+	buildSupports(parent, cells, built, groundY)
+	buildTunnel(parent, samples, built.asphaltHalf * 2)
+	buildBridge(parent, samples, built.asphaltHalf * 2, groundY)
+end
+
+-- Returns where an exit's gate goes: just past the point where the ramp has left the highway
+-- (its left side has a barrier again), so nobody can drive around it.
+local function buildRamp(parent: Instance, cells, built): number
+	local samples = built.samples
+	strip(parent, samples, { name = "Asphalt", width = built.asphaltHalf * 2, thickness = 1, color = ASPHALT, material = Enum.Material.Asphalt })
+	local blocked = barriers(parent, cells, built)
+	edgeLines(parent, cells, built)
+	local length = samples[#samples].s
+	local lastJoined = 0
+	for i, sample in samples do
+		if sample.s > length * 0.7 then
+			break
+		end
+		if blocked[-1][i] then
+			lastJoined = sample.s
+		end
+	end
+	return math.clamp(lastJoined + 14, 20, length - 45)
+end
+
+local function buildStreet(parent: Instance, cells, built)
+	local samples = built.samples
+	local half = built.asphaltHalf
+	strip(parent, samples, { name = "Asphalt", width = half * 2, thickness = 1, color = ASPHALT, material = Enum.Material.Asphalt })
+	-- Square pads at both ends fill the outside corner where two streets end at the same corner.
+	for _, sample in { samples[1], samples[#samples] } do
+		part(parent, "Asphalt", Vector3.new(half * 2, 1, half * 2), CFrame.lookAt(sample.position, sample.position + sample.forward) * CFrame.new(0, -0.5, 0), ASPHALT, Enum.Material.Asphalt)
+	end
+	-- Raised sidewalks, open wherever another street or a ramp meets this one.
+	for _, side in { -1, 1 } do
+		local lateral = side * (half + CITY.SidewalkWidth / 2)
+		strip(parent, samples, {
+			name = "Sidewalk",
+			lateral = lateral,
+			top = 0.6,
+			width = CITY.SidewalkWidth,
+			thickness = 1.6,
+			color = SIDEWALK,
+			material = Enum.Material.Concrete,
+			include = openWhere(edgeBlocked(cells, built, lateral, CITY.SidewalkWidth / 2)),
+		})
+	end
+	-- Double yellow centre line, broken across intersections.
+	local centreOpen = openWhere(edgeBlocked(cells, built, 0, 1))
+	for _, offset in { -0.4, 0.4 } do
+		strip(parent, samples, { name = "CentreLine", lateral = offset, top = 0.05, width = 0.3, thickness = 0.1, color = YELLOW_PAINT, decor = true, include = centreOpen })
+	end
+end
+
+--------------------------------------------------------------------------------------------------
+-- Downtown: intersections, traffic lights, gates, buildings
+--------------------------------------------------------------------------------------------------
+
+-- 2D intersections between two roads' centrelines: { { sa, sb } } (distances along each).
+local function crossings(a, b)
+	local found = {}
+	local sa, sb = a.samples, b.samples
+	for i = 1, #sa - 1 do
+		local p, p2 = sa[i].position, sa[i + 1].position
+		local rx, rz = p2.X - p.X, p2.Z - p.Z
+		for j = 1, #sb - 1 do
+			local q, q2 = sb[j].position, sb[j + 1].position
+			local qx, qz = q2.X - q.X, q2.Z - q.Z
+			local denom = rx * qz - rz * qx
+			if math.abs(denom) > 1e-6 then
+				local wx, wz = q.X - p.X, q.Z - p.Z
+				local t = (wx * qz - wz * qx) / denom
+				local u = (wx * rz - wz * rx) / denom
+				if t >= -1e-4 and t <= 1 + 1e-4 and u >= -1e-4 and u <= 1 + 1e-4 then
+					local s1 = sa[i].s + (sa[i + 1].s - sa[i].s) * t
+					local s2 = sb[j].s + (sb[j + 1].s - sb[j].s) * u
+					local duplicate = false
+					for _, f in found do
+						if math.abs(f[1] - s1) < 1 then
+							duplicate = true
+						end
+					end
+					if not duplicate then
+						table.insert(found, { s1, s2 })
+					end
+				end
+			end
+		end
+	end
+	return found
+end
+
+local function compass(v: Vector3): string
+	if math.abs(v.X) > math.abs(v.Z) then
+		return if v.X > 0 then "E" else "W"
+	end
+	return if v.Z < 0 then "N" else "S"
+end
+
+local OPPOSITE = { N = "S", S = "N", E = "W", W = "E" }
+
+-- A traffic light head on a pole, on the right of the approaching lane, facing the drivers.
+-- CityService finds it by the SignalGroup attribute and lights Red / Amber / Green.
+local function signalHead(folder: Instance, stopPoint: Vector3, travel: Vector3, right: Vector3, sideOffset: number, group: string)
+	local model = Instance.new("Model")
+	model.Name = "Signal"
+	model:SetAttribute("SignalGroup", group)
+	local base = stopPoint + right * sideOffset
+	part(model, "Pole", Vector3.new(0.8, 16, 0.8), CFrame.new(base + Vector3.new(0, 8, 0)), STEEL, Enum.Material.Metal)
+	local headPosition = base + Vector3.new(0, 14, 0) - right * 2.2
+	local head = CFrame.lookAt(headPosition, headPosition - travel) -- LookVector faces the drivers
+	part(model, "Arm", Vector3.new(0.5, 0.5, 2.6), CFrame.lookAt(base + Vector3.new(0, 15.6, 0) - right * 1.1, base + Vector3.new(0, 15.6, 0) - right * 3), STEEL, Enum.Material.Metal)
+	part(model, "Housing", Vector3.new(2, 5.8, 1.4), head, Color3.fromRGB(25, 25, 28))
+	for i, name in { "Red", "Amber", "Green" } do
+		local lamp = part(model, name, Vector3.new(1.4, 1.4, 0.3), head * CFrame.new(0, 3.6 - i * 1.8, -0.75), Color3.fromRGB(40, 40, 40))
+		decor(lamp)
+	end
+	for _, p in model:GetChildren() do
+		if p:IsA("BasePart") and p.Name ~= "Pole" then
+			decor(p)
+		end
+	end
+	model.Parent = folder
+end
+
+local function stopLine(parent: Instance, point: Vector3, travel: Vector3)
+	local line = part(parent, "StopLine", Vector3.new(LANE_WIDTH - 2, 0.1, 1.2), CFrame.lookAt(point + Vector3.new(0, 0.05, 0), point + Vector3.new(0, 0.05, 0) + travel), WHITE)
+	decor(line)
+end
+
+-- Boom gate across an exit ramp. CityService swings the arm up when the exit opens.
+local function buildGate(folder: Instance, built, gateS: number)
+	local frame = frameAt(built.samples, gateS)
+	local half = built.asphaltHalf
+	local model = Instance.new("Model")
+	model.Name = built.name .. " Gate"
+	model:SetAttribute("Road", built.name)
+	model:SetAttribute("GateS", gateS)
+	part(model, "Post", Vector3.new(1.6, 5, 1.6), frame * CFrame.new(half + 2, 2.5, 0), WHITE, Enum.Material.Metal)
+	local armLength = half * 2 + 3
+	local arm = part(model, "Arm", Vector3.new(armLength, 0.8, 0.8), frame * CFrame.new(half + 2 - armLength / 2, 4.4, 0), Color3.fromRGB(220, 40, 40))
+	arm.CanQuery = false
+	local board = part(model, "Board", Vector3.new(7, 3, 0.4), frame * CFrame.new(half + 2, 7, 0), Color3.fromRGB(150, 25, 25))
+	decor(board)
+	sign(board, Enum.NormalId.Back, "⛔ CLOSED")
+	model.Parent = folder
+end
+
+-- A green exit sign beside the highway, ahead of where the exit peels off.
+local function exitSign(parent: Instance, highway, s: number, text: string)
+	local frame = frameAt(highway.samples, math.max(20, s))
+	local x = highway.asphaltHalf + 6
+	part(parent, "SignPost", Vector3.new(1, 14, 1), frame * CFrame.new(x - 5, 7, 0), STEEL, Enum.Material.Metal)
+	part(parent, "SignPost", Vector3.new(1, 14, 1), frame * CFrame.new(x + 5, 7, 0), STEEL, Enum.Material.Metal)
+	local board = part(parent, "ExitSign", Vector3.new(14, 5, 0.6), frame * CFrame.new(x, 13, 0), SIGN_GREEN)
+	board.CanCollide = false
+	sign(board, Enum.NormalId.Back, text)
+end
+
+local BUILDING_COLORS = {
+	Color3.fromRGB(196, 189, 172),
+	Color3.fromRGB(150, 160, 175),
+	Color3.fromRGB(170, 120, 95),
+	Color3.fromRGB(95, 105, 120),
+	Color3.fromRGB(215, 205, 180),
+	Color3.fromRGB(120, 140, 150),
+}
+local BILLBOARDS = { "HONK IF YOU'RE LATE 📯", "DONUTS 🍩 NEXT EXIT", "WORK 🏢 THAT WAY", "STILL STUCK? SAME" }
+
+local function buildDowntown(parent: Instance, cells, blocks, place: (Vector3) -> Vector3, rotation: CFrame, groundY: number)
+	local rng = Random.new(CITY.BuildingSeed)
+	local margin = LANE_WIDTH + CITY.SidewalkWidth + 4 -- street half width + sidewalk + a gap
+	local billboard = 0
+	for _, block in blocks do
+		local x1, z1, x2, z2 = block[1] + margin, block[2] + margin, block[3] - margin, block[4] - margin
+		local lotW, lotD = (x2 - x1) / 2, (z2 - z1) / 2
+		for lx = 0, 1 do
+			for lz = 0, 1 do
+				local cx, cz = x1 + lotW * (lx + 0.5), z1 + lotD * (lz + 0.5)
+				local centre = place(Vector3.new(cx, 0, cz))
+				local radius = math.sqrt(lotW * lotW + lotD * lotD) / 2
+				if not nearAnyRoad(cells, centre, radius - math.min(lotW, lotD) / 2 + 1) then
+					if rng:NextNumber() < 0.18 then
+						-- A pocket park.
+						part(parent, "Park", Vector3.new(lotW - 6, 0.6, lotD - 6), CFrame.new(centre + Vector3.new(0, 0.3, 0)) * rotation, GRASS, Enum.Material.Grass)
+						for _ = 1, 3 do
+							local offset = Vector3.new(rng:NextNumber(-0.3, 0.3) * lotW, 0, rng:NextNumber(-0.3, 0.3) * lotD)
+							local base = place(Vector3.new(cx, 0, cz) + offset)
+							part(parent, "Trunk", Vector3.new(1.2, 8, 1.2), CFrame.new(base + Vector3.new(0, 4, 0)), Color3.fromRGB(105, 75, 50), Enum.Material.Wood)
+							local leaves = part(parent, "Leaves", Vector3.new(9, 9, 9), CFrame.new(base + Vector3.new(0, 10, 0)), Color3.fromRGB(60, 120, 55), Enum.Material.Grass)
+							leaves.Shape = Enum.PartType.Ball
+						end
+					else
+						local w = (lotW - 6) * rng:NextNumber(0.75, 1)
+						local d = (lotD - 6) * rng:NextNumber(0.75, 1)
+						local h = rng:NextNumber(CITY.BuildingHeight[1], CITY.BuildingHeight[2])
+						local color = BUILDING_COLORS[rng:NextInteger(1, #BUILDING_COLORS)]
+						local material = if rng:NextNumber() < 0.35 then Enum.Material.Glass else Enum.Material.Concrete
+						local body = part(parent, "Building", Vector3.new(w, h, d), CFrame.new(centre + Vector3.new(0, h / 2, 0)) * rotation, color, material)
+						if material == Enum.Material.Glass then
+							body.Reflectance = 0.15
+						end
+						-- Dark window bands and a roof cap, so towers don't read as plain boxes.
+						for band = 1, math.floor(h / 14) do
+							local y = band * 14 - 5
+							local strip_ = part(parent, "Windows", Vector3.new(w + 0.4, 3, d + 0.4), CFrame.new(centre + Vector3.new(0, y, 0)) * rotation, Color3.fromRGB(40, 55, 75), Enum.Material.Glass)
+							strip_.Reflectance = 0.3
+							decor(strip_)
+						end
+						part(parent, "Roof", Vector3.new(w - 2, 2, d - 2), CFrame.new(centre + Vector3.new(0, h + 1, 0)) * rotation, DARK_CONCRETE, Enum.Material.Concrete)
+						if billboard < #BILLBOARDS and h > 60 and rng:NextNumber() < 0.5 then
+							billboard += 1
+							local boardCFrame = CFrame.new(centre + Vector3.new(0, h + 8, 0)) * rotation
+							local board = part(parent, "Billboard", Vector3.new(math.min(w - 2, 34), 10, 0.6), boardCFrame, Color3.fromRGB(240, 235, 220))
+							decor(board)
+							sign(board, Enum.NormalId.Front, BILLBOARDS[billboard], Color3.fromRGB(30, 30, 30))
+							sign(board, Enum.NormalId.Back, BILLBOARDS[billboard], Color3.fromRGB(30, 30, 30))
+						end
+					end
+				end
+			end
+		end
+	end
+end
+
+local function buildGround(parent: Instance, builts, groundY: number)
 	local minX, maxX, minZ, maxZ = math.huge, -math.huge, math.huge, -math.huge
-	for _, sample in samples do
-		minX, maxX = math.min(minX, sample.position.X), math.max(maxX, sample.position.X)
-		minZ, maxZ = math.min(minZ, sample.position.Z), math.max(maxZ, sample.position.Z)
+	for _, built in builts do
+		for _, sample in built.samples do
+			minX, maxX = math.min(minX, sample.position.X), math.max(maxX, sample.position.X)
+			minZ, maxZ = math.min(minZ, sample.position.Z), math.max(maxZ, sample.position.Z)
+		end
 	end
 	minX, maxX, minZ, maxZ = minX - 250, maxX + 250, minZ - 250, maxZ + 250
 	local tile = 2000 -- parts can be at most 2048 studs on a side
@@ -363,20 +768,27 @@ local function buildGround(parent: Instance, samples, groundY: number)
 	end
 end
 
--- Warns about stretches that cross too close in height (a layout mistake, not a runtime problem).
-local function checkClearance(samples, roadWidth: number)
-	for i = 1, #samples, 2 do
-		local a = samples[i]
-		for j = i + 2, #samples, 2 do
-			local b = samples[j]
-			if b.s - a.s > roadWidth * 3 then
-				local d = Vector3.new(a.position.X - b.position.X, 0, a.position.Z - b.position.Z).Magnitude
-				if d < roadWidth and math.abs(a.height - b.height) < DEMO.MinRoadGap then
-					warn(string.format(
-						"[RoadRage] RoadLayout: the road at %d and %d studs crosses with only %.1f studs of height between them",
-						math.floor(a.s), math.floor(b.s), math.abs(a.height - b.height)
-					))
-					return
+-- Warns about stretches that cross with too little height between them (a layout mistake).
+-- Roads that meet at the same level are junctions, which is fine.
+local function checkClearance(cells, builts)
+	for _, built in builts do
+		if built.kind == "highway" then
+			for i = 1, #built.samples, 2 do
+				local sample = built.samples[i]
+				for _, entry in cells[cellKey(sample.position.X, sample.position.Z)] or {} do
+					local other = entry.built
+					local o = other.samples[entry.i]
+					if other ~= built or math.abs(o.s - sample.s) > built.asphaltHalf * 6 then
+						local d = flatDistance(sample.position, o.position, other.samples[entry.i + 1].position)
+						local gap = math.abs(sample.height - o.height)
+						if d < built.asphaltHalf + other.asphaltHalf and gap > 2 and gap < DEMO.MinRoadGap then
+							warn(string.format(
+								"[RoadRage] RoadLayout: %s at %d studs crosses %s with only %.1f studs of height between them",
+								built.name, math.floor(sample.s), other.name, gap
+							))
+							return
+						end
+					end
 				end
 			end
 		end
@@ -384,7 +796,7 @@ local function checkClearance(samples, roadWidth: number)
 end
 
 -- "bridge:1012-1332;tunnel:4900-5574;raised:..." Raised road with no other feature is "raised",
--- so freight trains (which need open ground) stay off ramps and the loop.
+-- so freight trains (which need open ground) stay off ramps and overpasses.
 local function featureOf(sample): string?
 	return sample.feature or (if sample.height > RAISED then "raised" else nil)
 end
@@ -407,6 +819,64 @@ local function featureString(samples): string
 end
 
 --------------------------------------------------------------------------------------------------
+-- Lane waypoints and road models
+--------------------------------------------------------------------------------------------------
+
+-- Waypoints only where the road bends or changes slope (the same samples for every lane).
+local function keepMask(samples): { boolean }
+	local keep = {}
+	for i, sample in samples do
+		if i == 1 or i == #samples then
+			keep[i] = true
+		else
+			local d1 = (sample.position - samples[i - 1].position).Unit
+			local d2 = (samples[i + 1].position - sample.position).Unit
+			keep[i] = d1:Dot(d2) < COLLINEAR
+		end
+	end
+	return keep
+end
+
+local function writeLane(road: Instance, laneName: string, samples, keep: { boolean }, lateral: number, reverse: boolean)
+	local lane = Instance.new("Folder")
+	lane.Name = laneName
+	local index = 1
+	local from, to, step = 1, #samples, 1
+	if reverse then
+		from, to, step = #samples, 1, -1
+	end
+	for i = from, to, step do
+		if keep[i] then
+			local waypoint = part(lane, tostring(index), Vector3.new(1, 1, 1), CFrame.new(offsetPoint(samples[i], lateral, 0.5)), Color3.fromRGB(0, 255, 120))
+			decor(waypoint)
+			waypoint.Transparency = 0.5
+			index += 1
+		end
+	end
+	lane.Parent = road
+end
+
+local function newRoad(folder: Instance, name: string, kind: string, speedLimit: number?): Model
+	local road = Instance.new("Model")
+	road.Name = name
+	road:SetAttribute("Kind", kind)
+	road:SetAttribute("SpeedLimit", speedLimit or Config.Map.DefaultSpeedLimit)
+	road.Parent = folder
+	return road
+end
+
+local function signalString(list): string?
+	if #list == 0 then
+		return nil
+	end
+	local parts = {}
+	for _, entry in list do
+		table.insert(parts, string.format("%.1f:%s", entry.s, entry.group))
+	end
+	return table.concat(parts, ";")
+end
+
+--------------------------------------------------------------------------------------------------
 -- Build
 --------------------------------------------------------------------------------------------------
 
@@ -419,127 +889,225 @@ function DemoMapBuilder.buildIfMissing(): boolean
 		return false
 	end
 
-	local layoutName = DEMO.Layout or "Winding"
-	local pieces = RoadLayout.Layouts[layoutName]
-	if not pieces then
-		warn("[RoadRage] Config.Demo.Layout = \"" .. tostring(layoutName) .. "\" isn't in RoadLayout.Layouts; using Winding")
-		layoutName = "Winding"
-		pieces = RoadLayout.Layouts.Winding
+	local mapName = DEMO.Layout or "City"
+	local map = RoadLayout.Maps[mapName]
+	if not map then
+		warn("[RoadRage] Config.Demo.Layout = \"" .. tostring(mapName) .. "\" isn't in RoadLayout.Maps; using City")
+		mapName = "City"
+		map = RoadLayout.Maps.City
 	end
 	local origin = DEMO.Origin
 	local groundY = origin.Y
-	local samples = RoadLayout.sample(pieces, origin, DEMO.Heading, DEMO.Step)
-	local length = samples[#samples].s
+	local rotation = CFrame.Angles(0, -math.rad(DEMO.Heading or 0), 0)
+	local function place(relative: Vector3): Vector3
+		return origin + rotation:VectorToWorldSpace(relative)
+	end
 
-	local laneWidth = Config.Map.LaneWidth
-	local lanesWidth = DEMO.Lanes * laneWidth
-	local roadWidth = lanesWidth + DEMO.Shoulder * 2
+	-- 1) Every road's centreline.
+	local builts = {}
+	for _, spec in map.roads do
+		local start, heading, pieces
+		if spec.points then
+			start, heading, pieces = RoadLayout.fromPoints(spec.points, spec.radius)
+		else
+			start, heading, pieces = spec.start or Vector3.zero, spec.heading or 0, spec.pieces
+		end
+		local startWorld = place(Vector3.new(start.X, 0, start.Z))
+		local samples = RoadLayout.sample(pieces, startWorld, heading + (DEMO.Heading or 0), DEMO.Step, start.Y)
+		for _, sample in samples do
+			sample.height = sample.position.Y - groundY
+		end
+		local kind = spec.kind
+		local lanes = if kind == "street" then 2 else (spec.lanes or DEMO.Lanes)
+		local lanesWidth = lanes * LANE_WIDTH
+		local shoulder = if kind == "highway" then DEMO.Shoulder elseif kind == "ramp" then CITY.RampShoulder else 0
+		local asphaltHalf = lanesWidth / 2 + shoulder
+		local firstLeg = if spec.points then Vector3.new(spec.points[2].x - spec.points[1].x, 0, spec.points[2].z - spec.points[1].z) else -Vector3.zAxis
+		table.insert(builts, {
+			spec = spec,
+			name = spec.name,
+			kind = kind,
+			samples = samples,
+			length = samples[#samples].s,
+			lanes = lanes,
+			lanesWidth = lanesWidth,
+			asphaltHalf = asphaltHalf,
+			outerHalf = asphaltHalf + (if kind == "street" then CITY.SidewalkWidth else 2),
+			direction = compass(firstLeg), -- streets: which way the forward twin drives
+			signals = {}, -- streets: { forward = {...}, reverse = {...} }; ramps: list
+		})
+	end
+	local cells = buildIndex(builts)
 
 	local root = existingRoot or Instance.new("Folder")
 	root.Name = Config.Map.RootFolderName
-	local roads = Instance.new("Folder")
-	roads.Name = Config.Map.RoadsFolderName
-	local road = Instance.new("Model")
-	road.Name = if layoutName == "Straight" then "DemoHighway" else "DemoRoad"
-	road:SetAttribute("SpeedLimit", Config.Map.DefaultSpeedLimit)
-	road:SetAttribute("Features", featureString(samples))
+	local roadsFolder = Instance.new("Folder")
+	roadsFolder.Name = Config.Map.RoadsFolderName
 	local scenery = Instance.new("Folder")
 	scenery.Name = "DemoScenery"
+	local signalsFolder = Instance.new("Folder")
+	signalsFolder.Name = "CitySignals"
+	local gatesFolder = Instance.new("Folder")
+	gatesFolder.Name = "ExitGates"
 
-	-- Asphalt (top surface on the road line), barriers, invisible walls, edge lines.
-	strip(scenery, samples, { name = "Asphalt", width = roadWidth, thickness = 1, color = ASPHALT, material = Enum.Material.Asphalt })
-	for _, side in { -1, 1 } do
-		strip(scenery, samples, {
-			name = "Barrier",
-			lateral = side * (roadWidth / 2 + 1),
-			top = 3,
-			width = 2,
-			thickness = 3,
-			color = CONCRETE,
-			material = Enum.Material.Concrete,
-		})
-		strip(scenery, samples, {
-			name = "InvisibleWall",
-			lateral = side * (roadWidth / 2 + 1),
-			top = DEMO.WallHeight,
-			width = 2,
-			thickness = DEMO.WallHeight - 3,
-			color = Color3.new(1, 1, 1),
-			transparency = 1,
-			include = function(i)
-				return segmentFeature(samples, i) ~= "tunnel"
-			end,
-		})
-		strip(scenery, samples, {
-			name = "EdgeLine",
-			lateral = side * lanesWidth / 2,
-			top = 0.05,
-			width = 0.6,
-			thickness = 0.1,
-			color = if side < 0 then Color3.fromRGB(240, 200, 40) else Color3.new(1, 1, 1),
-			decor = true,
-		})
-	end
-
-	-- Dashed lane dividers.
-	for i = 1, DEMO.Lanes - 1 do
-		local x = -lanesWidth / 2 + i * laneWidth
-		for s = 10, length - 10, 40 do
-			local dash = part(scenery, "Dash", Vector3.new(0.5, 0.1, 12), frameAt(samples, s) * CFrame.new(x, 0.03, 0), Color3.new(1, 1, 1))
-			decor(dash)
-		end
-	end
-
-	buildSupports(scenery, samples, roadWidth, groundY)
-	buildTunnel(scenery, samples, roadWidth)
-	buildBridge(scenery, samples, roadWidth, groundY)
-	if DEMO.BuildGround then
-		buildGround(scenery, samples, groundY)
-	end
-
-	-- Lane waypoints: one per centreline sample where the road bends or changes slope (every lane
-	-- at the same samples, so the lanes share one distance axis). Lane1 is on the left.
-	local keep = {}
-	for i, sample in samples do
-		if i == 1 or i == #samples then
-			keep[i] = true
+	-- 2) Geometry.
+	local mainBuilt = nil
+	local gateAt = {}
+	for _, built in builts do
+		if built.kind == "highway" then
+			buildHighway(scenery, cells, built, groundY)
+			if built.spec.main and not mainBuilt then
+				mainBuilt = built
+			end
+		elseif built.kind == "ramp" then
+			gateAt[built] = buildRamp(scenery, cells, built)
 		else
-			local d1 = (sample.position - samples[i - 1].position).Unit
-			local d2 = (samples[i + 1].position - sample.position).Unit
-			keep[i] = d1:Dot(d2) < COLLINEAR
+			buildStreet(scenery, cells, built)
 		end
 	end
-	for laneIndex = 1, DEMO.Lanes do
-		local lane = Instance.new("Folder")
-		lane.Name = "Lane" .. laneIndex
-		local x = -lanesWidth / 2 + (laneIndex - 0.5) * laneWidth
-		local index = 1
-		for i, sample in samples do
-			if keep[i] then
-				local waypoint = part(lane, tostring(index), Vector3.new(1, 1, 1), CFrame.new(offsetPoint(sample, x, 0.5)), Color3.fromRGB(0, 255, 120))
-				decor(waypoint)
-				waypoint.Transparency = 0.5
-				index += 1
+	mainBuilt = mainBuilt or builts[1]
+
+	-- 3) Traffic lights. Every street approach to a street crossing gets a stop line and a light,
+	-- and so does every ramp that ends in an intersection.
+	local streets, ramps = {}, {}
+	for _, built in builts do
+		if built.kind == "street" then
+			built.signals = { forward = {}, reverse = {} }
+			table.insert(streets, built)
+		elseif built.kind == "ramp" then
+			table.insert(ramps, built)
+		end
+	end
+	local function addApproach(built, list, roadS: number, reverse: boolean, cross, group: string)
+		local stopS = roadS - (cross.asphaltHalf + 3)
+		if stopS < 5 then
+			return -- the road starts in this intersection: nothing to stop for
+		end
+		local stopCentreS = if reverse then built.length - stopS else stopS
+		local frame = frameAt(built.samples, stopCentreS)
+		local travel = if reverse then -frame.LookVector else frame.LookVector
+		local right = if reverse then -frame.RightVector else frame.RightVector
+		local laneOffset = if built.kind == "street" then LANE_WIDTH / 2 else 0
+		table.insert(list, { s = stopS, group = group })
+		stopLine(scenery, frame.Position + right * laneOffset, travel)
+		signalHead(signalsFolder, frame.Position, travel, right, built.asphaltHalf + (if built.kind == "street" then 3 else 2.5), group)
+	end
+	for _, a in streets do
+		for _, b in streets do
+			if a ~= b then
+				for _, crossing in crossings(a, b) do
+					local s = crossing[1]
+					local group = a.spec.signalGroup or "NS"
+					addApproach(a, a.signals.forward, s, false, b, group)
+					addApproach(a, a.signals.reverse, a.length - s, true, b, group)
+				end
 			end
 		end
-		lane.Parent = road
+	end
+	for _, ramp in ramps do
+		for _, street in streets do
+			for _, crossing in crossings(ramp, street) do
+				if crossing[1] > ramp.length * 0.5 then
+					local endFrame = frameAt(ramp.samples, ramp.length)
+					local heading = compass(endFrame.LookVector)
+					local group = if heading == "E" or heading == "W" then "EW" else "NS"
+					addApproach(ramp, ramp.signals, crossing[1], false, street, group)
+				end
+			end
+		end
 	end
 
-	gantry(scenery, "Start", frameAt(samples, Config.Commute.StartOffset), roadWidth, "ON-RAMP ➜ CLOCK IN ⏱️", Color3.fromRGB(20, 110, 60))
-	gantry(scenery, "Finish", frameAt(samples, length - Config.Commute.FinishOffset), roadWidth, "EXIT 42 • WORK 🏢", Color3.fromRGB(30, 80, 170))
-	marker(root, "StartLine", frameAt(samples, Config.Commute.StartOffset), roadWidth)
-	marker(root, "FinishLine", frameAt(samples, length - Config.Commute.FinishOffset), roadWidth)
+	-- 4) Road models with lanes and attributes.
+	local streetNext = map.streetNext or {}
+	for _, built in builts do
+		local spec = built.spec
+		local keep = keepMask(built.samples)
+		if built.kind == "street" then
+			local forwardName = built.name .. "_" .. built.direction
+			local reverseName = built.name .. "_" .. OPPOSITE[built.direction]
+			for _, twin in { { name = forwardName, reverse = false, signals = built.signals.forward }, { name = reverseName, reverse = true, signals = built.signals.reverse } } do
+				local road = newRoad(roadsFolder, twin.name, "Street", spec.speedLimit)
+				road:SetAttribute("Features", string.format("city:0-%d", math.ceil(built.length)))
+				road:SetAttribute("Signals", signalString(twin.signals))
+				if streetNext[twin.name] then
+					road:SetAttribute("Next", streetNext[twin.name])
+				end
+				-- Drive on the right: the forward twin uses the right half, the reverse twin the left.
+				writeLane(road, "Lane1", built.samples, keep, if twin.reverse then -LANE_WIDTH / 2 else LANE_WIDTH / 2, twin.reverse)
+			end
+		else
+			local road = newRoad(roadsFolder, built.name, if built.kind == "ramp" then "Ramp" else "Highway", spec.speedLimit)
+			if built.kind == "ramp" then
+				road:SetAttribute("Features", string.format("city:0-%d", math.ceil(built.length)))
+				road:SetAttribute("Signals", signalString(built.signals))
+				local isExit = false
+				for _, street in streets do
+					local nextName = spec.next or ""
+					if string.sub(nextName, 1, #street.name + 1) == street.name .. "_" then
+						isExit = true
+					end
+				end
+				if isExit and CITY.ExitsGated then
+					local gateS = gateAt[built]
+					road:SetAttribute("Gate", gateS)
+					buildGate(gatesFolder, built, gateS)
+				end
+				if isExit then
+					-- Where the exit leaves the main road: an EXIT sign 140 studs before it.
+					local first = built.samples[1].position
+					local bestS, bestD = 0, math.huge
+					for _, sample in mainBuilt.samples do
+						local d = (sample.position - first).Magnitude
+						if d < bestD then
+							bestS, bestD = sample.s, d
+						end
+					end
+					exitSign(scenery, mainBuilt, bestS - 140, string.upper(built.name) .. " • DOWNTOWN")
+				end
+			else
+				road:SetAttribute("Features", featureString(built.samples))
+				if spec.main then
+					road:SetAttribute("Main", true)
+				end
+			end
+			if spec.next then
+				road:SetAttribute("Next", spec.next)
+			end
+			if spec.nextLane then
+				road:SetAttribute("NextLane", spec.nextLane)
+			end
+			for laneIndex = 1, built.lanes do
+				writeLane(road, "Lane" .. laneIndex, built.samples, keep, -built.lanesWidth / 2 + (laneIndex - 0.5) * LANE_WIDTH, false)
+			end
+		end
+	end
 
-	checkClearance(samples, roadWidth)
+	-- 5) Downtown, ground, commute gantries.
+	if map.blocks then
+		buildDowntown(scenery, cells, map.blocks, place, rotation, groundY)
+	end
+	if DEMO.BuildGround then
+		buildGround(scenery, builts, groundY)
+	end
+	local mainSamples = mainBuilt.samples
+	local mainWidth = mainBuilt.asphaltHalf * 2
+	gantry(scenery, "Start", frameAt(mainSamples, Config.Commute.StartOffset), mainWidth, "ON-RAMP ➜ CLOCK IN ⏱️", SIGN_GREEN)
+	gantry(scenery, "Finish", frameAt(mainSamples, mainBuilt.length - Config.Commute.FinishOffset), mainWidth, "EXIT 42 • WORK 🏢", Color3.fromRGB(30, 80, 170))
+	marker(root, "StartLine", frameAt(mainSamples, Config.Commute.StartOffset), mainWidth)
+	marker(root, "FinishLine", frameAt(mainSamples, mainBuilt.length - Config.Commute.FinishOffset), mainWidth)
 
-	road.Parent = roads
-	roads.Parent = root
+	checkClearance(cells, builts)
+
+	roadsFolder.Parent = root
 	scenery.Parent = root
+	signalsFolder.Parent = root
+	gatesFolder.Parent = root
 	root.Parent = workspace
 	print(string.format(
-		"[RoadRage] Built the %s demo road (%d studs) at %s. Set Config.Demo.BuildIfMissing = false once your own roads are set up.",
-		layoutName,
-		math.floor(length),
+		"[RoadRage] Built the %s demo map (%d roads, main road %d studs) at %s. Set Config.Demo.BuildIfMissing = false once your own roads are set up.",
+		mapName,
+		#roadsFolder:GetChildren(),
+		math.floor(mainBuilt.length),
 		tostring(origin)
 	))
 	return true
