@@ -140,7 +140,7 @@ Config.Window = {
 	-- "not chatting right now" signal, one step before Tune out or Drive Away.
 	StartsDown = true, -- the jam is a social space: windows start down
 	ToggleCooldown = 0.6,
-	BubbleThrottle = 3, -- seconds between "🪟 Window up/down" bubbles (the toggle itself isn't throttled)
+	BubbleThrottle = 3, -- seconds between "⬆ Window up" / "⬇ Window down" bubbles (the toggle itself isn't throttled)
 	MuffleFrequency = 650, -- Hz. Low-pass cutoff while the window is up (lower = more muffled)
 	PassRadius = 32, -- studs. Snacks and balloons only reach a car right beside you (left/right)
 	TossSeconds = 0.45, -- flight time window to window. Hit or bounce is decided when it lands.

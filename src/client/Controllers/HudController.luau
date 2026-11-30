@@ -347,7 +347,7 @@ function Hud.start(ctx)
 	Remotes.event("Announce").OnClientEvent:Connect(function(message)
 		Hud.feed(message.text, FEED_COLORS[message.kind])
 		if message.kind == "reflected" and message.targetId == player.UserId then
-			Hud.banner("🪞 REFLECTED! It bounced back at you!", FEED_COLORS.reflected)
+			Hud.banner("↩️ REFLECTED! It bounced back at you!", FEED_COLORS.reflected)
 		end
 	end)
 

@@ -8,7 +8,7 @@
 	    menu never show.
 	  - 💨 DRIVE AWAY: the traffic ahead pulls aside so you can leave someone you don't like.
 	  - 🚗 JOIN THE JAM when you're not in traffic.
-	  - 🪟 WINDOW up/down, and per-neighbour 🍩 snack / 💦 water balloon buttons (window to window).
+	  - WINDOW up/down (⬆ / ⬇), and per-neighbour 🍩 snack / 💦 water balloon buttons (window to window).
 	  - The 🚨 fender bender banner: the whole jam is stopped, honk together to clear it.
 	  - Quick-chat bubbles over other players' cars, and toasts when someone pulls up, honks at
 	    you, or drives away.
@@ -109,7 +109,7 @@ end
 function Jam.toggleChat()
 	if not chatOpen then
 		if chatBlocked() then
-			hud().toast("💬 Chat is off for your account. Honk 📯 or roll your window down 🪟 instead!", C.Muted)
+			hud().toast("💬 Chat is off for your account. Honk 📯 or roll your window down instead!", C.Muted)
 			return
 		end
 		local remaining = chatWait()
@@ -204,7 +204,7 @@ local function build()
 	refs.awayButton.TextSize = if isTouch then 16 else 14
 	refs.awayButton.TextScaled = false
 	refs.awayButton.TextWrapped = true
-	refs.windowButton = actionButton(gui, "🪟", Color3.fromRGB(90, 130, 170), 2, size, Jam.toggleWindow)
+	refs.windowButton = actionButton(gui, "WINDOW", Color3.fromRGB(90, 130, 170), 2, size, Jam.toggleWindow)
 	refs.windowButton.TextSize = if isTouch then 16 else 14
 	refs.windowButton.TextScaled = false
 	refs.windowButton.TextWrapped = true
@@ -404,7 +404,7 @@ function Jam.refresh()
 				SIDE_ARROWS[n.side] or "•",
 				n.name,
 				if n.mic and not n.tunedOut then " 🎙" else "",
-				if n.windowDown == false then " 🪟" else "",
+				if n.windowDown == false then " 🔒" else "",
 				formatSeconds(n.seconds or 0)
 			)
 			entry.label.TextColor3 = if n.tunedOut then C.Muted else C.Text
@@ -464,7 +464,7 @@ function Jam.refresh()
 	if s then
 		local down = s.windowDown ~= false
 		local keyHint = if isTouch then "" else "\n[" .. Config.Controls.Window.Name .. "]"
-		refs.windowButton.Text = (if down then "🪟⬇\nDOWN" else "🪟⬆\nUP") .. keyHint
+		refs.windowButton.Text = (if down then "WINDOW\n⬇ DOWN" else "WINDOW\n⬆ UP") .. keyHint
 		refs.windowButton.BackgroundColor3 = if down then Color3.fromRGB(90, 130, 170) else Color3.fromRGB(60, 66, 80)
 	end
 

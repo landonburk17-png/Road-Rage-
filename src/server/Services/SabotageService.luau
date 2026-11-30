@@ -427,7 +427,7 @@ local function execute(buyer: Player, item, target: Player?): (boolean, string)
 			announce("blocked", string.format("🛡️ %s's Insurance blocked %s's %s!", target.DisplayName, buyer.DisplayName, item.name))
 		else
 			RageService.add(buyer, Config.Rage.FromSabotaged, "reflected")
-			announce("reflected", string.format("🪞 %s's Insurance REFLECTED %s's %s right back at them!", target.DisplayName, buyer.DisplayName, item.name), {
+			announce("reflected", string.format("↩️ %s's Insurance REFLECTED %s's %s right back at them!", target.DisplayName, buyer.DisplayName, item.name), {
 				attackerId = target.UserId,
 				targetId = buyer.UserId,
 			})

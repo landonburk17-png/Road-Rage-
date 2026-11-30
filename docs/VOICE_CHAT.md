@@ -43,9 +43,9 @@ Quick chat is a custom preset system, so Roblox's [preset-system guidelines](htt
 - **By May 2027, Roblox wants preset phrases moved to [Quick Words](https://create.roblox.com/docs/chat/quick-words)**, which are set up in Creator Hub (Configure → Chat → Quick Words) and show in the Roblox chat window. No code API for sending one or drawing it as a bubble over a car is documented yet, so this needs a decision (and a fresh look at the docs) before then. It's in the Status table in `GAME_DESIGN.md`.
 
 ### Window up / window down (`JamService`, `Config.Window`)
-- V or the 🪟 button. Windows start **down** (the jam is social).
+- V or the WINDOW button. Windows start **down** (the jam is social).
 - **Up:** JamService puts an `AudioFilter` (`Lowpass12dB`, `MuffleFrequency` Hz) between your `AudioDeviceInput` and every `Wire` leaving it (found with `GetConnectedWires("Output")` plus a search of your Player and Character), so you sound like you're behind glass. **Down:** the filter's `Bypass = true`. It re-routes again after a respawn, because the default voice setup wires a fresh `AudioEmitter`.
-- Non-voice side: the window also gates 🍩 snacks and 💦 water balloons (a closed window blocks both), and a "🪟⬆ Window up" bubble shows over your car.
+- Non-voice side: the window also gates 🍩 snacks and 💦 water balloons (a closed window blocks both), and a "⬆ Window up" bubble shows over your car.
 - **Verify with two voice accounts in a live server:** that the muffle is audible, that respawning keeps it, and that Tune out still blocks a muffled speaker. If the default wires live somewhere the server can't see, `wiresFrom` finds none and nothing happens (no error); turn on `Config.Debug` and look for `[RoadRage] Window muffle found no voice wires`.
 - Nothing is recorded or transmitted; only the sound's tone changes for listeners.
 

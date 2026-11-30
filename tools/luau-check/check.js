@@ -1,6 +1,7 @@
 // Luau check for cloud sessions (no Roblox Studio): parses every .luau file with tree-sitter-luau and
-// reports (1) syntax errors and (2) identifiers that resolve to no local and aren't Roblox/Luau globals
-// (typos, a local used above its declaration, names lost in a bad merge).
+// reports (1) syntax errors, (2) identifiers that resolve to no local and aren't Roblox/Luau globals
+// (typos, a local used above its declaration, names lost in a bad merge), and (3) emoji too new for
+// Roblox to draw.
 // It is NOT Studio's Script Analysis: no type checking. Still run /playtest in Studio.
 //
 // Setup once:  cd tools/luau-check && npm install --ignore-scripts
@@ -16,6 +17,29 @@ next select print warn error pcall xpcall tostring tonumber setmetatable getmeta
 require unpack assert tick time elapsedTime settings UserSettings newproxy gcinfo collectgarbage delay spawn wait
 version DockWidgetPluginGuiInfo CatalogSearchParams`.split(/\s+/))
 
+
+// Roblox draws emoji only up to Emoji 12.0 (2019). Newer ones render as nothing: in Studio on 2026-11-30
+// the window button showed a bare arrow because 🪟 was blank (so were 🪞 🫡 🛞). These are the
+// Emoji 13.0+ code points; most of U+1FA70-1FAFF is 13.0+, apart from the 12.0 ranges listed.
+const EMOJI_12_IN_EXTENDED_A = [[0x1fa70, 0x1fa73], [0x1fa78, 0x1fa7a], [0x1fa80, 0x1fa82], [0x1fa90, 0x1fa95]]
+const NEW_EMOJI_ELSEWHERE = new Set([0x1f6d6, 0x1f6d7, 0x1f6dc, 0x1f6dd, 0x1f6de, 0x1f6df, 0x1f6fb, 0x1f6fc, 0x1f7f0,
+  0x1f90c, 0x1f972, 0x1f977, 0x1f978, 0x1f979, 0x1f9a3, 0x1f9a4, 0x1f9ab, 0x1f9ac, 0x1f9ad, 0x1f9cb, 0x1f9cc])
+
+function tooNewEmoji(cp) {
+  if (cp >= 0x1fa70 && cp <= 0x1faff) return !EMOJI_12_IN_EXTENDED_A.some(([a, b]) => cp >= a && cp <= b)
+  return NEW_EMOJI_ELSEWHERE.has(cp)
+}
+
+function emojiProblems(lines) {
+  const problems = []
+  lines.forEach((line, row) => {
+    for (const ch of line) {
+      const cp = ch.codePointAt(0)
+      if (tooNewEmoji(cp)) problems.push({ line: row + 1, ch, cp })
+    }
+  })
+  return problems
+}
 
 function listLuau(target, out) {
   const stat = fs.statSync(target)
@@ -70,7 +94,8 @@ async function main() {
     const lines = src.split('\n')
     const syntax = syntaxProblems(tree.rootNode)
     const globals = syntax.length ? [] : check(tree.rootNode)
-    if (syntax.length || globals.length) {
+    const emoji = emojiProblems(lines)
+    if (syntax.length || globals.length || emoji.length) {
       bad++
       console.log(`✗ ${path.relative(process.cwd(), file)}`)
       for (const p of syntax.slice(0, 8)) {
@@ -78,9 +103,13 @@ async function main() {
         console.log(`   line ${r + 1}: syntax ${p.isMissing ? 'error: missing ' + p.type : 'error'}  | ${(lines[r] || '').trim().slice(0, 100)}`)
       }
       for (const i of globals) console.log(`   line ${i.line}: ${i.kind} '${i.name}'`)
+      for (const e of emoji) {
+        const hex = e.cp.toString(16).toUpperCase()
+        console.log(`   line ${e.line}: emoji ${e.ch} (U+${hex}) is newer than Emoji 12.0, so Roblox draws nothing`)
+      }
     }
   }
-  console.log(bad ? `${bad} of ${files.length} files have problems` : `All ${files.length} Luau files parse, no undefined globals`)
+  console.log(bad ? `${bad} of ${files.length} files have problems` : `All ${files.length} Luau files parse, no undefined globals or too-new emoji`)
   process.exitCode = bad ? 1 : 0
 }
 

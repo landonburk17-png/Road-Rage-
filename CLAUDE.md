@@ -57,6 +57,7 @@ How the add-on fits in:
 - Wrap DataStore / Marketplace / HTTP calls in `pcall` with retries.
 - Watch multi-returns: `f(a, LaneMath.project(...))` passes the distance as an extra argument. Wrap it in parentheses to keep only the first value.
 - Every module starts with a block comment explaining its job. Comment the *why*.
+- Roblox draws emoji only up to Emoji 12.0 (2019). Newer ones, such as 🪟 🪞 🫡 🛞, show as nothing in game, so check an emoji's version before putting it in game text. `tools/luau-check` flags them.
 
 ## Roblox rules (non-negotiable)
 - One `MarketplaceService.ProcessReceipt` per game (`Config.Monetization.OwnProcessReceipt`). Keep it idempotent. A purchased sabotage that can't land is refunded as a token.

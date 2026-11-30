@@ -35,7 +35,7 @@ local Lines: { Line } = {
 	{ id = "Sunday", text = "👵 Sunday driver" },
 	{ id = "Lol", text = "😂 LOL" },
 	{ id = "Truce", text = "🤝 Truce", color = Color3.fromRGB(140, 230, 140) },
-	{ id = "Respect", text = "🫡 Respect" },
+	{ id = "Respect", text = "👊 Respect" },
 	{ id = "Leaving", text = "💨 Driving away", color = Color3.fromRGB(255, 210, 60) },
 }
 

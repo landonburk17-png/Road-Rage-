@@ -155,7 +155,7 @@ function Effects.Splash(data)
 		}, { UI.new("UICorner", { CornerRadius = UDim.new(1, 0) }) })
 	end
 	local touch = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
-	local windowHint = if touch then "tap 🪟" else "press " .. Config.Controls.Window.Name
+	local windowHint = if touch then "tap WINDOW" else "press " .. Config.Controls.Window.Name
 	local revenge = if (data.revengeSeconds or 0) > 0
 		then string.format(" Your next 💦 at them is free for %ds.", data.revengeSeconds)
 		else ""
@@ -211,7 +211,7 @@ end
 function Effects.FlatTire(data)
 	local maxSpeed = data.maxSpeed or 30
 	local endTime = os.clock() + (data.duration or 8)
-	toast("🛞 FLAT TIRE from " .. (data.from or "someone") .. "!")
+	toast("📌 FLAT TIRE from " .. (data.from or "someone") .. "!")
 	if data.serverPhysics then
 		return -- the server is capping our speed
 	end

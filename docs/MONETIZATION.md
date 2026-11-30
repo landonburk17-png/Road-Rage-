@@ -22,7 +22,7 @@ The pitch is pay-to-get-ahead and pay-to-sabotage. That can turn into a pay-to-b
 | 🤡 Clown Horn | Sabotage | 10 | 100 | 20 s | Target's horn honks like a clown for 2 min |
 | 👵 Grandma Convoy | Sabotage | 35 | 400 | 25 s | 5 Sunday Drivers pull out in front of the target |
 | 🛢️ Oil Slick | Sabotage | 49 | 600 | 30 s | Target spins out |
-| 🛞 Flat Tire | Sabotage | 49 | 600 | 30 s | Target's speed is capped for 8 s |
+| 📌 Flat Tire | Sabotage | 49 | 600 | 30 s | Target's speed is capped for 8 s |
 | 🚧 Surprise Roadwork | Sabotage | 49 | 500 | 40 s | Target's lane gets coned off just ahead of them |
 | 🚛 Truck Wall | Sabotage | 99 | 1,200 | 60 s | Trucks crawl side-by-side across every lane |
 | 🔀 Car Swap | Sabotage | 149 | 2,000 | 120 s | Swap places with a player ahead of you |

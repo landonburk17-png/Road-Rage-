@@ -451,7 +451,7 @@ local function quickChat(player: Player, lineId: any)
 	local spentUntil = now + JC.QuickChatCooldown
 	chatReadyAt[player] = spentUntil
 	if not canChat(player) then
-		toast(player, "💬 Chat is off for your account. Honk 📯 or roll your window down 🪟 instead!")
+		toast(player, "💬 Chat is off for your account. Honk 📯 or roll your window down instead!")
 		return
 	end
 	local text = filteredLine(player, line)
@@ -586,12 +586,12 @@ local function inBubbleRange(viewer: Player, root: BasePart): boolean
 	return viewerRoot ~= nil and (viewerRoot.Position - root.Position).Magnitude <= JC.BubbleRange
 end
 
--- The quiet "🪟⬆ Window up" bubble over a car.
+-- The quiet "⬆ Window up" bubble over a car.
 local function windowBubble(player: Player, root: BasePart, down: boolean)
 	return {
 		userId = player.UserId,
 		name = player.DisplayName,
-		text = if down then "🪟⬇ Window down" else "🪟⬆ Window up",
+		text = if down then "⬇ Window down" else "⬆ Window up",
 		color = Color3.fromRGB(170, 200, 230),
 		adornee = root,
 		quiet = true,
@@ -752,7 +752,7 @@ end
 
 local function passSnack(player: Player, target: Player, now: number)
 	if not windowOpenFor(player, target) then
-		toast(player, "🪟 " .. target.DisplayName .. "'s window is up. Try again when it's down")
+		toast(player, "🔒 " .. target.DisplayName .. "'s window is up. Try again when it's down")
 		return
 	end
 	setWindow(player, true) -- you can't pass anything through glass: roll yours down
