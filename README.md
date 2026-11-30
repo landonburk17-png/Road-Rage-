@@ -50,6 +50,9 @@ Workspace
 ```
 
 - Put a waypoint every 50-100 studs on straights and every 10-20 studs through curves. Lanes in the same road should run parallel.
+- Roads can curve, climb, cross over each other (keep 25+ studs between stacked roads) and run through tunnels. Give every lane of a road the **same number of waypoints**, side by side: then all lanes share one distance axis and traffic stays aligned through curves.
+- Optional road attribute `Features` (for example `bridge:1000-1320;tunnel:4900-5570`, distances along the road) lets the code tell what stretch a spot is on, and keeps freight trains off bridges and out of tunnels.
+- No roads yet? The demo builder makes one from `shared/RoadLayout` (`Config.Demo.Layout`: `"Winding"` or `"Straight"`).
 - Traffic flows from waypoint 1 to N. For a two-way road, make two roads, one per direction.
 - Lane folders should contain only waypoints. They're hidden automatically when the game runs.
 - Once your roads exist, set `Config.Demo.BuildIfMissing = false`.

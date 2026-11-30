@@ -273,7 +273,7 @@ local function spotBeside(player: Player, buddy: Player)
 	for _, offset in shuffled({ -1, 1 }) do
 		local lane = track.road.lanes[track.lane.index + offset]
 		if lane then
-			table.insert(options, { lane = lane, s = TrafficService.distanceOnLane(lane, root.Position) })
+			table.insert(options, { lane = lane, s = track.s }) -- lanes share one distance axis
 		end
 	end
 	table.insert(options, { lane = track.lane, s = track.s - 30 })
@@ -1343,7 +1343,9 @@ local function scan()
 			for other, theirs in cars do
 				if other ~= player then
 					local distance = (theirs.position - mine.position).Magnitude
-					if distance <= JC.ChatRadius then
+					-- Someone on the overpass above you isn't "next to" you.
+					local heightGap = math.abs(theirs.position.Y - mine.position.Y)
+					if distance <= JC.ChatRadius and heightGap <= JC.NeighborMaxHeightGap then
 						table.insert(list, {
 							player = other,
 							distance = distance,

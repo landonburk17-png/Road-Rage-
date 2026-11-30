@@ -3,6 +3,7 @@
 
 	Map setup (see README): Workspace.RoadRage.Roads.<RoadName>.Lane1..LaneN, each lane a folder
 	of waypoint parts named 1, 2, 3 ... sitting on the road surface. Lane1 = leftmost lane.
+	RoadNetwork loads them; roads may curve, climb, cross over themselves and run through tunnels.
 
 	How it works
 	  - Every NPC car is a 1-D simulation (lane, distance s, speed v) driven by the Intelligent
@@ -18,8 +19,9 @@
 	  - Courtesy (Config.Jam.Yield*): drift toward the next lane and the NPC beside you there slides
 	    over and holds back, so the jam always leaves you room to move around.
 	  - partLane() / paceAhead() / crawlSpeedAt() are the tools MatchService uses to bring two
-	    "looking to chat" players together. Everything works in lane distance (s), never world axes,
-	    so it follows whatever shape the road takes.
+	    "looking to chat" players together. Everything works in lane distance (s, one axis shared by
+	    every lane of a road: see RoadNetwork), never world axes, so it follows whatever shape the
+	    road takes.
 ]]
 
 local CollectionService = game:GetService("CollectionService")
@@ -34,6 +36,7 @@ local Shared = ReplicatedStorage:WaitForChild("RoadRage")
 local Config = require(Shared:WaitForChild("Config"))
 local DriverPersonalities = require(Shared:WaitForChild("DriverPersonalities"))
 local LaneMath = require(Shared:WaitForChild("LaneMath"))
+local RoadNetwork = require(script.Parent:WaitForChild("RoadNetwork"))
 local VehicleService = require(script.Parent:WaitForChild("VehicleService"))
 
 local TC = Config.Traffic
@@ -60,7 +63,6 @@ TrafficService.BrakeChecked = Instance.new("BindableEvent")
 
 local rng = Random.new()
 local roads = {} -- { { name, lanes = { lane }, length } }
-local roadsByName = {}
 local mainRoad = nil
 local cars = {} -- see spawnCar for the fields of a car
 local tracks = {} -- [Player] = { player, model, road, lane, s, v, length, at }
@@ -85,105 +87,12 @@ end
 -- Map loading
 --------------------------------------------------------------------------------------------------
 
--- Finds the road surface under a waypoint (so waypoints can be placed sloppily).
-local function surfacePoint(inst: Instance, exclude: { Instance }): Vector3?
-	local position
-	if inst:IsA("BasePart") then
-		position = inst.Position
-	elseif inst:IsA("Attachment") then
-		position = inst.WorldPosition
-	else
-		return nil
-	end
-	local params = RaycastParams.new()
-	params.FilterType = Enum.RaycastFilterType.Exclude
-	params.FilterDescendantsInstances = exclude
-	local hit = workspace:Raycast(position + Vector3.new(0, 4, 0), Vector3.new(0, -40, 0), params)
-	if hit then
-		return hit.Position
-	end
-	if inst:IsA("BasePart") then
-		return position - Vector3.new(0, inst.Size.Y / 2, 0)
-	end
-	return position
-end
-
-local function hideWaypoint(inst: Instance)
-	if inst:IsA("BasePart") then
-		inst.Anchored = true
-		inst.CanCollide = false
-		inst.CanTouch = false
-		inst.CanQuery = false
-		inst.Transparency = 1
-	end
-end
-
+-- Roads come from RoadNetwork (it reads the waypoints and gives all lanes of a road one
+-- distance axis, so s lines up across lanes on curves).
 local function loadRoads()
-	local root = workspace:FindFirstChild(Config.Map.RootFolderName)
-	local folder = root and root:FindFirstChild(Config.Map.RoadsFolderName)
-	if not folder then
-		warn(string.format(
-			"[RoadRage] No Workspace.%s.%s folder - traffic is off. See README > Map setup.",
-			Config.Map.RootFolderName,
-			Config.Map.RoadsFolderName
-		))
-		return
-	end
-	for _, roadInst in folder:GetChildren() do
-		local laneEntries = {}
-		for _, child in roadInst:GetChildren() do
-			local number = tonumber(string.match(child.Name, "^Lane(%d+)$"))
-			if number then
-				table.insert(laneEntries, { number = number, inst = child })
-			end
-		end
-		table.sort(laneEntries, function(a, b)
-			return a.number < b.number
-		end)
-		local exclude = {}
-		for _, entry in laneEntries do
-			table.insert(exclude, entry.inst)
-		end
-
-		local road = { name = roadInst.Name, lanes = {}, length = 0 }
-		for _, entry in laneEntries do
-			local waypoints = {}
-			for _, waypoint in entry.inst:GetChildren() do
-				local order = tonumber(waypoint.Name)
-				local point = if order then surfacePoint(waypoint, exclude) else nil
-				if point then
-					table.insert(waypoints, { order = order, point = point })
-				end
-				hideWaypoint(waypoint)
-			end
-			table.sort(waypoints, function(a, b)
-				return a.order < b.order
-			end)
-			if #waypoints >= 2 then
-				local points = {}
-				for i, w in waypoints do
-					points[i] = w.point
-				end
-				table.insert(road.lanes, {
-					road = road,
-					index = #road.lanes + 1,
-					name = entry.inst.Name,
-					path = LaneMath.build(points),
-					speedLimit = entry.inst:GetAttribute("SpeedLimit")
-						or roadInst:GetAttribute("SpeedLimit")
-						or Config.Map.DefaultSpeedLimit,
-				})
-			else
-				warn(string.format("[RoadRage] %s.%s needs at least 2 waypoints named 1, 2, 3...", roadInst.Name, entry.inst.Name))
-			end
-		end
-		if #road.lanes > 0 then
-			road.length = road.lanes[1].path.length
-			table.insert(roads, road)
-			roadsByName[road.name] = road
-		end
-	end
-	mainRoad = roadsByName[Config.Map.MainRoadName] or roads[1]
+	RoadNetwork.load()
+	roads = RoadNetwork.getRoads()
+	mainRoad = RoadNetwork.getMainRoad()
 end
 
 local function loadTemplates()
@@ -817,7 +726,7 @@ local function applyCourtesy(now: number)
 		if not target then
 			continue
 		end
-		local s = TrafficService.distanceOnLane(target, track.position) + track.v * (now - track.at)
+		local s = track.s + track.v * (now - track.at) -- every lane of a road shares one distance axis
 		for _, car in cars do
 			if not car.dead and not car.flung and not car.pinned and car.lane == target and not car.toLane and now >= car.partedUntil then
 				local ds = car.s - s
@@ -1048,23 +957,14 @@ local function updateTracks(now: number)
 	for _, player in Players:GetPlayers() do
 		local model, root = VehicleService.getVehicle(player)
 		if model and root then
-			local position = root.Position
-			local best, bestDist = nil, Config.Map.LaneWidth * 0.75
-			for _, road in roads do
-				for _, lane in road.lanes do
-					local s, dist = LaneMath.project(lane.path, position)
-					if dist < bestDist and s > 0.5 and s < lane.path.length - 0.5 then
-						best, bestDist = { road = road, lane = lane, s = s }, dist
-					end
-				end
-			end
+			-- Height counts, so a car under the overpass stays on the lower road.
+			local best = RoadNetwork.project(root.Position)
 			if best then
 				local centre, forward = LaneMath.sample(best.lane.path, best.s)
 				best.v = root.AssemblyLinearVelocity:Dot(forward)
 				-- How far off the lane centre they are (+ = toward the next lane to the right).
 				local right = forward:Cross(Vector3.yAxis)
-				best.lateral = if right.Magnitude > 1e-3 then (position - centre):Dot(right.Unit) else 0
-				best.position = position
+				best.lateral = if right.Magnitude > 1e-3 then (root.Position - centre):Dot(right.Unit) else 0
 				best.length = VehicleService.getLength(model)
 				best.at = now
 				best.player = player
@@ -1305,7 +1205,9 @@ function TrafficService.spawnConvoy(target: Player, personalityId: string, count
 	local spacing = if personality.body == "Truck" or personality.body == "Bus" then 42 else 24
 	local any = false
 	for _, lane in lanes do
-		local base = LaneMath.project(lane.path, position) + (opts.distance or 70)
+		-- Lanes share one distance axis, so the target's s works in every lane (projecting the
+		-- position onto a far lane could land on the road above or below at a crossing).
+		local base = track.s + (opts.distance or 70)
 		TrafficService.clearSpot(lane, base + (count - 1) * spacing / 2, count * spacing / 2 + 20)
 		for i = 1, count do
 			local s = base + (i - 1) * spacing
@@ -1379,7 +1281,12 @@ end
 
 -- A freight train crosses the whole road at distance s. Everyone waits. Everyone rages.
 function TrafficService.addTrainCrossing(road, s: number, duration: number): boolean
-	if not road or s < 30 or s > road.length - 30 then
+	if not road then
+		return false
+	end
+	-- The train runs across open ground only: never on a bridge, raised road, overpass or in a
+	-- tunnel. Returning false refunds a purchased Freight Train as a token.
+	if RoadNetwork.featureAt(road, s) ~= nil or s < 30 or s > road.length - 30 then
 		return false
 	end
 	for _, lane in road.lanes do
@@ -1597,13 +1504,6 @@ function TrafficService.openEscape(player: Player, duration: number, dryRun: boo
 	return #ahead
 end
 
--- How far along `lane` a world position is. The one place that turns a position into lane distance
--- for other services (MatchService compares two players on one lane with it), so a change to how
--- roads measure distance only has to be made here.
-function TrafficService.distanceOnLane(lane, position: Vector3): number
-	return (LaneMath.project(lane.path, position))
-end
-
 -- Is a commute racer (a player NPCs give no courtesy to) in this lane between fromS and toS?
 local function racerIn(lane, fromS: number, toS: number): boolean
 	local now = os.clock()
@@ -1798,7 +1698,7 @@ function TrafficService.findClearSpotAhead(player: Player, distance: number): CF
 	end
 	for step = 0, 8 do
 		for _, lane in lanes do
-			local s = LaneMath.project(lane.path, position) + distance + step * 20
+			local s = track.s + distance + step * 20 -- shared distance axis (see spawnConvoy)
 			if s < lane.path.length - 60 and spotClear(lane, s, 28, now) then
 				return LaneMath.cframeAt(lane.path, s)
 			end

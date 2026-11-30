@@ -29,8 +29,9 @@
 	  - Voice is 13+ and age-checked, so nothing here needs it: the match, the merge and the HUD are
 	    the same for a text-only player, who talks with quick chat (pillar 5).
 
-	Path-agnostic: every distance here is lane distance from TrafficService (getTrack, distanceOnLane),
-	never a world axis, so it works on curves, bridges, tunnels and overpasses.
+	Path-agnostic: every distance here is lane distance from TrafficService.getTrack (s, one axis
+	shared by every lane of a road, on the right level where roads cross: see RoadNetwork), never a
+	world axis, so it works on curves, bridges, tunnels and overpasses.
 
 	Server authoritative: the client only sends "seek" (true / false) and "pass" (a UserId), through
 	JamAction's type check and rate limit. Who is matched, where anyone is put and when a skip is free
@@ -119,8 +120,8 @@ local function geometry(player: Player, other: Player)
 	end
 	return {
 		sameRoad = true,
-		-- Both measured on the player's own lane, so the two numbers are comparable on a curve too.
-		gap = TrafficService.distanceOnLane(track.lane, otherRoot.Position) - track.s,
+		-- Every lane of a road shares one distance axis, so the two are comparable on a curve too.
+		gap = otherTrack.s - track.s,
 		laneOffset = otherTrack.lane.index - track.lane.index,
 		track = track,
 		otherTrack = otherTrack,
@@ -234,7 +235,7 @@ local function assist(match, now: number)
 		end
 	end
 	local lane = g.track.lane
-	local level = g.track.s + g.gap -- the anchor's position, measured on the chaser's lane
+	local level = g.track.s + g.gap -- the anchor's distance along the road
 	local offset = g.laneOffset
 	if offset == 0 then
 		-- Same lane: clear everything between them, and the chaser ends up right behind.
@@ -249,7 +250,7 @@ local function assist(match, now: number)
 			local anchorLane = g.otherTrack.lane
 			local slotLane = anchorLane.road.lanes[anchorLane.index + away]
 			if slotLane then
-				local slotS = TrafficService.distanceOnLane(slotLane, g.otherRoot.Position)
+				local slotS = g.otherTrack.s
 				TrafficService.partLane(slotLane, slotS - MC.SlotRadius, slotS + MC.SlotRadius, MC.CorridorSeconds, chaser, away)
 			end
 		end
