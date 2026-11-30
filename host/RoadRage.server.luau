@@ -1,0 +1,184 @@
+--[[ Road Rage V2 host with the collection garage. Source for ServerScriptService.RoadRage. ]]
+local Players=game:GetService('Players')
+local RS=game:GetService('ReplicatedStorage')
+local Run=game:GetService('RunService')
+local Market=game:GetService('MarketplaceService')
+local DS; pcall(function() DS=game:GetService('DataStoreService'):GetDataStore('RoadRageV1') end)
+local Config=require(RS:WaitForChild('RoadRageConfig'))
+local Catalog = require(RS:WaitForChild("RoadRage"):WaitForChild("CarCatalog"))
+local CarBody = require(RS.RoadRage:WaitForChild("CarBody"))
+local Garage = require(script.Parent:WaitForChild("RoadRageServer"):WaitForChild("Services"):WaitForChild("GarageService"))
+local function specFor(id)
+	return Catalog.byId[id] or Config.Cars[id]
+end
+Garage.start()
+local remote=Instance.new('RemoteEvent'); remote.Name='RoadRageEvent'; remote.Parent=RS
+local world=workspace:WaitForChild('RageCity')
+local cars=Instance.new('Folder'); cars.Name='RageCars'; cars.Parent=workspace
+local function part(parent,name,size,cf,color,anchored)
+ local p=Instance.new('Part'); p.Name=name;p.Size=size;p.CFrame=cf;p.Color=color;p.Anchored=anchored;p.TopSurface=Enum.SurfaceType.Smooth;p.BottomSurface=Enum.SurfaceType.Smooth;p.Parent=parent;return p
+end
+local states={};local lastNuke=-1000
+local signals={};for _,obj in ipairs(world:GetChildren()) do if obj:IsA('BasePart') and string.sub(obj.Name,1,7)=='Signal_' then table.insert(signals,obj) end end
+local signalColors={Red=Color3.fromRGB(233,61,51),Amber=Color3.fromRGB(249,184,52),Green=Color3.fromRGB(68,221,135)}
+task.spawn(function() while true do
+ local t=os.clock()%20;local phase=t<8 and 'Green' or t<10 and 'Amber' or 'Red';local opposite=t<10 and 'Red' or t<18 and 'Green' or 'Amber'
+ for _,lens in ipairs(signals) do local lane,name=string.match(lens.Name,'Signal_(%a+)_(%a+)');if name and signalColors[name] then local on=name==(lane=='NS' and phase or opposite);lens.Material=on and Enum.Material.Neon or Enum.Material.SmoothPlastic;lens.Color=on and signalColors[name] or Color3.fromRGB(47,49,51) end end;task.wait(.35)
+end end)
+local Debris=game:GetService("Debris")
+local Tween=game:GetService("TweenService")
+Players.CharacterAutoLoads=false
+local function loadCharacter(p) if p.Parent==Players then p:LoadCharacter() end end
+local function send(p,msg) remote:FireClient(p,'notice',msg) end
+local function sync(p) local s=states[p]; if s then remote:FireClient(p,'state',s.cash,s.owned,s.selected,s.hp,Garage.snapshot(p)) end end
+local function destroyCar(p)
+ local s=states[p]; if not s or not s.car then return end
+ local car=s.car;s.car=nil;s.hp=0;sync(p)
+ local e=Instance.new('Explosion');e.Position=car:GetPivot().Position;e.BlastPressure=0;e.DestroyJointRadiusPercent=0;e.Parent=workspace
+ local pos=car:GetPivot().Position
+ local fx=part(workspace,'Crash flash',Vector3.new(2,2,2),CFrame.new(pos),Color3.fromRGB(255,165,52),true);fx.Shape=Enum.PartType.Ball;fx.CanCollide=false;fx.CanTouch=false;fx.CanQuery=false;fx.Material=Enum.Material.Neon
+ Tween:Create(fx,TweenInfo.new(.55,Enum.EasingStyle.Quad,Enum.EasingDirection.Out),{Size=Vector3.new(24,24,24),Transparency=1}):Play();Debris:AddItem(fx,.6)
+ for i=1,8 do local d=part(workspace,'Wreck debris',Vector3.new(1.5,.45,1),CFrame.new(pos+Vector3.new(0,2,0)),i%2==0 and Color3.fromRGB(40,43,48) or specFor(s.selected).color,false);d.CanCollide=false;d.CanTouch=false;d.AssemblyLinearVelocity=Vector3.new(math.random(-30,30),math.random(15,40),math.random(-30,30));Debris:AddItem(d,2) end
+ car:Destroy();task.delay(2,function() if states[p]==s and not s.car then loadCharacter(p) end end)
+end
+local function spawnCar(p,char)
+ local s=states[p];if not s then return end
+ if s.car then s.car:Destroy() end
+ local hum=char:WaitForChild('Humanoid',10);local hrp=char:WaitForChild('HumanoidRootPart',10);if not hum or not hrp or p.Character~=char then return end
+ -- Keep an invisible Roblox character for proximity voice, but never show it.
+ local function hide(obj)
+  if obj:IsA('BasePart') then obj.Transparency=1;obj.CanCollide=false;obj.CanTouch=false;obj.CanQuery=false;obj.CastShadow=false;obj.Massless=true
+  elseif obj:IsA('Decal') or obj:IsA('Texture') then obj.Transparency=1
+  elseif obj:IsA('ParticleEmitter') or obj:IsA('Trail') or obj:IsA('Beam') then obj.Enabled=false
+  elseif obj:IsA('BillboardGui') or obj:IsA('SurfaceGui') then obj.Enabled=false end
+ end
+ for _,obj in ipairs(char:GetDescendants()) do hide(obj) end
+ char.DescendantAdded:Connect(hide);hum.DisplayDistanceType=Enum.HumanoidDisplayDistanceType.None;hum.HealthDisplayType=Enum.HumanoidHealthDisplayType.AlwaysOff
+ local spec=specFor(s.selected);local m=Instance.new('Model');m.Name=p.Name..'_Car';m:SetAttribute('DriverId',p.UserId);m:SetAttribute('CarId',s.selected);m.Parent=cars
+ local slots={};for _,x in ipairs({0,-180,180,-360,360}) do for _,z in ipairs({-90,90,-270,270}) do table.insert(slots,Vector3.new(x+8,3,z)) end end
+ local origin=CFrame.new(slots[math.abs(p.UserId)%#slots+1]);for _,pos in ipairs(slots) do local free=true;for _,other in ipairs(cars:GetChildren()) do if other~=m and other.PrimaryPart and (other.PrimaryPart.Position-pos).Magnitude<20 then free=false;break end end;if free then origin=CFrame.new(pos);break end end
+ local width=spec.width;local length=spec.length or CarBody.legacyLength(s.selected)
+ local root=part(m,'Chassis',Vector3.new(width,1.85,length),origin,spec.color,false);root.Transparency=1;root.RootPriority=127;m.PrimaryPart=root
+ root.CustomPhysicalProperties=PhysicalProperties.new(1,.08,0,1,1)
+ local function weld(obj) local w=Instance.new('WeldConstraint');w.Part0=root;w.Part1=obj;w.Parent=obj;obj.Massless=true end
+ if Catalog.byId[s.selected] then
+	CarBody.build(m, spec, root)
+ else
+	CarBody.buildLegacy(m, s.selected, spec, root)
+ end
+ local seat=Instance.new('VehicleSeat');seat.Size=Vector3.new(2,.5,2);seat.CFrame=origin*CFrame.new(0,.3,0);seat.Transparency=1;seat.CanCollide=false;seat.Parent=m;weld(seat)
+ local tag=Instance.new('BillboardGui');tag.Size=UDim2.fromOffset(130,30);tag.StudsOffset=Vector3.new(0,3.8,0);tag.MaxDistance=65;tag.AlwaysOnTop=false;tag.Parent=root
+ local label=Instance.new('TextLabel');label.Size=UDim2.fromScale(1,1);label.BackgroundTransparency=1;label.Text=p.DisplayName;label.TextColor3=Color3.new(1,1,1);label.TextStrokeTransparency=.35;label.Font=Enum.Font.GothamBold;label.TextSize=14;label.Parent=tag
+ local smoke=Instance.new('Smoke');smoke.Enabled=false;smoke.Color=Color3.fromRGB(65,65,68);smoke.Opacity=.28;smoke.Size=2;smoke.RiseVelocity=6;smoke.Parent=root;s.smoke=smoke
+ local att=Instance.new('Attachment');att.Parent=root
+ local force=Instance.new('VectorForce');force.Attachment0=att;force.RelativeTo=Enum.ActuatorRelativeTo.World;force.ApplyAtCenterOfMass=true;force.Parent=root
+ local turn=Instance.new('AngularVelocity');turn.Attachment0=att;turn.RelativeTo=Enum.ActuatorRelativeTo.World;turn.MaxTorque=100000;turn.Parent=root
+ -- Arcade chassis uses a low center of mass and planar drive; resets if overturned.
+ s.car=m;s.seat=seat;s.force=force;s.turn=turn;s.hp=spec.hp;s.spawned=os.clock();s.lastHit=0;s.lastReward=os.clock();s.input={0,0};s.lastInput=0
+ root:SetNetworkOwner(nil);hum.JumpPower=0;hum.JumpHeight=0;hum:SetStateEnabled(Enum.HumanoidStateType.Jumping,false);char:PivotTo(origin*CFrame.new(0,2,0));seat:Sit(hum);task.defer(function() if s.car==m and root.Parent then root:SetNetworkOwner(nil) end end)
+ root.Touched:Connect(function(hit)
+  if s.car~=m or os.clock()-s.spawned<4 or os.clock()-s.lastHit<.7 then return end
+  local other=hit:FindFirstAncestorOfClass('Model');if not other or other.Parent~=cars or other==m or not other.PrimaryPart then return end
+  local impact=(root.AssemblyLinearVelocity-other.PrimaryPart.AssemblyLinearVelocity).Magnitude
+  if impact>22 then s.lastHit=os.clock();s.hp=math.max(0,s.hp-math.floor(impact*.22));remote:FireClient(p,'impact',impact);sync(p);if s.hp==0 then destroyCar(p) end end
+ end)
+ sync(p)
+end
+local function save(p) local s=states[p];if s and s.loaded then pcall(function() DS:UpdateAsync(tostring(p.UserId),function(old) local receipts=old and old.receipts or {};return {cash=s.cash,owned=s.owned,selected=s.legacySelected,receipts=receipts} end) end) end end
+local function join(p)
+ local joinedAt = os.clock()
+ local s={cash=500,owned={Starter=true},selected='Starter',legacySelected='Starter',hp=100,cool={},loaded=false};states[p]=s
+ local ok,data=false,nil; if DS and not Run:IsStudio() then ok,data=pcall(function() return DS:GetAsync(tostring(p.UserId)) end) end;s.loaded=ok
+ if states[p]~=s or p.Parent~=Players then return end
+ if ok and type(data)=='table' then s.cash=tonumber(data.cash) or 500;s.owned=type(data.owned)=='table' and data.owned or s.owned;if Config.Cars[data.selected] and s.owned[data.selected] then s.selected=data.selected end end
+ s.owned.Starter = true
+ s.legacySelected = s.selected
+ local equipped = Garage.load(p, joinedAt)
+ if states[p] ~= s or p.Parent ~= Players then return end
+ if equipped and ((Catalog.byId[equipped] and Garage.owns(p, equipped)) or (Config.Cars[equipped] and s.owned[equipped])) then
+	s.selected = equipped
+ end
+ s.garageReady = true
+ p.CharacterAdded:Connect(function(c) spawnCar(p,c) end);if p.Character then task.spawn(spawnCar,p,p.Character) else task.spawn(loadCharacter,p) end
+end
+Garage.Changed:Connect(function(p) if states[p] and p.Parent==Players then sync(p) end end)
+Players.PlayerAdded:Connect(join);for _,p in ipairs(Players:GetPlayers()) do task.spawn(join,p) end
+Players.PlayerRemoving:Connect(function(p) save(p);local s=states[p];if s and s.car then s.car:Destroy() end;states[p]=nil end)
+game:BindToClose(function() for p in pairs(states) do save(p) end end)
+local function ability(p,name,target)
+ local s=states[p];local a=Config.Abilities[name];if not s or not a or not s.car then return false,'Unavailable' end
+ local now=os.clock();if (s.cool[name] or 0)>now then return false,'Cooling down' end
+ if name=='Nuke' then
+  if now-lastNuke<90 then return false,'Server nuke cooling down' end
+  lastNuke=now;s.cool[name]=now+90;remote:FireAllClients('nuke',5,p.DisplayName)
+  task.delay(5,function() for q,t in pairs(states) do if t.car and os.clock()-t.spawned>=4 then destroyCar(q) end end end);return true
+ end
+ local t=states[target];if not t or target==p or not t.car or now-t.spawned<4 then return false,'Invalid or protected target' end
+ if (s.car:GetPivot().Position-t.car:GetPivot().Position).Magnitude>180 then return false,'Target too far away' end
+ if (t.protectedUntil or 0)>now then return false,'Target temporarily protected' end
+ t.protectedUntil=now+8;s.cool[name]=now+12
+ local r=t.car.PrimaryPart
+ if name=='Explode' then destroyCar(target)
+ elseif name=='Launch' then r:ApplyImpulse(Vector3.new(0,r.AssemblyMass*75,0))
+ elseif name=='Brake' then t.braked=now+3
+ elseif name=='Spin' then t.spin=now+2
+ elseif name=='EMP' then t.braked=now+5 end
+ send(target,p.DisplayName..' used '..name..'!');return true
+end
+remote.OnServerEvent:Connect(function(p,action,a,b)
+ local s=states[p];if not s then return end
+ if action=='input' then if (s.nextInput or 0)>os.clock() then return end;s.nextInput=os.clock()+.025;if type(a)=='number' and type(b)=='number' and a==a and b==b then s.input={math.clamp(a,-1,1),math.clamp(b,-1,1)};s.lastInput=os.clock() end;return end
+ if action=='sync' then if (s.syncAt or 0)<=os.clock() then s.syncAt=os.clock()+1;sync(p) end;return end
+ if (s.nextAction or 0)>os.clock() then return end;s.nextAction=os.clock()+.25
+ if action == "buyCar" and type(a) == "string" and s.garageReady then
+	local car = specFor(a)
+	if not car then return end
+	if Catalog.byId[a] then
+		if not Garage.owns(p, a) then send(p, "This car is still locked"); return end
+	elseif not s.owned[a] then
+		if s.cash < car.price then send(p, "Not enough cash"); return end
+		s.cash -= car.price
+		s.owned[a] = true
+	end
+	if s.selected ~= a and Garage.equip(p, a) then
+		if Config.Cars[a] then s.legacySelected = a end
+		s.selected = a
+		if s.car then s.car:Destroy(); s.car = nil end
+		loadCharacter(p)
+	end
+ elseif action == "carPass" and type(a) == "string" and s.garageReady then
+	local message = Garage.checkPass(p, a)
+	if message and p.Parent == Players then send(p, message) end
+ elseif action=='ability' and type(a)=='string' then local spec=Config.Abilities[a];if spec and s.cash>=spec.price then local target=type(b)=='number' and Players:GetPlayerByUserId(b) or nil;local ok,msg=ability(p,a,target);if ok then s.cash-=spec.price else send(p,msg) end else send(p,'Not enough cash') end
+ elseif action=='horn' and s.car then if (s.horn or 0)<os.clock() then s.horn=os.clock()+2;remote:FireAllClients('horn',p.UserId) end
+ elseif action=='reset' then if s.car then destroyCar(p) else send(p,'Respawning...') end end;sync(p)
+end)
+-- Repeatable Robux product grants cash, which can be spent on any ability.
+Market.ProcessReceipt=function(info)
+ local p=Players:GetPlayerByUserId(info.PlayerId);local s=p and states[p];local amount=Config.Products[info.ProductId];if not s or not s.loaded or not amount then return Enum.ProductPurchaseDecision.NotProcessedYet end
+ local granted=false
+ local ok=pcall(function() DS:UpdateAsync(tostring(p.UserId),function(old) old=old or {};old.receipts=old.receipts or {};if old.receipts[info.PurchaseId] then granted=false;return old end;granted=true;old.receipts[info.PurchaseId]=true;old.cash=s.cash+amount;old.owned=s.owned;old.selected=s.legacySelected;return old end) end)
+ if not ok then return Enum.ProductPurchaseDecision.NotProcessedYet end;if granted then s.cash+=amount;sync(p) end;return Enum.ProductPurchaseDecision.PurchaseGranted
+end
+local autosave=0
+Run.Heartbeat:Connect(function(dt)
+ local now=os.clock();autosave+=dt
+ for p,s in pairs(states) do if s.car and s.car.PrimaryPart then
+ local r=s.car.PrimaryPart;local hum=p.Character and p.Character:FindFirstChildOfClass('Humanoid')
+ if hum and s.seat.Occupant~=hum then s.seat:Sit(hum) end
+ local throttle,steer=0,0;if now-s.lastInput<.6 then throttle,steer=table.unpack(s.input) end
+ local v=r.AssemblyLinearVelocity;local forward=r.CFrame.LookVector;local planar=Vector3.new(v.X,0,v.Z);local spec=specFor(s.selected)
+ local flat=Vector3.new(forward.X,0,forward.Z);flat=flat.Magnitude>.01 and flat.Unit or Vector3.new(0,0,-1)
+ local speed=throttle<0 and spec.speed*.4 or spec.speed;local desired=flat*throttle*speed;if (s.braked or 0)>now then desired=Vector3.zero end
+ local groundParams=RaycastParams.new();groundParams.FilterType=Enum.RaycastFilterType.Exclude;groundParams.FilterDescendantsInstances={cars};local grounded=workspace:Raycast(r.Position,Vector3.new(0,-2.4,0),groundParams)~=nil
+ local delta=desired-planar;local accel=throttle==0 and 2 or 2.5
+ s.force.Force=grounded and delta*r.AssemblyMass*accel or Vector3.zero
+ local correction=r.CFrame.UpVector:Cross(Vector3.yAxis)*5
+ local yaw=(s.spin or 0)>now and 7 or -steer*1.85*math.clamp(planar.Magnitude/15,0,1)*(throttle<0 and -1 or 1)
+ s.turn.AngularVelocity=Vector3.new(correction.X,yaw,correction.Z)
+ if s.smoke then s.smoke.Enabled=s.hp<spec.hp*.35 end
+ if r.Position.Y< -15 or r.CFrame.UpVector.Y<.15 and math.abs(v.Y)<3 then destroyCar(p)
+ elseif now-s.lastReward>=5 then s.lastReward=now;if planar.Magnitude>10 then s.cash+=12;sync(p) end end
+ end end
+ if autosave>60 then autosave=0;for p in pairs(states) do task.spawn(save,p) end end
+end)

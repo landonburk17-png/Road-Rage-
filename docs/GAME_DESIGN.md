@@ -151,7 +151,8 @@ Each map is a new `Workspace.RoadRage.Roads.<Road>` with lanes. The traffic syst
 | SabotageService repaired (2026-11-30): the PR #3 merge had dropped an `end` (the add-on server could not start at all) and left a second, broken `processReceipt`. Both fixed; one receipt handler with the in-flight lock and the cash-pack branch. A Robux sabotage that can't land for a player whose save didn't load now waits for Roblox to redeliver it instead of banking a token that would never be saved | ⚠️ Fixed, needs Studio test |
 | Developer Products created and IDs filled in | ❌ You do this in Creator Hub |
 | Horn/siren/train sound IDs | ❌ Fill in `Config.Sounds` |
-| FTUE tooltips, garage, cosmetics, job titles, more maps | ❌ Backlog |
+| Player garage, six collection bodies, playtime unlocks and optional game passes | Built; needs Studio driving and live pass tests. See [garage settings](GARAGE.md). |
+| FTUE tooltips, cosmetics, job titles, more maps | ❌ Backlog |
 | Megaphone | ❌ Backlog (`VOICE_CHAT.md`) |
 | CaptureService share prompts, invites, analytics funnel | ❌ Backlog (`VIRAL_PLAYBOOK.md`) |
 
