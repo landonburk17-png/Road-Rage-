@@ -208,6 +208,13 @@ local function loadRoad(roadInst: Instance)
 	end
 
 	local stations = sharedStations(laneSets)
+	if not stations and #laneSets > 1 then
+		-- Matchmaking, joins, courtesy and convoys compare s across lanes, which needs the shared axis.
+		warn(string.format(
+			"[RoadRage] %s: its lanes don't line up (give every lane the same number of waypoints, side by side), so each lane measures its own distance and joins, matches and courtesy can land cars off level on curves. See README > Map setup.",
+			roadInst.Name
+		))
+	end
 	local kindText = string.lower(stringAttribute(roadInst, "Kind") or "highway")
 	local gate = roadInst:GetAttribute("Gate")
 	local road = {
