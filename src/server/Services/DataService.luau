@@ -52,11 +52,40 @@ local function defaultProfile()
 	}
 end
 
+local function isCount(value: any): boolean
+	return type(value) == "number" and value == value and value >= 0 and value < 1e12
+end
+
+-- Fills in missing fields and drops values of the wrong type, so one bad save (an old format,
+-- a manual edit in the DataStore editor) can't make cash or tokens error for the whole session.
 local function reconcile(saved)
 	local profile = defaultProfile()
-	if type(saved) == "table" then
-		for key, value in saved do
+	if type(saved) ~= "table" then
+		return profile
+	end
+	-- Keys this version doesn't know (e.g. written by a newer server) are kept as they are.
+	for key, value in saved do
+		if profile[key] == nil and key ~= "bestCommute" then
 			profile[key] = value
+		end
+	end
+	if type(saved.bestCommute) == "number" and saved.bestCommute == saved.bestCommute and saved.bestCommute > 0 then
+		profile.bestCommute = saved.bestCommute
+	end
+	for key, default in defaultProfile() do
+		local value = saved[key]
+		if key == "tokens" then
+			if type(value) == "table" then
+				local tokens = {}
+				for id, count in value do
+					if type(id) == "string" and isCount(count) then
+						tokens[id] = math.floor(count)
+					end
+				end
+				profile.tokens = tokens
+			end
+		elseif isCount(value) and type(default) == "number" then
+			profile[key] = math.floor(value)
 		end
 	end
 	return profile

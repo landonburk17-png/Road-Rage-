@@ -62,7 +62,8 @@ Config.Rage = {
 	Max = 100,
 	DecayPerSecond = 1.5,
 	FromHonk = 2,
-	FromVoicePerReport = 3, -- x loudness (0..1); clients report at most ~4 times per second
+	FromVoicePerReport = 3, -- x loudness (0..1)
+	VoiceReportsPerSecond = 4, -- the client reports every 0.25 s; the server ignores anything faster
 	FromSabotaged = 25,
 	FromBrakeChecked = 12,
 	FromStuckPerSecond = 2, -- crawling below StuckSpeed on the road
@@ -85,6 +86,11 @@ Config.Commute = {
 	SabotageHitBonus = 15,
 	AbandonAfterNoVehicle = 15,
 	StandingsInterval = 1,
+	-- Anti-cheat: a car whose progress along the road jumps faster than this (studs/s) without a
+	-- server teleport (Car Swap, Airlift, START COMMUTE) has its run voided. The fastest legit
+	-- combo (Menace 105 + Nitro + Rage Mode boost) stays well under it.
+	MaxPlausibleSpeed = 400,
+	TeleportGraceSeconds = 1.5, -- after a server teleport, the next jump in progress is allowed
 }
 
 Config.Sabotage = {

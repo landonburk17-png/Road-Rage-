@@ -38,6 +38,7 @@ local joinedAt = {} -- [Player] = os.clock()
 local intents = {} -- [Player] = { itemId, targetUserId, at } while the Robux prompt is open
 local revenge = {} -- [Player] = { attackerUserId, attackerName, untilTime }
 local grantedThisSession = {} -- [receiptKey] = true
+local grantingNow = {} -- [receiptKey] = true while a grant is in flight (blocks a duplicate callback)
 
 local buyLimit = RateLimiter.new(3, 1)
 
@@ -115,8 +116,17 @@ local function anyOtherDriver(buyer: Player): Player?
 	return options[math.random(1, #options)]
 end
 
+-- A real UserId: a positive whole number. Rejects NaN, infinities and fractions before they reach
+-- GetPlayerByUserId, which can throw on garbage input.
+local function isUserId(value: any): boolean
+	return typeof(value) == "number" and value == value and value > 0 and value < 2 ^ 53 and value % 1 == 0
+end
+
 local function resolveTarget(buyer: Player, target: any): Player?
 	if typeof(target) == "number" then
+		if not isUserId(target) then
+			return nil
+		end
 		return Players:GetPlayerByUserId(target)
 	elseif target == "Leader" then
 		return CommuteService.getLeader(buyer) or anyOtherDriver(buyer)
@@ -282,10 +292,11 @@ local function execute(buyer: Player, item, target: Player?): (boolean, string)
 	if item.target == "Player" and target and item.blockable and DataService.useShield(target) then
 		markIncoming(target, now)
 		setCooldown(buyer, item)
-		if item.effect == "swap" or DataService.useShield(buyer) then
+		-- The reflection only gets announced if it actually landed (e.g. a convoy needs the buyer
+		-- to be on the road); otherwise it counts as a plain block.
+		if item.effect == "swap" or DataService.useShield(buyer) or not handler(item, target, buyer) then
 			announce("blocked", string.format("🛡️ %s's Insurance blocked %s's %s!", target.DisplayName, buyer.DisplayName, item.name))
 		else
-			handler(item, target, buyer)
 			RageService.add(buyer, Config.Rage.FromSabotaged, "reflected")
 			announce("reflected", string.format("🪞 %s's Insurance REFLECTED %s's %s right back at them!", target.DisplayName, buyer.DisplayName, item.name), {
 				attackerId = target.UserId,
@@ -322,7 +333,7 @@ local function onBuy(player: Player, itemId: any, rawTarget: any, payWith: any)
 	if typeof(itemId) ~= "string" or typeof(payWith) ~= "string" then
 		return { ok = false, message = "Bad request" }
 	end
-	if rawTarget ~= nil and typeof(rawTarget) ~= "number" and typeof(rawTarget) ~= "string" then
+	if rawTarget ~= nil and not isUserId(rawTarget) and rawTarget ~= "Leader" and rawTarget ~= "Ahead" and rawTarget ~= "Behind" then
 		return { ok = false, message = "Bad target" }
 	end
 	if not buyLimit:allow(player) then
@@ -407,7 +418,16 @@ local function grantProduct(player: Player, item)
 	end
 	local ok, _, target = validate(player, item, rawTarget, true)
 	local canRun = ok and (item.target ~= "Player" or rawTarget ~= nil)
-	local done = canRun and execute(player, item, target)
+	local done = false
+	if canRun then
+		-- pcall so an error halfway through an effect can't bubble up and make the receipt retry
+		-- (which would grant the purchase twice). A failed run is banked as a token instead.
+		local ran, result = pcall(execute, player, item, target)
+		done = ran and result == true
+		if not ran then
+			warn("[RoadRage] " .. item.id .. " effect failed: " .. tostring(result))
+		end
+	end
 	if not done then
 		-- Target left, got protected, or the road was busy: bank it so they can use it later.
 		DataService.addToken(player, item.id, 1)
@@ -415,17 +435,7 @@ local function grantProduct(player: Player, item)
 	end
 end
 
--- Exposed so games that already own MarketplaceService.ProcessReceipt can forward to it.
--- Returns NotProcessedYet for products that aren't in the catalog.
-function SabotageService.processReceipt(receiptInfo)
-	local item = Catalog.ByProductId[receiptInfo.ProductId]
-	if not item then
-		return Enum.ProductPurchaseDecision.NotProcessedYet
-	end
-	local key = receiptInfo.PlayerId .. "_" .. receiptInfo.PurchaseId
-	if grantedThisSession[key] then
-		return Enum.ProductPurchaseDecision.PurchaseGranted
-	end
+local function grantReceipt(receiptInfo, item, key: string)
 	if purchasesOk then
 		local ok, alreadyGranted = pcall(function()
 			return purchaseStore:GetAsync(key)
@@ -449,12 +459,47 @@ function SabotageService.processReceipt(receiptInfo)
 	end
 	grantedThisSession[key] = true
 	if purchasesOk then
-		pcall(function()
-			purchaseStore:SetAsync(key, true)
-		end)
+		-- Remember the receipt across servers. Retried, because a lost write means another server
+		-- could grant the same purchase again after a crash.
+		for attempt = 1, 3 do
+			local saved, err = pcall(function()
+				purchaseStore:SetAsync(key, true)
+			end)
+			if saved then
+				break
+			end
+			warn("[RoadRage] Couldn't record receipt " .. key .. ": " .. tostring(err))
+			task.wait(attempt)
+		end
 	end
 	DataService.saveAsync(player)
 	return Enum.ProductPurchaseDecision.PurchaseGranted
+end
+
+-- Exposed so games that already own MarketplaceService.ProcessReceipt can forward to it.
+-- Returns NotProcessedYet for products that aren't in the catalog.
+function SabotageService.processReceipt(receiptInfo)
+	local item = Catalog.ByProductId[receiptInfo.ProductId]
+	if not item then
+		return Enum.ProductPurchaseDecision.NotProcessedYet
+	end
+	local key = receiptInfo.PlayerId .. "_" .. receiptInfo.PurchaseId
+	if grantedThisSession[key] then
+		return Enum.ProductPurchaseDecision.PurchaseGranted
+	end
+	-- Roblox can call again for the same receipt while the first call is still yielding on the
+	-- DataStore. Without this lock both calls would grant the item.
+	if grantingNow[key] then
+		return Enum.ProductPurchaseDecision.NotProcessedYet
+	end
+	grantingNow[key] = true
+	local ok, decision = pcall(grantReceipt, receiptInfo, item, key)
+	grantingNow[key] = nil
+	if not ok then
+		warn("[RoadRage] Receipt " .. key .. " failed: " .. tostring(decision))
+		return Enum.ProductPurchaseDecision.NotProcessedYet
+	end
+	return decision
 end
 
 --------------------------------------------------------------------------------------------------
@@ -489,6 +534,11 @@ function SabotageService.start()
 	Remotes.func("BuyItem").OnServerInvoke = onBuy
 	if Config.Monetization.OwnProcessReceipt then
 		MarketplaceService.ProcessReceipt = SabotageService.processReceipt
+	elseif next(Catalog.ByProductId) ~= nil then
+		-- Products are set up but the host game owns ProcessReceipt. Unless its handler forwards
+		-- unknown products here, buyers are charged and Roblox keeps retrying a receipt nobody grants.
+		warn("[RoadRage] Sabotage items have productIds, but Config.Monetization.OwnProcessReceipt is false. "
+			.. "Make the host ProcessReceipt forward unknown products to SabotageService.processReceipt (see docs/MONETIZATION.md).")
 	end
 	local function onJoin(player: Player)
 		joinedAt[player] = os.clock()

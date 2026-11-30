@@ -26,7 +26,7 @@ local CommuteService = {}
 
 local road = nil
 local startS, finishS = 0, 0
-local runs = {} -- [Player] = { state = "staged" | "driving", startTime, progress, sabotagesLanded, lastSeen }
+local runs = {} -- [Player] = { state = "staged" | "driving", startTime, progress, sabotagesLanded, lastSeen, lastS }
 local rng = Random.new()
 local startLimit = RateLimiter.new(1, 3)
 
@@ -106,7 +106,7 @@ local function onStart(player: Player)
 		toast(player, "Couldn't move your car - try again")
 		return
 	end
-	runs[player] = { state = "staged", startTime = nil, progress = 0, sabotagesLanded = 0, lastSeen = serverNow() }
+	runs[player] = { state = "staged", startTime = nil, progress = 0, sabotagesLanded = 0, lastSeen = serverNow(), lastS = nil }
 	toast(player, "Floor it past the on-ramp sign to clock in! ⏱️")
 end
 
@@ -146,6 +146,17 @@ local function tick()
 		end
 		local s = distanceAlong(player)
 		if s then
+			-- A client that owns its car's physics can teleport it. Compare progress against the
+			-- last good sample: a forward jump faster than any car can drive, that we didn't cause, voids the run.
+			if run.lastS and VehicleService.secondsSinceTeleport(player) > CC.TeleportGraceSeconds then
+				local elapsed = math.max(now - run.lastSeen, 0.2)
+				if s - run.lastS > CC.MaxPlausibleSpeed * elapsed + 30 then
+					runs[player] = nil
+					toast(player, "Commute voided - your car jumped down the road 🤨 Tap START COMMUTE to try again")
+					continue
+				end
+			end
+			run.lastS = s
 			run.lastSeen = now
 		end
 		if run.state == "staged" then

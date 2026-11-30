@@ -28,7 +28,7 @@ local ragingUntil = {} -- [Player] = os.clock() time
 local clownUntil = {} -- [Player] = os.clock() time (Clown Horn sabotage)
 
 local honkLimit = RateLimiter.new(4, 1)
-local voiceLimit = RateLimiter.new(5, 1)
+local voiceLimit = RateLimiter.new(RC.VoiceReportsPerSecond, 1)
 local activateLimit = RateLimiter.new(2, 1)
 
 local Effect = Remotes.event("Effect")
