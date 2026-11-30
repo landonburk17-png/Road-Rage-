@@ -233,8 +233,8 @@ local function build()
 	local keys = Config.Controls
 	local size = if isTouch then 92 else 68
 
-	refs.chatButton = actionButton(gui, if isTouch then "💬\nCHAT" else "💬 CHAT\n[" .. keys.QuickChat.Name .. "]", Color3.fromRGB(40, 120, 200), 1, size, Jam.toggleChat)
-	refs.awayButton = actionButton(gui, "💨", Color3.fromRGB(230, 120, 30), 3, size, Jam.driveAway)
+	refs.chatButton = actionButton(gui, if isTouch then "💬\nCHAT" else "💬 CHAT\n[" .. keys.QuickChat.Name .. "]", C.Blue, 1, size, Jam.toggleChat)
+	refs.awayButton = actionButton(gui, "💨", Color3.fromRGB(183, 79, 16), 3, size, Jam.driveAway)
 	refs.awayButton.TextSize = if isTouch then 16 else 14
 	refs.awayButton.TextScaled = false
 	refs.awayButton.TextWrapped = true
@@ -263,7 +263,7 @@ local function build()
 		AnchorPoint = Vector2.new(0.5, 0),
 		Position = UDim2.new(0.5, 0, 0, 204),
 		Size = UDim2.fromOffset(260, 48),
-		BackgroundColor3 = Color3.fromRGB(230, 120, 30),
+		BackgroundColor3 = Color3.fromRGB(183, 79, 16),
 		Visible = false,
 		Parent = gui,
 	})
@@ -282,6 +282,7 @@ local function build()
 		Parent = gui,
 	}, { UI.corner(12) })
 	refs.card = card
+	UI.panel(card, C.Good)
 	refs.cardHeader = UI.label({ Text = "🚗 STUCK NEXT TO", Position = UDim2.fromOffset(10, 4), Size = UDim2.new(1, -20, 0, 22), TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = C.Warning, Parent = card })
 	for i = 1, JC.MaxNeighborsShown do
 		local row = UI.new("Frame", {
@@ -349,7 +350,7 @@ local function build()
 		AnchorPoint = Vector2.new(1, 1),
 		Position = panelPosition - UDim2.fromOffset(0, card.Size.Y.Offset / 2 + 8),
 		Size = UDim2.fromOffset(340, 46),
-		BackgroundColor3 = Color3.fromRGB(60, 66, 80),
+		BackgroundColor3 = C.PanelLight,
 		TextScaled = false,
 		TextSize = 14,
 		TextWrapped = true,
@@ -374,6 +375,7 @@ local function build()
 		Parent = gui,
 	}, { UI.corner(12) })
 	refs.chatPanel = chatPanel
+	UI.panel(chatPanel, C.Blue)
 	UI.label({ Text = "💬 QUICK CHAT", Position = UDim2.fromOffset(10, 4), Size = UDim2.new(1, -20, 0, 22), TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = C.Good, Parent = chatPanel })
 	local grid = UI.new("Frame", {
 		Position = UDim2.fromOffset(6, 30),
@@ -489,14 +491,14 @@ local function refreshMatch()
 		local others = m.others or 0
 		local waiting = if others == 1 then "\n1 driver is looking right now" elseif others > 1 then string.format("\n%d drivers are looking right now", others) else ""
 		pill.Text = "🔍 FIND SOMEONE TO CHAT WITH" .. key .. waiting
-		pill.BackgroundColor3 = if others > 0 then Color3.fromRGB(40, 120, 200) else Color3.fromRGB(60, 66, 80)
+		pill.BackgroundColor3 = if others > 0 then C.Blue else C.PanelLight
 	elseif m.state == "paused" then
 		pill.Text = "🔍 Looking is paused\nHop in a car (and finish your commute) to be matched"
 		pill.BackgroundColor3 = Color3.fromRGB(80, 70, 64)
 	elseif m.state == "searching" then
 		local line = if (m.others or 0) > 0 then "Finding you a match" else "Waiting for another driver to look"
 		pill.Text = string.format("🔍 %s  %s\n%s to stop looking", line, formatSeconds(m.waited or 0), tap)
-		pill.BackgroundColor3 = Color3.fromRGB(40, 120, 200)
+		pill.BackgroundColor3 = C.Blue
 	elseif m.state == "merging" then
 		local hint
 		if m.gap == nil or not m.driveUp then
@@ -618,7 +620,7 @@ function Jam.refresh()
 		refs.chatButton.BackgroundColor3 = Color3.fromRGB(50, 70, 95)
 	else
 		refs.chatButton.Text = if isTouch then "💬\nCHAT" else "💬 CHAT\n[" .. Config.Controls.QuickChat.Name .. "]"
-		refs.chatButton.BackgroundColor3 = Color3.fromRGB(40, 120, 200)
+		refs.chatButton.BackgroundColor3 = C.Blue
 	end
 
 	-- Shown off the road too when someone's beside you: you can be splashed there, so you need the window.
@@ -627,7 +629,7 @@ function Jam.refresh()
 		local down = s.windowDown ~= false
 		local keyHint = if isTouch then "" else "\n[" .. Config.Controls.Window.Name .. "]"
 		refs.windowButton.Text = (if down then "WINDOW\n⬇ DOWN" else "WINDOW\n⬆ UP") .. keyHint
-		refs.windowButton.BackgroundColor3 = if down then Color3.fromRGB(90, 130, 170) else Color3.fromRGB(60, 66, 80)
+		refs.windowButton.BackgroundColor3 = if down then Color3.fromRGB(90, 130, 170) else C.PanelLight
 	end
 
 	refs.awayButton.Visible = onRoad
@@ -640,7 +642,7 @@ function Jam.refresh()
 			refs.awayButton.BackgroundColor3 = Color3.fromRGB(200, 130, 30)
 		elseif s.escapeReady then
 			refs.awayButton.Text = "💨\nDRIVE\nAWAY" .. keyHint
-			refs.awayButton.BackgroundColor3 = Color3.fromRGB(230, 120, 30)
+			refs.awayButton.BackgroundColor3 = Color3.fromRGB(183, 79, 16)
 		else
 			refs.awayButton.Text = string.format("💨 %ds\nor %d💢%s", s.escapeIn, s.escapeRageCost, keyHint)
 			refs.awayButton.BackgroundColor3 = if rage >= s.escapeRageCost then Color3.fromRGB(170, 90, 30) else Color3.fromRGB(80, 70, 64)
