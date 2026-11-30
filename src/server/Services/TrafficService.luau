@@ -1823,11 +1823,12 @@ local function racerIn(lane, fromS: number, toS: number, now: number?): boolean
 end
 
 -- At the car cap: retire the ambient car farthest from every player, if it's far enough away that
--- nobody sees it go. Walls are the game; empty road at the far end of a bubble isn't.
-local function recycleFarCar(now: number): boolean
+-- nobody sees it go. Walls are the game; empty road at the far end of a bubble isn't. Only a car from
+-- the same budget (groupCount) makes room: retiring a downtown car never frees a place in the jam.
+local function recycleFarCar(now: number, group: string): boolean
 	local victim, victimDistance = nil, WC.RecycleMinDistance
 	for _, car in cars do
-		if not car.dead and not car.flung and not car.pinned and not car.escort and now >= car.holdUntil then
+		if car.group == group and not car.dead and not car.flung and not car.pinned and not car.escort and now >= car.holdUntil then
 			local nearest = math.huge
 			for _, track in tracks do
 				if track.road == car.lane.road then
@@ -1855,9 +1856,13 @@ local function fillSlot(lane, s: number, now: number)
 	if not WC.FillEmptySlots or fillsThisPass >= WC.FillPerPass then
 		return
 	end
-	-- At the cap, a fill needs a far car to retire, and once a pass has found none it won't find one
-	-- later in that pass (nothing moves during it): every other fill then costs nothing.
-	if #cars >= MAX_CARS and (#cars > MAX_CARS or recycleFailedPass == wallPass) then
+	-- The jam's own budget (downtown has a separate one: groupCount). At the cap, a fill needs a far
+	-- car to retire, and once a pass has found none it won't find one later in that pass (nothing moves
+	-- during it; walls only stand on the main road, so it's always the same budget): every other fill
+	-- then costs nothing.
+	local group = groupOf(lane.road)
+	local cap = GROUP_CAP[group]
+	if groupCount[group] >= cap and (groupCount[group] > cap or recycleFailedPass == wallPass) then
 		return
 	end
 	if s < 10 or s > lane.path.length - 40 then
@@ -1871,9 +1876,9 @@ local function fillSlot(lane, s: number, now: number)
 	if not spotClear(lane, s, SPAWN_RADIUS, now) then
 		return
 	end
-	-- Retiring a far car only helps if that brings us under the cap (paid convoys may be using the
-	-- headroom above it: checked above).
-	if #cars >= MAX_CARS and not recycleFarCar(now) then
+	-- Retiring a far car only helps if that brings us under the cap (paid convoys, or cars just in from
+	-- an on-ramp, may be over it: checked above).
+	if groupCount[group] >= cap and not recycleFarCar(now, group) then
 		return
 	end
 	local car = spawnCar(lane, s)
@@ -2170,7 +2175,7 @@ end
 local function updateWalls(now: number)
 	wallPass += 1
 	fillsThisPass = 0
-	compact() -- accurate car counts for fillSlot (despawned cars leave `cars` only when compacted)
+	compact() -- despawned cars leave `cars` only when compacted (the budgets themselves are groupCount)
 	table.clear(walled)
 	table.clear(liveBoxKeys)
 	local used = {}
