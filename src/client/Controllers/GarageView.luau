@@ -42,7 +42,7 @@ function GarageView.new(gui, legacy, request, onClose)
 	end
 	label(18,9,180,27,18,C.Text).Text = "GARAGE"
 	local counter = label(174,9,300,27,13,C.Muted,UI.BodyFont)
-	button("Close","×",484,7,42,31,C.PanelLight,onClose)
+	button("Back","BACK",456,7,70,31,C.PanelLight,onClose)
 	local viewport = UI.new("ViewportFrame", { Position = UDim2.fromOffset(14,44),
 		Size = UDim2.fromOffset(512,170), BackgroundColor3 = C.Panel, BorderSizePixel = 0,
 		Ambient = Color3.fromRGB(183,194,218), LightColor = Color3.fromRGB(255,245,224),
@@ -60,11 +60,23 @@ function GarageView.new(gui, legacy, request, onClose)
 	local fill = UI.new("Frame", { Size = UDim2.fromScale(0,1), BackgroundColor3 = C.Good,
 		BorderSizePixel = 0, Parent = track }, { UI.corner(3) })
 	local index, model, angle = 1, nil, 0
+	local rows = {}
 	local state, selected, oldOwned, cash, received = nil, nil, {}, 0, 0
 	local primary, pass
 	local function owned(entry)
 		if entry.collection then return state and state.owned[entry.id] == true end
 		return oldOwned[entry.id] == true
+	end
+	local function rowStatus(e)
+		if selected == e.id and owned(e) then return "Equipped" end
+		if owned(e) then return "Owned" end
+		local car = e.spec
+		if not e.collection then return string.format("$%d", car.price) end
+		local passOn = car.passId and car.passId > 0
+		if car.minutes then
+			return string.format("%d min playtime", car.minutes) .. (if passOn then " or game pass" else "")
+		end
+		return if passOn then "Game pass" else "Currently unavailable"
 	end
 	local function update()
 		local e = entries[index]
@@ -123,11 +135,27 @@ function GarageView.new(gui, legacy, request, onClose)
 	end)
 	local render
 	local view = {}
+	function view.clearList()
+		table.clear(rows)
+	end
+	function view.populateList(add, inspect)
+		view.clearList()
+		for position, entry in entries do
+			local details = add(entry.spec.label, rowStatus(entry), "VIEW", function()
+				inspect(position)
+			end, position)
+			rows[position] = details
+		end
+		return #entries
+	end
 	function view.state(legacyCash, legacyOwned, equipped, progress)
 		cash, oldOwned, selected, state, received = legacyCash, legacyOwned, equipped, progress, os.clock()
+		for position, details in rows do
+			details.Text = rowStatus(entries[position])
+		end
 		if panel.Visible then update() end
 	end
-	function view.visible(visible)
+	function view.visible(visible, position)
 		if panel.Visible == visible then return end
 		panel.Visible = visible
 		if render then render:Disconnect(); render = nil end
@@ -135,6 +163,7 @@ function GarageView.new(gui, legacy, request, onClose)
 			if model then model:Destroy(); model = nil end
 			return
 		end
+		index = position or index
 		display()
 		local lastTick = -1
 		render = RunService.RenderStepped:Connect(function(dt)

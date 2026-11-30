@@ -73,7 +73,7 @@ foreach ($target in $targets) {
 # the add-on-only build or port the integration from host/ without overwriting local edits.
 $hostTargets = @(
     @{ Parent = "Item[@class='ServerScriptService']"; Class = 'Script'; Name = 'RoadRage'; Source = 'host/RoadRage.server.luau'; StockHash = 'b52d771e49bbf0d139c0097f5cef5089ddd81c0716ff9a2cec6ec87ab2903ef4' },
-    @{ Parent = "Item[@class='StarterPlayer']/Item[@class='StarterPlayerScripts']"; Class = 'LocalScript'; Name = 'RoadRageClient'; Source = 'host/RoadRageClient.client.luau'; StockHash = '8af2fc5d3295f735bda15b6668d527b3ae32a6ee739e69d2c367de2e3f7dd8e6' }
+    @{ Parent = "Item[@class='StarterPlayer']/Item[@class='StarterPlayerScripts']"; Class = 'LocalScript'; Name = 'RoadRageClient'; Source = 'host/RoadRageClient.client.luau'; StockHash = @('8af2fc5d3295f735bda15b6668d527b3ae32a6ee739e69d2c367de2e3f7dd8e6', '8c1716bb808acd0ac99203a0aa53fffa858f14dc3665ad2253b0abdd731d5ab1') }
 )
 function Get-SourceHash([string]$text) {
     $bytes = [Text.Encoding]::UTF8.GetBytes($text.Replace("`r`n", "`n").Trim())
@@ -86,7 +86,7 @@ foreach ($target in $hostTargets) {
     if (-not $node) { continue }
     $source = [IO.File]::ReadAllText((Join-Path $projectRoot $target.Source))
     $existingHash = Get-SourceHash $node.InnerText
-    if ($existingHash -ne $target.StockHash -and $existingHash -ne (Get-SourceHash $source)) {
+    if ($existingHash -notin $target.StockHash -and $existingHash -ne (Get-SourceHash $source)) {
         throw "Custom $($target.Name) detected. Build from your original stock V2 copy, or merge $($target.Source) into your customized host and use the Rojo garage project."
     }
     $node.InnerText = $source
