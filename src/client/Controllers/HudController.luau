@@ -228,7 +228,8 @@ local function build()
 		local button = UI.button({
 			Text = text,
 			AnchorPoint = Vector2.new(1, 0.5),
-			Position = UDim2.new(1, -12, 0.6, (slot - 2) * (size + 10)),
+			-- Centred a little higher on phones so slot 3 (SHOP) stays on a short landscape screen.
+			Position = UDim2.new(1, -12, if isTouch then 0.5 else 0.6, (slot - 2) * (size + 10)),
 			Size = UDim2.fromOffset(size, size),
 			BackgroundColor3 = color,
 			Parent = gui,
@@ -346,7 +347,7 @@ function Hud.start(ctx)
 	Remotes.event("Announce").OnClientEvent:Connect(function(message)
 		Hud.feed(message.text, FEED_COLORS[message.kind])
 		if message.kind == "reflected" and message.targetId == player.UserId then
-			Hud.banner("🪞 REFLECTED! It bounced back at you!", FEED_COLORS.reflected)
+			Hud.banner("↩️ REFLECTED! It bounced back at you!", FEED_COLORS.reflected)
 		end
 	end)
 

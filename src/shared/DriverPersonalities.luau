@@ -33,6 +33,7 @@ export type Personality = {
 	ghostBlinker: boolean?, -- blinker on forever, never turns
 	zipperJerk: boolean?, -- speeds up to stop players merging in front of them
 	cutsOffPlayers: boolean?, -- loves merging right in front of players... then braking
+	rubberneck: boolean?, -- slows to the speed of a player alongside them, to stare
 }
 
 local List: { Personality } = {
@@ -187,6 +188,44 @@ local List: { Personality } = {
 		honkReaction = "ignore",
 		keepLane = -1,
 		stallChance = 0.05, -- "bus stop"
+	},
+	{
+		-- Alongside you, it slows to your speed and just... stares. The lane behind it moves at your pace.
+		id = "Rubbernecker",
+		displayName = "Rubbernecker",
+		emoji = "👀",
+		weight = 2,
+		body = "Sedan",
+		color = Color3.fromRGB(120, 160, 200),
+		speedFactor = { 0.7, 0.9 },
+		headway = 1.6,
+		minGap = 7,
+		accel = 10,
+		decel = 18,
+		laneChange = 0.2,
+		politeness = 0.7,
+		honkReaction = "spite", -- honk at them and they stare even harder
+		rubberneck = true,
+	},
+	{
+		-- Has no idea where the exit is. Stops dead with hazards on, then lurches across lanes.
+		id = "LostTourist",
+		displayName = "Lost Tourist",
+		emoji = "🗺️",
+		weight = 1,
+		body = "Compact",
+		color = Color3.fromRGB(255, 255, 255),
+		speedFactor = { 0.5, 0.75 },
+		headway = 1.8,
+		minGap = 8,
+		accel = 8,
+		decel = 22,
+		laneChange = 0.8,
+		politeness = 0.15, -- swerves into any gap without looking
+		honkReaction = "brakeCheck", -- panics
+		wobble = 1,
+		stallChance = 0.07, -- "wait, is THIS our exit?" (hazards come on while stopped)
+		label = "LOST TOURIST",
 	},
 }
 

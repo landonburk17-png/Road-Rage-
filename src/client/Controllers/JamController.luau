@@ -2,10 +2,14 @@
 	JamController: the social side of the traffic jam, on screen.
 
 	  - "STUCK NEXT TO" card: who's beside you (side, how long, 🎙 if they have voice) and a
-	    🔇 Tune out button per player (stops their voice, bubbles and honk rage reaching you).
-	  - 💬 CHAT: preset quick-chat lines that pop over your car (the non-voice way to talk).
+	    🔇 Tune out button per player (voice blocked both ways, their bubbles and honk rage hidden).
+	  - 💬 CHAT: preset quick-chat lines that pop over your car (the non-voice way to talk), one
+	    every Config.Jam.QuickChatCooldown seconds. Bubbles from players you blocked in the Roblox
+	    menu never show.
 	  - 💨 DRIVE AWAY: the traffic ahead pulls aside so you can leave someone you don't like.
 	  - 🚗 JOIN THE JAM when you're not in traffic.
+	  - WINDOW up/down (⬆ / ⬇), and per-neighbour 🍩 snack / 💦 water balloon buttons (window to window).
+	  - The 🚨 fender bender banner: the whole jam is stopped, honk together to clear it.
 	  - Quick-chat bubbles over other players' cars, and toasts when someone pulls up, honks at
 	    you, or drives away.
 
@@ -15,7 +19,9 @@
 
 local Debris = game:GetService("Debris")
 local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local StarterGui = game:GetService("StarterGui")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 
@@ -28,6 +34,7 @@ local UI = require(script.Parent:WaitForChild("UI"))
 local player = Players.LocalPlayer
 local C = UI.Colors
 local JC = Config.Jam
+local WC = Config.Window
 local isTouch = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
 local SIDE_ARROWS = { left = "◀", right = "▶", ahead = "▲", behind = "▼" }
 local NUMBER_KEYS = {
@@ -53,6 +60,8 @@ local onRoad = false
 local chatOpen = false
 local bubbles = {} -- [userId] = BillboardGui
 local lastHonkToast = {} -- [name] = os.clock()
+local blockedIds = {} -- [userId] = true for players you blocked in the Roblox menu
+local chatSentAt = -math.huge -- os.clock() of our last line, until the server's countdown catches up
 
 local function hud()
 	return controllers.HudController
@@ -74,7 +83,41 @@ function Jam.isChatOpen(): boolean
 	return chatOpen
 end
 
+-- false once the server says Roblox chat is off for this account (age check, parental controls).
+local function chatBlocked(): boolean
+	return jamState ~= nil and jamState.canChat == false
+end
+
+-- Seconds until the next quick-chat line is allowed (Roblox's preset rules: one per 10 s). The
+-- server's countdown (chatIn) is the truth. Right after sending, until a State packet carries the
+-- new countdown, count down locally (up to CHAT_BRIDGE seconds, for slow connections). Any chatIn
+-- above 0 after a send belongs to that send, because we only send when it reads 0.
+local CHAT_BRIDGE = 2
+local function chatWait(): number
+	local server = (jamState and jamState.chatIn) or 0
+	if server > 0 then
+		chatSentAt = -math.huge
+		return server
+	end
+	local sinceSend = os.clock() - chatSentAt
+	if sinceSend < CHAT_BRIDGE then
+		return JC.QuickChatCooldown - sinceSend
+	end
+	return 0
+end
+
 function Jam.toggleChat()
+	if not chatOpen then
+		if chatBlocked() then
+			hud().toast("💬 Chat is off for your account. Honk 📯 or roll your window down instead!", C.Muted)
+			return
+		end
+		local remaining = chatWait()
+		if remaining > 0 then
+			hud().toast(string.format("💬 Quick chat is ready again in %ds", math.ceil(remaining)), C.Muted)
+			return
+		end
+	end
 	chatOpen = not chatOpen
 	if refs.chatPanel then
 		refs.chatPanel.Visible = chatOpen
@@ -84,11 +127,17 @@ end
 
 function Jam.sendLine(index: number)
 	local line = QuickChat.Lines[index]
-	if line then
-		send("chat", line.id)
-		if chatOpen then
-			Jam.toggleChat()
+	if line and not chatBlocked() then
+		local remaining = chatWait()
+		if remaining > 0 then
+			hud().toast(string.format("💬 Quick chat is ready again in %ds", math.ceil(remaining)), C.Muted)
+		else
+			send("chat", line.id)
+			chatSentAt = os.clock()
 		end
+	end
+	if chatOpen then
+		Jam.toggleChat()
 	end
 end
 
@@ -98,6 +147,21 @@ end
 
 function Jam.join()
 	send("join")
+end
+
+function Jam.toggleWindow()
+	send("window")
+end
+
+-- Keyboard shortcut: snack / balloon the nearest driver right beside you.
+function Jam.passNearest(kind: string)
+	for _, n in (jamState and jamState.neighbors) or {} do
+		if n.canPass and not n.tunedOut then
+			send(kind, n.userId)
+			return
+		end
+	end
+	hud().toast("Pull up right beside someone first (window to window) 🚗", C.Muted)
 end
 
 --------------------------------------------------------------------------------------------------
@@ -110,7 +174,8 @@ local function actionButton(gui: ScreenGui, text: string, color: Color3, slot: n
 	local button = UI.button({
 		Text = text,
 		AnchorPoint = Vector2.new(1, 0.5),
-		Position = UDim2.new(1, -(22 + size), 0.6, (slot - 2) * (size + 10)),
+		-- Centred a little higher on phones so slot 3 stays on a short landscape screen.
+		Position = UDim2.new(1, -(22 + size), if isTouch then 0.5 else 0.6, (slot - 2) * (size + 10)),
 		Size = UDim2.fromOffset(size, size),
 		BackgroundColor3 = color,
 		Parent = gui,
@@ -139,6 +204,24 @@ local function build()
 	refs.awayButton.TextSize = if isTouch then 16 else 14
 	refs.awayButton.TextScaled = false
 	refs.awayButton.TextWrapped = true
+	refs.windowButton = actionButton(gui, "WINDOW", Color3.fromRGB(90, 130, 170), 2, size, Jam.toggleWindow)
+	refs.windowButton.TextSize = if isTouch then 16 else 14
+	refs.windowButton.TextScaled = false
+	refs.windowButton.TextWrapped = true
+
+	-- 🚨 Fender bender banner (shares the slot with JOIN THE JAM: you only see one of them).
+	refs.standstill = UI.label({
+		Name = "Standstill",
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, 204),
+		Size = UDim2.fromOffset(if isTouch then 340 else 460, 44),
+		BackgroundColor3 = Color3.fromRGB(170, 30, 30),
+		BackgroundTransparency = 0.1,
+		TextScaled = true,
+		Visible = false,
+		Parent = gui,
+	})
+	UI.corner(10).Parent = refs.standstill
 
 	refs.join = UI.button({
 		Name = "JoinJam",
@@ -158,14 +241,14 @@ local function build()
 	local card = UI.new("Frame", {
 		AnchorPoint = Vector2.new(1, 0.5),
 		Position = panelPosition,
-		Size = UDim2.fromOffset(260, 32 + JC.MaxNeighborsShown * (rowHeight + 4)),
+		Size = UDim2.fromOffset(340, 32 + JC.MaxNeighborsShown * (rowHeight + 4)),
 		BackgroundColor3 = C.Panel,
 		BackgroundTransparency = 0.2,
 		Visible = false,
 		Parent = gui,
 	}, { UI.corner(12) })
 	refs.card = card
-	UI.label({ Text = "🚗 STUCK NEXT TO", Position = UDim2.fromOffset(10, 4), Size = UDim2.new(1, -20, 0, 22), TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = C.Warning, Parent = card })
+	refs.cardHeader = UI.label({ Text = "🚗 STUCK NEXT TO", Position = UDim2.fromOffset(10, 4), Size = UDim2.new(1, -20, 0, 22), TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = C.Warning, Parent = card })
 	for i = 1, JC.MaxNeighborsShown do
 		local row = UI.new("Frame", {
 			Position = UDim2.fromOffset(6, 28 + (i - 1) * (rowHeight + 4)),
@@ -176,7 +259,7 @@ local function build()
 		}, { UI.corner(8) })
 		local label = UI.label({
 			Position = UDim2.fromOffset(8, 2),
-			Size = UDim2.new(1, -56, 1, -4),
+			Size = UDim2.new(1, -150, 1, -4),
 			TextXAlignment = Enum.TextXAlignment.Left,
 			Font = UI.BodyFont,
 			TextScaled = false,
@@ -192,22 +275,46 @@ local function build()
 			BackgroundColor3 = Color3.fromRGB(70, 74, 86),
 			Parent = row,
 		})
-		local entry = { frame = row, label = label, tune = tune, userId = nil }
-		tune.Activated:Connect(function()
-			if entry.userId then
-				send("tune", entry.userId)
+		local function rowButton(text: string, offset: number, color: Color3): TextButton
+			return UI.button({
+				Text = text,
+				AnchorPoint = Vector2.new(1, 0.5),
+				Position = UDim2.new(1, -4 - offset, 0.5, 0),
+				Size = UDim2.fromOffset(42, rowHeight - 6),
+				BackgroundColor3 = color,
+				Parent = row,
+			})
+		end
+		local snack = rowButton("🍩", 46, Color3.fromRGB(190, 120, 70))
+		local balloon = rowButton("💦", 92, Color3.fromRGB(50, 130, 210))
+		local entry = { frame = row, label = label, tune = tune, snack = snack, balloon = balloon, userId = nil, changedAt = 0 }
+		-- A row that just changed hands ignores taps for a moment: the tap was aimed at whoever was
+		-- there before (the server only sends the nearest few, so a row can be handed over).
+		local function tap(action: string)
+			if entry.userId and os.clock() - entry.changedAt >= JC.RowTapGuard then
+				send(action, entry.userId)
 			end
+		end
+		tune.Activated:Connect(function()
+			tap("tune")
+		end)
+		snack.Activated:Connect(function()
+			tap("snack")
+		end)
+		balloon.Activated:Connect(function()
+			tap("balloon")
 		end)
 		rows[i] = entry
 	end
 
-	local columns = if isTouch then 1 else 2
-	local lineHeight = 34
+	-- Two columns everywhere: one column of 10 lines is taller than a landscape phone screen.
+	local columns = 2
+	local lineHeight = if isTouch then 30 else 34
 	local lineRows = math.ceil(#QuickChat.Lines / columns)
 	local chatPanel = UI.new("Frame", {
 		AnchorPoint = Vector2.new(1, 0.5),
 		Position = panelPosition,
-		Size = UDim2.fromOffset(if isTouch then 220 else 380, 34 + lineRows * (lineHeight + 4)),
+		Size = UDim2.fromOffset(if isTouch then 330 else 380, 34 + lineRows * (lineHeight + 4)),
 		BackgroundColor3 = C.Panel,
 		BackgroundTransparency = 0.15,
 		Visible = false,
@@ -233,9 +340,10 @@ local function build()
 			Text = keyHint .. line.text,
 			LayoutOrder = i,
 			TextScaled = false,
-			TextSize = 15,
+			TextSize = if isTouch then 13 else 15,
 			Font = UI.BodyFont,
 			TextXAlignment = Enum.TextXAlignment.Left,
+			TextTruncate = Enum.TextTruncate.AtEnd,
 			Parent = grid,
 		})
 		UI.new("UIPadding", { PaddingLeft = UDim.new(0, 8), Parent = button })
@@ -252,25 +360,113 @@ function Jam.refresh()
 	local s = jamState
 	local neighbors = if s then s.neighbors or {} else {}
 	refs.card.Visible = #neighbors > 0 and not chatOpen
+	-- Fixed rows: the server sends neighbours nearest first, and two cars level with you swap order
+	-- all the time in stop-and-go. Everyone stays in the row they're already in, even when someone
+	-- above them leaves (that row just goes empty). New neighbours only take empty rows, nearest
+	-- first, and a row that changes hands ignores taps for JC.RowTapGuard seconds, so a tap on
+	-- 🍩 / 💦 / 🔇 never lands on someone who just appeared there.
+	local byId = {}
+	for _, n in neighbors do
+		byId[n.userId] = n
+	end
+	local assigned, placed = {}, {}
 	for i, entry in rows do
-		local n = neighbors[i]
+		local n = entry.userId and byId[entry.userId]
+		if n and not placed[n.userId] then
+			assigned[i] = n
+			placed[n.userId] = true
+		end
+	end
+	local slot = 1
+	for _, n in neighbors do
+		if not placed[n.userId] then
+			while assigned[slot] do
+				slot += 1
+			end
+			if slot > #rows then
+				break
+			end
+			assigned[slot] = n
+			placed[n.userId] = true
+		end
+	end
+	for i, entry in rows do
+		local n = assigned[i]
+		local id = if n then n.userId else nil
+		if id ~= entry.userId then
+			entry.changedAt = os.clock()
+		end
 		entry.frame.Visible = n ~= nil
-		entry.userId = if n then n.userId else nil
+		entry.userId = id
 		if n then
 			entry.label.Text = string.format(
-				"%s %s%s  %s",
+				"%s %s%s%s  %s",
 				SIDE_ARROWS[n.side] or "•",
 				n.name,
 				if n.mic and not n.tunedOut then " 🎙" else "",
+				if n.windowDown == false then " 🔒" else "",
 				formatSeconds(n.seconds or 0)
 			)
 			entry.label.TextColor3 = if n.tunedOut then C.Muted else C.Text
 			entry.tune.Text = if n.tunedOut then "🔊" else "🔇"
+			-- Window-to-window buttons only light up when they're right beside you.
+			local reach = n.canPass == true and not n.tunedOut
+			local snackReady = reach and n.windowDown ~= false and (s.snackIn or 0) <= 0
+			local rage = hud().state and hud().state.rage or 0
+			local revenge = s.balloonRevengeUserId ~= nil and s.balloonRevengeUserId == n.userId
+			local balloonReady = reach
+				and (s.balloonIn or 0) <= 0
+				and (revenge or rage >= (s.balloonRageCost or WC.BalloonRageCost))
+			entry.snack.BackgroundTransparency = if snackReady then 0 else 0.6
+			entry.balloon.BackgroundTransparency = if balloonReady then 0 else 0.6
+			-- After they splash you, your balloon back at them is free for a little while.
+			entry.balloon.Text = if revenge then "💦🆓" else "💦"
 		end
 	end
 
 	local commuteState = hud().state and hud().state.commute and hud().state.commute.state or "none"
 	refs.join.Visible = s ~= nil and s.canJoin == true and commuteState == "none"
+
+	local jam = s and s.standstill
+	local standstillText = nil
+	if jam then
+		local honk = if isTouch then "HONK" else "HONK (" .. Config.Controls.Honk.Name .. ")"
+		if jam.opensIn > 0 then
+			standstillText = string.format("🚨 FENDER BENDER AHEAD. Nobody's moving. %ds", jam.endsIn)
+		else
+			local together = if jam.needed > 1 then " TOGETHER" else ""
+			standstillText = string.format("🚨 %s%s to clear it! 📯 %d/%d   %ds", honk, together, jam.have, jam.needed, jam.endsIn)
+		end
+	end
+	-- On phones the banner would sit on top of the neighbour card, so while the card is up the
+	-- standstill line moves into the card's header instead.
+	local inCard = isTouch and refs.card.Visible and standstillText ~= nil
+	refs.standstill.Visible = standstillText ~= nil and not inCard
+	refs.standstill.Text = standstillText or ""
+	refs.cardHeader.Text = if inCard then standstillText else "🚗 STUCK NEXT TO"
+	refs.cardHeader.TextColor3 = if inCard then C.Rage else C.Warning
+
+	refs.chatButton.Visible = not chatBlocked()
+	if chatOpen and chatBlocked() then
+		Jam.toggleChat()
+	end
+	local chatRemaining = chatWait()
+	if chatRemaining > 0 then
+		refs.chatButton.Text = string.format(if isTouch then "💬\n%ds" else "💬 %ds", math.ceil(chatRemaining))
+		refs.chatButton.BackgroundColor3 = Color3.fromRGB(50, 70, 95)
+	else
+		refs.chatButton.Text = if isTouch then "💬\nCHAT" else "💬 CHAT\n[" .. Config.Controls.QuickChat.Name .. "]"
+		refs.chatButton.BackgroundColor3 = Color3.fromRGB(40, 120, 200)
+	end
+
+	-- Shown off the road too when someone's beside you: you can be splashed there, so you need the window.
+	refs.windowButton.Visible = onRoad or #neighbors > 0
+	if s then
+		local down = s.windowDown ~= false
+		local keyHint = if isTouch then "" else "\n[" .. Config.Controls.Window.Name .. "]"
+		refs.windowButton.Text = (if down then "WINDOW\n⬇ DOWN" else "WINDOW\n⬆ UP") .. keyHint
+		refs.windowButton.BackgroundColor3 = if down then Color3.fromRGB(90, 130, 170) else Color3.fromRGB(60, 66, 80)
+	end
 
 	refs.awayButton.Visible = onRoad
 	if s then
@@ -290,12 +486,74 @@ end
 -- Bubbles and events
 --------------------------------------------------------------------------------------------------
 
+-- Players you blocked in the Roblox menu. The server's chat-permission answers are cached for a few
+-- minutes, so a block made mid-session is enforced here, right away, for bubbles and the feed.
+-- GetCore can error until Roblox's CoreScripts have registered these, so each one is retried.
+local function getCoreWithRetry(name: string): any
+	for _ = 1, 20 do
+		local ok, value = pcall(StarterGui.GetCore, StarterGui, name)
+		if ok and value ~= nil then
+			return value
+		end
+		task.wait(2)
+	end
+	return nil
+end
+
+local function blockedUserId(value: any): number?
+	if typeof(value) == "Instance" and value:IsA("Player") then
+		return value.UserId
+	elseif typeof(value) == "number" then
+		return value
+	end
+	return nil
+end
+
+local function refreshBlockedIds()
+	-- Only covers blocked players who are in this server right now, so it's re-read on every join.
+	local list = getCoreWithRetry("GetBlockedUserIds")
+	if typeof(list) == "table" then
+		for _, id in list do
+			if typeof(id) == "number" then
+				blockedIds[id] = true
+			end
+		end
+	end
+end
+
+local function watchBlocks()
+	Players.PlayerAdded:Connect(function()
+		-- Roblox may not know about a joiner yet after 3 s; the second read is cheap insurance.
+		task.delay(3, refreshBlockedIds)
+		task.delay(15, refreshBlockedIds)
+	end)
+	task.spawn(refreshBlockedIds)
+	for name, blocked in { PlayerBlockedEvent = true, PlayerUnblockedEvent = false } do
+		task.spawn(function()
+			local event = getCoreWithRetry(name)
+			if typeof(event) == "Instance" and event:IsA("BindableEvent") then
+				event.Event:Connect(function(who)
+					local id = blockedUserId(who)
+					if id then
+						blockedIds[id] = if blocked then true else nil
+					end
+				end)
+			end
+		end)
+	end
+end
+
 local function showBubble(data)
+	if blockedIds[data.userId] then
+		return
+	end
 	local adornee = data.adornee
 	if typeof(adornee) ~= "Instance" or not adornee:IsA("BasePart") or not adornee:IsDescendantOf(workspace) then
 		return -- that car isn't streamed in for us
 	end
-	local old = bubbles[data.userId]
+	-- Window bubbles get their own slot (and sit lower) so they don't wipe a quick-chat line.
+	local key = if data.quiet then tostring(data.userId) .. ":window" else data.userId
+	local old = bubbles[key]
 	if old then
 		old:Destroy()
 	end
@@ -304,7 +562,7 @@ local function showBubble(data)
 		Name = "RoadRageQuickChat",
 		Adornee = adornee,
 		Size = UDim2.fromOffset(240, 46),
-		StudsOffset = Vector3.new(0, 10, 0),
+		StudsOffset = Vector3.new(0, if data.quiet then 6.5 else 10, 0),
 		MaxDistance = JC.BubbleRange,
 		LightInfluence = 0,
 	})
@@ -323,31 +581,158 @@ local function showBubble(data)
 	UI.new("UIPadding", { PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8), Parent = label })
 	gui.Parent = player:FindFirstChildOfClass("PlayerGui") -- BillboardGuis don't render inside a ScreenGui
 	TweenService:Create(label, TweenInfo.new(0.2, Enum.EasingStyle.Back), { Size = UDim2.fromScale(1, 1) }):Play()
-	bubbles[data.userId] = gui
+	bubbles[key] = gui
 	Debris:AddItem(gui, JC.BubbleSeconds)
 	task.delay(JC.BubbleSeconds, function()
-		if bubbles[data.userId] == gui then
-			bubbles[data.userId] = nil
+		if bubbles[key] == gui then
+			bubbles[key] = nil
 		end
 	end)
-	if data.userId ~= player.UserId then
+	if data.userId ~= player.UserId and not data.quiet then
 		hud().feed("💬 " .. tostring(data.name) .. ": " .. tostring(data.text), C.Muted)
 	end
 end
 
+-- A 🍩 or 💦 billboard that follows path(t) for t = 0..1 over `seconds`. Purely local and visual:
+-- the server already decided (or will decide, on landing) what happens.
+local function flyEmoji(text: string, seconds: number, path: (number) -> Vector3?)
+	local first = path(0)
+	if not first then
+		return
+	end
+	local part = UI.new("Part", {
+		Name = "RoadRageToss",
+		Anchored = true,
+		CanCollide = false,
+		CanQuery = false,
+		CanTouch = false,
+		Transparency = 1,
+		Size = Vector3.new(1, 1, 1),
+		CFrame = CFrame.new(first),
+	})
+	local gui = UI.new("BillboardGui", {
+		Size = UDim2.fromOffset(46, 46),
+		LightInfluence = 0,
+		MaxDistance = JC.BubbleRange,
+		Parent = part,
+	})
+	UI.label({ Text = text, Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Parent = gui })
+	part.Parent = workspace
+	Debris:AddItem(part, seconds + 1)
+	local start = os.clock()
+	local connection
+	connection = RunService.PreRender:Connect(function()
+		local t = (os.clock() - start) / seconds
+		local position = if t < 1 and part.Parent then path(t) else nil
+		if not position then
+			connection:Disconnect()
+			part:Destroy()
+			return
+		end
+		part.Position = position
+	end)
+end
+
+local function streamedPart(value: any): BasePart?
+	if typeof(value) == "Instance" and value:IsA("BasePart") and value:IsDescendantOf(workspace) then
+		return value
+	end
+	return nil -- that car isn't streamed in for us
+end
+
+local function tossEmoji(kind: any): string
+	return if kind == "snack" then "🍩" else "💦"
+end
+
+-- Window to window: a little arc from the thrower's car to the target's.
+local function showToss(data)
+	local from, to = streamedPart(data.from), streamedPart(data.to)
+	if not from or not to then
+		return
+	end
+	flyEmoji(tossEmoji(data.kind), WC.TossSeconds, function(t: number): Vector3?
+		if not from.Parent or not to.Parent then
+			return nil
+		end
+		local a = from.Position + Vector3.new(0, 4, 0)
+		local b = to.Position + Vector3.new(0, 4, 0)
+		return a:Lerp(b, t) + Vector3.new(0, 4 * math.sin(t * math.pi), 0)
+	end)
+end
+
+-- It hit a closed window: pops back toward the thrower and drops onto the road.
+local function showBounce(data)
+	local to = streamedPart(data.to)
+	if not to then
+		return
+	end
+	local from = streamedPart(data.from)
+	local origin = to.Position + Vector3.new(0, 4, 0)
+	local back = if from then (from.Position - to.Position) * Vector3.new(1, 0, 1) else Vector3.zero
+	back = if back.Magnitude > 0.1 then back.Unit else Vector3.zero
+	flyEmoji(tossEmoji(data.kind), 0.6, function(t: number): Vector3?
+		return origin + back * (t * 7) + Vector3.new(0, 5 * t - 9 * t * t, 0)
+	end)
+end
+
 local EVENTS = {}
+
+function EVENTS.Toss(data)
+	showToss(data)
+end
+
+function EVENTS.TossBounced(data)
+	showBounce(data)
+end
+
+function EVENTS.Snack(data)
+	if (data.calm or 0) > 0 then
+		hud().toast(string.format("🍩 %s passed you a donut! -%d rage. Feeling better?", data.name, data.calm), C.Cash)
+	else
+		hud().toast("🍩 " .. data.name .. " passed you another donut. You're full.", C.Cash)
+	end
+end
+
+function EVENTS.Bounced(data)
+	if data.justInTime then
+		hud().banner("😎 JUST IN TIME! " .. data.name .. "'s water balloon bounced off", C.Good, 2)
+	else
+		hud().toast("😎 " .. data.name .. "'s water balloon bounced off your window!", C.Good)
+	end
+end
+
+function EVENTS.Standstill(data)
+	hud().banner("🚨 FENDER BENDER AHEAD! The whole jam just stopped", C.Rage, 2.5)
+	local how = if (data.needed or 1) > 1 then string.format("get %d drivers honking together", data.needed) else "honk"
+	hud().toast(string.format("📯 In %ds, %s to clear it early", data.opensIn or 0, how), C.Warning)
+end
+
+function EVENTS.StandstillOver(data)
+	if data.chorus and #data.chorus > 0 then
+		hud().banner("📯 HONK CHORUS! The jam breaks loose", C.Good, 2.5)
+		if (data.cash or 0) > 0 then
+			hud().toast(string.format("📯 You were in the chorus: +💢%d", data.cash), C.Cash)
+		end
+		hud().feed("📯 Honk chorus: " .. table.concat(data.chorus, ", "), C.Warning)
+	else
+		hud().banner("🟢 Tow truck's gone. TRAFFIC IS MOVING!", C.Good, 2)
+	end
+end
 
 function EVENTS.Bubble(data)
 	showBubble(data)
 end
 
 function EVENTS.NewNeighbor(data)
-	if data.tunedOut then
+	if data.tunedOut or blockedIds[data.userId] then
 		return
 	end
 	local where = if data.side == "left" or data.side == "right" then "on your " .. data.side else data.side
-	local hint = if isTouch then "Tap 💬 to say hi" else "Press " .. Config.Controls.QuickChat.Name .. " to say hi"
-	hud().toast(string.format("🚗 %s pulled up %s! %s 👋", data.name, where, hint), C.Good)
+	local hint = if chatBlocked()
+		then "Honk 📯 to say hi 👋"
+		elseif isTouch then "Tap 💬 for quick chat"
+		else "Press " .. Config.Controls.QuickChat.Name .. " for quick chat"
+	hud().toast(string.format("🚗 %s pulled up %s! %s", data.name, where, hint), C.Good)
 end
 
 function EVENTS.Joined(data)
@@ -363,7 +748,7 @@ function EVENTS.DroveAway(data)
 end
 
 function EVENTS.Ditched(data)
-	hud().toast("💨 " .. data.name .. " drove away from you. Rude. 😤", C.Rage)
+	hud().toast("💨 " .. data.name .. " found a gap and moved on", C.Muted)
 end
 
 function EVENTS.HonkedAt(data)
@@ -377,7 +762,7 @@ end
 
 function EVENTS.Tuned(data)
 	if data.on then
-		hud().toast("🔇 Tuned out " .. data.name .. ": no voice, bubbles or honk rage from them", C.Muted)
+		hud().toast("🔇 Tuned out " .. data.name .. ": no voice either way, no bubbles or honk rage from them", C.Muted)
 	else
 		hud().toast("🔊 " .. data.name .. " is tuned back in", C.Good)
 	end
@@ -395,6 +780,7 @@ function Jam.start(ctx)
 		return
 	end
 	build()
+	task.spawn(watchBlocks)
 
 	Remotes.event("State").OnClientEvent:Connect(function(state)
 		jamState = state.jam

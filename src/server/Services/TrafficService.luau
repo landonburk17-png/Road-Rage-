@@ -33,6 +33,7 @@ local VehicleService = require(script.Parent:WaitForChild("VehicleService"))
 
 local TC = Config.Traffic
 local JC = Config.Jam
+local SSC = Config.Standstill
 
 -- Jam mode swaps in tighter spacing and a smaller, denser bubble.
 local JAM = JC.Enabled == true
@@ -61,6 +62,8 @@ local tracks = {} -- [Player] = { player, model, road, lane, s, v, length, at }
 local blockers = {} -- { { id, road, laneIndex (nil = all lanes), s, sEnd, untilTime, kind, parts } }
 local sirens = {} -- [Player] = os.clock() time the siren ends
 local densityMultiplier, densityUntil = 1, 0
+local standstillFrom, standstillUntil = 0, 0 -- JamService's fender bender: the whole jam stops
+local surgeUntil, surgeSpeed = 0, 0 -- ...then flows for a moment
 local nextId = 0
 local rootFolder: Instance = workspace
 local carsFolder: Instance = workspace
@@ -451,6 +454,8 @@ local function spawnCar(lane, s: number, personality, force: boolean?)
 		noLaneChangeUntil = 0,
 		crashedUntil = 0,
 		sirenSlowUntil = 0,
+		rubberUntil = 0, -- Rubbernecker staring at a player alongside...
+		rubberSpeed = 0, -- ...at that player's speed
 		partedUntil = 0, -- pulled aside for a player's DRIVE AWAY (openEscape)
 		partSide = 0, -- -1 = left, 1 = right, 0 = in lane
 		partedBy = nil,
@@ -689,16 +694,21 @@ local function considerLaneChange(car, occupancy, now: number)
 	end
 end
 
-local function playerAlongside(car, now: number): boolean
+-- The player driving right beside this car (one lane over, roughly level), or nil.
+local function trackAlongside(car, now: number)
 	for _, track in tracks do
 		if track.road == car.lane.road and math.abs(track.lane.index - car.lane.index) == 1 then
 			local ds = (track.s + track.v * (now - track.at)) - car.s
 			if ds > -car.length and ds < 25 then
-				return true
+				return track
 			end
 		end
 	end
-	return false
+	return nil
+end
+
+local function playerAlongside(car, now: number): boolean
+	return trackAlongside(car, now) ~= nil
 end
 
 -- behaviours: the personality quirks that make traffic infuriating.
@@ -719,6 +729,14 @@ local function behaviours(car, p, dt: number, now: number)
 	end
 	if p.zipperJerk and now > car.zipperUntil and playerAlongside(car, now) then
 		car.zipperUntil = now + 2.5
+	end
+	if p.rubberneck then
+		-- Keeps pace beside you and stares (see simStep), for as long as you're there plus a beat.
+		local track = trackAlongside(car, now)
+		if track then
+			car.rubberUntil = now + 1
+			car.rubberSpeed = math.max(0, track.v)
+		end
 	end
 end
 
@@ -761,10 +779,36 @@ end
 -- Jam mode: the speed cap at this car's spot. A sine wave in (distance, time) whose crests roll
 -- backwards up the road, so traffic bunches, stops, then creeps forward. Squaring it makes the
 -- slow part of each cycle last longer than the fast part, which is how real jams feel.
-local function jamCap(car, now: number): number
+local function waveCap(car, now: number): number
 	local phase = car.s / JC.WaveLength + now / JC.WavePeriod + car.lane.index * JC.LanePhaseOffset
 	local k = 0.5 + 0.5 * math.sin(phase * TWO_PI)
 	return JC.CrawlMin + (JC.CrawlMax - JC.CrawlMin) * k * k
+end
+
+-- 1 = moving as usual, 0 = stopped dead. Eases down over StopRamp seconds when a fender bender
+-- starts, so brake lights ripple through the jam instead of every car hitting a wall at once.
+local function standstillFactor(now: number): number
+	if now >= standstillUntil then
+		return 1
+	end
+	return 1 - math.clamp((now - standstillFrom) / math.max(SSC.StopRamp, 0.01), 0, 1)
+end
+
+-- Jam mode speed cap, plus the fender bender's stop and the surge after it. The surge eases back
+-- into the wave over its last SurgeBlend seconds, so surging cars don't all slam on at the end.
+local function jamCap(car, now: number): number
+	local cap = waveCap(car, now)
+	if now < standstillUntil then
+		return cap * standstillFactor(now)
+	elseif now < surgeUntil then
+		local left = surgeUntil - now
+		if left >= SSC.SurgeBlend then
+			return math.max(cap, surgeSpeed)
+		end
+		local t = left / math.max(SSC.SurgeBlend, 0.01)
+		return cap + (math.max(cap, surgeSpeed) - cap) * t
+	end
+	return cap
 end
 
 local function simStep(dt: number, now: number)
@@ -816,9 +860,18 @@ local function simStep(dt: number, now: number)
 		if JAM and not car.pinned then
 			desired = math.min(desired, jamCap(car, now))
 		end
+		-- After the jam cap, so it still bites in the jam: holds the lane behind it to your speed.
+		if now < car.rubberUntil then
+			desired = math.min(desired, car.rubberSpeed)
+		end
 		local stopped = now < car.crashedUntil or now < car.stallUntil or parted
 		if stopped then
 			desired = 0
+		end
+		-- Fender bender standstill: everyone stops, hazards on. Paid convoys too: nobody's going anywhere.
+		local standstill = JAM and now < standstillUntil
+		if standstill and car.pinned then
+			desired *= standstillFactor(now)
 		end
 
 		local accel = accelBehind(car, car.leader, desired, car.s)
@@ -827,6 +880,11 @@ local function simStep(dt: number, now: number)
 		end
 		if now >= car.brakeFrom and now < car.brakeUntil then
 			accel = -TC.HardBrakeDecel * 0.6
+		end
+		-- The IDM never quite stops a car whose wish speed is 0 (it creeps to close the gap). In a
+		-- fender bender "nobody moves" must mean nobody moves.
+		if standstill and desired <= 0 then
+			accel = math.min(accel, -car.v / dt)
 		end
 		accel = math.clamp(accel, -TC.HardBrakeDecel, p.accel)
 		car.v = math.max(0, car.v + accel * dt)
@@ -845,7 +903,7 @@ local function simStep(dt: number, now: number)
 			end
 		end
 
-		setHazard(car, stopped)
+		setHazard(car, stopped or standstill)
 		local braking = accel < -3 or car.v < 0.5
 		if braking ~= car.braking then
 			car.braking = braking
@@ -1345,6 +1403,26 @@ function TrafficService.onHonk(player: Player)
 			end
 		end
 	end
+end
+
+-- Fender bender: every NPC in the jam stops dead (hazards on) for `duration` seconds.
+-- Players can still Drive Away (parted cars pull aside) but most will just sit there. Together.
+function TrafficService.startStandstill(duration: number)
+	local now = os.clock()
+	standstillFrom, standstillUntil = now, now + duration
+	surgeUntil = 0
+end
+
+-- Ends the standstill now and lets the jam flow at `speed` for `duration` seconds.
+function TrafficService.endStandstill(surgeDuration: number, speed: number)
+	local now = os.clock()
+	standstillUntil = 0
+	surgeUntil = now + surgeDuration
+	surgeSpeed = speed
+end
+
+function TrafficService.isStandstill(): boolean
+	return os.clock() < standstillUntil
 end
 
 -- Is the bumper-to-bumper jam on? (Config.Jam.Enabled)

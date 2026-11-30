@@ -85,12 +85,17 @@ Config.Jam = {
 	-- Neighbours: who you're stuck next to.
 	ChatRadius = 45, -- studs. Inside this you're "next to" someone. Keep it under the voice range.
 	MaxNeighborsShown = 3,
+	RowTapGuard = 0.5, -- seconds a neighbour row ignores taps after it changes hands (no mis-taps)
 	ScanInterval = 0.25,
 	PairGrace = 2, -- seconds out of range before a pairing ends
 	NewNeighborCooldown = 20, -- don't re-announce the same neighbour within this many seconds
 
 	-- Quick chat (the non-voice way to talk). Lines live in shared/QuickChat.
-	QuickChatCooldown = 1.5,
+	QuickChatCooldown = 10, -- seconds per line. Roblox's preset-system guidelines require at least 10.
+	QuickChatRetryCooldown = 2, -- after a line that couldn't go out (filter error, car gone): it didn't count as a send
+	-- Quick chat follows Roblox chat permissions (TextChatService:CanUserChatAsync / CanUsersChatAsync).
+	ChatPermissionCacheSeconds = 300, -- how long an answer is trusted before asking Roblox again
+	ChatPermissionRetrySeconds = 30, -- after an error (blocked live, allowed in Studio), ask again this soon
 	BubbleRange = 120, -- who sees your quick-chat bubble
 	BubbleSeconds = 4,
 
@@ -105,7 +110,6 @@ Config.Jam = {
 	EscapePartSpeed = 12, -- studs/s sideways
 	EscapeBoost = 45, -- extra studs/s pushed into your car
 	DroveAwayWindow = 6, -- a pairing that ends this soon after a Drive Away counts as "drove away"
-	RageFromDitched = 6, -- rage for the player who got left behind
 	RageFromNeighborHonk = 1.5, -- rage when a neighbour honks at you
 
 	-- Jam buddies: a small cash drip for sticking next to the same player.
@@ -127,6 +131,56 @@ Config.Jam = {
 	PrefillRadius = 160, -- fill this much jam around a player who joins, so they never land in an empty road
 	JoinEndMargin = 400, -- never join someone this close to the end of the road
 	StuckRageMultiplier = 0.5, -- everyone crawls in a jam, so crawling fills rage slower
+}
+
+Config.Window = {
+	-- Window down / window up (JamService). Window-to-window stuff only works with windows down.
+	-- Window up: your voice is muffled for everyone else (a low-pass AudioFilter on your mic),
+	-- nobody can pass you snacks, and water balloons bounce off the glass. It's the soft
+	-- "not chatting right now" signal, one step before Tune out or Drive Away.
+	StartsDown = true, -- the jam is a social space: windows start down
+	ToggleCooldown = 0.6,
+	BubbleThrottle = 3, -- seconds between "⬆ Window up" / "⬇ Window down" bubbles (the toggle itself isn't throttled)
+	MuffleFrequency = 650, -- Hz. Low-pass cutoff while the window is up (lower = more muffled)
+	PassRadius = 32, -- studs. Snacks and balloons only reach a car right beside you (left/right)
+	TossSeconds = 0.45, -- flight time window to window. Hit or bounce is decided when it lands.
+
+	-- 🍩 Pass a snack: calms the other driver down. Free, and the nice thing to do.
+	SnackCooldown = 8, -- per sender
+	SnackPairCooldown = 45, -- the same snack to the same person only calms them once per this
+	SnackCalm = 15, -- rage removed from the receiver (never touches a full meter or Rage Mode)
+
+	-- 💦 Water balloon: a prank. Splashes the other driver's windshield for a moment.
+	BalloonRageCost = 15, -- rage is a resource: pranks cost some (Drive Away costs 20)
+	BalloonCooldown = 8, -- per sender
+	BalloonTargetGrace = 12, -- a splashed player can't be splashed again for this long (anti-grief)
+	BalloonTargetMaxPerMinute = 3, -- per-target cap, on top of the grace (new-player protection applies too)
+	BalloonJoinGrace = 10, -- seconds after being dropped into the jam before anyone can splash you
+	BalloonRevengeWindow = 20, -- a splashed player gets one free balloon back at the thrower for this long
+	BalloonSplashSeconds = 2.5,
+	BalloonRage = 5, -- rage for the splashed player
+}
+
+Config.Standstill = {
+	-- 🚨 Fender bender ahead: every few minutes the whole jam stops dead. Hazards on, nobody moves,
+	-- everyone is stuck next to whoever they're next to. Players can end it early with a HONK
+	-- CHORUS (enough different players honking within a few seconds), and when it ends the jam
+	-- surges forward for a moment. Needs Config.Jam.Enabled.
+	Enabled = true,
+	IntervalMin = 150, -- seconds between standstills
+	IntervalMax = 260,
+	FirstDelay = 90, -- the first one comes at least this long after the server starts
+	Duration = 25, -- max length if nobody clears it
+	MinPlayersOnRoad = 1, -- players in traffic needed to trigger one
+	RetryDelay = 20, -- not enough players on the road: try again after this many seconds
+	ChorusOpensAfter = 6, -- honks before this don't count (let people take in the moment)
+	ChorusWindow = 3, -- seconds: honks from this many different players inside the window clear it
+	ChorusMaxHonkers = 3, -- needed = min(this, players in traffic)
+	ChorusBonusCash = 15, -- each honker in a winning chorus gets this
+	SurgeDuration = 8, -- after a standstill, the jam briefly flows
+	SurgeSpeed = 40, -- NPC speed cap during the surge (normal jam max is Config.Jam.CrawlMax)
+	StopRamp = 2, -- seconds for traffic to brake to a full stop (a ripple of brake lights, not a wall)
+	SurgeBlend = 3, -- the last seconds of the surge ease back into normal stop-and-go
 }
 
 Config.Rage = {
@@ -223,6 +277,10 @@ Config.Controls = {
 	DriveAway = Enum.KeyCode.F,
 	GamepadQuickChat = Enum.KeyCode.DPadLeft,
 	GamepadDriveAway = Enum.KeyCode.DPadRight,
+	Window = Enum.KeyCode.V, -- roll your window up / down
+	PassSnack = Enum.KeyCode.Y, -- 🍩 to the nearest driver beside you
+	Balloon = Enum.KeyCode.T, -- 💦 at the nearest driver beside you
+	GamepadWindow = Enum.KeyCode.DPadDown,
 }
 
 Config.Sounds = {

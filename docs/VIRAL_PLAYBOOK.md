@@ -10,7 +10,7 @@
 | Moment | Why it lands |
 |---|---|
 | 🔀 Car Swap right before the finish | A reversal of fortune with a named villain |
-| 🪞 Insurance reflects a sabotage | Uno-reverse justice; the attacker eats it |
+| ↩️ Insurance reflects a sabotage | Uno-reverse justice; the attacker eats it |
 | 🤬 Rage Mode launching NPC cars into the sky | Catharsis plus physics comedy |
 | 🚂 Freight Train when everyone's bunched up | Shared suffering; the whole lobby screams together |
 | 🚛 Truck Wall across every lane | "Are you KIDDING me" |

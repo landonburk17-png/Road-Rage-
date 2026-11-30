@@ -145,7 +145,7 @@ define({
 define({
 	id = "FlatTire",
 	name = "Flat Tire",
-	emoji = "🛞",
+	emoji = "📌",
 	kind = "Sabotage",
 	target = "Player",
 	effect = "client",

@@ -65,6 +65,18 @@ function RageService.spend(player: Player, amount: number): boolean
 	return true
 end
 
+-- Takes rage away as a kindness (a 🍩 snack from the driver next to you). Unlike spend(), it never
+-- touches a full meter or Rage Mode: a gift shouldn't cost anyone their Rage Mode.
+-- Returns how much rage it actually removed (0 if there was nothing it could take).
+function RageService.calm(player: Player, amount: number): number
+	if amount <= 0 or ready[player] or (ragingUntil[player] or 0) > os.clock() then
+		return 0
+	end
+	local before = rage[player] or 0
+	rage[player] = math.max(0, before - amount)
+	return before - rage[player]
+end
+
 function RageService.reset(player: Player)
 	rage[player] = 0
 	ready[player] = nil

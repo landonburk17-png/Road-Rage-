@@ -7,7 +7,8 @@ The pitch is pay-to-get-ahead and pay-to-sabotage. That can turn into a pay-to-b
 1. **Everything has an earnable path.** Every item has a `cashPrice` that comes from commutes. Robux skips the grind. Paying is never the only way.
 2. **Counterplay always exists.** Insurance blocks *and reflects*. Every victim gets a free revenge for 60 seconds. Victims gain rage (power) when they're hit.
 3. **No one gets farmed.** Per-target immunity (10 s after a hit), a cap of 4 hits per target per minute, new-player protection (45 s), and per-buyer cooldowns.
-4. **Nobody pays for nothing.** If a Robux sabotage can't land (target left, got protected, road too busy), the buyer gets a token for it, automatically.
+   - The jam's 💦 water balloon (`Config.Window`) is a free prank, not a shop item, so it keeps its **own** counters (12 s immunity, 3 per target per minute, new-player protection, 10 s after joining the jam) and never counts toward the sabotage ones. Otherwise a friend could splash you to make you immune to a paid sabotage. Its counterplay is the window, Tune out and a free balloon back that the thrower can't dodge (it ignores the thrower's protection, window and per-minute cap, so being splashed by a friend can't make an attacker immune to it).
+4. **Nobody pays for nothing.** If a Robux sabotage can't land (target left, got protected, road too busy), the buyer gets a token for it, automatically. If their save didn't load (so a token would never be saved), the receipt is left for Roblox to deliver again after a rejoin instead.
 5. **Clear prices, no paid randomness.** No mystery boxes. If you ever add them, follow the paid random items rules below.
 6. **Attribution is the product.** People pay to be *seen* sabotaging someone. Announcements with names are a feature.
 
@@ -21,7 +22,7 @@ The pitch is pay-to-get-ahead and pay-to-sabotage. That can turn into a pay-to-b
 | 🤡 Clown Horn | Sabotage | 10 | 100 | 20 s | Target's horn honks like a clown for 2 min |
 | 👵 Grandma Convoy | Sabotage | 35 | 400 | 25 s | 5 Sunday Drivers pull out in front of the target |
 | 🛢️ Oil Slick | Sabotage | 49 | 600 | 30 s | Target spins out |
-| 🛞 Flat Tire | Sabotage | 49 | 600 | 30 s | Target's speed is capped for 8 s |
+| 📌 Flat Tire | Sabotage | 49 | 600 | 30 s | Target's speed is capped for 8 s |
 | 🚧 Surprise Roadwork | Sabotage | 49 | 500 | 40 s | Target's lane gets coned off just ahead of them |
 | 🚛 Truck Wall | Sabotage | 99 | 1,200 | 60 s | Trucks crawl side-by-side across every lane |
 | 🔀 Car Swap | Sabotage | 149 | 2,000 | 120 s | Swap places with a player ahead of you |

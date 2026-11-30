@@ -11,8 +11,8 @@ Rule: **every voice feature ships with a non-voice equivalent.**
 |---|---|
 | Yelling at the driver beside you | Honk + floating "📯 HONK!" bubble (built) |
 | Yell-to-rage (mic fills the rage meter) | Honk, sabotages and traffic fill it too (built) |
-| Talking to the player stuck next to you | Quick chat: 10 preset lines as bubbles over your car (built, `shared/QuickChat`) |
-| Window down to yell (planned) | Quick chat "😤 MOVE!" and honks (built) |
+| Talking to the player stuck next to you | Quick chat: 10 preset lines as bubbles over your car (built, `shared/QuickChat`). Follows Roblox's preset rules (filtered by `TextService`, one line per 10 s) and Roblox chat permissions; players without chat still have honks, the window and snacks |
+| Window down to yell, window up to muffle (built) | Window state also gates 🍩 snacks and 💦 water balloons, and shows a bubble (built) |
 | Muting someone you don't like | Tune out hides their bubbles and honk rage too (built) |
 
 ## Setup in Studio
@@ -31,9 +31,23 @@ Default Roblox spatial voice comes from each player's character, and characters 
 The whole game is built around voice range. Traffic is bumper to bumper, so you spend most of the game within earshot of someone. The "STUCK NEXT TO" card lists everyone inside `Config.Jam.ChatRadius` (45 studs). Keep that radius a bit under the real voice range so "next to you" on the HUD means you can actually hear each other. **Check the default voice range in Studio** (the `AudioEmitter` under a character and its distance attenuation) and adjust `ChatRadius` to match.
 
 - **🎙 icon:** shown when the neighbour has an `AudioDeviceInput` (Roblox only creates one for voice-eligible players).
-- **🔇 Tune out:** sets the speaker's `AudioDeviceInput.AccessType = Deny` and `SetUserIdAccessList({...listeners who tuned them out})`, so their voice stops reaching you only. It also hides their quick-chat bubbles and stops their honks adding to your rage. It's a personal mute, not a report. Roblox's own mute, block and report stay one tap away in the Roblox menu. **Verify with two voice accounts in a live server:** if the access list doesn't block audio, the bubbles and honk parts still work and the voice part needs a different approach (for example a client-side `AudioInteractionGroup` change).
+- **🔇 Tune out:** sets each voice device's `AudioDeviceInput.AccessType = Deny` and `SetUserIdAccessList({...})` with everyone who tuned that speaker out **and** everyone that speaker tuned out, so voice is blocked both ways: the person you muted can't keep listening to you either. It also hides their quick-chat bubbles and stops their honks adding to your rage. It's a personal mute, not a report, and the muted player is never told (to them your window just looks up; with voice they hear silence rather than a muffle, so an attentive player can tell). Roblox's own mute, block and report stay one tap away in the Roblox menu. **Verify with two voice accounts in a live server:** if the access list doesn't block audio, the bubbles and honk parts still work and the voice part needs a different approach (for example a client-side `AudioInteractionGroup` change).
 - **Drive away** is the main answer to someone you don't want to hear: leave their range.
 - Nothing here records, stores or transmits audio.
+
+### Quick chat and Roblox's preset rules
+Quick chat is a custom preset system, so Roblox's [preset-system guidelines](https://create.roblox.com/docs/chat/preset-system-guidelines) apply (enforced since April 26, 2026):
+- Every line goes through `TextService:FilterStringAsync` (JamService filters each line once per sender and caches it; if filtering fails live, the line isn't shown).
+- At most one line per 10 s per player (`Config.Jam.QuickChatCooldown`); the 💬 button shows the countdown.
+- Lines are gameplay statements: no greetings, farewells, questions or end punctuation, under 25 characters.
+- **By May 2027, Roblox wants preset phrases moved to [Quick Words](https://create.roblox.com/docs/chat/quick-words)**, which are set up in Creator Hub (Configure → Chat → Quick Words) and show in the Roblox chat window. No code API for sending one or drawing it as a bubble over a car is documented yet, so this needs a decision (and a fresh look at the docs) before then. It's in the Status table in `GAME_DESIGN.md`.
+
+### Window up / window down (`JamService`, `Config.Window`)
+- V or the WINDOW button. Windows start **down** (the jam is social).
+- **Up:** JamService puts an `AudioFilter` (`Lowpass12dB`, `MuffleFrequency` Hz) between your `AudioDeviceInput` and every `Wire` leaving it (found with `GetConnectedWires("Output")` plus a search of your Player and Character), so you sound like you're behind glass. **Down:** the filter's `Bypass = true`. It re-routes again after a respawn, because the default voice setup wires a fresh `AudioEmitter`.
+- Non-voice side: the window also gates 🍩 snacks and 💦 water balloons (a closed window blocks both), and a "⬆ Window up" bubble shows over your car.
+- **Verify with two voice accounts in a live server:** that the muffle is audible, that respawning keeps it, and that Tune out still blocks a muffled speaker. If the default wires live somewhere the server can't see, `wiresFrom` finds none and nothing happens (no error); turn on `Config.Debug` and look for `[RoadRage] Window muffle found no voice wires`.
+- Nothing is recorded or transmitted; only the sound's tone changes for listeners.
 
 ### Yell-to-rage (`src/client/Controllers/VoiceRageController.luau`)
 - Wires an `AudioAnalyzer` to **your own** `AudioDeviceInput` and reads `RmsLevel` 4x per second.
@@ -44,10 +58,9 @@ The whole game is built around voice range. Traffic is bumper to bumper, so you 
 
 ## Planned voice features (in priority order)
 
-1. **Window up / window down.** Toggle with a key. When the window is up, your voice is muffled to everyone else: insert an `AudioFilter` (low-pass) or `AudioEqualizer` between your `AudioDeviceInput` and the `AudioEmitter` the default voice setup creates. Roll the window down to really let someone have it. It's a great ritual and very clip-able.
-2. **Megaphone game pass.** Longer voice range (`AudioEmitter` distance attenuation), **not** louder. Add an `AudioCompressor`/limiter so nobody can blast ears.
-3. **Voice-reactive horn:** a "HONK" bubble that scales with how loud you yell.
-4. **Car radio** (cosmetic): only audio you own or Roblox-made library audio.
+1. **Megaphone game pass.** Longer voice range (`AudioEmitter` distance attenuation), **not** louder. Add an `AudioCompressor`/limiter so nobody can blast ears.
+2. **Voice-reactive horn:** a "HONK" bubble that scales with how loud you yell.
+3. **Car radio** (cosmetic): only audio you own or Roblox-made library audio.
 
 Always look up the current Audio API docs before building these (`rbx-docs-search` via the Roblox Studio MCP, or create.roblox.com). The Audio API is newer and changes often.
 

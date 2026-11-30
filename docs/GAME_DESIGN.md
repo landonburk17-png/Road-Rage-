@@ -20,7 +20,7 @@ Every feature has to serve at least one of these. If it serves none, cut it.
 
 | Timescale | Loop |
 |---|---|
-| **10 seconds** | Pull up next to someone → "👋 Hey neighbor!" / yell / honk → hang out, or hit DRIVE AWAY and squeeze out as the jam parts |
+| **10 seconds** | Pull up next to someone → yell / honk / "🙄 Nice blinker" → hang out, or hit DRIVE AWAY and squeeze out as the jam parts |
 | **30 seconds** | Get stuck → honk / yell → NPC reacts (yields, gets spiteful, brake-checks you) → the next lane starts moving → merge |
 | **1 commute (~3 min)** | START COMMUTE → on-ramp → weave, sabotage, survive → clock in at EXIT 42 → cash + time + kill-feed glory |
 | **Session (20-40 min)** | Commute again → spend cash on sabotages/boosts → get revenge → chase a PB → "one more run" |
@@ -34,15 +34,19 @@ The social core. All numbers are in `Config.Jam` (`Enabled = false` brings back 
 | Piece | How it works | Pillar | The 10-second clip |
 |---|---|---|---|
 | **Bumper-to-bumper traffic** | NPC spacing drops to about one car length, and every NPC's speed is capped by a stop-and-go wave that rolls backwards up the road. Each lane is out of phase, so the other lane always looks faster. | 1 | Your lane is dead stopped while the next lane creeps past you. Again. |
-| **Neighbours** | Anyone within `ChatRadius` studs is "next to" you. A card shows who, which side, how long, and 🎙 if they have voice. "Alex pulled up on your left!" | 2 | A stranger rolls up, you both hit 👋, then argue about who's later for work. |
-| **Quick chat** | 10 preset lines (`shared/QuickChat`) pop as a bubble over your car for players nearby. Preset text, so no filtering needed. Keys: G, then 1-9/0. | 5 | "🙄 Nice blinker" bubble over the car that just cut you off. |
-| **DRIVE AWAY** | The NPCs ahead in your lane pull aside, hazards on, and wait until you're past. Free every 35 s, or pay 20 rage (nothing is charged if the lane ahead is already clear). Racers get the parted lane but not the shove, and paid sabotage convoys don't move. The player you left gets a "drove away from you. Rude." and a little rage. | 2, 3, 4 | The jam parts like a curtain and you squeeze out while your ex-neighbour sits there. |
-| **Tune out** | A personal mute per neighbour: their voice stops reaching you (AudioDeviceInput access list), their bubbles hide, their honks stop filling your rage. Roblox's mute/block still work. | 5 + safety | n/a: this is the "I don't like you" button that isn't drama. |
+| **Neighbours** | Anyone within `ChatRadius` studs is "next to" you. A card shows who, which side, how long, and 🎙 if they have voice. Rows stay put when someone leaves, and a row that just changed hands ignores taps for half a second, so a tap doesn't land on the wrong player. "Alex pulled up on your left!" | 2 | A stranger rolls up on your left, both windows go down, and the honk war starts. |
+| **Quick chat** | 10 preset lines (`shared/QuickChat`) pop as a bubble over your car for players nearby. Follows Roblox's [preset-system guidelines](https://create.roblox.com/docs/chat/preset-system-guidelines): every line goes through `TextService:FilterStringAsync` (once per sender, nothing is shown if filtering fails), one line per 10 s (the 💬 button counts down; a line that can't go out, with no car or after a filter error, tells you why and costs at most 2 s), and lines are gameplay statements with no greetings, questions, farewells or end punctuation. It also follows Roblox chat permissions (`TextChatService:CanUserChatAsync` / `CanUsersChatAsync`): players who can't chat don't get the 💬 button, and pairs who can't chat don't see each other's lines. Quick-chat and window bubbles from players you blocked in the Roblox menu never show (they still appear on the neighbour card). Keys: G, then 1-9/0. | 5 | "🙄 Nice blinker" bubble over the car that just cut you off. |
+| **DRIVE AWAY** | The NPCs ahead in your lane pull aside, hazards on, and wait until you're past. Free every 35 s, or pay 20 rage (nothing is charged if the lane ahead is already clear). Racers get the parted lane but not the shove, and paid sabotage convoys don't move. The player you left sees a neutral "found a gap and moved on", unless they tuned you out. Nobody earns anything for making someone leave. | 2, 3, 4 | The jam parts like a curtain and you squeeze out while your ex-neighbour sits there. |
+| **Tune out** | A personal mute per neighbour. Voice is blocked both ways (`AudioDeviceInput` access lists), so they can't keep listening to you either. Their bubbles and honk rage stop reaching you, you earn no jam-buddy cash beside them, neither of you can throw at the other (except that if you splashed them first, their free revenge balloon still lands), and you're never auto-joined beside each other. They're never told: to them your window just looks up (with the same bubble a real roll-up shows), and their snacks and balloons at you play out like a closed window, on their screen only. A mute is never announced, but it can't be perfectly hidden: your voice cuts out for them instead of sounding muffled like a real roll-up, and in a near-empty server they stop landing beside you. Roblox's mute/block still work. | 5 + safety | n/a: this is the "I don't like you" button that isn't drama. |
 | **Jam buddies** | +💢5 every 15 s side by side with the same player, only if you crept forward since the last payout (capped at 20/min, no AFK farming). | 2 | "We've been stuck together 4 minutes, we're best friends now." |
 | **Neighbour honks** | Honking with someone next to you adds a little rage to them. | 2, 3 | Honk wars between two cars that can't go anywhere. |
 | **Join the jam** | Cars are dropped into the jam on spawn, right beside another player when there is one, with traffic packed in around them. Fall or drive off the jam road (outside a commute) and you're put back after 8 s. Driving off into RageCity to free-roam is left alone, and so is a garage swap there. A JOIN THE JAM button covers the rest. | 2 | Respawn and land next to the player who just exploded you. |
+| **Window up / down** (`Config.Window`) | V or the WINDOW button. Up muffles your voice for everyone else (a low-pass `AudioFilter` on your mic), blocks snacks, and makes water balloons bounce off. Down is the default. A "🪟⬆ Window up" bubble tells the people around you. | 2, 5 | Roll the window down, really let them have it, roll it back up. |
+| **🍩 Pass a snack** | Window to window (they must be right beside you, left or right, within `PassRadius`). Their window must be down when it lands. Takes up to 15 rage off them (never a full meter or Rage Mode), once per pair per 45 s. Y or the 🍩 button on the neighbour card. | 2, 3 | A donut arcs out your window into the car of the guy who was just screaming. |
+| **💦 Water balloon** | Same reach. Costs 15 rage, splashes their windshield for 2.5 s and adds a little rage. Hit or bounce is decided **when it lands**: a window rolled up mid-air wins. The victim gets one free balloon back at the thrower for 20 s, which can't be dodged (the thrower's window, protection, the per-minute cap and tune-out don't stop it; a revenge hit earns no revenge back). Anti-grief: 8 s cooldown per thrower, 12 s immunity and 3 splashes per minute per target, new-player protection, 10 s after joining the jam. You can't throw at someone you tuned out (to use your revenge, tune them back in first), and a balloon at someone who tuned you out bounces off what looks like their closed window. Balloons never touch the sabotage counters or Insurance. T or the 💦 button. | 2, 3, 4 | They see it coming, roll the window up just in time, and it bounces back onto the road. |
+| **🚨 Fender bender** (`Config.Standstill`) | Every 2.5-4.5 min the whole jam brakes to a stop (over 2 s) for up to 25 s, hazards on everywhere. After 6 s, a **HONK CHORUS** (honks from min(3, players on the road) different players within 3 s) clears it early and pays each honker +💢15. Then traffic surges for 8 s and eases back into stop-and-go. | 1, 2, 4, 5 | The whole highway frozen, then everyone honks at once and the jam breaks loose. |
 
-**Rage hooks:** crawling fills rage at half the usual rate in the jam (everyone crawls), being ditched and being honked at add a little, DRIVE AWAY can spend it, and **Rage Mode** parts the lane ahead as well as launching cars: the ultimate bust-out.
+**Rage hooks:** crawling fills rage at half the usual rate in the jam (everyone crawls), being honked at or splashed adds a little, DRIVE AWAY can spend it, and **Rage Mode** parts the lane ahead as well as launching cars: the ultimate bust-out.
 
 ### The commute (`CommuteService`)
 - START COMMUTE drops your car behind the on-ramp line. The timer starts when you cross `StartLine` and stops at `FinishLine`.
@@ -64,13 +68,15 @@ Traffic runs on the Intelligent Driver Model, so jams, phantom slowdowns and bra
 | 🚛 Semi Truck | Long, slow, blocks everything | Ignores you |
 | 🔰 Student Driver | Stalls randomly, panics | Panic-brakes |
 | 🚌 City Bus | Hugs the right lane, stops at "bus stops" | Ignores you |
+| 👀 Rubbernecker | Slows to your speed while you're alongside it, staring, so the lane behind it moves at your pace | Slows down out of spite (when it's ahead of you in your lane) |
+| 🗺️ Lost Tourist | Stops dead with hazards on ("is THIS our exit?"), swerves into any gap | Panic-brakes |
 
 Every non-Commuter gets a floating name tag so players instantly read *"oh no, a SUNDAY DRIVER."* That readability is half the comedy.
 
-**Driver backlog** (add with `/add-npc-driver`): Rubbernecker (slows near crashes), Lost Tourist (stops and reverses, hazards on), Road Hog SUV (straddles two lanes), Funeral Procession (a slow convoy you legally can't break), Motorcycle Lane-Splitter, Ice Cream Truck (stops, kids run out), Learner with Instructor (two emotes), Getaway Car (cops chase it through traffic), Influencer filming a TikTok (stops for the shot).
+**Driver backlog** (add with `/add-npc-driver`): Road Hog SUV (straddles two lanes), Funeral Procession (a slow convoy you legally can't break), Motorcycle Lane-Splitter, Ice Cream Truck (stops, kids run out), Learner with Instructor (two emotes), Getaway Car (cops chase it through traffic), Influencer filming a TikTok (stops for the shot).
 
 ### Road events
-Built: **Surprise Roadwork** (lane closure), **Freight Train** (everyone waits), **Rush Hour** (traffic density x1.8), NPC **crashes** (ram an NPC hard enough and it stops with hazards on, so traffic piles up behind it. Ramming makes traffic worse, on purpose).
+Built: **Fender bender** (jam-wide standstill, cleared by a honk chorus, see "The jam"), **Surprise Roadwork** (lane closure), **Freight Train** (everyone waits), **Rush Hour** (traffic density x1.8), NPC **crashes** (ram an NPC hard enough and it stops with hazards on, so traffic piles up behind it. Ramming makes traffic worse, on purpose).
 
 Backlog: drawbridge goes up, ducks crossing, parade, police checkpoint, toll booth with one open lane, school zone, sinkhole, couch in the road, sudden fog, rain (wipers + slippery).
 
@@ -123,21 +129,25 @@ Each map is a new `Workspace.RoadRage.Roads.<Road>` with lanes. The traffic syst
 
 | Area | Status |
 |---|---|
-| Traffic sim, 9 NPC personalities, crashes, brake checks, cut-offs | ✅ Built |
+| Traffic sim, 11 NPC personalities, crashes, brake checks, cut-offs | ✅ Built |
 | Commute loop, timer, rewards, standings, leaderboard writes | ✅ Built |
 | Sabotage shop (16 items), tokens, cash, Robux flow, Insurance, revenge, anti-grief caps | ✅ Built |
 | Rage meter, honk, Rage Mode (car launching) | ✅ Built |
 | The jam: bumper-to-bumper stop-and-go traffic, neighbours card, quick chat, DRIVE AWAY, tune out, jam buddies, auto-join beside another player | ⚠️ Built (2026-11-30), needs Studio test and tuning |
-| Tune out (per-player voice block via `AudioDeviceInput` access list) | ⚠️ Built, needs testing with two voice accounts in a live server |
+| Tune out (two-way voice block via `AudioDeviceInput` access lists) | ⚠️ Built, needs testing with two voice accounts in a live server |
+| Quick chat brought in line with Roblox's preset rules (2026-11-30): `TextService` filtering, 10 s per line, reworded lines, chat-permission retry, Roblox blocks respected | ⚠️ Built, needs Studio test (check that Local Server test players still get the 💬 button) |
+| Move quick chat to Roblox **Quick Words** (Roblox requires preset phrases to go through Quick Words by May 2027; set up in Creator Hub → Configure → Chat → Quick Words, no code API documented yet) | ❌ Needs a decision before May 2027 |
+| Window up/down, 🍩 snacks, 💦 water balloons, 🚨 fender bender + honk chorus, Rubbernecker + Lost Tourist NPCs | ⚠️ Built (2026-11-30), needs Studio test. Window voice muffling needs two voice accounts in a live server |
 | Yell-to-rage (mic loudness) | ⚠️ Built, needs testing on a real voice account |
 | HUD, shop UI, screen and camera effects, mobile buttons | ✅ Built (functional, not art-directed) |
 | Demo highway builder | ✅ Built |
 | Economy + menu merge prep: one wallet (HostBridge), RoadRageV1 migration, cash packs in our ProcessReceipt, CHAOS abilities ported (EMP, Launch, Explode, Nuke) | ⚠️ Built, off until `Config.Economy.Unified` + host script edits (see `docs/MONETIZATION.md`) |
 | Anti-exploit pass: remote arg checks, receipt lock, save sanitizing, commute teleport check | ✅ Built (2026-11-30), needs Studio test |
+| SabotageService repaired (2026-11-30): the PR #3 merge had dropped an `end` (the add-on server could not start at all) and left a second, broken `processReceipt`. Both fixed; one receipt handler with the in-flight lock and the cash-pack branch. A Robux sabotage that can't land for a player whose save didn't load now waits for Roblox to redeliver it instead of banking a token that would never be saved | ⚠️ Fixed, needs Studio test |
 | Developer Products created and IDs filled in | ❌ You do this in Creator Hub |
 | Horn/siren/train sound IDs | ❌ Fill in `Config.Sounds` |
 | FTUE tooltips, garage, cosmetics, job titles, more maps | ❌ Backlog |
-| Window up/down voice muffling, megaphone | ❌ Backlog (`VOICE_CHAT.md`) |
+| Megaphone | ❌ Backlog (`VOICE_CHAT.md`) |
 | CaptureService share prompts, invites, analytics funnel | ❌ Backlog (`VIRAL_PLAYBOOK.md`) |
 
 None of this has run in Studio yet. Run `/playtest` before trusting it.
