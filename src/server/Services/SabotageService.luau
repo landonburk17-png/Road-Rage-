@@ -43,7 +43,7 @@ local joinedAt = {} -- [Player] = os.clock()
 local intents = {} -- [Player] = { itemId, targetUserId, at } while the Robux prompt is open
 local revenge = {} -- [Player] = { attackerUserId, attackerName, untilTime }
 local grantedThisSession = {} -- [receiptKey] = true
-local receiptsInFlight = {} -- [receiptKey] = true while a cash pack is being granted
+local receiptsInFlight = {} -- [receiptKey] = true while a receipt (cash pack or sabotage) is being granted
 local serverReadyAt = {} -- [itemId] = os.clock() time anyone can use it again (serverCooldown)
 
 local buyLimit = RateLimiter.new(3, 1)
@@ -155,10 +155,12 @@ local function nearestDriver(buyer: Player, range: number): Player?
 		end
 	end
 	return best
--- A real UserId: a positive whole number. Rejects NaN, infinities and fractions before they reach
--- GetPlayerByUserId, which can throw on garbage input.
+end
+
+-- A whole-number UserId. Live ids are positive, but Studio's multi-client test players are -1, -2...
+-- Rejects NaN, infinities and fractions before they reach GetPlayerByUserId.
 local function isUserId(value: any): boolean
-	return typeof(value) == "number" and value == value and value > 0 and value < 2 ^ 53 and value % 1 == 0
+	return typeof(value) == "number" and value == value and value % 1 == 0 and value ~= 0 and math.abs(value) < 2 ^ 53
 end
 
 local function resolveTarget(buyer: Player, target: any): Player?
@@ -539,7 +541,8 @@ end
 -- Robux purchases
 --------------------------------------------------------------------------------------------------
 
-local function grantProduct(player: Player, item)
+-- Returns false when nothing was granted and Roblox should deliver the receipt again later.
+local function grantProduct(player: Player, item): boolean
 	local intent = intents[player]
 	intents[player] = nil
 	local rawTarget = nil
@@ -549,20 +552,33 @@ local function grantProduct(player: Player, item)
 	local ok, _, target = validate(player, item, rawTarget, true)
 	local canRun = ok and (item.target ~= "Player" or rawTarget ~= nil)
 	local done = false
+	local halfRan = false
 	if canRun then
 		-- pcall so an error halfway through an effect can't bubble up and make the receipt retry
 		-- (which would grant the purchase twice). A failed run is banked as a token instead.
 		local ran, result = pcall(execute, player, item, target)
 		done = ran and result == true
+		halfRan = not ran
 		if not ran then
 			warn("[RoadRage] " .. item.id .. " effect failed: " .. tostring(result))
 		end
 	end
 	if not done then
+		if not halfRan and purchasesOk and not DataService.isSaveable(player) then
+			-- Their data didn't load, so a token would sit in a profile that is never saved and vanish
+			-- when they leave. Nothing ran, so it's safe to let Roblox deliver this receipt again
+			-- (on their next join at the latest). Without DataStores (Studio) tokens are never saved
+			-- anyway, so test purchases still bank one. Told once, on the delivery right after the prompt.
+			if intent and intent.itemId == item.id then
+				toast(player, string.format("%s %s is safe with Roblox and will arrive after a rejoin (your save didn't load)", item.emoji, item.name))
+			end
+			return false
+		end
 		-- Target left, got protected, or the road was busy: bank it so they can use it later.
 		DataService.addToken(player, item.id, 1)
 		toast(player, string.format("%s %s couldn't land right now - saved as a free token 🎟️", item.emoji, item.name))
 	end
+	return true
 end
 
 -- Robux cash packs (merged economy). The purchase id is saved inside the player's profile
@@ -604,21 +620,8 @@ local function grantCashPack(receiptInfo, amount: number)
 	return Enum.ProductPurchaseDecision.PurchaseGranted
 end
 
--- The game's ProcessReceipt once Config.Monetization.OwnProcessReceipt is true. Games that own
--- ProcessReceipt themselves can forward to it instead. Returns NotProcessedYet for unknown products.
-function SabotageService.processReceipt(receiptInfo)
-	local packAmount = if EC.Unified then EC.CashPacks[receiptInfo.ProductId] else nil
-	if typeof(packAmount) == "number" and packAmount > 0 then
-		return grantCashPack(receiptInfo, math.floor(packAmount))
-	end
-	local item = Catalog.ByProductId[receiptInfo.ProductId]
-	if not item then
-		return Enum.ProductPurchaseDecision.NotProcessedYet
-	end
-	local key = receiptInfo.PlayerId .. "_" .. receiptInfo.PurchaseId
-	if grantedThisSession[key] then
-		return Enum.ProductPurchaseDecision.PurchaseGranted
-	end
+-- Grants one catalog (sabotage) receipt. Runs inside processReceipt's in-flight lock.
+local function grantCatalogReceipt(receiptInfo, item, key: string)
 	if purchasesOk then
 		local ok, alreadyGranted = pcall(function()
 			return purchaseStore:GetAsync(key)
@@ -635,23 +638,26 @@ function SabotageService.processReceipt(receiptInfo)
 	if not player or not DataService.waitFor(player, 10) then
 		return Enum.ProductPurchaseDecision.NotProcessedYet
 	end
-	local ok, err = pcall(grantProduct, player, item)
+	local ok, granted = pcall(grantProduct, player, item)
 	if not ok then
-		warn("[RoadRage] Granting " .. item.id .. " failed: " .. tostring(err))
+		warn("[RoadRage] Granting " .. item.id .. " failed: " .. tostring(granted))
 		return Enum.ProductPurchaseDecision.NotProcessedYet
+	end
+	if granted == false then
+		return Enum.ProductPurchaseDecision.NotProcessedYet -- nothing granted: Roblox retries later
 	end
 	grantedThisSession[key] = true
 	if purchasesOk then
 		-- Remember the receipt across servers. Retried, because a lost write means another server
 		-- could grant the same purchase again after a crash.
 		for attempt = 1, 3 do
-			local saved, err = pcall(function()
+			local saved, saveErr = pcall(function()
 				purchaseStore:SetAsync(key, true)
 			end)
 			if saved then
 				break
 			end
-			warn("[RoadRage] Couldn't record receipt " .. key .. ": " .. tostring(err))
+			warn("[RoadRage] Couldn't record receipt " .. key .. ": " .. tostring(saveErr))
 			task.wait(attempt)
 		end
 	end
@@ -659,9 +665,14 @@ function SabotageService.processReceipt(receiptInfo)
 	return Enum.ProductPurchaseDecision.PurchaseGranted
 end
 
--- Exposed so games that already own MarketplaceService.ProcessReceipt can forward to it.
--- Returns NotProcessedYet for products that aren't in the catalog.
+-- The game's ProcessReceipt once Config.Monetization.OwnProcessReceipt is true. Games that own
+-- ProcessReceipt themselves can forward to it instead. Returns NotProcessedYet for unknown products.
+-- (There must be only ONE definition of this function: a second one would silently replace it.)
 function SabotageService.processReceipt(receiptInfo)
+	local packAmount = if EC.Unified then EC.CashPacks[receiptInfo.ProductId] else nil
+	if typeof(packAmount) == "number" and packAmount > 0 then
+		return grantCashPack(receiptInfo, math.floor(packAmount))
+	end
 	local item = Catalog.ByProductId[receiptInfo.ProductId]
 	if not item then
 		return Enum.ProductPurchaseDecision.NotProcessedYet
@@ -671,13 +682,14 @@ function SabotageService.processReceipt(receiptInfo)
 		return Enum.ProductPurchaseDecision.PurchaseGranted
 	end
 	-- Roblox can call again for the same receipt while the first call is still yielding on the
-	-- DataStore. Without this lock both calls would grant the item.
-	if grantingNow[key] then
+	-- DataStore. Without this lock both calls would grant the item. (Same table as cash packs:
+	-- a receipt is one or the other, never both.)
+	if receiptsInFlight[key] then
 		return Enum.ProductPurchaseDecision.NotProcessedYet
 	end
-	grantingNow[key] = true
-	local ok, decision = pcall(grantReceipt, receiptInfo, item, key)
-	grantingNow[key] = nil
+	receiptsInFlight[key] = true
+	local ok, decision = pcall(grantCatalogReceipt, receiptInfo, item, key)
+	receiptsInFlight[key] = nil
 	if not ok then
 		warn("[RoadRage] Receipt " .. key .. " failed: " .. tostring(decision))
 		return Enum.ProductPurchaseDecision.NotProcessedYet
@@ -688,6 +700,19 @@ end
 --------------------------------------------------------------------------------------------------
 -- State for the HUD
 --------------------------------------------------------------------------------------------------
+
+-- New-player and spawn protection only, without the sabotage hit counters. For jam pranks (water
+-- balloons) that keep their own counters, so a prank never makes anyone immune to real sabotage.
+-- Returns a reason the target can't be hit right now, or nil.
+function SabotageService.isProtected(target: Player): string?
+	if os.clock() - (joinedAt[target] or 0) < NEW_PLAYER_PROTECTION then
+		return target.DisplayName .. " just joined - they're protected for a moment"
+	end
+	if justSpawned(target) then
+		return target.DisplayName .. " just spawned - give them a second"
+	end
+	return nil
+end
 
 function SabotageService.getRevenge(player: Player)
 	local r = revenge[player]
@@ -719,6 +744,11 @@ function SabotageService.start()
 		MarketplaceService.ProcessReceipt = SabotageService.processReceipt
 	elseif EC.Unified then
 		warn("[RoadRage] Config.Economy.Unified is on but Config.Monetization.OwnProcessReceipt is false - cash packs won't be granted. Turn it on and remove the host's ProcessReceipt.")
+	elseif next(Catalog.ByProductId) ~= nil then
+		-- Products are set up but the host game owns ProcessReceipt. Unless its handler forwards
+		-- unknown products here, buyers are charged and Roblox keeps retrying a receipt nobody grants.
+		warn("[RoadRage] Sabotage items have productIds, but Config.Monetization.OwnProcessReceipt is false. "
+			.. "Make the host ProcessReceipt forward unknown products to SabotageService.processReceipt (see docs/MONETIZATION.md).")
 	end
 	local function onJoin(player: Player)
 		joinedAt[player] = os.clock()
