@@ -75,6 +75,15 @@ Workspace
 - **Claude Project on claude.ai/code:** from Claude Code in this folder, run `/send-to-project`.
 - **claude.ai chat Project:** see `claude-ai-project/PROJECT_INSTRUCTIONS.md`.
 
+## Working from GitHub
+The repo is [landonburk17-png/Road-Rage-](https://github.com/landonburk17-png/Road-Rage-). It's **public**, so anyone can read the code.
+
+- **`main` is the version to play-test.** Changes, including the ones Claude makes in claude.ai cloud sessions, come in as pull requests. Merge one, then run `git pull` in this folder. With `rojo serve` running, Studio picks it up. Without Rojo, rerun `tools\build-rbxmx.ps1` or `tools\make-test-place.ps1`.
+- **New computer:** `git clone https://github.com/landonburk17-png/Road-Rage-.git`, then follow the Quick start.
+- **Not in git:** place files (`*.rbxl`, `*.rbxlx`) and `build/`. The tools rebuild `build/`. Keep your own place file backed up (publishing it to Roblox does that).
+- **Knowledge pack:** `claude-ai-project/knowledge/` is a snapshot made by `tools\build-knowledge-pack.ps1`, and `src/` and `docs/` win when they differ. File 09 is the only copy of the original game's scripts in the repo, so rebuild the pack after you change those scripts in Studio, then commit it.
+- **Keep your email private:** commits show the email in your git config, and this repo is public. Use the noreply address from GitHub → Settings → Emails: `git config user.email <id>+<username>@users.noreply.github.com`.
+
 ## Folder map
 ```
 CLAUDE.md                   ← Claude's project brain (rules, architecture, workflow)

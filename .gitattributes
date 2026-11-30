@@ -1,0 +1,11 @@
+# Store text files with LF line endings in the repo. Each computer checks them out in its own
+# style (CRLF on Windows when core.autocrlf is on), so Windows and cloud edits don't fight.
+* text=auto
+
+# Batch files must keep CRLF to run reliably on Windows.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binary Roblox files: never diff or merge them as text (place files are git-ignored anyway).
+*.rbxl binary
+*.rbxm binary
