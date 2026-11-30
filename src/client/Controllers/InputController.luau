@@ -32,6 +32,13 @@ function Input.rage()
 	end
 end
 
+-- Road_Rage_V2 binds H to its own horn, and RageService already turns that horn into one of our
+-- honks (Config.Integration). Handling H here too would count every press twice.
+local function hostHornOwnsKey(): boolean
+	local name = Config.Integration.HornRemoteName
+	return name ~= "" and Config.Controls.Honk == Enum.KeyCode.H and ReplicatedStorage:FindFirstChild(name) ~= nil
+end
+
 function Input.start(ctx)
 	controllers = ctx
 	local keys = Config.Controls
@@ -40,6 +47,9 @@ function Input.start(ctx)
 			return -- typing in chat, clicking a button, etc.
 		end
 		local key = input.KeyCode
+		if key == keys.Honk and hostHornOwnsKey() then
+			return -- the host game's horn already honks on this key, and the server counts it for us
+		end
 		if key == keys.Honk or key == keys.GamepadHonk then
 			Input.honk()
 		elseif key == keys.Rage or key == keys.GamepadRage then
