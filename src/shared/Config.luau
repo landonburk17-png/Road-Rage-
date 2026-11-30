@@ -224,13 +224,15 @@ Config.Wall = {
 	FrontGap = 4, -- studs, bumper to bumper, to the car in front...
 	RearGap = 4, -- ...and to the car behind (plus RearHeadway: a player brakes much harder than an NPC)
 	RearHeadway = 0.3, -- seconds of the box's speed added to the rear gap
-	FrontLead = 10, -- studs the car in front may get ahead of its slot before it waits for you
+	FrontLead = 6, -- studs past its slot at which the car in front has eased off to your speed (it waits for you there)
 	ColumnGap = 2.5, -- bumper gap between the cars in a side column (too small to squeeze through)
 	ColumnOverhang = 8, -- side columns reach this far past the front and rear cars (covers the corners)
 	ColumnLean = 2, -- studs the side columns sit toward you, so you can't split lanes between them
 	SteerBlock = true, -- the cars in front and behind shift sideways to stay in your way
 	BlockMaxShift = 7, -- ...up to this far from their lane centre, staying inside their lane...
-	BlockSteerSpeed = 10, -- ...at this many studs/s
+	BlockSteerSpeed = 20, -- ...at this many studs/s (fast enough that a hard swerve doesn't beat it)
+	LevelSlack = 3, -- studs of overlap that still count as nose to tail, not alongside (car lengths are
+	-- bounding boxes, and a car you push on lags its line): the car you lean on stays in the wall
 	ShoulderReach = 8, -- ...or out onto the shoulder after you in an edge lane (Config.Demo.Shoulder)
 	ShoulderMargin = 0.5, -- studs kept between a wall car and the side barrier
 	ShoulderTrackSeconds = 0.5, -- a player who drives onto the shoulder stays tracked in the edge lane
@@ -251,6 +253,9 @@ Config.Wall = {
 	ColumnClearance = 6, -- no column where another player, a convoy or roadwork is this close to it
 	RacerLookback = 80, -- no column where a commute racer is this close behind it (racers meet normal traffic)
 	BlockedLookahead = 150, -- a lane closed this close ahead opens your wall so you can merge out of it
+	RoadworkFenceSpacing = 5, -- studs between the cones down both edges of a roadwork lane (gaps narrower
+	-- than any car, so nobody slips into the closed lane from the side and drives past the jam in it)...
+	RoadworkFenceInset = 2, -- ...set this far in from the lane edges, so the cars beside it clear them
 
 	-- Filling empty slots without starving everything else of cars.
 	FillEmptySlots = true, -- no car around to fill a slot? one is spawned FillDistance away and drives up
@@ -260,12 +265,15 @@ Config.Wall = {
 	-- at least, so nobody sees it go) is retired to make one. Never with the convoy headroom.
 
 	-- Idle: someone parked or AFK for IdleSeconds keeps only their own lane walled (front and rear),
-	-- so the lanes beside them keep moving and nobody else is stuck in their box.
+	-- so the lanes beside them keep moving. They never share a pocket with active players (it would
+	-- hold everyone beside them in place), and nobody is auto-joined beside them.
 	IdleSpeed = 2, -- studs/s
 	IdleSeconds = 6,
 
 	-- Pockets: players side by side.
 	TogetherRange = 45, -- studs along the road (and at most TogetherLanes lanes apart) to share a pocket.
+	-- Also the most a group may span, end to end, when its pocket forms or takes someone new in (anyone
+	-- further along gets their own box right beside it).
 	TogetherLanes = 3, -- (Never less than Config.Jam.ChatRadius: no wall between two neighbours.)
 	ApartRange = 80, -- a pocket only splits once they're this far apart (kept above what its walls allow)
 	PocketLength = 64, -- studs of open road around the group (the walls sit just outside this)
@@ -281,8 +289,8 @@ Config.Wall = {
 	BoostOpenExtra = 1, -- a Nitro opens it for the boost's duration plus this
 	MaxOpenSeconds = 30, -- no single opening lasts longer than this
 	MatchOpenSeconds = 1.5, -- MatchService keeps a merging pair's walls open this long per assist pass...
-	MatchProgressStuds = 1, -- ...but only while the pair keeps getting closer by this much...
-	MatchProgressGrace = 4, -- ...within this many seconds (no free openings from a match that's stuck)
+	MatchProgressStuds = 6, -- ...but only while the pair keeps getting closer by this much...
+	MatchProgressGrace = 4, -- ...every this many seconds (1.5 studs/s: no free openings from a stuck match)
 	MuteEscapeMemory = 240, -- muting / blocking a pocket-mate gives a free Drive Away, once per pair per this
 }
 

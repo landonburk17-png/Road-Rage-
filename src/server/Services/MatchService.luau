@@ -372,6 +372,10 @@ local function updateMatch(match, now: number)
 			-- in the jam). Only if they were still side by side when it went: the host destroys a car
 			-- at once, so apartSince is set only if someone was already driving off, and nobody is chased.
 			match.returnedAt = now
+		elseif noCarSince[player] and match.state == "merging" then
+			-- Back in a new car while being brought together: it can be anywhere, so progress is measured
+			-- afresh (see assist) and the walls open again as they close in.
+			match.closest = nil
 		end
 		noCarSince[player] = nil
 	end
@@ -653,6 +657,12 @@ function MatchService.init()
 	JamService.registerAction("seek", setSeeking)
 	JamService.registerAction("pass", pass)
 	JamService.setSkipHook(skip)
+	-- Nobody shares a traffic-wall pocket with someone either of them passed on (blocked): a pass is
+	-- remembered for the whole session (math.huge in avoid).
+	TrafficService.addPocketFilter(function(a: Player, b: Player): boolean
+		local mine, theirs = avoid[a], avoid[b]
+		return not ((mine ~= nil and mine[b.UserId] == math.huge) or (theirs ~= nil and theirs[a.UserId] == math.huge))
+	end)
 end
 
 function MatchService.start()
