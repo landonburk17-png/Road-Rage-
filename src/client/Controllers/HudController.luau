@@ -269,6 +269,8 @@ local function refresh()
 		return
 	end
 	refs.cash.Text = "💢 " .. formatCash(s.cash)
+	-- Merged economy: the host's top-right wallet shows the one balance, so ours only shows inventory.
+	refs.cash.Visible = not Config.Economy.Unified
 	refs.inventory.Text = string.format("🛡️%d  🎟️%d", s.shields or 0, tokenCount(s.tokens))
 
 	local fraction = math.clamp(s.rage / Config.Rage.Max, 0, 1)

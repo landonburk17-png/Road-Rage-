@@ -108,6 +108,25 @@ Config.Monetization = {
 	OwnProcessReceipt = false,
 }
 
+Config.Economy = {
+	-- The ONE switch for merging Road_Rage_V2's cash/CHAOS menu with the add-on's cash/SHOP
+	-- (plan: "Economy and menu merge plan"). Leave false until the host scripts are edited to use
+	-- ServerScriptService.RoadRageServer.HostBridge. When true:
+	--   * the add-on profile is the only wallet (cash, owned cars, selected car)
+	--   * old RoadRageV1 saves are migrated once per player (read-only, so rollback is safe)
+	--   * the ported CHAOS items (EMP, Launch, Explode, Nuke) appear in the shop
+	--   * the add-on's own wallet line hides (the host's top-right wallet shows the one balance)
+	-- Also set Config.Monetization.OwnProcessReceipt = true at the same time.
+	Unified = false,
+	LegacyStoreName = "RoadRageV1", -- the host game's DataStore, keyed by tostring(UserId)
+	LegacyCashRate = 1, -- 1 old $ = this much merged cash
+	StartingCar = "Starter", -- everyone owns this car (Road_Rage_V2's Rust Bucket)
+	-- Robux cash packs: [developer product id] = cash granted. Copy these from
+	-- ReplicatedStorage.RoadRageConfig.Products when you merge.
+	CashPacks = {} :: { [number]: number },
+	MaxStoredReceipts = 50, -- newest cash-pack purchase ids kept in the profile for idempotency
+}
+
 Config.Integration = {
 	-- The host game's horn. Honks sent through this RemoteEvent with this action also count as
 	-- Road Rage honks (NPC reactions + rage). Set HornRemoteName = "" to turn it off.

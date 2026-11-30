@@ -9,6 +9,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("RoadRage")
 local Catalog = require(Shared:WaitForChild("SabotageCatalog"))
+local Config = require(Shared:WaitForChild("Config"))
 local Remotes = require(Shared:WaitForChild("Remotes"))
 local UI = require(script.Parent:WaitForChild("UI"))
 
@@ -101,12 +102,25 @@ local function buy(item, payWith: string)
 	end
 end
 
+-- Ported CHAOS items stay hidden until the economies are merged and the host has hooked in.
+local function available(item, state): boolean
+	if item.mergedOnly and not Config.Economy.Unified then
+		return false
+	end
+	if item.needsHost and not (state and state.hostLinked) then
+		return false
+	end
+	return true
+end
+
 local function makeRow(item, parent: Instance, order: number)
 	local row = UI.new("Frame", { Name = item.id, Size = UDim2.new(1, -10, 0, 66), BackgroundColor3 = C.PanelLight, LayoutOrder = order, Parent = parent }, { UI.corner(10) })
 	UI.label({ Text = item.emoji, Position = UDim2.fromOffset(6, 10), Size = UDim2.fromOffset(46, 46), Parent = row })
 	UI.label({ Text = item.name, Position = UDim2.fromOffset(58, 6), Size = UDim2.new(1, -296, 0, 24), TextXAlignment = Enum.TextXAlignment.Left, Parent = row })
 	UI.label({
-		Text = item.description .. (if item.blockable then " 🛡️ Insurance can block & reflect this." else ""),
+		Text = item.description
+			.. (if item.maxRange then " Hits your 👤 pick, or the nearest driver in range." else "")
+			.. (if item.blockable then " 🛡️ Insurance can block & reflect this." else ""),
 		Position = UDim2.fromOffset(58, 30),
 		Size = UDim2.new(1, -296, 0, 32),
 		TextXAlignment = Enum.TextXAlignment.Left,
@@ -237,7 +251,7 @@ local function refresh()
 	end
 	for id, r in rows do
 		local item = r.item
-		r.row.Visible = not revengeMode or item.revengeAllowed
+		r.row.Visible = (not revengeMode or item.revengeAllowed) and available(item, state)
 		local cooldown = state.cooldowns and state.cooldowns[id]
 		r.cooldown.Visible = cooldown ~= nil
 		r.cooldown.Text = if cooldown then cooldown .. "s" else ""
@@ -302,6 +316,14 @@ end
 function Shop.start(ctx)
 	controllers = ctx
 	build()
+	-- The host game's dock button (SHOP, formerly CHAOS) opens this shop by firing this event:
+	--   Players.LocalPlayer:WaitForChild("RoadRageOpenShop"):Fire()
+	local openEvent = Instance.new("BindableEvent")
+	openEvent.Name = "RoadRageOpenShop"
+	openEvent.Event:Connect(function()
+		Shop.toggle()
+	end)
+	openEvent.Parent = player
 	Remotes.event("State").OnClientEvent:Connect(refresh)
 	Players.PlayerRemoving:Connect(function(left)
 		if left.UserId == target then

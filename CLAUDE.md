@@ -17,7 +17,7 @@ When proposing a feature, name the pillar it serves and the 10-second clip it cr
 | Path | Becomes in Studio | Contents |
 |---|---|---|
 | `src/shared` | `ReplicatedStorage.RoadRage` | Config, LaneMath, DriverPersonalities, SabotageCatalog, Remotes |
-| `src/server` | `ServerScriptService.RoadRageServer` | `Main.server`, `Services/*`, `Util/RateLimiter` |
+| `src/server` | `ServerScriptService.RoadRageServer` | `Main.server`, `Services/*`, `Util/RateLimiter`, `HostBridge` (the host script's door to our wallet) |
 | `src/client` | `StarterPlayer.StarterPlayerScripts.RoadRage` | `Main.client`, `Controllers/*` |
 | `default.project.json` | Rojo mapping | `src/` is the source of truth, not the place file |
 
@@ -36,7 +36,7 @@ How the add-on fits in:
 - Physics effects on their cars go through `VehicleService.applyServerPhysics`, because the server owns those cars. `Config.Integration` hooks their horn into our honk and rage logic.
 - `Config.Monetization.OwnProcessReceipt = false`: their handler owns purchases.
 - Our HUD stays out of their layout: our wallet sits under theirs, and our buttons are on the right edge.
-- For now there are two economies (their cash and our 💢 cash) and two sabotage menus (their CHAOS and our SHOP). Merging them is the obvious next step. Ask the user before changing their scripts.
+- For now there are two economies (their cash and our 💢 cash) and two sabotage menus (their CHAOS and our SHOP). The add-on side of the merge is built behind `Config.Economy.Unified` (HostBridge, RoadRageV1 migration, cash packs, ported CHAOS items). Flipping it needs the host script edits. Ask the user before changing their scripts.
 
 ## Architecture rules
 - **Server authoritative.** Clients send intents only (Honk, BuyItem, StartCommute...). For every client→server remote: type-check every argument (`typeof`, NaN), rate-limit with `RateLimiter`, and re-validate on the server.

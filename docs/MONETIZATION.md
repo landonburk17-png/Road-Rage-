@@ -31,6 +31,12 @@ The pitch is pay-to-get-ahead and pay-to-sabotage. That can turn into a pay-to-b
 | 🛡️ Insurance | Defense | 25 | 250 | 2 s | Blocks + reflects the next sabotage (stacks) |
 | 🚗 Rush Hour | Chaos | 199 | 5,000 | 180 s | Traffic x1.8 for the whole server for 60 s |
 | 🚂 Freight Train | Chaos | 149 | 2,500 | 120 s | A train blocks the road in front of the leader |
+| ⚡ EMP\* | Sabotage | 25 | 250 | 25 s | Target within 180 studs stalls for 4 s (was CHAOS Brake + EMP) |
+| 🦘 Launch\* | Sabotage | 25 | 300 | 30 s | Target within 180 studs is launched upward |
+| 💣 Explode\* | Sabotage | 99 | 1,200 | 60 s | Target within 180 studs explodes (host `destroyCar`) |
+| ☢️ Server Nuke\* | Chaos | 199 | 6,000 | 300 s (+180 s server-wide) | 5 s countdown, then every unprotected, uninsured car explodes |
+
+\* Ported from Road_Rage_V2's CHAOS menu. Hidden until `Config.Economy.Unified` is on (see "Merging the two economies" below). Old CHAOS Spin is the existing Oil Slick.
 
 A commute pays about 100-400 cash, so the cheap sabotages cost about one commute. Tune it in `Config.Commute` and the catalog.
 
@@ -53,6 +59,13 @@ Roblox allows **one** `MarketplaceService.ProcessReceipt` handler per game.
   -- returns NotProcessedYet for products that aren't Road Rage items, so handle yours as usual
   ```
 - The handler is idempotent. Granted purchase IDs are recorded in the `RoadRage_Purchases_v1` DataStore, plus an in-memory guard. A failure returns `NotProcessedYet` so Roblox retries.
+
+## Merging the two economies
+Road_Rage_V2 has its own cash, CHAOS menu and ProcessReceipt. The add-on has the prep to replace them with one wallet, one shop and one ProcessReceipt:
+- `Config.Economy.Unified = false` keeps everything as it was. Turn it on only together with the host script edits.
+- The host's `ServerScriptService.RoadRage` uses `ServerScriptService.RoadRageServer.HostBridge` for cash and cars and registers its `destroyCar` with `HostBridge.registerHost`.
+- Each player's `RoadRageV1` save is added to their add-on profile once (1:1, `LegacyCashRate`). It's only read, never written, so turning `Unified` off rolls back to pre-merge balances.
+- Robux cash packs move to `Config.Economy.CashPacks`. The purchase id is saved inside the profile with the new balance, and `PurchaseGranted` is returned only after that save succeeds. Set `OwnProcessReceipt = true` and delete the host's handler.
 
 ## Game passes to add next (not built yet)
 

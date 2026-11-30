@@ -13,6 +13,7 @@ local DataService = require(script.Parent:WaitForChild("DataService"))
 local RageService = require(script.Parent:WaitForChild("RageService"))
 local SabotageService = require(script.Parent:WaitForChild("SabotageService"))
 local TrafficService = require(script.Parent:WaitForChild("TrafficService"))
+local HostBridge = require(script.Parent.Parent:WaitForChild("HostBridge"))
 
 local PUSH_INTERVAL = 0.25
 
@@ -36,6 +37,7 @@ function StateService.start()
 					commute = CommuteService.getRunInfo(player),
 					revenge = SabotageService.getRevenge(player),
 					cooldowns = SabotageService.getCooldowns(player),
+					hostLinked = HostBridge.isLinked(), -- host registered its hooks (Explode/Nuke usable)
 				})
 			end
 		end

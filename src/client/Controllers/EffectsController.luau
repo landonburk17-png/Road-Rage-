@@ -199,6 +199,65 @@ function Effects.FlatTire(data)
 	end)
 end
 
+-- Ported CHAOS ability: the engine dies for a few seconds.
+function Effects.EMP(data)
+	local maxSpeed = data.maxSpeed or 3
+	local endTime = os.clock() + (data.duration or 4)
+	toast("⚡ EMP from " .. (data.from or "someone") .. "! Engine fried.")
+	local fizz = screenFrame(Color3.fromRGB(80, 160, 255), 0.85)
+	task.spawn(function()
+		while os.clock() < endTime do
+			fizz.BackgroundTransparency = 0.7 + rng:NextNumber() * 0.25
+			task.wait(0.1)
+		end
+		fizz:Destroy()
+	end)
+	if data.serverPhysics then
+		return -- the server is holding our car still
+	end
+	local connection
+	connection = RunService.Heartbeat:Connect(function()
+		if os.clock() >= endTime then
+			connection:Disconnect()
+			return
+		end
+		local _, root = myCar()
+		if not root then
+			return
+		end
+		local velocity = root.AssemblyLinearVelocity
+		local flat = Vector3.new(velocity.X, 0, velocity.Z)
+		if flat.Magnitude > maxSpeed then
+			local capped = flat.Unit * maxSpeed
+			root.AssemblyLinearVelocity = Vector3.new(capped.X, velocity.Y, capped.Z)
+		end
+	end)
+end
+
+-- Ported CHAOS ability: up we go.
+function Effects.Launch(data)
+	shake(5, 0.5)
+	toast("🦘 " .. (data.from or "Someone") .. " LAUNCHED you!")
+	local _, root = myCar()
+	if root and not data.serverPhysics then
+		root:ApplyImpulse(Vector3.new(0, root.AssemblyMass * (data.launchSpeed or 75), 0))
+	end
+end
+
+-- Server Nuke countdown, shown to everyone.
+function Effects.NukeWarning(data)
+	local seconds = math.clamp(math.floor(tonumber(data.seconds) or 5), 1, 10)
+	local from = data.from or "Someone"
+	task.spawn(function()
+		for left = seconds, 1, -1 do
+			banner(string.format("☢️ %s LAUNCHED A NUKE: %d", from, left), Color3.fromRGB(255, 80, 40), 1)
+			task.wait(1)
+		end
+		flash(Color3.fromRGB(255, 220, 160), 0.8)
+		shake(6, 1)
+	end)
+end
+
 function Effects.Swap(data)
 	flash(Color3.new(1, 1, 1), 0.6)
 	shake(4, 0.4)
