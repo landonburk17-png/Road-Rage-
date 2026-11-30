@@ -14,7 +14,7 @@ A heavy-traffic, rage-inducing, voice-chat driving game for Roblox, set up as a 
 
 ### Option A: Rojo (recommended)
 1. Install [Rojo](https://rojo.space) (for example `rokit add rojo-rbx/rojo`) and the Rojo Studio plugin.
-2. In this folder, run `rojo serve`.
+2. For the V2 place, run `rojo serve` in this folder. This syncs both driving-game scripts from `host/` and the add-on. For a baseplate or an unrelated driving host, use `rojo serve addon.project.json`.
 3. In Studio, open your driving game (or a fresh Baseplate), then Rojo plugin → **Connect**.
 4. Press **Play**. If there are no roads set up yet, a demo highway is built at `(2500, 1, 0)`. Sit in any car with a VehicleSeat and press **START COMMUTE**.
 
@@ -35,7 +35,7 @@ writes `build\Road_Rage_V2_Traffic.rbxlx` (your place plus the add-on; the origi
 
 ## Player car collection
 
-For the V2 driving place, use Option D above to build a test copy with the garage installed, or run `rojo serve garage.project.json` in a working copy of the stock V2 host. The default Rojo project still installs the standalone traffic add-on. The garage includes six new drivable models, cumulative playtime unlocks and optional game passes. See [car settings and the Studio test](docs/GARAGE.md).
+In the V2 place, **GARAGE** opens the complete car list. The default Rojo project and the explicit `garage.project.json` both include the V2 host scripts. Option D builds a test copy. The garage includes six new drivable models, cumulative playtime unlocks and optional game passes. See [car settings and the Studio test](docs/GARAGE.md).
 
 ## Map setup (your own roads)
 

@@ -54,24 +54,43 @@ local respawn=text(gui,'Respawn','RESPAWNING VEHICLE...',UDim2.fromOffset(320,38
 local cash,owned,selected,hp=0,{},'Starter',100;local mode,target=nil,nil;local noticeId=0;local shake=0;local cameraMode=1
 local function flash(t) noticeId+=1;local id=noticeId;toastText.Text=t;toast.Visible=true;task.delay(3,function() if id==noticeId then toast.Visible=false end end) end
 local function getCar(q) for _,m in ipairs(vehicles:GetChildren()) do if m:GetAttribute('DriverId')==q.UserId and m.PrimaryPart then return m end end end
-local function add(top,detail,action,fn)
+local function add(top,detail,action,fn,order)
  local row=frame(scroll,'Listing',UDim2.new(1,-5,0,61),UDim2.new(),panelColor,8)
+ row.LayoutOrder = order or 0
  local t=text(row,'Name',top,UDim2.new(1,-85,0,23),UDim2.fromOffset(10,7),14,white,Enum.Font.GothamBold);t.TextTruncate=Enum.TextTruncate.AtEnd
  local d=text(row,'Details',detail,UDim2.new(1,-80,0,20),UDim2.fromOffset(10,31),10,muted);d.TextTruncate=Enum.TextTruncate.AtEnd
  button(row,'Action',action,UDim2.fromOffset(73,35),UDim2.new(1,-79,0,13),steel,fn)
+ return d
 end
 local refresh
+local previewPosition
+local garageScroll = Vector2.zero
 local garage = GarageView.new(gui, cfg.Cars, function(action, id)
 	remote:FireServer(action, id)
 end, function()
-	mode = nil
+	mode = "GARAGE"
 	refresh()
 end)
 refresh=function()
+ garage.clearList()
  for _,v in ipairs(scroll:GetChildren()) do if v:IsA('Frame') then v:Destroy() end end
- garage.visible(mode == 'GARAGE')
- panel.Visible=mode~=nil and mode~='GARAGE';if not panel.Visible then return end;title.Text=mode
- if mode=='CHAOS' then sub.Text='Choose a nearby driver or start a server event.';add(target and target.DisplayName or 'Select a driver','Target within 180 studs','TARGET',function() mode='TARGETS';refresh() end)
+ garage.visible(mode == "CAR PREVIEW", previewPosition)
+ panel.Visible = mode ~= nil and mode ~= "CAR PREVIEW"
+ if not panel.Visible then
+	if mode == nil then garageScroll = Vector2.zero end
+	return
+ end
+ title.Text = mode
+ if mode == "GARAGE" then
+	local count = garage.populateList(add, function(position)
+		garageScroll = scroll.CanvasPosition
+		previewPosition = position
+		mode = "CAR PREVIEW"
+		refresh()
+	end)
+	sub.Text = string.format("%d cars  ·  Select a ride to preview or equip.", count)
+	scroll.CanvasPosition = garageScroll
+ elseif mode=='CHAOS' then sub.Text='Choose a nearby driver or start a server event.';add(target and target.DisplayName or 'Select a driver','Target within 180 studs','TARGET',function() mode='TARGETS';refresh() end)
  local descriptions={Brake='Stops their engine briefly',Spin='Spins their car around',Launch='Sends them airborne',EMP='Disables their engine',Explode='Destroys their vehicle',Nuke='Server-wide destruction'}
  for _,key in ipairs({'Brake','Spin','Launch','EMP','Explode','Nuke'}) do local a=cfg.Abilities[key];add(key=='Nuke' and 'SERVER NUKE' or key,descriptions[key],'$'..a.price,function() if key~='Nuke' and not target then flash('Select a driver first');return end;remote:FireServer('ability',key,target and target.UserId) end) end
  elseif mode=='TARGETS' then sub.Text='Nearby drivers only. Protected drivers cannot be targeted.';local any=false;local ownCar=getCar(p);for _,q in ipairs(Players:GetPlayers()) do local m=getCar(q);if q~=p and m and ownCar then local dist=(m.PrimaryPart.Position-ownCar.PrimaryPart.Position).Magnitude;if dist<=180 then any=true;add(q.DisplayName,math.floor(dist)..' studs away','SELECT',function() target=q;mode='CHAOS';refresh() end) end end end;if not any then add('No nearby drivers','Drive closer to another car.','BACK',function() mode='CHAOS';refresh() end) end

@@ -10,12 +10,18 @@
     "ServerScriptService": {
       "RoadRageServer": {
         "$path": "src/server"
+      },
+      "RoadRage": {
+        "$path": "host/RoadRage.server.luau"
       }
     },
     "StarterPlayer": {
       "StarterPlayerScripts": {
         "RoadRage": {
           "$path": "src/client"
+        },
+        "RoadRageClient": {
+          "$path": "host/RoadRageClient.client.luau"
         }
       }
     }
