@@ -33,6 +33,10 @@ Open your place in Studio, then ask Claude in this folder to *"install the game 
 `powershell -ExecutionPolicy Bypass -File tools\make-test-place.ps1 -Place "C:\path\to\Road_Rage_V2.rbxlx"`
 writes `build\Road_Rage_V2_Traffic.rbxlx` (your place plus the add-on; the original is never modified) and a `Launch ... Test.bat` next to it. Double-click either one, then press Play (F5). Rerun it after every change to `src/`.
 
+## Player car collection
+
+For the V2 driving place, use Option D above to build a test copy with the garage installed, or run `rojo serve garage.project.json` in a working copy of the stock V2 host. The default Rojo project still installs the standalone traffic add-on. The garage includes six new drivable models, cumulative playtime unlocks and optional game passes. See [car settings and the Studio test](docs/GARAGE.md).
+
 ## Map setup (your own roads)
 
 ```

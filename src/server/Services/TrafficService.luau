@@ -83,7 +83,7 @@ local tracks = {} -- [Player] = { player, model, road, lane, s, v, length, at }
 local blockers = {} -- { { id, road, laneIndex (nil = all lanes), s, sEnd, untilTime, kind, parts } }
 local sirens = {} -- [Player] = os.clock() time the siren ends
 local noCourtesy = {} -- [Player] = true: NPCs don't make room for this player (commute racers)
-local drifting = {} -- [Player] = { side, since }: how long they've been off-centre toward one side
+local drifting = {} -- [Player] = { road, line, since, centredSince }: how long they've been heading for one lane line
 local densityMultiplier, densityUntil = 1, 0
 local standstillFrom, standstillUntil = 0, 0 -- JamService's fender bender: the whole jam stops
 local surgeUntil, surgeSpeed = 0, 0 -- ...then flows for a moment
@@ -399,6 +399,7 @@ local function spawnCar(lane, s: number, personality, force: boolean?)
 		partedUntil = 0, -- pulled aside for a player's DRIVE AWAY (openEscape)
 		partSide = 0, -- -1 = left, 1 = right, 0 = in lane
 		partedBy = nil,
+		partedAlso = nil, -- [Player] = true: took this car over while it was aside for partedBy; it waits for them too
 		paceUntil = 0, -- held to paceSpeed (MatchService: keeps two matched players level)
 		paceSpeed = 0,
 		yieldUntil = 0, -- making room for a player drifting into this lane (applyCourtesy)
@@ -745,10 +746,13 @@ local function applyCourtesy(now: number)
 		end
 		local side = if lateral > 0 then 1 else -1
 		-- Room is made for a lane change, not for parking on the line: after YieldMaxSeconds off-centre
-		-- the lane beside you carries on, until you've been back in the middle of yours. (Crossing into
-		-- the next lane flips the side, which starts a new drift: that's a real lane change.)
-		if not drift or drift.side ~= side then
-			drift = { side = side, since = now, centredSince = nil }
+		-- the lane beside you carries on, until you've been back in the middle of yours. The drift is
+		-- keyed on the lane LINE you're heading for (2.5 = between lanes 2 and 3), not on the side:
+		-- riding that line flips track.lane, and so the side, every time your centre crosses it, and
+		-- each flip must not start a fresh window. Heading for a different line is a new drift.
+		local line = track.lane.index + side * 0.5
+		if not drift or drift.road ~= track.road or drift.line ~= line then
+			drift = { road = track.road, line = line, since = now, centredSince = nil }
 			drifting[player] = drift
 		end
 		drift.centredSince = nil
@@ -913,6 +917,15 @@ local function escortLateral(car, escort, now: number): number
 	return escort.lean or 0
 end
 
+-- Is this player in the car's lane, within one car length of it? A parted car waits for them.
+local function besideInLane(car, player: Player?, now: number): boolean
+	local escaper = if player then tracks[player] else nil
+	if not escaper or escaper.lane ~= car.lane then
+		return false
+	end
+	return math.abs((escaper.s + escaper.v * (now - escaper.at)) - car.s) < car.length
+end
+
 local function simStep(dt: number, now: number)
 	applySirens(now)
 	applyCourtesy(now)
@@ -946,15 +959,21 @@ local function simStep(dt: number, now: number)
 			behaviours(car, p, dt, now)
 		end
 
-		-- Pulled aside for someone's DRIVE AWAY: stay out of the way until they're past.
+		-- Pulled aside for someone's DRIVE AWAY: stay out of the way until they're past (all of them,
+		-- when others took the car over while it was aside: partedAlso).
 		local parted = now < car.partedUntil
-		if parted and car.partedBy then
-			local escaper = tracks[car.partedBy]
-			if escaper and escaper.lane == car.lane then
-				local ds = (escaper.s + escaper.v * (now - escaper.at)) - car.s
-				if math.abs(ds) < car.length then
-					car.partedUntil = math.max(car.partedUntil, now + 0.4)
+		if parted then
+			local waiting = besideInLane(car, car.partedBy, now)
+			if not waiting and car.partedAlso then
+				for who in car.partedAlso do
+					if besideInLane(car, who, now) then
+						waiting = true
+						break
+					end
 				end
+			end
+			if waiting then
+				car.partedUntil = math.max(car.partedUntil, now + 0.4)
 			end
 		end
 
@@ -1067,6 +1086,7 @@ local function simStep(dt: number, now: number)
 		if not parted and car.partSide ~= 0 and math.abs(car.lateral) < 0.3 then
 			car.partSide = 0
 			car.partedBy = nil
+			car.partedAlso = nil
 			if not p.ghostBlinker then
 				setBlinker(car, 0)
 			end
@@ -2010,7 +2030,10 @@ function TrafficService.flingNear(player: Player, radius: number): number
 	local origin = root.Position
 	local count = 0
 	for _, car in cars do
-		if not car.dead and not car.flung and (car.root.Position - origin).Magnitude < radius then
+		local offset = car.root.Position - origin
+		-- A car on the road above or below you where roads cross isn't "around" you (same rule as the
+		-- neighbours card).
+		if not car.dead and not car.flung and offset.Magnitude < radius and math.abs(offset.Y) <= JC.NeighborMaxHeightGap then
 			fling(car, origin)
 			count += 1
 		end
@@ -2075,12 +2098,13 @@ end
 -- aside (alternating left/right, or toward the road edge in an edge lane) and waits, hazards on,
 -- until the player is past. Returns how many cars moved. The 10-second clip: the jam parts and
 -- you squeeze out between two rows of blinking cars while your ex-neighbour sits there.
--- dryRun = true only counts the cars that would move (so a paid Drive Away into an empty lane is free).
+-- dryRun = true only counts the cars that would move (so a paid Drive Away into an empty lane is free),
+-- and returns a second count: cars that are already aside for SOMEONE ELSE (see below).
 -- Paid sabotage convoys (pinned cars) don't move: Drive Away isn't a free counter to a bought item.
-function TrafficService.openEscape(player: Player, duration: number, dryRun: boolean?): number
+function TrafficService.openEscape(player: Player, duration: number, dryRun: boolean?): (number, number)
 	local track = tracks[player]
 	if not track then
-		return 0
+		return 0, 0
 	end
 	local now = os.clock()
 	local trackS = track.s + track.v * (now - track.at)
@@ -2096,14 +2120,18 @@ function TrafficService.openEscape(player: Player, duration: number, dryRun: boo
 	end
 	if dryRun then
 		-- Cars that are already aside (someone else's Drive Away, or a match corridor) don't count:
-		-- nobody is charged for a lane that's already open.
-		local inLane = 0
+		-- nobody is charged for a lane that's already open. But they only wait for the player they
+		-- were parted for (simStep's hold), so they'd pull back in on top of this one: the second
+		-- count tells the caller to take them over.
+		local inLane, othersAside = 0, 0
 		for _, car in ahead do
 			if now >= car.partedUntil then
 				inLane += 1
+			elseif car.partedBy ~= player and not (car.partedAlso and car.partedAlso[player]) then
+				othersAside += 1
 			end
 		end
-		return inLane
+		return inLane, othersAside
 	end
 	-- The wall lets them go too: Drive Away, skip and Rage Mode are the earned ways out of the box.
 	wallOpenUntil[player] = math.max(wallOpenUntil[player] or 0, now + duration + WC.OpenGrace)
@@ -2125,11 +2153,24 @@ function TrafficService.openEscape(player: Player, duration: number, dryRun: boo
 			car.partSide = side
 			setBlinker(car, side)
 		end
+		if now < car.partedUntil and car.partedBy ~= nil and car.partedBy ~= player then
+			-- Still aside for someone else (their Drive Away, Rage Mode, a match corridor): it waits for
+			-- both of them, so nobody's parted lane closes on them.
+			car.partedAlso = car.partedAlso or {}
+			car.partedAlso[player] = true
+		else
+			if now >= car.partedUntil then
+				car.partedAlso = nil -- a new parting: whoever it waited for before is long gone
+			end
+			car.partedBy = player
+		end
 		car.partedUntil = math.max(car.partedUntil, now + duration)
-		car.partedBy = player
 	end
-	return #ahead
+	return #ahead, 0
 end
+
+-- How far behind a parted or paced stretch a commute racer still counts as held up by it.
+local RACER_MARGIN = 80
 
 -- Can a player's car be dropped at distance s in this lane? Not inside a roadwork zone or train
 -- crossing (anchored cones and gates), and not where a paid sabotage convoy car would have to be
@@ -2182,7 +2223,7 @@ function TrafficService.partLane(lane, fromS: number, toS: number, duration: num
 	local count = 0
 	-- Not while a commute racer is in (or just behind) this stretch: a parted lane is what the paid
 	-- Siren sells, and a racer shouldn't get one because two strangers matched ahead of them.
-	if racerIn(lane, fromS - 80, toS) then
+	if racerIn(lane, fromS - RACER_MARGIN, toS) then
 		return 0
 	end
 	for _, car in cars do
@@ -2201,9 +2242,16 @@ function TrafficService.partLane(lane, fromS: number, toS: number, duration: num
 				car.partSide = pick
 				setBlinker(car, pick)
 			end
-			-- Someone else's Drive Away still has these cars: they keep waiting for that player.
+			-- Someone else's Drive Away still has these cars: they keep waiting for that player, and for
+			-- this owner too.
 			if car.partedBy == nil or car.partedBy == owner or now >= car.partedUntil then
+				if now >= car.partedUntil then
+					car.partedAlso = nil
+				end
 				car.partedBy = owner
+			elseif owner then
+				car.partedAlso = car.partedAlso or {}
+				car.partedAlso[owner] = true
 			end
 			car.partedUntil = math.max(car.partedUntil, now + duration)
 			count += 1
@@ -2222,8 +2270,10 @@ function TrafficService.paceAhead(player: Player, range: number, speed: number, 
 	local now = os.clock()
 	local trackS = track.s + track.v * (now - track.at)
 	local count = 0
-	if racerIn(track.lane, trackS, trackS + range) then
-		return 0 -- never box in a commute racer
+	-- Never box in a commute racer: one inside the paced stretch, or stuck right behind this player,
+	-- would be held to `speed` too.
+	if racerIn(track.lane, trackS - RACER_MARGIN, trackS + range) then
+		return 0
 	end
 	for _, car in cars do
 		if not car.dead and not car.flung and not car.pinned and car.lane == track.lane then

@@ -82,9 +82,10 @@ local passSentAt = -math.huge -- os.clock() of our last "pass", so the retry run
 
 -- Matched with someone we have blocked in the Roblox menu: pass on the match, and keep passing until
 -- the server drops it (the block list can arrive after MATCH FOUND, and JamAction's rate limit can
--- swallow a message). Called on every State packet and whenever the block list changes.
-local function passIfBlocked()
-	local id = matchState and matchState.userId
+-- swallow a message). Called on MATCH FOUND (with its userId, a State packet before the HUD has it),
+-- on every State packet and whenever the block list changes.
+local function passIfBlocked(userId: number?)
+	local id = userId or (matchState and matchState.userId)
 	if id and blockedIds[id] and os.clock() - passSentAt >= 1 then
 		passSentAt = os.clock()
 		send("pass", id)
@@ -471,7 +472,7 @@ local function refreshMatch()
 	local m = matchState
 	local pill = refs.matchPill
 	passIfBlocked()
-	if m and m.userId and blockedIds[m.userId] then
+	if m and m.userId and (blockedIds[m.userId] or m.passed) then
 		-- Matched with someone you blocked: the pass is on its way. Until the server drops the match,
 		-- show the queue instead of them (no pill, no marker).
 		m = { seeking = true, state = "searching", waited = 0, others = 0 }
@@ -486,6 +487,8 @@ local function refreshMatch()
 	local key = if isTouch then "" else "  [" .. Config.Controls.Seek.Name .. "]"
 	local tap = if isTouch then "tap" else Config.Controls.Seek.Name
 	local skipKey = if isTouch then "💨" else Config.Controls.DriveAway.Name
+	-- Same rule as the Drive Away button: during the skip cooldown that key is an ordinary Drive Away.
+	local skipHint = if (m.skipIn or 0) > 0 then string.format("skip in %ds", m.skipIn) else skipKey .. " = skip"
 	local voice = if m.mic then " 🎙" else ""
 	if m.state == "idle" then
 		local others = m.others or 0
@@ -508,10 +511,10 @@ local function refreshMatch()
 		else
 			hint = "ease off, they're coming to you"
 		end
-		pill.Text = string.format("💬 %s%s: %s\n%s  ·  %s = skip", m.name, voice, whereText(m), hint, skipKey)
+		pill.Text = string.format("💬 %s%s: %s\n%s  ·  %s", m.name, voice, whereText(m), hint, skipHint)
 		pill.BackgroundColor3 = Color3.fromRGB(200, 130, 30)
 	else
-		pill.Text = string.format("💬 Chatting with %s%s  %s\n%s = skip  ·  %s = leave", m.name, voice, formatSeconds(m.seconds or 0), skipKey, tap)
+		pill.Text = string.format("💬 Chatting with %s%s  %s\n%s  ·  %s = leave", m.name, voice, formatSeconds(m.seconds or 0), skipHint, tap)
 		pill.BackgroundColor3 = Color3.fromRGB(30, 130, 80)
 	end
 end
@@ -636,7 +639,9 @@ function Jam.refresh()
 	if s then
 		local keyHint = if isTouch then "" else "\n[" .. Config.Controls.DriveAway.Name .. "]"
 		local rage = hud().state and hud().state.rage or 0
-		if matchState and matchState.userId and (matchState.skipIn or 0) <= 0 then
+		-- (Not for a match with someone you blocked: the HUD shows no match, and the server treats your
+		-- press as an ordinary Drive Away while your pass ends it.)
+		if matchState and matchState.userId and not blockedIds[matchState.userId] and not matchState.passed and (matchState.skipIn or 0) <= 0 then
 			-- Matched: Drive Away is a free skip (you both go back in the queue).
 			refs.awayButton.Text = "⏭\nSKIP" .. keyHint
 			refs.awayButton.BackgroundColor3 = Color3.fromRGB(200, 130, 30)
@@ -943,13 +948,17 @@ end
 
 function EVENTS.MatchFound(data)
 	if blockedIds[data.userId] then
-		return -- someone you blocked in the Roblox menu: passIfBlocked passes on the match, silently
+		passIfBlocked(data.userId) -- someone you blocked in the Roblox menu: pass on the match, silently
+		return
 	end
 	hud().banner("💬 MATCH FOUND: " .. tostring(data.name), C.Good, 2.5)
 	hud().toast("🚦 The traffic is bringing you together. Look for the 💬 over their car", C.Good)
 end
 
 function EVENTS.Shuffled(data)
+	if blockedIds[data.userId] then
+		return -- a match with someone you blocked (the pass is on its way): never name them
+	end
 	if data.moved then
 		hud().banner("🔀 The jam shuffled you in next to " .. tostring(data.name), C.Good, 2.2)
 	else
@@ -958,6 +967,9 @@ function EVENTS.Shuffled(data)
 end
 
 function EVENTS.MatchTogether(data)
+	if blockedIds[data.userId] then
+		return -- the pass is on its way: no "say hi" to someone you blocked
+	end
 	local how
 	if data.mic then
 		how = "Say hi, your mics are live 🎙"
@@ -984,6 +996,13 @@ local MATCH_ENDINGS = {
 
 function EVENTS.MatchEnded(data)
 	local text = MATCH_ENDINGS[data.reason]
+	if blockedIds[data.userId] then
+		-- A match with someone you blocked never names them. Only confirm a tap on the (masked) pill.
+		if data.reason == "left" and not data.seeking then
+			hud().toast("🔍 Stopped looking.", C.Muted)
+		end
+		return
+	end
 	if not text then
 		return -- "passed": we passed on it ourselves (a blocked player), nothing to say
 	end
