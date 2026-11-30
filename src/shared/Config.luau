@@ -147,7 +147,8 @@ Config.Jam = {
 
 	-- Courtesy: the traffic makes space for you. Drift toward the next lane and the NPC beside you
 	-- there slides over and holds back so you can move around. Racers and paid convoys are excluded.
-	-- Players boxed in by the traffic wall (Config.Wall) get no courtesy: only their wall opening frees them.
+	-- With the traffic wall on (Config.Wall), courtesy only helps players it isn't boxing in: off the
+	-- main road, or while their wall is open (a match coming together, Drive Away, a Siren, a Nitro).
 	YieldEnabled = true,
 	YieldLateral = 0.25, -- x Map.LaneWidth off your lane centre counts as "heading for the next lane"
 	YieldBehind = 18, -- studs behind you (past your bumper) that also hold back
@@ -163,7 +164,9 @@ Config.Match = {
 	-- the server pairs you with another driver who's also looking, then the TRAFFIC brings you
 	-- together: the lane between you parts so one of you can drive up, or the jam shuffles you in
 	-- beside them if they're far away. Drive Away is "skip": free once you're side by side, and it puts
-	-- you both back in the queue. Works with or without voice. Needs Config.Jam.Enabled.
+	-- you both back in the queue. With the traffic wall on, a match is the one thing that opens your
+	-- box (Config.Wall.MatchOpenSeconds), and only while you're really getting closer. Works with or
+	-- without voice. Needs Config.Jam.Enabled.
 	Enabled = true,
 	TickInterval = 0.5, -- matchmaking + merge assist pass
 	SeekToggleCooldown = 1,
@@ -202,14 +205,16 @@ Config.Match = {
 
 Config.Wall = {
 	-- The traffic wall (TrafficService, "Traffic wall" section). On the main road the jam boxes every
-	-- player in: a car right in front, one right behind, and a solid column of cars in each lane
-	-- beside you, all held to your speed. You can't weave, overtake or wander off on your own.
+	-- player in: the car in front rolls with the jam (stalls, brake checks and all) and only lets you
+	-- go as fast as the jam goes, one car sits right behind, and a solid column of cars holds each
+	-- lane beside you. You can't weave, overtake, use the shoulder or wander off on your own.
 	-- The wall only opens when something earns it:
-	--   * a match: while MatchService brings two "looking to chat" players together
+	--   * a match: while MatchService is really bringing two "looking to chat" players together
 	--   * DRIVE AWAY / skip, Rage Mode (it flings the wall away too), a Siren, a Nitro
 	-- Two or more players side by side share a POCKET: the lanes open up a bit around them (a few
 	-- lanes wide, PocketLength long), so they can show off their cars, pass snacks and sabotage.
-	-- Racers in a commute are never boxed (the race has to be winnable). Needs Config.Jam.Enabled.
+	-- Racers in a commute are never boxed (the race has to be winnable), and a lane closed ahead
+	-- (single-lane roadwork, a convoy) opens the wall so you can merge round it. Needs Config.Jam.Enabled.
 	-- Enabled = false brings back PR 7's courtesy lane-yielding (Config.Jam.Yield*).
 	Enabled = true,
 	MainRoadOnly = true, -- only box players on the main road (not on ramps or downtown streets)
@@ -217,39 +222,68 @@ Config.Wall = {
 
 	-- A lone player's box.
 	FrontGap = 4, -- studs, bumper to bumper, to the car in front...
-	RearGap = 4, -- ...and to the car behind
+	RearGap = 4, -- ...and to the car behind (plus RearHeadway: a player brakes much harder than an NPC)
+	RearHeadway = 0.3, -- seconds of the box's speed added to the rear gap
+	FrontLead = 10, -- studs the car in front may get ahead of its slot before it waits for you
 	ColumnGap = 2.5, -- bumper gap between the cars in a side column (too small to squeeze through)
 	ColumnOverhang = 8, -- side columns reach this far past the front and rear cars (covers the corners)
 	ColumnLean = 2, -- studs the side columns sit toward you, so you can't split lanes between them
-	SteerBlock = true, -- the cars in front and behind shift sideways to stay in your way (no shoulder sneaking)
-	BlockMaxShift = 7, -- ...up to this far from their lane centre
+	SteerBlock = true, -- the cars in front and behind shift sideways to stay in your way
+	BlockMaxShift = 7, -- ...up to this far from their lane centre, staying inside their lane...
 	BlockSteerSpeed = 10, -- ...at this many studs/s
+	ShoulderReach = 8, -- ...or out onto the shoulder after you in an edge lane (Config.Demo.Shoulder)
+	ShoulderMargin = 0.5, -- studs kept between a wall car and the side barrier
+	ShoulderTrackSeconds = 0.5, -- a player who drives onto the shoulder stays tracked in the edge lane
 
 	-- How wall cars hold their spot. Each one has a slot relative to you and drives to stay in it.
 	Band = 1.5, -- studs of slack around a slot before the car corrects
 	Gain = 1.6, -- studs/s of correction per stud off the slot
 	CatchUpSpeed = 22, -- max extra speed a wall car uses to close up (studs/s)
 	FallBackSpeed = 30, -- max speed it sheds to drop back
+	SpeedTracking = 4, -- how quickly it matches the speed it wants (1/s)
 	Accel = 30, -- studs/s² (wall cars react faster than normal drivers)
+	GuardGap = 1, -- studs a wall car always keeps to whatever is in front of it...
+	GuardGain = 1.5, -- ...closing faster the more room it has (studs/s per stud)...
+	GuardHeadway = 0.3, -- ...plus this many seconds of its speed when that's a player
 	ForceFactor = 3, -- wall cars push back this many times harder than normal NPCs when rammed
 	CaptureRange = 160, -- studs: how far away a car can be picked for a slot
-	FillEmptySlots = true, -- no car around to fill a slot? one drives up from FillDistance behind/ahead
+	ColumnKeepBonus = 12, -- studs: a column keeps its cars unless a car this much closer turns up
+	ColumnClearance = 6, -- no column where another player, a convoy or roadwork is this close to it
+	RacerLookback = 80, -- no column where a commute racer is this close behind it (racers meet normal traffic)
+	BlockedLookahead = 150, -- a lane closed this close ahead opens your wall so you can merge out of it
+
+	-- Filling empty slots without starving everything else of cars.
+	FillEmptySlots = true, -- no car around to fill a slot? one is spawned FillDistance away and drives up
 	FillDistance = 110,
+	FillPerPass = 4, -- at most this many such spawns per pass, for the whole server
+	RecycleMinDistance = 220, -- at the car cap, the ambient car farthest from every player (this far
+	-- at least, so nobody sees it go) is retired to make one. Never with the convoy headroom.
+
+	-- Idle: someone parked or AFK for IdleSeconds keeps only their own lane walled (front and rear),
+	-- so the lanes beside them keep moving and nobody else is stuck in their box.
+	IdleSpeed = 2, -- studs/s
+	IdleSeconds = 6,
 
 	-- Pockets: players side by side.
-	TogetherRange = 40, -- studs along the road (and at most TogetherLanes lanes apart) to share a pocket
-	TogetherLanes = 2,
-	ApartRange = 60, -- a pocket only splits once they're this far apart (no flicker at the edge)
-	PocketLength = 72, -- studs of open road around the pair (the walls sit just outside this)
+	TogetherRange = 45, -- studs along the road (and at most TogetherLanes lanes apart) to share a pocket.
+	TogetherLanes = 3, -- (Never less than Config.Jam.ChatRadius: no wall between two neighbours.)
+	ApartRange = 80, -- a pocket only splits once they're this far apart (kept above what its walls allow)
+	PocketLength = 64, -- studs of open road around the group (the walls sit just outside this)
 	PocketMinLanes = 3, -- lanes wide (the players' lanes plus open lanes beside them, road allowing)
 	PocketGap = 4, -- bumper gap from the pocket's edge to the wall cars
+	PocketSplit = 0.5, -- cars caught inside a pocket's empty lane: behind this point (share of the half-length
+	-- behind its centre) they drop back to the rear wall, ahead of it they move up to the front wall
 	FlushRange = 160, -- while a pocket opens, cars this far ahead of it speed up to make room
 	FlushSpeed = 18, -- ...by this much (studs/s) above the pocket's speed
 
 	-- Opening the wall.
 	OpenGrace = 1.5, -- extra seconds it stays open after a Drive Away / Rage Mode / Siren ends
 	BoostOpenExtra = 1, -- a Nitro opens it for the boost's duration plus this
-	MatchOpenSeconds = 1.5, -- MatchService keeps a merging pair's walls open this long per assist pass
+	MaxOpenSeconds = 30, -- no single opening lasts longer than this
+	MatchOpenSeconds = 1.5, -- MatchService keeps a merging pair's walls open this long per assist pass...
+	MatchProgressStuds = 1, -- ...but only while the pair keeps getting closer by this much...
+	MatchProgressGrace = 4, -- ...within this many seconds (no free openings from a match that's stuck)
+	MuteEscapeMemory = 240, -- muting / blocking a pocket-mate gives a free Drive Away, once per pair per this
 }
 
 Config.Window = {

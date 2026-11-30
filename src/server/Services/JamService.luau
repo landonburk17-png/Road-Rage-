@@ -69,6 +69,8 @@ local tunedOut = {} -- [Player listener] = { [speaker UserId] = true }
 local escapeReadyAt = {} -- [Player] = os.clock() when the free Drive Away is back
 local lastEscape = {} -- [Player] = os.clock() of their last Drive Away
 local toldBoxed = setmetatable({}, { __mode = "k" }) -- [Player] = true once they've been told about the traffic wall
+local toldPocket = setmetatable({}, { __mode = "k" }) -- [Player] = true once they've been told what a pocket is for
+local muteEscapes = setmetatable({}, { __mode = "k" }) -- [Player] = { [other UserId] = os.clock() }: see offerEscape
 local buddyCash = {} -- [Player] = { windowStart, earned } per-minute cap
 local seenCar = {} -- [Player] = the car Model we last saw them in (spawn detection)
 local joinAt = {} -- [Player] = os.clock() to auto-join at
@@ -468,6 +470,31 @@ local function driveAway(player: Player)
 	end
 end
 
+-- Muting or blocking someone you're walled in with (a shared pocket, Config.Wall) makes your Drive
+-- Away free right now, so the traffic wall never keeps you beside someone you've blocked. Once per
+-- pair per Config.Wall.MuteEscapeMemory, so muting and unmuting can't farm free Drive Aways.
+local function offerEscape(player: Player, other: Player)
+	if not TrafficService.sharesPocket(player, other) then
+		return
+	end
+	local now = os.clock()
+	if now >= (escapeReadyAt[player] or 0) then
+		return -- it's free already
+	end
+	local given = muteEscapes[player]
+	if not given then
+		given = {}
+		muteEscapes[player] = given
+	end
+	local last = given[other.UserId]
+	if last and now - last < Config.Wall.MuteEscapeMemory then
+		return
+	end
+	given[other.UserId] = now
+	escapeReadyAt[player] = now
+	toast(player, "💨 Your Drive Away is ready, if you'd rather not be stuck beside them")
+end
+
 --------------------------------------------------------------------------------------------------
 -- Quick chat
 --------------------------------------------------------------------------------------------------
@@ -735,6 +762,9 @@ local function setTunedOut(listener: Player, speaker: Player, on: boolean)
 		tunedOut[listener] = set
 	end
 	set[speaker.UserId] = if on then true else nil
+	if on then
+		offerEscape(listener, speaker)
+	end
 	-- Voice is blocked both ways, so both devices' lists change.
 	applyVoiceBlocks(speaker)
 	applyVoiceBlocks(listener)
@@ -1336,10 +1366,19 @@ local function scan()
 		end
 		TrafficService.setCourtesy(player, not inCommute(player)) -- racers get no room made for them
 		autoJoin(player, model, now)
-		-- First time the traffic wall closes around them: say what it is and how to get out.
-		if not toldBoxed[player] and TrafficService.getWall(player) == "box" then
+		-- First time the traffic wall closes around them: say what it is and how to get out (🔍 only
+		-- for someone who can chat: MatchService turns the others away). First pocket: what it's for.
+		local wall = TrafficService.getWall(player)
+		if wall == "box" and not toldBoxed[player] then
 			toldBoxed[player] = true
-			toast(player, "🚧 The traffic has you boxed in! Flip 🔍 to find someone to chat with, or 💨 Drive Away")
+			if Config.Match.Enabled and JamService.canSocialise(player) ~= false then
+				toast(player, "🚧 The traffic has you boxed in! Flip 🔍 to find someone to chat with, or 💨 Drive Away")
+			else
+				toast(player, "🚧 The traffic has you boxed in! 💨 Drive Away, or build rage for 🤬 RAGE MODE")
+			end
+		elseif wall == "pocket" and not toldPocket[player] then
+			toldPocket[player] = true
+			toast(player, "🚗 The traffic gave you some room! Show off your car, pass a 🍩 or throw a 💦")
 		end
 	end
 	for _, player in Players:GetPlayers() do
@@ -1436,11 +1475,15 @@ function JamService.getState(player: Player)
 		escapeReady = now >= readyAt,
 		escapeIn = math.max(0, math.ceil(readyAt - now)),
 		escapeRageCost = JC.EscapeRageCost,
+		wall = TrafficService.getWall(player), -- "box", "pocket" or nil (the traffic wall, Config.Wall)
 		canJoin = TrafficService.getMainRoad() ~= nil
 			and not TrafficService.getTrack(player)
 			and not inCommute(player),
 	}
 end
+
+-- MatchService: a pass (a Roblox block of your match) frees you from a shared pocket the same way a mute does.
+JamService.offerEscape = offerEscape
 
 function JamService.isTunedOut(listener: Player, speaker: Player): boolean
 	return isTunedOut(listener, speaker)

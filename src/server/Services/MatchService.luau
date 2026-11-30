@@ -61,7 +61,7 @@ local rng = Random.new()
 
 local seeking = {} -- [Player] = { since, readyAt }: everyone with the toggle on, matched or not
 local matchOf = {} -- [Player] = match
-local matches = {} -- { { a, b, state = "merging" | "together", createdAt, togetherAt, apartSince, returnedAt, pendingEnd } }
+local matches = {} -- { { a, b, state = "merging" | "together", createdAt, togetherAt, apartSince, returnedAt, pendingEnd, closest, closerAt } }
 local avoid = {} -- [Player] = { [UserId] = os.clock() until which they aren't paired again }
 local toggledAt = {} -- [Player] = os.clock() of their last toggle
 local skipReadyAt = {} -- [Player] = os.clock() when their next free skip is allowed
@@ -226,10 +226,18 @@ local function assist(match, now: number)
 		return
 	end
 	-- The traffic wall opens for both of them while they're brought together (Config.Wall): this is
-	-- the one time the jam makes room on its own. It closes again once they're side by side, as a
-	-- shared pocket.
-	TrafficService.openWall(a, Config.Wall.MatchOpenSeconds)
-	TrafficService.openWall(b, Config.Wall.MatchOpenSeconds)
+	-- the one time the jam makes room on its own. Only while they really are getting closer, though:
+	-- a match that's stuck, or one of them driving off the other way, opens nothing. It closes again
+	-- once they're side by side, as a shared pocket.
+	local apart = math.abs(g.gap) + math.abs(g.laneOffset) * Config.Map.LaneWidth
+	if not match.closest or apart < match.closest - Config.Wall.MatchProgressStuds then
+		match.closest = apart
+		match.closerAt = now
+	end
+	if now - match.closerAt <= Config.Wall.MatchProgressGrace then
+		TrafficService.openWall(a, Config.Wall.MatchOpenSeconds)
+		TrafficService.openWall(b, Config.Wall.MatchOpenSeconds)
+	end
 	-- The one behind drives up (chaser); the one in front is held to a crawl (anchor).
 	local chaser, anchor = a, b
 	if g.gap < 0 then
@@ -354,6 +362,7 @@ local function updateMatch(match, now: number)
 		-- A respawn split them up (not a choice to leave): the traffic brings them back together.
 		match.state = "merging"
 		match.createdAt = now
+		match.closest = nil -- progress is measured afresh (see assist)
 		match.apartSince = nil
 		match.returnedAt = nil
 	else
@@ -500,8 +509,10 @@ local function pass(player: Player, userId: any)
 	if typeof(userId) ~= "number" or userId ~= userId or not match then
 		return
 	end
-	if partnerOf(match, player).UserId == userId then
+	local other = partnerOf(match, player)
+	if other.UserId == userId then
 		endSoon(match, "pass", player, os.clock())
+		JamService.offerEscape(player, other) -- never stuck in a pocket beside someone you blocked
 	end
 end
 

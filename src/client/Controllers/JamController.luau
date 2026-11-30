@@ -641,7 +641,8 @@ function Jam.refresh()
 			refs.awayButton.Text = "⏭\nSKIP" .. keyHint
 			refs.awayButton.BackgroundColor3 = Color3.fromRGB(200, 130, 30)
 		elseif s.escapeReady then
-			refs.awayButton.Text = "💨\nDRIVE\nAWAY" .. keyHint
+			-- Boxed in by the traffic wall (s.wall): Drive Away is the way out, and the button says so.
+			refs.awayButton.Text = (if s.wall == "box" then "🚧💨" else "💨") .. "\nDRIVE\nAWAY" .. keyHint
 			refs.awayButton.BackgroundColor3 = Color3.fromRGB(183, 79, 16)
 		else
 			refs.awayButton.Text = string.format("💨 %ds\nor %d💢%s", s.escapeIn, s.escapeRageCost, keyHint)
