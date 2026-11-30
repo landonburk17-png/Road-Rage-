@@ -54,7 +54,9 @@ local function distanceAlong(player: Player): number?
 	if not root then
 		return nil
 	end
-	return (LaneMath.project(road.lanes[1].path, root.Position))
+	-- The track is already on the right level (RoadNetwork.project counts height), and every lane
+	-- shares one distance axis, so its s is the progress along the road.
+	return track.s
 end
 
 local function playerNear(lane, s: number): boolean

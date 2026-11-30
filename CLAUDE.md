@@ -16,12 +16,12 @@ When proposing a feature, name the pillar it serves and the 10-second clip it cr
 ## Repo map
 | Path | Becomes in Studio | Contents |
 |---|---|---|
-| `src/shared` | `ReplicatedStorage.RoadRage` | Config, LaneMath, DriverPersonalities, SabotageCatalog, QuickChat, Remotes |
+| `src/shared` | `ReplicatedStorage.RoadRage` | Config, LaneMath, RoadLayout, DriverPersonalities, SabotageCatalog, QuickChat, Remotes |
 | `src/server` | `ServerScriptService.RoadRageServer` | `Main.server`, `Services/*`, `Util/RateLimiter`, `HostBridge` (the host script's door to our wallet) |
 | `src/client` | `StarterPlayer.StarterPlayerScripts.RoadRage` | `Main.client`, `Controllers/*` |
 | `default.project.json` | Rojo mapping | `src/` is the source of truth, not the place file |
 
-Server boot order (`Main.server.luau`): DataService → TrafficService → RageService → CommuteService → SabotageService → JamService → StateService. VehicleService and DemoMapBuilder are helpers.
+Server boot order (`Main.server.luau`): DataService → TrafficService → RageService → CommuteService → SabotageService → JamService → StateService. VehicleService, RoadNetwork (loads the roads; use its API for lane positions, `project`, `featureAt`) and DemoMapBuilder (builds the demo road from `RoadLayout`) are helpers.
 Client controllers (`Main.client.luau`): HudController, ShopController, EffectsController, InputController, VoiceRageController, TrafficVisualsController, JamController, plus the `UI` helper module.
 
 **The jam is the core game** (`Config.Jam`, `JamService`, `JamController`): bumper-to-bumper stop-and-go traffic, a neighbours card for players within voice range, quick chat, DRIVE AWAY (the lane ahead parts), tune out, auto-join beside another player, window up/down with 🍩 snacks and 💦 water balloons (`Config.Window`), and the 🚨 fender-bender standstill cleared by a honk chorus (`Config.Standstill`). See "The jam" in `docs/GAME_DESIGN.md`.
