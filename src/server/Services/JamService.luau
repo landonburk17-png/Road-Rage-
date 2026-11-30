@@ -68,6 +68,7 @@ local lastAnnounced = {} -- [Player] = { [Player] = os.clock() } "X pulled up" t
 local tunedOut = {} -- [Player listener] = { [speaker UserId] = true }
 local escapeReadyAt = {} -- [Player] = os.clock() when the free Drive Away is back
 local lastEscape = {} -- [Player] = os.clock() of their last Drive Away
+local toldBoxed = setmetatable({}, { __mode = "k" }) -- [Player] = true once they've been told about the traffic wall
 local buddyCash = {} -- [Player] = { windowStart, earned } per-minute cap
 local seenCar = {} -- [Player] = the car Model we last saw them in (spawn detection)
 local joinAt = {} -- [Player] = os.clock() to auto-join at
@@ -1335,6 +1336,11 @@ local function scan()
 		end
 		TrafficService.setCourtesy(player, not inCommute(player)) -- racers get no room made for them
 		autoJoin(player, model, now)
+		-- First time the traffic wall closes around them: say what it is and how to get out.
+		if not toldBoxed[player] and TrafficService.getWall(player) == "box" then
+			toldBoxed[player] = true
+			toast(player, "🚧 The traffic has you boxed in! Flip 🔍 to find someone to chat with, or 💨 Drive Away")
+		end
 	end
 	for _, player in Players:GetPlayers() do
 		local mine = cars[player]

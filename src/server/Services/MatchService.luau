@@ -225,6 +225,11 @@ local function assist(match, now: number)
 		shuffle(match, g, now)
 		return
 	end
+	-- The traffic wall opens for both of them while they're brought together (Config.Wall): this is
+	-- the one time the jam makes room on its own. It closes again once they're side by side, as a
+	-- shared pocket.
+	TrafficService.openWall(a, Config.Wall.MatchOpenSeconds)
+	TrafficService.openWall(b, Config.Wall.MatchOpenSeconds)
 	-- The one behind drives up (chaser); the one in front is held to a crawl (anchor).
 	local chaser, anchor = a, b
 	if g.gap < 0 then
