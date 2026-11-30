@@ -46,6 +46,7 @@ local function define(item)
 		item.requiresRoad = true
 	end
 	item.mergedOnly = item.mergedOnly == true
+	assert(item.requiresRoad or item.target ~= "Player" or item.maxRange, item.id .. ": off-road Player items need a maxRange")
 	table.insert(Items, item)
 	return item
 end

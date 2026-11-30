@@ -85,9 +85,10 @@ function HostBridge.setSelectedCar(player: Player, carId: string): boolean
 	return typeof(carId) == "string" and DataService.setSelectedCar(player, carId)
 end
 
--- The host game hands over functions the shop needs (today: destroyCar(player) for Explode and
--- Nuke). Call once after the host's functions are defined. Unknown names are ignored.
-local KNOWN_HOOKS = { destroyCar = true }
+-- The host game hands over functions the shop needs. Call once after they're defined.
+--   destroyCar(player) -> boolean   blows up their car (Explode, Nuke); false if they had none
+--   carAge(player) -> number        seconds since their car spawned (spawn protection)
+local KNOWN_HOOKS = { destroyCar = true, carAge = true }
 function HostBridge.registerHost(newHooks: { [string]: any })
 	for name, fn in newHooks do
 		if KNOWN_HOOKS[name] and typeof(fn) == "function" then

@@ -132,11 +132,22 @@ local function carDistance(a: Player, b: Player): number?
 	return (rootA.Position - rootB.Position).Magnitude
 end
 
--- For ranged items (maxRange): the closest other driver within range.
+-- Host cars that just (re)spawned can't be exploded or nuked, so nobody gets spawn-killed.
+local function justSpawned(player: Player): boolean
+	local carAge = HostBridge.getHook("carAge")
+	if not carAge then
+		return false
+	end
+	local ok, age = pcall(carAge, player)
+	return ok and typeof(age) == "number" and age < EC.SpawnProtection
+end
+
+-- For ranged items (maxRange): the closest other driver within range who can be hit.
 local function nearestDriver(buyer: Player, range: number): Player?
 	local best, bestDistance = nil, range
+	local now = os.clock()
 	for _, other in Players:GetPlayers() do
-		if other ~= buyer then
+		if other ~= buyer and not protectionReason(other, now) and not justSpawned(other) then
 			local distance = carDistance(buyer, other)
 			if distance and distance <= bestDistance then
 				best, bestDistance = other, distance
@@ -183,7 +194,7 @@ local function validate(buyer: Player, item, rawTarget: any, skipCooldown: boole
 		local range = item.maxRange or math.huge
 		local target = if typeof(rawTarget) == "number" then Players:GetPlayerByUserId(rawTarget) else nearestDriver(buyer, range)
 		if not target or not target.Parent then
-			return false, string.format("Nobody is driving within %d studs", range), nil
+			return false, string.format("Nobody you can hit is driving within %d studs", range), nil
 		end
 		if target == buyer then
 			return false, "You can't sabotage yourself... yet", nil
@@ -198,6 +209,9 @@ local function validate(buyer: Player, item, rawTarget: any, skipCooldown: boole
 		local reason = protectionReason(target, now)
 		if reason then
 			return false, reason, nil
+		end
+		if justSpawned(target) then
+			return false, target.DisplayName .. " just respawned - give them a second", nil
 		end
 		return true, nil, target
 	elseif item.target == "Player" then
@@ -335,11 +349,11 @@ function Effects.explode(_item, _attacker: Player, victim: Player): boolean
 	if not destroyCar or not VehicleService.getVehicle(victim) then
 		return false
 	end
-	local ok, err = pcall(destroyCar, victim)
+	local ok, result = pcall(destroyCar, victim)
 	if not ok then
-		warn("[RoadRage] Host destroyCar failed: " .. tostring(err))
+		warn("[RoadRage] Host destroyCar failed: " .. tostring(result))
 	end
-	return ok
+	return ok and result ~= false
 end
 
 -- Ported CHAOS: a countdown, then every car explodes. Same guardrails as any sabotage: anyone
@@ -357,15 +371,15 @@ function Effects.nuke(item, buyer: Player): boolean
 		local hit, saved = 0, 0
 		for _, victim in Players:GetPlayers() do
 			if VehicleService.getVehicle(victim) then
-				if protectionReason(victim, now) then
+				if protectionReason(victim, now) or justSpawned(victim) then
 					saved += 1
 					toast(victim, "☢️ You were protected from the Nuke")
 				elseif DataService.useShield(victim) then
 					saved += 1
 					toast(victim, "🛡️ Your Insurance survived the Nuke!")
 				else
-					local ok = pcall(destroyCar, victim)
-					if ok then
+					local ok, result = pcall(destroyCar, victim)
+					if ok and result ~= false then
 						hit += 1
 						markIncoming(victim, now)
 						if victim ~= buyer then
@@ -546,8 +560,9 @@ local function grantCashPack(receiptInfo, amount: number)
 		return Enum.ProductPurchaseDecision.NotProcessedYet
 	end
 	local player = Players:GetPlayerByUserId(receiptInfo.PlayerId)
-	if not player or not DataService.waitFor(player, 10) or not DataService.isSaveable(player) then
-		-- Temporary (unsaved) data can't record the receipt; Roblox retries on their next join.
+	if not player or not DataService.waitFor(player, 10) or not DataService.isSaveable(player) or not DataService.isMigrated(player) then
+		-- Temporary (unsaved) data can't record the receipt, and until the old save is merged we can't
+		-- see its receipts. Roblox retries later (on their next join at the latest).
 		return Enum.ProductPurchaseDecision.NotProcessedYet
 	end
 	local purchaseId = tostring(receiptInfo.PurchaseId)
@@ -556,9 +571,11 @@ local function grantCashPack(receiptInfo, amount: number)
 		return Enum.ProductPurchaseDecision.PurchaseGranted
 	end
 	receiptsInFlight[key] = true
+	DataService.setSpendLock(player, true)
 	DataService.addCash(player, amount)
 	DataService.addReceipt(player, purchaseId)
 	local saved = DataService.saveNow(player)
+	DataService.setSpendLock(player, false)
 	receiptsInFlight[key] = nil
 	if not saved then
 		DataService.addCash(player, -amount)

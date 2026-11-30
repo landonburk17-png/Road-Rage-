@@ -124,6 +124,7 @@ Config.Economy = {
 	-- Robux cash packs: [developer product id] = cash granted. Copy these from
 	-- ReplicatedStorage.RoadRageConfig.Products when you merge.
 	CashPacks = {} :: { [number]: number },
+	SpawnProtection = 4, -- seconds a freshly (re)spawned host car can't be exploded or nuked
 	MaxStoredReceipts = 50, -- newest cash-pack purchase ids kept in the profile for idempotency
 }
 

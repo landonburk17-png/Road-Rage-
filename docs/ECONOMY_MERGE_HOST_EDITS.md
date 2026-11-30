@@ -117,7 +117,9 @@ Replace with:
 **1i. Hook up the shop and the HUD.** Add these two lines at the very end of the script:
 
 ```lua
-HostBridge.registerHost({destroyCar=destroyCar}) -- lets the shop's Explode and Nuke blow up cars
+HostBridge.registerHost({ -- lets the shop's Explode and Nuke blow up cars, with 4 s spawn protection
+ destroyCar=function(q) local t=states[q];if not t or not t.car then return false end;destroyCar(q);return true end,
+ carAge=function(q) local t=states[q];return t and t.car and os.clock()-t.spawned or 0 end})
 HostBridge.CashChanged:Connect(function(p) sync(p) end) -- commute pay and shop spending update the wallet
 ```
 
@@ -153,6 +155,11 @@ for i,name in ipairs({'GARAGE','SHOP','CASH','RESET'}) do button(dock,name,name,
 ## 3. `ReplicatedStorage.RoadRageConfig` (ModuleScript)
 
 No edit needed. `Abilities` and `Products` are no longer read once the steps above are in.
+
+## Switching on safely
+
+- Flip `Unified` with a soft shutdown (Creator Hub: restart servers for the update) so no old-version server keeps paying out RoadRageV1 cash next to the merged wallet.
+- Rolling back to `Unified = false` gives players their pre-merge RoadRageV1 balance again while the merged wallet keeps it too. That duplication is the price of a safe, read-only migration. Turning it back on doesn't double-count, because `migratedV1` stays set.
 
 ## What to test in Studio after pasting
 

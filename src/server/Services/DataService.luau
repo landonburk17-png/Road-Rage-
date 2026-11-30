@@ -28,6 +28,7 @@ local EC = Config.Economy
 local DataService = {}
 
 local profiles = {} -- [Player] = profile table
+local spendLocks = {} -- [Player] = true while a cash pack's save is in flight
 local unsaveable = {} -- [Player] = true when their load failed
 
 -- Fires (player, newCash) whenever a player's cash changes, so the host HUD can resync.
@@ -278,7 +279,7 @@ end
 
 function DataService.spendCash(player: Player, amount: number): boolean
 	local profile = profiles[player]
-	if not profile or amount ~= amount or amount < 0 or profile.cash < amount then
+	if not profile or spendLocks[player] or amount ~= amount or amount < 0 or profile.cash < amount then
 		return false
 	end
 	profile.cash -= amount
@@ -346,6 +347,18 @@ function DataService.removeReceipt(player: Player, purchaseId: string)
 	if index then
 		table.remove(profile.receipts, index)
 	end
+end
+
+-- While locked, spendCash refuses, so cash from a not-yet-saved purchase can't be spent and then
+-- lost if the save fails (which would let the Robux retry grant it twice).
+function DataService.setSpendLock(player: Player, locked: boolean)
+	spendLocks[player] = if locked then true else nil
+end
+
+-- True once the player's old RoadRageV1 save has been merged in (always true while Unified is off).
+function DataService.isMigrated(player: Player): boolean
+	local profile = profiles[player]
+	return profile ~= nil and (not EC.Unified or profile.migratedV1 == true)
 end
 
 -- True if this player's data is real (loaded from the DataStore) and can be saved.
@@ -456,6 +469,7 @@ function DataService.init()
 		save(player)
 		profiles[player] = nil
 		unsaveable[player] = nil
+		spendLocks[player] = nil
 	end)
 	game:BindToClose(function()
 		local pending = 0
