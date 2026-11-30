@@ -3,8 +3,8 @@
 
 	Turn it on and the server steers your car down the middle of its lane, matches the jam's speed
 	and keeps a safe gap to whatever is ahead (NPC, another player, roadwork, a train). Touch the
-	controls (WASD, arrows, a gamepad stick, the mobile drive buttons) and you have the wheel back
-	at once. It never changes lanes and never chooses where you go: the traffic still decides that
+	drive controls (whatever the host game sends as "input": WASD and the arrow keys today) and
+	you have the wheel back at once. It never changes lanes and never chooses where you go: the traffic still decides that
 	(DRIVE AWAY, matches and shuffles move you exactly as before, and Auto Drive carries on from
 	wherever you land).
 
@@ -20,11 +20,13 @@
 	  We listen (read only) to the host's RoadRageEvent: any non-zero "input" (keyboard, gamepad and
 	  touch all arrive there) or a "reset" turns Auto Drive off on the spot. The host's CHAOS still
 	  lands on an auto-driver: a Spin is left alone while it lasts, and a Brake / EMP aimed at them
-	  pauses Auto Drive for the host's stop time so the car really stops.
+	  (from within the host's ability range) pauses Auto Drive for the host's stop time so the car
+	  really stops.
 
 	Fair play (Config.AutoDrive)
 	  - Never during a commute race: a car that finishes the commute by itself is an AFK payout.
-	  - Turns itself off after MaxMinutes, so nobody idles all night earning the host's driving cash.
+	  - Turns itself off after MaxMinutes, and can't come back on until the player has driven
+	    themselves again, so nobody idles all night earning the host's driving cash.
 	  - Speed never above MaxSpeed (the jam's crawl) and never above the jam's own speed there.
 	  - Only for server-simulated cars (Road_Rage_V2's). A car whose physics the client owns can't be
 	    driven from here, so the button answers "not available in this car".
@@ -63,9 +65,11 @@ local AutoDriveService = {}
 --   pausedUntil (Brake/EMP), lastPauseAt, progressS, progressAt (stuck check)
 -- }
 local drivers = {}
+local mustDrive = {} -- [Player] = true after a timeout, until they send real drive input
 local toggleLimit = RateLimiter.new(3, 2)
-local senseParams = RaycastParams.new()
-senseParams.FilterType = Enum.RaycastFilterType.Include
+local senseList = {} -- folders that can hold something in front of us (refreshSenseList)
+local castParams = RaycastParams.new()
+castParams.FilterType = Enum.RaycastFilterType.Include
 local groundParams = RaycastParams.new()
 groundParams.FilterType = Enum.RaycastFilterType.Exclude
 
@@ -86,7 +90,7 @@ local function refreshSenseList()
 			end
 		end
 	end
-	senseParams.FilterDescendantsInstances = list
+	senseList = list
 end
 
 -- The constraints the host's arcade rig drives the car with, or nil for any other car kit.
@@ -123,6 +127,9 @@ local function blocker(player: Player): string?
 	if CommuteService.getRunInfo(player).state == "driving" then
 		return "commute"
 	end
+	if mustDrive[player] then
+		return "drivefirst"
+	end
 	return nil
 end
 
@@ -141,6 +148,7 @@ local function start(player: Player)
 		speed = 0,
 		yaw = 0,
 		pausedUntil = 0,
+		spinUntil = 0,
 		lastPauseAt = -math.huge,
 		progressS = nil,
 		progressAt = now,
@@ -172,12 +180,29 @@ end
 
 -- Free road ahead of the front bumper, measured along the lane (so it follows bends), up to
 -- AC.SenseRange. A few short box casts from lane point to lane point.
-local function gapAhead(lane, s: number, frontS: number, lateral: number): number
+local function gapAhead(lane, s: number, half: number, lateral: number, model: Model): number
 	local path = lane.path
-	local step = AC.SenseRange / AC.SenseSegments
+	-- Our own car is in RageCars: cast through every folder except it, plus every OTHER player car.
+	-- The cast starts at our own centre (inside our excluded car) because a box cast ignores parts it
+	-- already overlaps when it starts: starting at the bumper would miss a car right on it.
+	local include = {}
+	for _, inst in senseList do
+		if model:IsDescendantOf(inst) then
+			for _, child in inst:GetChildren() do
+				if child ~= model then
+					table.insert(include, child)
+				end
+			end
+		else
+			table.insert(include, inst)
+		end
+	end
+	castParams.FilterDescendantsInstances = include
+	local frontS = s + half
+	local step = (AC.SenseRange + half) / AC.SenseSegments
 	local width = Config.Map.LaneWidth * AC.SenseWidth
 	local size = Vector3.new(width, AC.SenseHeight, 1)
-	local fromS = frontS
+	local fromS = s
 	for _ = 1, AC.SenseSegments do
 		local toS = math.min(fromS + step, path.length - 0.5)
 		if toS <= fromS + 0.1 then
@@ -187,9 +212,9 @@ local function gapAhead(lane, s: number, frontS: number, lateral: number): numbe
 		local b = LaneMath.cframeAt(path, toS, lateral, AC.SenseHeight / 2 + 0.5)
 		local offset = b.Position - a.Position
 		if offset.Magnitude > 0.1 then
-			local hit = workspace:Blockcast(CFrame.lookAt(a.Position, b.Position), size, offset, senseParams)
+			local hit = workspace:Blockcast(CFrame.lookAt(a.Position, b.Position), size, offset, castParams)
 			if hit then
-				return (fromS - frontS) + hit.Distance
+				return math.max(0, (fromS - frontS) + hit.Distance)
 			end
 		end
 		fromS = toS
@@ -200,13 +225,17 @@ end
 -- 10 Hz: work out where to steer and how fast to go. Cheap enough for a full server.
 local function plan(player: Player, d, now: number)
 	local reason = blocker(player)
-	if reason then
+	if reason and reason ~= "drivefirst" then
 		stop(player, reason)
 		return
 	end
 	if now - d.since > AC.MaxMinutes * 60 then
+		mustDrive[player] = true
 		stop(player, "timeout")
 		return
+	end
+	if now < d.spinUntil then
+		return -- spun by CHAOS: don't call that "wrong way", let the spin finish
 	end
 	local model, root = VehicleService.getVehicle(player)
 	local track = TrafficService.getTrack(player)
@@ -238,7 +267,7 @@ local function plan(player: Player, d, now: number)
 	local half = VehicleService.getLength(model) / 2
 	local right = laneDir:Cross(Vector3.yAxis)
 	local lateral = (root.Position - centre):Dot(right)
-	local gap = gapAhead(lane, s, s + half + 0.5, lateral)
+	local gap = gapAhead(lane, s, half, lateral, model)
 	local cap = math.min(AC.MaxSpeed, TrafficService.crawlSpeedAt(lane, s) + AC.CrawlMargin)
 	local target = math.clamp((gap - AC.StopGap) * AC.GapGain, 0, cap)
 	if s >= path.length - AC.EndMargin then
@@ -268,11 +297,11 @@ local function drive(player: Player, d, now: number)
 	if not force or not turn then
 		return
 	end
-	if not force.Enabled or not turn.Enabled then
-		return -- a sabotage push/spin has paused the rig (VehicleService.pauseConstraints)
-	end
-	if math.abs(turn.AngularVelocity.Y - AC.HostSpinYaw) < 0.01 then
-		return -- the host's CHAOS Spin is running: don't steer out of it
+	if not force.Enabled or not turn.Enabled or math.abs(turn.AngularVelocity.Y - AC.HostSpinYaw) < 0.01 then
+		-- A sabotage push/spin has paused the rig (VehicleService.pauseConstraints), or the host's
+		-- CHAOS Spin is running: don't steer out of it, and give the car a moment to settle after.
+		d.spinUntil = now + AC.SpinSettle
+		return
 	end
 	local forward = flat(root.CFrame.LookVector)
 	local planar = root.AssemblyLinearVelocity * Vector3.new(1, 0, 1)
@@ -298,8 +327,9 @@ local function watchHost()
 	end
 	remote.OnServerEvent:Connect(function(player, action, a, b)
 		if action == "input" then
-			if drivers[player] and typeof(a) == "number" and typeof(b) == "number" and a == a and b == b then
+			if typeof(a) == "number" and typeof(b) == "number" and a == a and b == b then
 				if math.abs(a) > AC.InputDeadzone or math.abs(b) > AC.InputDeadzone then
+					mustDrive[player] = nil -- they drove themselves: Auto Drive may come back on
 					stop(player, "input")
 				end
 			end
@@ -308,8 +338,11 @@ local function watchHost()
 		elseif action == "ability" and typeof(a) == "string" and typeof(b) == "number" and b == b then
 			local pause = AC.HostStopSeconds[a]
 			local target = Players:GetPlayerByUserId(b)
-			local d = target and drivers[target]
-			if pause and d then
+			local d = target and target ~= player and drivers[target]
+			local _, fromRoot = VehicleService.getVehicle(player)
+			local _, toRoot = if target then VehicleService.getVehicle(target) else nil
+			local inRange = fromRoot and toRoot and (fromRoot.Position - toRoot.Position).Magnitude <= AC.HostAbilityRange
+			if pause and d and inRange then
 				-- We can't see whether the host accepted it (cash, protection), so a spammer with no cash
 				-- could fake it: one pause per target per PauseCooldown keeps that harmless.
 				local now = os.clock()

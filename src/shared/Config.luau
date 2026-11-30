@@ -339,7 +339,7 @@ Config.AutoDrive = {
 	Enabled = true,
 	Key = Enum.KeyCode.Q, -- toggle (keyboard)
 	GamepadKey = Enum.KeyCode.ButtonR3,
-	MaxMinutes = 10, -- turns itself off after this, so nobody idles all night on the host's driving cash
+	MaxMinutes = 10, -- turns itself off after this, and stays off until you've driven yourself (no AFK cash)
 	MaxSpeed = 24, -- studs/s, never faster (Config.Jam.CrawlMax)
 	CrawlMargin = 2, -- may go this much over the jam's crawl speed where it is, to keep up with the car ahead
 	StopGap = 5, -- studs of clear road kept to whatever is ahead (bumper to bumper)
@@ -361,7 +361,9 @@ Config.AutoDrive = {
 	GroundProbe = 2.4,
 	HostSpinYaw = 7, -- the AngularVelocity.Y the host writes during a CHAOS Spin
 	HostStopSeconds = { Brake = 3, EMP = 5 }, -- CHAOS that stops a car, and for how long
-	PauseCooldown = 6, -- one Brake / EMP pause per target per this many seconds
+	PauseCooldown = 8, -- one Brake / EMP pause per target per this many seconds (the host's protection window)
+	HostAbilityRange = 180, -- studs: the host's CHAOS range, so a far-away fake ability packet can't pause anyone
+	SpinSettle = 1, -- seconds after a spin before Auto Drive judges which way the car faces
 	InputDeadzone = 0.05,
 	-- What's ahead: box casts along the lane through these folders (Workspace.RoadRage or Workspace)
 	SenseFolders = { "TrafficCars", "RageCars", "SurpriseRoadwork", "FreightTrain" },
