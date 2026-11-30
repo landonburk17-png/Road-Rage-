@@ -21,10 +21,10 @@ When proposing a feature, name the pillar it serves and the 10-second clip it cr
 | `src/client` | `StarterPlayer.StarterPlayerScripts.RoadRage` | `Main.client`, `Controllers/*` |
 | `default.project.json` | Rojo mapping | `src/` is the source of truth, not the place file |
 
-Server boot order (`Main.server.luau`): DataService → TrafficService → RageService → CommuteService → SabotageService → JamService → StateService. VehicleService and DemoMapBuilder are helpers.
+Server boot order (`Main.server.luau`): DataService → TrafficService → RageService → CommuteService → SabotageService → JamService → MatchService → StateService. VehicleService and DemoMapBuilder are helpers.
 Client controllers (`Main.client.luau`): HudController, ShopController, EffectsController, InputController, VoiceRageController, TrafficVisualsController, JamController, plus the `UI` helper module.
 
-**The jam is the core game** (`Config.Jam`, `JamService`, `JamController`): bumper-to-bumper stop-and-go traffic, a neighbours card for players within voice range, quick chat, DRIVE AWAY (the lane ahead parts), tune out, auto-join beside another player, window up/down with 🍩 snacks and 💦 water balloons (`Config.Window`), and the 🚨 fender-bender standstill cleared by a honk chorus (`Config.Standstill`). See "The jam" in `docs/GAME_DESIGN.md`.
+**The jam is the core game** (`Config.Jam`, `JamService`, `JamController`): bumper-to-bumper stop-and-go traffic, a neighbours card for players within voice range, quick chat, DRIVE AWAY (the lane ahead parts), tune out, auto-join beside another player, window up/down with 🍩 snacks and 💦 water balloons (`Config.Window`), and the 🚨 fender-bender standstill cleared by a honk chorus (`Config.Standstill`). **Looking to chat** (`Config.Match`, `MatchService`) is the chat-room layer on top: players who flip 🔍 are paired by the server and the traffic brings them together (lane parting or a shuffle), with DRIVE AWAY as a free skip. Matchmaking and anything that places players must use lane distance (`TrafficService.getTrack`, `distanceOnLane`), never world axes: roads curve and cross over each other. See "The jam" in `docs/GAME_DESIGN.md`.
 
 ## The host game: Road_Rage_V2 (lives in the place file, not in this repo)
 These are the team's own scripts. This repo is an add-on to them. Don't rewrite them unless the user asks.

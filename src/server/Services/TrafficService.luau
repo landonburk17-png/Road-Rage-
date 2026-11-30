@@ -15,6 +15,11 @@
 	  - Jam mode (Config.Jam.Enabled): traffic is packed bumper to bumper and every NPC's speed is
 	    capped by a stop-and-go wave that rolls backwards up the road, out of phase per lane.
 	    openEscape() makes the cars ahead of a player pull aside, so they can DRIVE AWAY.
+	  - Courtesy (Config.Jam.Yield*): drift toward the next lane and the NPC beside you there slides
+	    over and holds back, so the jam always leaves you room to move around.
+	  - partLane() / paceAhead() / crawlSpeedAt() are the tools MatchService uses to bring two
+	    "looking to chat" players together. Everything works in lane distance (s), never world axes,
+	    so it follows whatever shape the road takes.
 ]]
 
 local CollectionService = game:GetService("CollectionService")
@@ -61,6 +66,8 @@ local cars = {} -- see spawnCar for the fields of a car
 local tracks = {} -- [Player] = { player, model, road, lane, s, v, length, at }
 local blockers = {} -- { { id, road, laneIndex (nil = all lanes), s, sEnd, untilTime, kind, parts } }
 local sirens = {} -- [Player] = os.clock() time the siren ends
+local noCourtesy = {} -- [Player] = true: NPCs don't make room for this player (commute racers)
+local drifting = {} -- [Player] = { side, since }: how long they've been off-centre toward one side
 local densityMultiplier, densityUntil = 1, 0
 local standstillFrom, standstillUntil = 0, 0 -- JamService's fender bender: the whole jam stops
 local surgeUntil, surgeSpeed = 0, 0 -- ...then flows for a moment
@@ -459,6 +466,11 @@ local function spawnCar(lane, s: number, personality, force: boolean?)
 		partedUntil = 0, -- pulled aside for a player's DRIVE AWAY (openEscape)
 		partSide = 0, -- -1 = left, 1 = right, 0 = in lane
 		partedBy = nil,
+		paceUntil = 0, -- held to paceSpeed (MatchService: keeps two matched players level)
+		paceSpeed = 0,
+		yieldUntil = 0, -- making room for a player drifting into this lane (applyCourtesy)
+		yieldSide = 0, -- -1 / 1 = slide that way while yielding, 0 = stay in lane
+		yieldBrake = false,
 		holdUntil = 0, -- prefilled cars survive the bubble check until the player is tracked
 		wobblePhase = rng:NextNumber(0, math.pi * 2),
 		-- bookkeeping
@@ -761,6 +773,51 @@ local function applySirens(now: number)
 	end
 end
 
+-- "The traffic makes space for you": a player who drifts toward the next lane gets let in. The NPC
+-- level with them in that lane slides away from them, and it and the one behind hold back, so a
+-- gap opens where the player is heading. Paid sabotage convoys (pinned) never yield, and racers
+-- get no courtesy (noCourtesy): in a commute, traffic is still the villain.
+local function applyCourtesy(now: number)
+	if not (JAM and JC.YieldEnabled) then
+		return
+	end
+	local threshold = Config.Map.LaneWidth * JC.YieldLateral
+	for player, track in tracks do
+		local lateral = track.lateral
+		if noCourtesy[player] or math.abs(lateral) < threshold then
+			drifting[player] = nil
+			continue
+		end
+		local side = if lateral > 0 then 1 else -1
+		-- Room is made for a lane change, not for parking on the line: after YieldMaxSeconds off-centre
+		-- the lane beside you carries on, until you've been back in the middle of yours.
+		local drift = drifting[player]
+		if not drift or drift.side ~= side then
+			drift = { side = side, since = now }
+			drifting[player] = drift
+		end
+		if now - drift.since > JC.YieldMaxSeconds then
+			continue
+		end
+		local target = track.road.lanes[track.lane.index + side]
+		if not target then
+			continue
+		end
+		local s = TrafficService.distanceOnLane(target, track.position) + track.v * (now - track.at)
+		for _, car in cars do
+			if not car.dead and not car.flung and not car.pinned and car.lane == target and not car.toLane and now >= car.partedUntil then
+				local ds = car.s - s
+				local level = (car.length + track.length) / 2 + 2
+				if ds > -(level + JC.YieldBehind) and ds < level then
+					car.yieldUntil = now + JC.YieldSeconds
+					car.yieldSide = if ds > -level then side else 0
+					car.yieldBrake = ds <= 0 -- a car that's mostly ahead just keeps rolling out of the way
+				end
+			end
+		end
+	end
+end
+
 local function targetCFrame(car, now: number): CFrame
 	local cframe = LaneMath.cframeAt(car.lane.path, car.s, car.lateral, car.height)
 	if car.toLane then
@@ -813,6 +870,7 @@ end
 
 local function simStep(dt: number, now: number)
 	applySirens(now)
+	applyCourtesy(now)
 	local occupancy = buildOccupancy(now)
 	for _, car in cars do
 		if car.dead or car.flung then
@@ -863,6 +921,13 @@ local function simStep(dt: number, now: number)
 		-- After the jam cap, so it still bites in the jam: holds the lane behind it to your speed.
 		if now < car.rubberUntil then
 			desired = math.min(desired, car.rubberSpeed)
+		end
+		if now < car.paceUntil then
+			desired = math.min(desired, car.paceSpeed)
+		end
+		local yielding = now < car.yieldUntil
+		if yielding and car.yieldBrake then
+			desired = math.min(desired, JC.YieldSpeed)
 		end
 		local stopped = now < car.crashedUntil or now < car.stallUntil or parted
 		if stopped then
@@ -927,6 +992,8 @@ local function simStep(dt: number, now: number)
 			targetLateral = car.partSide * JC.EscapeSideOffset
 		elseif now < car.sirenSlowUntil and not car.toLane then
 			targetLateral = 5
+		elseif yielding and not car.toLane then
+			targetLateral = car.yieldSide * JC.YieldSideOffset
 		end
 		local lateralRate = if car.partSide ~= 0 then JC.EscapePartSpeed else 6
 		car.lateral += math.clamp(targetLateral - car.lateral, -lateralRate * dt, lateralRate * dt)
@@ -964,8 +1031,12 @@ local function updateTracks(now: number)
 				end
 			end
 			if best then
-				local _, forward = LaneMath.sample(best.lane.path, best.s)
+				local centre, forward = LaneMath.sample(best.lane.path, best.s)
 				best.v = root.AssemblyLinearVelocity:Dot(forward)
+				-- How far off the lane centre they are (+ = toward the next lane to the right).
+				local right = forward:Cross(Vector3.yAxis)
+				best.lateral = if right.Magnitude > 1e-3 then (position - centre):Dot(right.Unit) else 0
+				best.position = position
 				best.length = VehicleService.getLength(model)
 				best.at = now
 				best.player = player
@@ -1084,6 +1155,16 @@ local function cleanup(now: number)
 	for player, untilTime in sirens do
 		if now >= untilTime or not player.Parent then
 			sirens[player] = nil
+		end
+	end
+	for player in noCourtesy do
+		if not player.Parent then
+			noCourtesy[player] = nil
+		end
+	end
+	for player in drifting do
+		if not player.Parent then
+			drifting[player] = nil
 		end
 	end
 end
@@ -1474,6 +1555,85 @@ function TrafficService.openEscape(player: Player, duration: number, dryRun: boo
 		setBlinker(car, side)
 	end
 	return #ahead
+end
+
+-- How far along `lane` a world position is. The one place that turns a position into lane distance
+-- for other services (MatchService compares two players on one lane with it), so a change to how
+-- roads measure distance only has to be made here.
+function TrafficService.distanceOnLane(lane, position: Vector3): number
+	return (LaneMath.project(lane.path, position))
+end
+
+-- Makes the NPCs between fromS and toS in a lane pull aside and wait (the same move as DRIVE AWAY),
+-- for `duration` seconds or until `owner` is past them. MatchService calls it every tick to keep a
+-- corridor open between two matched players. side: -1 / 1 forces which way they pull over, nil uses
+-- the Drive Away rule (edge lanes onto the shoulder, middle lanes split both ways). A car that's
+-- already aside keeps its side, so repeated calls never make it swing back and forth.
+-- Returns how many cars are aside. Paid sabotage convoys (pinned) don't move.
+function TrafficService.partLane(lane, fromS: number, toS: number, duration: number, owner: Player?, side: number?): number
+	local now = os.clock()
+	local laneCount = #lane.road.lanes
+	local count = 0
+	for _, car in cars do
+		if not car.dead and not car.flung and not car.pinned and car.lane == lane and not car.toLane and car.s > fromS and car.s < toS then
+			if car.partSide == 0 then
+				local pick = side
+				if not pick then
+					if laneCount == 1 or lane.index == laneCount then
+						pick = 1
+					elseif lane.index == 1 then
+						pick = -1
+					else
+						pick = if car.id % 2 == 1 then 1 else -1
+					end
+				end
+				car.partSide = pick
+				setBlinker(car, pick)
+			end
+			car.partedUntil = math.max(car.partedUntil, now + duration)
+			car.partedBy = owner
+			count += 1
+		end
+	end
+	return count
+end
+
+-- Holds the NPCs up to `range` studs ahead of a player (in their lane) to `speed` for `duration`
+-- seconds. Call it again to keep it going. Returns how many cars it reached.
+function TrafficService.paceAhead(player: Player, range: number, speed: number, duration: number): number
+	local track = tracks[player]
+	if not track then
+		return 0
+	end
+	local now = os.clock()
+	local trackS = track.s + track.v * (now - track.at)
+	local count = 0
+	for _, car in cars do
+		if not car.dead and not car.flung and not car.pinned and car.lane == track.lane then
+			local ds = car.s - trackS
+			if ds > 0 and ds < range then
+				car.paceUntil = now + duration
+				car.paceSpeed = speed
+				count += 1
+			end
+		end
+	end
+	return count
+end
+
+-- The speed NPC traffic is allowed at distance s in a lane right now (the jam's stop-and-go wave,
+-- fender bender and surge included). Outside jam mode it's just the lane's speed limit.
+function TrafficService.crawlSpeedAt(lane, s: number): number
+	if not JAM then
+		return lane.speedLimit
+	end
+	return jamCap({ s = s, lane = lane }, os.clock())
+end
+
+-- Should NPCs make room when this player drifts toward the next lane? (JamService turns it off
+-- for commute racers.)
+function TrafficService.setCourtesy(player: Player, on: boolean)
+	noCourtesy[player] = if on then nil else true
 end
 
 -- Packs NPC cars around distance s on a road (every lane), leaving a pocket at (keepLane, keepS).

@@ -8,13 +8,16 @@
 	    menu never show.
 	  - 💨 DRIVE AWAY: the traffic ahead pulls aside so you can leave someone you don't like.
 	  - 🚗 JOIN THE JAM when you're not in traffic.
+	  - 🔍 LOOKING TO CHAT (MatchService): a pill above the neighbour card that is both the toggle and
+	    the status line (in the queue, match found and where they are, chatting). Your match's car
+	    gets a 💬 marker you can see from far away, and DRIVE AWAY turns into ⏭ SKIP.
 	  - WINDOW up/down (⬆ / ⬇), and per-neighbour 🍩 snack / 💦 water balloon buttons (window to window).
 	  - The 🚨 fender bender banner: the whole jam is stopped, honk together to clear it.
 	  - Quick-chat bubbles over other players' cars, and toasts when someone pulls up, honks at
 	    you, or drives away.
 
 	Everything here is an intent: the server (JamService) checks and decides. State arrives in the
-	4 Hz State packet as `state.jam`.
+	4 Hz State packet as `state.jam` (and `state.match` for looking to chat).
 ]]
 
 local Debris = game:GetService("Debris")
@@ -35,6 +38,7 @@ local player = Players.LocalPlayer
 local C = UI.Colors
 local JC = Config.Jam
 local WC = Config.Window
+local MC = Config.Match
 local isTouch = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
 local SIDE_ARROWS = { left = "◀", right = "▶", ahead = "▲", behind = "▼" }
 local NUMBER_KEYS = {
@@ -56,6 +60,9 @@ local controllers = nil
 local refs = {}
 local rows = {}
 local jamState = nil
+local matchState = nil -- state.match: looking to chat (nil when Config.Match is off)
+local marker = nil -- the 💬 BillboardGui over our match's car
+local seekSentAt = -math.huge -- our last toggle, so a double tap can't flip it straight back
 local onRoad = false
 local chatOpen = false
 local bubbles = {} -- [userId] = BillboardGui
@@ -151,6 +158,20 @@ end
 
 function Jam.toggleWindow()
 	send("window")
+end
+
+-- 🔍 Looking to chat on / off. While matched, off means "leave this chat" (your match keeps looking).
+function Jam.toggleSeek()
+	local m = matchState
+	if not m then
+		return -- matchmaking is off (Config.Match.Enabled)
+	end
+	local now = os.clock()
+	if now - seekSentAt < MC.SeekToggleCooldown + 0.3 then
+		return
+	end
+	seekSentAt = now
+	send("seek", not m.seeking)
 end
 
 -- Keyboard shortcut: snack / balloon the nearest driver right beside you.
@@ -307,6 +328,25 @@ local function build()
 		rows[i] = entry
 	end
 
+	-- 🔍 Looking to chat: one pill above the card. It's the toggle and the status line in one, so it
+	-- needs no slot in the button columns (a fourth round button doesn't fit a landscape phone).
+	refs.matchPill = UI.button({
+		Name = "LookingToChat",
+		Text = "",
+		AnchorPoint = Vector2.new(1, 1),
+		Position = panelPosition - UDim2.fromOffset(0, card.Size.Y.Offset / 2 + 8),
+		Size = UDim2.fromOffset(340, 46),
+		BackgroundColor3 = Color3.fromRGB(60, 66, 80),
+		TextScaled = false,
+		TextSize = 14,
+		TextWrapped = true,
+		Font = UI.BodyFont,
+		Visible = false,
+		Parent = gui,
+	})
+	UI.new("UIPadding", { PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8), Parent = refs.matchPill })
+	refs.matchPill.Activated:Connect(Jam.toggleSeek)
+
 	-- Two columns everywhere: one column of 10 lines is taller than a landscape phone screen.
 	local columns = 2
 	local lineHeight = if isTouch then 30 else 34
@@ -353,10 +393,106 @@ local function build()
 	end
 end
 
+-- "120 studs ahead, 1 lane left": where your match is, from the server's lane maths.
+local function whereText(m): string
+	if m.gap == nil then
+		return "somewhere else in the jam"
+	end
+	local parts = {}
+	local distance = math.abs(m.gap)
+	if distance >= 15 then
+		table.insert(parts, string.format("%s %d studs %s", if m.gap > 0 then "▲" else "▼", distance, if m.gap > 0 then "ahead" else "behind"))
+	end
+	local lanes = m.laneOffset or 0
+	if lanes ~= 0 then
+		table.insert(parts, string.format("%d lane%s %s", math.abs(lanes), if math.abs(lanes) == 1 then "" else "s", if lanes > 0 then "right ▶" else "left ◀"))
+	end
+	return if #parts > 0 then table.concat(parts, ", ") else "right here"
+end
+
+-- The 💬 marker over your match's car, visible from far away and through traffic.
+local function refreshMarker(m)
+	local car = if m and m.userId and typeof(m.car) == "Instance" and m.car:IsA("BasePart") and m.car:IsDescendantOf(workspace) then m.car else nil
+	if not car then
+		if marker then
+			marker:Destroy()
+			marker = nil
+		end
+		return
+	end
+	if not marker then
+		marker = UI.new("BillboardGui", {
+			Name = "RoadRageMatchMarker",
+			Size = UDim2.fromOffset(200, 40),
+			StudsOffset = Vector3.new(0, 14, 0),
+			AlwaysOnTop = true,
+			MaxDistance = MC.MarkerDistance,
+			LightInfluence = 0,
+		})
+		local label = UI.label({
+			Name = "Label",
+			Size = UDim2.fromScale(1, 1),
+			BackgroundColor3 = Color3.fromRGB(30, 110, 70),
+			BackgroundTransparency = 0.15,
+			Parent = marker,
+		})
+		UI.corner(14).Parent = label
+		UI.stroke(C.Good, 2).Parent = label
+		UI.new("UIPadding", { PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8), Parent = label })
+		marker.Parent = player:FindFirstChildOfClass("PlayerGui") -- BillboardGuis don't render inside a ScreenGui
+	end
+	marker.Adornee = car
+	marker.Label.Text = "💬 " .. tostring(m.name)
+end
+
+local function refreshMatch()
+	local m = matchState
+	local pill = refs.matchPill
+	refreshMarker(m)
+	-- Hidden behind the chat panel (same slot) and during a commute (you can't be matched while racing).
+	local commuteState = hud().state and hud().state.commute and hud().state.commute.state or "none"
+	pill.Visible = m ~= nil and not chatOpen and (m.seeking or commuteState == "none")
+	if not m then
+		return
+	end
+	local key = if isTouch then "" else "  [" .. Config.Controls.Seek.Name .. "]"
+	local tap = if isTouch then "tap" else Config.Controls.Seek.Name
+	local skipKey = if isTouch then "💨" else Config.Controls.DriveAway.Name
+	local voice = if m.mic then " 🎙" else ""
+	if m.state == "idle" then
+		local others = m.others or 0
+		local waiting = if others == 1 then "\n1 driver is looking right now" elseif others > 1 then string.format("\n%d drivers are looking right now", others) else ""
+		pill.Text = "🔍 FIND SOMEONE TO CHAT WITH" .. key .. waiting
+		pill.BackgroundColor3 = if others > 0 then Color3.fromRGB(40, 120, 200) else Color3.fromRGB(60, 66, 80)
+	elseif m.state == "paused" then
+		pill.Text = "🔍 Looking is paused\nHop in a car (and finish your commute) to be matched"
+		pill.BackgroundColor3 = Color3.fromRGB(80, 70, 64)
+	elseif m.state == "searching" then
+		local line = if (m.others or 0) > 0 then "Finding you a match" else "Waiting for another driver to look"
+		pill.Text = string.format("🔍 %s  %s\n%s to stop looking", line, formatSeconds(m.waited or 0), tap)
+		pill.BackgroundColor3 = Color3.fromRGB(40, 120, 200)
+	elseif m.state == "merging" then
+		local hint
+		if m.gap == nil then
+			hint = "the traffic is shuffling you together"
+		elseif m.gap > 0 then
+			hint = "the lane is parting: drive up"
+		else
+			hint = "ease off, they're coming to you"
+		end
+		pill.Text = string.format("💬 %s%s: %s\n%s  ·  %s = skip", m.name, voice, whereText(m), hint, skipKey)
+		pill.BackgroundColor3 = Color3.fromRGB(200, 130, 30)
+	else
+		pill.Text = string.format("💬 Chatting with %s%s  %s\n%s = skip  ·  %s = leave", m.name, voice, formatSeconds(m.seconds or 0), skipKey, tap)
+		pill.BackgroundColor3 = Color3.fromRGB(30, 130, 80)
+	end
+end
+
 function Jam.refresh()
 	if not refs.gui then
 		return
 	end
+	refreshMatch()
 	local s = jamState
 	local neighbors = if s then s.neighbors or {} else {}
 	refs.card.Visible = #neighbors > 0 and not chatOpen
@@ -472,7 +608,11 @@ function Jam.refresh()
 	if s then
 		local keyHint = if isTouch then "" else "\n[" .. Config.Controls.DriveAway.Name .. "]"
 		local rage = hud().state and hud().state.rage or 0
-		if s.escapeReady then
+		if matchState and matchState.userId and (matchState.skipIn or 0) <= 0 then
+			-- Matched: Drive Away is a free skip (you both go back in the queue).
+			refs.awayButton.Text = "⏭\nSKIP" .. keyHint
+			refs.awayButton.BackgroundColor3 = Color3.fromRGB(200, 130, 30)
+		elseif s.escapeReady then
 			refs.awayButton.Text = "💨\nDRIVE\nAWAY" .. keyHint
 			refs.awayButton.BackgroundColor3 = Color3.fromRGB(230, 120, 30)
 		else
@@ -536,6 +676,10 @@ local function watchBlocks()
 					local id = blockedUserId(who)
 					if id then
 						blockedIds[id] = if blocked then true else nil
+						-- Blocked the driver you're matched with: pass on the match right away.
+						if blocked and matchState and matchState.userId == id then
+							send("pass", id)
+						end
 					end
 				end)
 			end
@@ -768,6 +912,62 @@ function EVENTS.Tuned(data)
 	end
 end
 
+-- Looking to chat (MatchService)
+
+function EVENTS.MatchFound(data)
+	if blockedIds[data.userId] then
+		send("pass", data.userId) -- someone you blocked in the Roblox menu: never matched with you
+		return
+	end
+	hud().banner("💬 MATCH FOUND: " .. tostring(data.name), C.Good, 2.5)
+	hud().toast("🚦 The traffic is bringing you together. Look for the 💬 over their car", C.Good)
+end
+
+function EVENTS.Shuffled(data)
+	if data.moved then
+		hud().banner("🔀 The jam shuffled you in next to " .. tostring(data.name), C.Good, 2.2)
+	else
+		hud().toast("🔀 The jam shuffled " .. tostring(data.name) .. " in next to you", C.Good)
+	end
+end
+
+function EVENTS.MatchTogether(data)
+	local how
+	if data.mic then
+		how = "Say hi, your mics are live 🎙"
+	elseif chatBlocked() then
+		how = "Honk 📯 or pass a 🍩 to say hi"
+	elseif isTouch then
+		how = "Tap 💬 for quick chat"
+	else
+		how = "Press " .. Config.Controls.QuickChat.Name .. " for quick chat"
+	end
+	hud().toast(string.format("💬 You're next to %s. %s", tostring(data.name), how), C.Good)
+end
+
+local MATCH_ENDINGS = {
+	skipped = "⏭ Skipped %s.",
+	theySkipped = "💨 %s moved on.",
+	left = "👋 You left the chat with %s.",
+	theyLeft = "👋 %s stopped looking.",
+	theyGone = "🚗 %s is out of the jam.",
+	paused = "🔍 Your match with %s is off while you're out of the jam.",
+	drifted = "🌊 You and %s drifted apart.",
+	fellThrough = "🤷 The match with %s fell through.",
+}
+
+function EVENTS.MatchEnded(data)
+	local text = MATCH_ENDINGS[data.reason]
+	if not text then
+		return -- "passed": we passed on it ourselves (a blocked player), nothing to say
+	end
+	text = string.format(text, tostring(data.name))
+	if data.seeking and data.reason ~= "paused" then
+		text ..= " Finding you someone new 🔍"
+	end
+	hud().toast(text, C.Muted)
+end
+
 function EVENTS.Buddy(data)
 	hud().toast(string.format("🤝 Jam buddies with %s! +💢%d for sticking together", data.name, data.cash), C.Cash)
 end
@@ -784,6 +984,7 @@ function Jam.start(ctx)
 
 	Remotes.event("State").OnClientEvent:Connect(function(state)
 		jamState = state.jam
+		matchState = state.match
 		onRoad = state.onRoad == true
 		Jam.refresh()
 	end)

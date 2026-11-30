@@ -42,6 +42,14 @@ Quick chat is a custom preset system, so Roblox's [preset-system guidelines](htt
 - Lines are gameplay statements: no greetings, farewells, questions or end punctuation, under 25 characters.
 - **By May 2027, Roblox wants preset phrases moved to [Quick Words](https://create.roblox.com/docs/chat/quick-words)**, which are set up in Creator Hub (Configure → Chat → Quick Words) and show in the Roblox chat window. No code API for sending one or drawing it as a bubble over a car is documented yet, so this needs a decision (and a fresh look at the docs) before then. It's in the Status table in `GAME_DESIGN.md`.
 
+### Looking to chat (`MatchService`, `Config.Match`)
+Matchmaking never needs voice and never touches audio. It only decides who ends up next to whom.
+- Players opt in with the 🔍 toggle. Nobody who didn't ask is ever matched or moved.
+- A pair is only made when `JamService.canTalk` says they can actually talk: both have voice (`AudioDeviceInput`), or `TextChatService:CanUsersChatAsync` allows it. A player with no voice and chat off is told matching can't help them and pointed at honks and snacks.
+- The server can't read Roblox block lists, so the client passes on a match with someone it has blocked (`JamAction "pass"`), and that pair is never matched again that session. **Check in a live server** that `CanUsersChatAsync` also returns false for blocked pairs; the client pass covers it either way.
+- Tune-outs are respected both ways, and a tune-out made while the traffic is still bringing two players together drops the match as "fell through".
+- A matched pair prefers voice with voice and text with text (`SameMicBonus`), but mixed pairs still match and use quick chat.
+
 ### Window up / window down (`JamService`, `Config.Window`)
 - V or the WINDOW button. Windows start **down** (the jam is social).
 - **Up:** JamService puts an `AudioFilter` (`Lowpass12dB`, `MuffleFrequency` Hz) between your `AudioDeviceInput` and every `Wire` leaving it (found with `GetConnectedWires("Output")` plus a search of your Player and Character), so you sound like you're behind glass. **Down:** the filter's `Bypass = true`. It re-routes again after a respawn, because the default voice setup wires a fresh `AudioEmitter`.

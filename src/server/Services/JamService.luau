@@ -25,6 +25,9 @@
 	  - Fender bender (Config.Standstill): every few minutes the whole jam stops dead. A HONK CHORUS
 	    from enough different players clears it early, and the jam surges forward after.
 
+	  - Hooks for MatchService ("looking to chat"): registerAction, setSkipHook, canTalk, placeBeside.
+	    While you're matched, DRIVE AWAY is a free skip.
+
 	Pillars: 1 (the jam traps you), 2 (every neighbour is a frenemy), 3 (Drive Away spends rage),
 	4 (the jam parting as you leave is the clip), 5 (quick chat + honks work without voice).
 
@@ -87,6 +90,10 @@ local chatChecking = {} -- [Player] = true while a background CanUserChatAsync r
 local pairChatAllowed = {} -- [Player sender] = { [Player listener] = { ok, untilTime } } cached CanUsersChatAsync
 local filteredLines = {} -- [Player sender] = { [line id] = filtered text } (TextService, once per sender)
 local chatReadyAt = {} -- [Player] = os.clock() when their next quick-chat line is allowed
+
+local talkChecking = {} -- ["lowId:highId"] = true while a CanUsersChatAsync check for that pair is running
+local extraActions = {} -- [action name] = handler(player, arg): JamAction intents owned by other services
+local skipHook = nil -- MatchService: (player, commit) -> boolean. Is this Drive Away a free skip?
 
 local windowBubbleAt = {} -- [Player toggler] = { [Player viewer] = os.clock() of the last window bubble shown }
 
@@ -252,6 +259,30 @@ local function shuffled(list)
 	return copy
 end
 
+-- A free spot right beside `buddy`: level with them one lane over (either side), or just behind
+-- them if both side lanes are taken by players. Returns (lane, s) or nil.
+local function spotBeside(player: Player, buddy: Player)
+	local track = TrafficService.getTrack(buddy)
+	local _, root = VehicleService.getVehicle(buddy)
+	if not track or not root then
+		return nil, nil
+	end
+	local options = {}
+	for _, offset in shuffled({ -1, 1 }) do
+		local lane = track.road.lanes[track.lane.index + offset]
+		if lane then
+			table.insert(options, { lane = lane, s = TrafficService.distanceOnLane(lane, root.Position) })
+		end
+	end
+	table.insert(options, { lane = track.lane, s = track.s - 30 })
+	for _, option in options do
+		if option.s > 20 and option.s < option.lane.path.length - 40 and not playerNear(option.lane, option.s, player) then
+			return option.lane, option.s
+		end
+	end
+	return nil, nil
+end
+
 -- Where to drop a joining player: right beside someone already in the jam (the whole point),
 -- or behind them if both side lanes are taken, or anywhere in the first part of the road.
 -- Returns (lane, s, buddy?).
@@ -273,22 +304,9 @@ local function pickJoinSpot(player: Player, road)
 		end
 	end
 	for _, buddy in shuffled(candidates) do
-		local track = TrafficService.getTrack(buddy)
-		local _, root = VehicleService.getVehicle(buddy)
-		if track and root then
-			local options = {}
-			for _, offset in shuffled({ -1, 1 }) do
-				local lane = road.lanes[track.lane.index + offset]
-				if lane then
-					table.insert(options, { lane = lane, s = (LaneMath.project(lane.path, root.Position)) })
-				end
-			end
-			table.insert(options, { lane = track.lane, s = track.s - 30 })
-			for _, option in options do
-				if option.s > 20 and not playerNear(option.lane, option.s, player) then
-					return option.lane, option.s, buddy
-				end
-			end
+		local lane, s = spotBeside(player, buddy)
+		if lane then
+			return lane, s, buddy
 		end
 	end
 	local lanes = shuffled(road.lanes)
@@ -340,13 +358,42 @@ function JamService.join(player: Player, auto: boolean?): boolean
 	return true
 end
 
+-- The traffic shuffles `player` in right beside `buddy` (MatchService: two matched players who are
+-- too far apart to drive to each other). Same landing as joining the jam: the spot is cleared, traffic
+-- is packed around it, and the car is teleported by the server. Never moves a racer.
+function JamService.placeBeside(player: Player, buddy: Player): boolean
+	if not JC.Enabled or not VehicleService.getVehicle(player) or inCommute(player) then
+		return false
+	end
+	local track = TrafficService.getTrack(buddy)
+	local lane, s = spotBeside(player, buddy)
+	if not track or not lane then
+		return false
+	end
+	TrafficService.clearSpot(lane, s, JC.JoinPocket)
+	TrafficService.prefillAround(track.road, s, JC.PrefillRadius, lane, s, player)
+	if not VehicleService.placeOnLane(player, LaneMath.cframeAt(lane.path, s)) then
+		return false
+	end
+	offRoadSince[player] = nil
+	joinedJamAt[player] = os.clock()
+	return true
+end
+
 --------------------------------------------------------------------------------------------------
 -- Drive Away
 --------------------------------------------------------------------------------------------------
 
 local function driveAway(player: Player)
+	-- Matched through "looking to chat"? Then this is a SKIP: always free, and MatchService puts
+	-- both players back in the queue. (false while the skip cooldown runs: then it's a normal Drive Away.)
+	local skipping = skipHook ~= nil and skipHook(player, false)
 	if not VehicleService.getVehicle(player) or not TrafficService.getTrack(player) then
-		toast(player, "You're not stuck in traffic right now 🚗")
+		if skipping then
+			skipHook(player, true)
+		else
+			toast(player, "You're not stuck in traffic right now 🚗")
+		end
 		return
 	end
 	local now = os.clock()
@@ -354,11 +401,16 @@ local function driveAway(player: Player)
 		return
 	end
 	if TrafficService.openEscape(player, JC.EscapeDuration, true) == 0 then
-		toast(player, "💨 The lane ahead is already clear. Floor it!")
+		if skipping then
+			lastEscape[player] = now
+			skipHook(player, true) -- nothing to part, but the skip still counts
+		else
+			toast(player, "💨 The lane ahead is already clear. Floor it!")
+		end
 		return -- nothing to part: don't burn the charge or the rage
 	end
 	local free = now >= (escapeReadyAt[player] or 0)
-	if not free and not RageService.spend(player, JC.EscapeRageCost) then
+	if not free and not skipping and not RageService.spend(player, JC.EscapeRageCost) then
 		toast(player, string.format(
 			"💨 Drive Away recharging (%ds), or build %d rage to force it",
 			math.ceil(escapeReadyAt[player] - now),
@@ -373,7 +425,9 @@ local function driveAway(player: Player)
 
 	local parted = TrafficService.openEscape(player, JC.EscapeDuration)
 	-- Racers only get the parted lane, not the shove: Drive Away is for leaving people, not a free Nitro.
-	local boost = if inCommute(player) then 0 else JC.EscapeBoost
+	-- Same for a skip made while the free charge is recharging: the lane parts, but no shove.
+	local paidWithRage = not free and not skipping
+	local boost = if inCommute(player) or (skipping and not free) then 0 else JC.EscapeBoost
 	local serverPhysics = boost > 0
 		and VehicleService.applyServerPhysics(player, "push", {
 			boost = boost,
@@ -384,8 +438,12 @@ local function driveAway(player: Player)
 		duration = 1.2,
 		serverPhysics = serverPhysics,
 		parted = parted,
-		paidWithRage = not free,
+		paidWithRage = paidWithRage,
+		skipped = skipping,
 	})
+	if skipping then
+		skipHook(player, true)
+	end
 end
 
 --------------------------------------------------------------------------------------------------
@@ -1089,6 +1147,8 @@ local function onAction(player: Player, action: any, arg: any)
 		if speaker and speaker ~= player then
 			setTunedOut(player, speaker, not isTunedOut(player, speaker))
 		end
+	elseif extraActions[action] then
+		extraActions[action](player, arg)
 	end
 end
 
@@ -1252,6 +1312,7 @@ local function scan()
 		if root and seat then
 			cars[player] = { position = root.Position, seatCFrame = seat.CFrame }
 		end
+		TrafficService.setCourtesy(player, not inCommute(player)) -- racers get no room made for them
 		autoJoin(player, model, now)
 	end
 	for _, player in Players:GetPlayers() do
@@ -1354,6 +1415,63 @@ end
 
 function JamService.isTunedOut(listener: Player, speaker: Player): boolean
 	return isTunedOut(listener, speaker)
+end
+
+-- Lets another service own a JamAction intent (MatchService: "seek", "pass"). The handler runs
+-- after JamAction's type check and rate limit, and must still validate its own argument.
+function JamService.registerAction(action: string, handler: (Player, any) -> ())
+	extraActions[action] = handler
+end
+
+-- MatchService's say in DRIVE AWAY: hook(player, false) answers "would this be a free skip?",
+-- hook(player, true) carries the skip out.
+function JamService.setSkipHook(hook: (Player, boolean) -> boolean)
+	skipHook = hook
+end
+
+-- Has voice (an AudioDeviceInput under the Player)? Voice is 13+ and age-checked by Roblox.
+function JamService.hasMic(player: Player): boolean
+	return player:FindFirstChildOfClass("AudioDeviceInput") ~= nil
+end
+
+-- Can this player talk to anyone at all: by voice, or by quick chat (Roblox chat permissions)?
+-- nil = Roblox hasn't answered yet. Never yields.
+function JamService.canSocialise(player: Player): boolean?
+	if JamService.hasMic(player) then
+		return true
+	end
+	local chat = chatAllowed[player]
+	if not chat or os.clock() >= chat.untilTime then
+		refreshChat(player)
+	end
+	return if chat then chat.ok else nil
+end
+
+-- Could these two actually talk: both on voice, or Roblox lets them see each other's chat
+-- (TextChatService:CanUsersChatAsync, which also covers age groups and parental controls)?
+-- Never yields: nil means "asking Roblox, try again in a moment".
+function JamService.canTalk(a: Player, b: Player): boolean?
+	if JamService.hasMic(a) and JamService.hasMic(b) then
+		return true
+	end
+	local first, second = a, b
+	if b.UserId < a.UserId then
+		first, second = b, a
+	end
+	local byListener = pairChatAllowed[first]
+	local known = cachedChatAnswer(byListener and byListener[second])
+	if known ~= nil then
+		return known
+	end
+	local key = first.UserId .. ":" .. second.UserId
+	if not talkChecking[key] then
+		talkChecking[key] = true
+		task.spawn(function()
+			canChatWith(first, second) -- never throws: chatAnswer wraps the web call in pcall
+			talkChecking[key] = nil
+		end)
+	end
+	return nil
 end
 
 --------------------------------------------------------------------------------------------------

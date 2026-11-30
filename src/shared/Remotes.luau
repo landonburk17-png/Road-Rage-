@@ -6,6 +6,9 @@
 	Server -> client:  State, Standings, Announce, Effect, JamEvent
 	Client -> server:  Honk, VoiceRage, ActivateRage, StartCommute, JamAction, BuyItem (RemoteFunction)
 
+	JamAction carries every jam intent as (action, arg): chat, escape, join, window, snack, balloon,
+	tune, and MatchService's seek / pass. JamEvent carries the jam's and the matchmaker's one-off events.
+
 	Every client -> server message is type-checked and rate-limited on the server.
 ]]
 
