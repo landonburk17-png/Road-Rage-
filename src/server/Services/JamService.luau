@@ -377,8 +377,13 @@ function JamService.placeBeside(player: Player, buddy: Player): boolean
 		return false
 	end
 	local track = TrafficService.getTrack(buddy)
+	-- Only into the jam: a buddy downtown (or on an exit ramp) would make this a free way past the
+	-- exit gates. They drive back out, or the match waits.
+	if not track or not TrafficService.isJamRoad(track.road) then
+		return false
+	end
 	local lane, s = spotBeside(player, buddy)
-	if not track or not lane then
+	if not lane then
 		return false
 	end
 	TrafficService.clearSpot(lane, s, JC.JoinPocket)
@@ -1025,19 +1030,26 @@ end
 -- Fender bender: the whole jam stops; a honk chorus clears it
 --------------------------------------------------------------------------------------------------
 
-local function playersOnRoad()
+-- In the jam right now: on the jam road, or on a ramp lane right beside it (an exit's lane before its
+-- gate). Not downtown: downtown keeps moving in a fender bender.
+local function inJam(player: Player): boolean
+	local track = TrafficService.getTrack(player)
+	return track ~= nil and (TrafficService.isJamRoad(track.road) or TrafficService.isBesideJam(track))
+end
+
+local function playersInJam()
 	local list = {}
 	for _, player in Players:GetPlayers() do
-		if TrafficService.getTrack(player) then
+		if inJam(player) then
 			table.insert(list, player)
 		end
 	end
 	return list
 end
 
--- Honkers needed right now: never more than the players still on the road (people leave mid-jam).
+-- Honkers needed right now: never more than the players still in the jam (people leave mid-jam).
 local function chorusNeeded(jam): number
-	return math.max(1, math.min(jam.needed, #playersOnRoad()))
+	return math.max(1, math.min(jam.needed, #playersInJam()))
 end
 
 local function chorusHonkers(jam, now: number)
@@ -1066,9 +1078,9 @@ local function finishStandstill(chorus)
 			end
 		end
 	end
-	-- Only the people who were in it (or are on the road now) hear that it's over.
+	-- Only the people who were in it (or are in the jam now) hear that it's over.
 	local audience = table.clone(jam.notified)
-	for _, player in playersOnRoad() do
+	for _, player in playersInJam() do
 		audience[player] = true
 	end
 	for player in audience do
@@ -1083,7 +1095,7 @@ end
 
 local function onStandstillHonk(player: Player)
 	local jam = standstill
-	if not jam or not TrafficService.getTrack(player) then
+	if not jam or not inJam(player) then
 		return
 	end
 	local now = os.clock()
@@ -1117,7 +1129,7 @@ local function standstillTick(now: number, nextAt: number): number
 	if now < nextAt then
 		return nextAt
 	end
-	local onRoad = playersOnRoad()
+	local onRoad = playersInJam()
 	if #onRoad < SC.MinPlayersOnRoad then
 		return now + SC.RetryDelay -- nobody to strand right now: check again soon
 	end
@@ -1257,17 +1269,25 @@ local function updatePairings(player: Player, list, now: number)
 			local track = TrafficService.getTrack(player)
 			-- Pay only if you've actually crept forward since the last payout (two parked alts earn nothing).
 			-- One way only: you earn nothing beside someone you tuned out, but they still earn beside
-			-- you, so the mute stays invisible to them.
+			-- you, so the mute stays invisible to them. Progress is measured along the jam (a ramp lane
+			-- beside it counts at the spot level with you), and only on the road it was last measured
+			-- on: distances on two roads can't be compared.
+			local road, s = TrafficService.jamSpot(track)
+			if track and not road then
+				road, s = track.road, track.s
+			end
 			if
 				track
 				and TrafficService.getTrack(other)
 				and not isTunedOut(player, other)
-				and (record.lastS == nil or track.s - record.lastS >= JC.BuddyMinProgress)
+				and (record.lastS == nil or (road == record.lastRoad and s - record.lastS >= JC.BuddyMinProgress))
 			then
 				payBuddy(player, other, (ticks - record.paid) * JC.BuddyCash, not record.everPaid)
 				record.everPaid = true
 			end
-			record.lastS = if track then track.s else record.lastS
+			if track then
+				record.lastS, record.lastRoad = s, road
+			end
 			record.paid = ticks
 		end
 	end
@@ -1419,7 +1439,7 @@ function JamService.getState(player: Player)
 	local readyAt = escapeReadyAt[player] or 0
 	local jam = standstill
 	local standstillInfo = nil
-	if jam and TrafficService.getTrack(player) then
+	if jam and inJam(player) then
 		standstillInfo = {
 			endsIn = math.max(0, math.ceil(jam.endsAt - now)),
 			opensIn = math.max(0, math.ceil(jam.opensAt - now)),

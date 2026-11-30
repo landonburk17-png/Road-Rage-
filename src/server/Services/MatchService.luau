@@ -189,15 +189,25 @@ local function shuffle(match, g, now: number)
 		return
 	end
 	local a, b = match.a, match.b
+	-- A driver on a ramp lane beside the jam (downtown's exits and on-ramps share its asphalt) is
+	-- measured at their spot on the jam road, so a step onto that lane changes nothing here.
+	local aRoad, aS = TrafficService.jamSpot(g.track)
+	local bRoad, bS = TrafficService.jamSpot(g.otherTrack)
+	local sameJam = aRoad ~= nil and aRoad == bRoad
 	local aFirst = true -- g is from a's point of view
 	if g.track and not g.otherTrack then
 		aFirst = false -- b isn't on the road: b moves
 	elseif g.sameRoad and g.gap < 0 then
 		aFirst = false -- b is behind a: b moves up
+	elseif not g.sameRoad and sameJam and bS < aS then
+		aFirst = false -- the same, with one of them beside the jam
 	end
 	-- Never lift someone past a paid roadblock, train or convoy: a match isn't a free counter to a
 	-- bought sabotage. They wait it out (or the match is dropped at GiveUpAfter).
 	if g.sameRoad and TrafficService.paidObstacleBetween(g.track.road, g.track.s, g.track.s + g.gap) then
+		return
+	end
+	if not g.sameRoad and sameJam and TrafficService.paidObstacleBetween(aRoad, aS, bS) then
 		return
 	end
 	local order = if aFirst then { { a, b }, { b, a } } else { { b, a }, { a, b } }
