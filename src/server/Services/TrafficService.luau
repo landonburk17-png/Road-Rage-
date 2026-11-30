@@ -112,6 +112,7 @@ local rootFolder: Instance = workspace
 local carsFolder: Instance = workspace
 local templates = {} -- optional custom NPC car models: ServerStorage.RoadRage.NpcCars
 local jamRoads = {} -- [road] = true: highways while the jam is on (stop-and-go cap, fender benders)
+local lastJamSpots = setmetatable({}, { __mode = "k" }) -- [Player] = { road, lane, s, at }: last spot on a jam road
 local hardCap = MAX_CARS_HARD -- forced spawns (paid convoys) only stop here; raised when the map has a downtown
 -- Live NPCs per budget: the jam (highways) and downtown (ramps and streets) each have their own cap,
 -- so a busy downtown never thins the jam out. A car moves between them when it changes road.
@@ -1139,6 +1140,16 @@ local function landingClear(car, link, now: number, tight: boolean, reach: numbe
 	local roomTo = link.toS + (reach or car.length / 2) -- the far end of the room it needs
 	local margin = if tight then 0 else 6
 	local queueAt = math.huge -- with reach: where the nearest stopped thing past toS starts
+	-- With reach: the soonest this car could get to the hand-over (flat out from its speed now). A car
+	-- past toS that's driving off and will be clear of the landing stretch before then doesn't hold it
+	-- back; it only counts if it's rolling into a queue (below). The hand-over's own tight check still
+	-- stops anyone landing on top of a car that braked after all.
+	local arrive = math.huge
+	if reach then
+		local d = math.max(0, link.fromS - car.s)
+		local a = math.max(car.personality.accel, 0.5)
+		arrive = (math.sqrt(car.v * car.v + 2 * a * d) - car.v) / a
+	end
 	for _, blocker in blockers do
 		if blocker.road == lane.road and (blocker.laneIndex == nil or blocker.laneIndex == lane.index) then
 			if blocker.kind ~= "Signal" and blocker.s - car.length < roomTo and blocker.sEnd + car.length > from then
@@ -1154,7 +1165,13 @@ local function landingClear(car, link, now: number, tight: boolean, reach: numbe
 			local s = if other.lane == lane then other.s elseif other.toLane == lane then other.s + other.toOffset else nil
 			if s then
 				if s + other.length / 2 + margin > from and s - other.length / 2 - margin < to then
-					return false
+					local leaving = reach ~= nil
+						and s > link.toS
+						and other.v >= QUEUE_SPEED
+						and (to + margin - (s - other.length / 2)) / other.v < arrive
+					if not leaving then
+						return false
+					end
 				end
 				if reach and s > link.toS and other.v < QUEUE_SPEED then
 					queueAt = math.min(queueAt, s - other.length / 2)
@@ -1578,6 +1595,9 @@ local function updateTracks(now: number)
 				best.player = player
 				best.model = model
 				fresh[player] = best
+				if jamRoads[best.road] then
+					lastJamSpots[player] = { road = best.road, lane = best.lane, s = best.s, at = now }
+				end
 			end
 		end
 	end
@@ -2460,7 +2480,13 @@ function TrafficService.jamSpot(track): (any, number?)
 	if track.road.kind ~= "ramp" then
 		return nil, nil
 	end
-	local position = track.position or (LaneMath.sample(track.lane.path, track.s))
+	return TrafficService.jamSpotAt(track.position or (LaneMath.sample(track.lane.path, track.s)))
+end
+
+-- The spot (road, s) on the nearest jam-road lane within 2.5 lane widths of a world position (height
+-- counted, so a road above or below doesn't match), or nil. For a car off the lanes right beside the
+-- jam (a ramp lane, the shoulder, the verge).
+function TrafficService.jamSpotAt(position: Vector3): (any, number?)
 	local bestRoad, bestS, bestDistance = nil, nil, Config.Map.LaneWidth * 2.5
 	for road in jamRoads do
 		for _, lane in road.lanes do
@@ -2473,10 +2499,36 @@ function TrafficService.jamSpot(track): (any, number?)
 	return bestRoad, bestS
 end
 
+-- Where a player last was on a jam road (road, s, lane), if it was within maxAge seconds; nil
+-- otherwise. For someone off the lanes just now (a RESET, the verge, round an on-ramp's bend), so
+-- leaving the jam for a moment is never a way past a paid obstacle that was ahead of them.
+function TrafficService.recentJamSpot(player: Player, maxAge: number): (any, number?, any)
+	local spot = lastJamSpots[player]
+	if spot and os.clock() - spot.at <= maxAge then
+		return spot.road, spot.s, spot.lane
+	end
+	return nil, nil, nil
+end
+
 -- Is this driver on a ramp lane right beside a jam road (see jamSpot)? For the jam's purposes
 -- they're still in it.
 function TrafficService.isBesideJam(track): boolean
 	return track ~= nil and not jamRoads[track.road] and TrafficService.jamSpot(track) ~= nil
+end
+
+-- How fast a lane's traffic is really moving around distance s: the NPCs' average speed within
+-- `radius`, never more than the jam's own cap there (crawlSpeedAt), which is also the answer when
+-- there are none. A queue behind roadwork counts as stopped, whatever the wave says.
+function TrafficService.trafficSpeedAt(lane, s: number, radius: number): number
+	local cap = TrafficService.crawlSpeedAt(lane, s)
+	local total, count = 0, 0
+	for _, car in cars do
+		if not car.dead and not car.flung and car.lane == lane and math.abs(car.s - s) <= radius then
+			total += car.v
+			count += 1
+		end
+	end
+	return if count > 0 then math.min(cap, total / count) else cap
 end
 
 function TrafficService.getRoads()

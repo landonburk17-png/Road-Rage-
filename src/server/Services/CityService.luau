@@ -63,6 +63,8 @@ local SEND_BACK_EVERY = 3 -- seconds: at most one send-back per player this ofte
 local RETURN_STEP = 20 -- studs to step back when the spot to return a player to is taken
 local RETURN_PLAYER_GAP = 24 -- studs: never return a car this close to another player's car in that lane
 local CLOSED_TOAST = "⛔ Downtown's closed! Back into the jam you go 🚗"
+local SIDE_TOAST = "🚧 No skipping the jam on the ramp lane! Back where you were 🚗"
+local SIDE_SPEED_RADIUS = 30 -- studs either side: the cars right beside a driver set the jam's pace
 
 local CityService = {}
 
@@ -79,6 +81,7 @@ local passes = {} -- [Player] = true: came downtown through an open gate (or an 
 local justPlaced = {} -- { { lane, s, at } }: where players were just put back (their tracks lag a moment)
 local lastMain = {} -- [Player] = { lane, s, at }: their last spot on the jam road
 local sentBackAt = {} -- [Player] = os.clock() of their last send-back
+local sideRuns = {} -- [Player] = { s, at }: how far along the jam a driver on a ramp lane beside it may be
 
 --------------------------------------------------------------------------------------------------
 -- Traffic lights
@@ -350,7 +353,7 @@ end
 -- bit of it), and tells them why. Never onto roadwork, a train, a paid convoy or another player's
 -- car: it tries every lane at that distance, then steps back (never ahead: no shortcut through
 -- here) toward the start of the road until a spot is free.
-local function sendBack(player: Player, track, now: number)
+local function sendBack(player: Player, track, now: number, message: string?)
 	if now - (sentBackAt[player] or -math.huge) < SEND_BACK_EVERY then
 		return
 	end
@@ -404,7 +407,35 @@ local function sendBack(player: Player, track, now: number)
 			end
 		end
 		table.insert(justPlaced, { lane = spotLane, s = s, at = now })
-		Effect:FireClient(player, "Toast", { text = CLOSED_TOAST })
+		Effect:FireClient(player, "Toast", { text = message or CLOSED_TOAST })
+	end
+end
+
+-- On a ramp lane right beside the jam without a pass (an exit before its shut gate, an on-ramp's last
+-- stretch: they share the jam's asphalt) a driver may roll along with the jam, but not drive past it,
+-- or that lane would be a way round the traffic. Their allowance starts where they left the jam and
+-- grows as fast as the jam beside them is really moving (a queue behind roadwork counts as stopped);
+-- more than SideLaneSlack past it and they go back to where they left.
+local function checkSideRun(player: Player, track, now: number)
+	local road, s = TrafficService.jamSpot(track)
+	if not road then
+		return -- not beside the jam here (round a ramp's bend): the patrol's other rules apply
+	end
+	local run = sideRuns[player]
+	if not run then
+		local left = lastMain[player]
+		local fromS = s
+		if left and left.lane.road == road and now - left.at < CITY.ReturnMemorySeconds then
+			fromS = math.min(left.s, s)
+		end
+		run = { s = fromS, at = now }
+		sideRuns[player] = run
+	end
+	local lane = road.lanes[#road.lanes] -- the right lane: the one the ramps run beside
+	run.s += TrafficService.trafficSpeedAt(lane, s, SIDE_SPEED_RADIUS) * (now - run.at)
+	run.at = now
+	if s > run.s + CITY.SideLaneSlack then
+		sendBack(player, track, now, SIDE_TOAST)
 	end
 end
 
@@ -421,6 +452,7 @@ local function patrol()
 			local road = track.road
 			if road == main then
 				passes[player] = nil
+				sideRuns[player] = nil
 				lastMain[player] = { lane = track.lane, s = track.s, at = now }
 			elseif road.kind ~= "highway" and not passes[player] then
 				local gate = gates[road.name]
@@ -431,12 +463,16 @@ local function patrol()
 						passes[player] = true
 					elseif track.s > gate.s + 2 then
 						sendBack(player, track, now) -- past a shut gate
+					elseif not passable then
+						checkSideRun(player, track, now) -- no driving past the jam on the exit lane
 					end
 				elseif exits[road.name] then
 					passes[player] = true -- an exit without a gate is always open
 				elseif onRamps[road] then
 					if track.s < onRamps[road] - 5 then
 						sendBack(player, track, now) -- up an on-ramp the wrong way
+					else
+						checkSideRun(player, track, now) -- or past the jam on its last stretch
 					end
 				else
 					sendBack(player, track, now) -- a downtown street, reached some other way
@@ -513,6 +549,7 @@ function CityService.start()
 		passes[player] = nil
 		lastMain[player] = nil
 		sentBackAt[player] = nil
+		sideRuns[player] = nil
 	end)
 	if next(gates) ~= nil then
 		task.spawn(runGates)

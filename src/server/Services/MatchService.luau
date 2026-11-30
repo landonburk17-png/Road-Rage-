@@ -182,6 +182,24 @@ end
 -- Bringing a pair together
 --------------------------------------------------------------------------------------------------
 
+-- Where a player is along the jam (road, s), for the paid-obstacle rule: on it or on a ramp lane
+-- beside it (TrafficService.jamSpot), on the shoulder or verge right beside it (no track there, so
+-- their car's position), or else where they last were in it, if that was within LastSpotMemory (a
+-- RESET, round an on-ramp's bend). nil for someone who hasn't been in the jam lately.
+local function jamSpotOf(player: Player, track)
+	local road, s = TrafficService.jamSpot(track)
+	if not road and not track then
+		local _, root = VehicleService.getVehicle(player)
+		if root then
+			road, s = TrafficService.jamSpotAt(root.Position)
+		end
+	end
+	if not road then
+		road, s = TrafficService.recentJamSpot(player, Config.Jam.LastSpotMemory)
+	end
+	return road, s
+end
+
 -- The traffic shuffles one of them in beside the other. The one who isn't on the road moves first,
 -- then the one behind (so nobody loses ground). Each player can only be shuffled every ShuffleCooldown.
 local function shuffle(match, g, now: number)
@@ -189,10 +207,10 @@ local function shuffle(match, g, now: number)
 		return
 	end
 	local a, b = match.a, match.b
-	-- A driver on a ramp lane beside the jam (downtown's exits and on-ramps share its asphalt) is
-	-- measured at their spot on the jam road, so a step onto that lane changes nothing here.
-	local aRoad, aS = TrafficService.jamSpot(g.track)
-	local bRoad, bS = TrafficService.jamSpot(g.otherTrack)
+	-- Both are measured along the jam (jamSpotOf), so stepping off its lanes (onto a ramp lane beside
+	-- it or the shoulder, or out of the car with a RESET) changes nothing here.
+	local aRoad, aS = jamSpotOf(a, g.track)
+	local bRoad, bS = jamSpotOf(b, g.otherTrack)
 	local sameJam = aRoad ~= nil and aRoad == bRoad
 	local aFirst = true -- g is from a's point of view
 	if g.track and not g.otherTrack then
@@ -200,7 +218,7 @@ local function shuffle(match, g, now: number)
 	elseif g.sameRoad and g.gap < 0 then
 		aFirst = false -- b is behind a: b moves up
 	elseif not g.sameRoad and sameJam and bS < aS then
-		aFirst = false -- the same, with one of them beside the jam
+		aFirst = false -- the same, with one of them off the jam's lanes
 	end
 	-- Never lift someone past a paid roadblock, train or convoy: a match isn't a free counter to a
 	-- bought sabotage. They wait it out (or the match is dropped at GiveUpAfter).

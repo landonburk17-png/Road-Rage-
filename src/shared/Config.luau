@@ -56,6 +56,10 @@ Config.City = {
 	GateOpenSeconds = 45, -- an opened gate stays up at least this long, then closes once nobody is under it
 	GateMaxHoldSeconds = 15, -- ...or this much later regardless, so parking under the arm can't hold it open
 	ReturnMemorySeconds = 120, -- a player found downtown without a pass goes back to their last jam spot from this long ago at most (else the nearest)
+	-- On a ramp lane beside the jam without a pass (an exit before its shut gate, an on-ramp's last
+	-- stretch) you may roll along with the jam, not drive past it: this many studs ahead of how far the
+	-- jam beside you moved since you left it, and you go back to where you left.
+	SideLaneSlack = 25,
 
 	-- Traffic lights: the NS and EW streets take turns.
 	GreenSeconds = 16,
@@ -183,6 +187,10 @@ Config.Jam = {
 	AutoRejoinAfterOffRoad = 8, -- 0 = off
 	RejoinMemory = 20,
 	RejoinMaxDistance = 60, -- studs from the nearest lane
+	-- Seconds a player's last spot in the jam still counts after they leave its lanes (a RESET, the
+	-- verge): no match shuffle or rejoin puts them past a paid obstacle that was ahead of that spot.
+	-- At least as long as the longest paid obstacle lasts (a convoy, 30 s).
+	LastSpotMemory = 30,
 	JoinPocket = 32, -- studs kept free of NPCs (centre to centre) where a joining car lands
 	PrefillRadius = 160, -- fill this much jam around a player who joins, so they never land in an empty road
 	JoinEndMargin = 400, -- never join someone this close to the end of the road

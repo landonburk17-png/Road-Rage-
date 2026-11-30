@@ -296,8 +296,15 @@ end
 
 -- Where to drop a joining player: right beside someone already in the jam (the whole point),
 -- or behind them if both side lanes are taken, or anywhere in the first part of the road.
+-- Someone back moments after leaving the jam (a RESET, off the road) is never dropped past a paid
+-- roadblock, train or convoy that was ahead of where they left it: that would dodge what was bought
+-- on them. If that leaves nowhere else, they go back where they left (or a little behind).
 -- Returns (lane, s, buddy?).
 local function pickJoinSpot(player: Player, road)
+	local lastRoad, lastS, lastLane = TrafficService.recentJamSpot(player, JC.LastSpotMemory)
+	local function pastObstacle(s: number): boolean
+		return lastRoad == road and s > lastS and TrafficService.paidObstacleBetween(road, lastS, s)
+	end
 	local candidates = {}
 	for _, other in Players:GetPlayers() do
 		local track = if other ~= player then TrafficService.getTrack(other) else nil
@@ -318,7 +325,7 @@ local function pickJoinSpot(player: Player, road)
 	end
 	for _, buddy in shuffled(candidates) do
 		local lane, s = spotBeside(player, buddy)
-		if lane then
+		if lane and not pastObstacle(s) then
 			return lane, s, buddy
 		end
 	end
@@ -327,8 +334,27 @@ local function pickJoinSpot(player: Player, road)
 		local lane = lanes[rng:NextInteger(1, #lanes)]
 		local s = rng:NextNumber(150, math.max(200, road.length * 0.35))
 		-- Same rule as spotBeside: never onto roadwork or a train crossing, never by deleting a paid convoy.
-		if not playerNear(lane, s, player) and TrafficService.canPlaceAt(lane, s, JC.JoinPocket) then
+		if not pastObstacle(s) and not playerNear(lane, s, player) and TrafficService.canPlaceAt(lane, s, JC.JoinPocket) then
 			return lane, s, nil
+		end
+	end
+	if lastRoad == road then
+		local order = { lastLane }
+		for _, lane in road.lanes do
+			if lane ~= lastLane then
+				table.insert(order, lane)
+			end
+		end
+		for step = 0, 6 do
+			local s = lastS - step * 20
+			if s <= 20 then
+				break
+			end
+			for _, lane in order do
+				if s < lane.path.length - 40 and not playerNear(lane, s, player) and TrafficService.canPlaceAt(lane, s, JC.JoinPocket) then
+					return lane, s, nil
+				end
+			end
 		end
 	end
 	return nil, nil, nil
