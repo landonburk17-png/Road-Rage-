@@ -7,7 +7,8 @@
 	get rounded into curves. Maps.City is the default: one long jammed highway that wraps around a
 	small downtown on all four sides (so the jam always looks onto it), then climbs back over its own
 	start, crosses a river bridge and ends through a tunnel. Two exits lead into the downtown grid
-	(traffic lights, sidewalks, buildings) and two on-ramps lead back out. Maps.Winding and
+	(traffic lights, sidewalks, buildings) and two on-ramps lead back out. Every street is split at
+	each crossing (one road per block side), so NPCs can turn at every intersection. Maps.Winding and
 	Maps.Straight are the older single-highway maps (their pieces are in Layouts).
 
 	DemoMapBuilder turns a map into asphalt, barriers, bridges, tunnels and lane waypoints.
@@ -108,7 +109,8 @@ export type Map = {
 	roads: { RoadSpec },
 	blocks: { { number } }?, -- city blocks for buildings: { x1, z1, x2, z2 } from the map origin
 	-- Street ends that lead somewhere specific: "<street>_<N|S|E|W>" (the direction that road
-	-- drives) = road name. Every other street end turns onto the crossing street by itself.
+	-- drives) = road name. Every other street end carries on, or turns onto a crossing street or an
+	-- on-ramp, by itself (RoadNetwork works it out).
 	streetNext: { [string]: string }?,
 }
 
@@ -162,6 +164,9 @@ function RoadLayout.fromPoints(points: { Point }, defaultRadius: number?): (Vect
 end
 
 -- Downtown: a compact 2x2-block grid. Avenues run north-south, streets east-west, all two-way.
+-- Each is split at every crossing into one segment per block side, named <street>-<n> (A0-1 is
+-- avenue A0 from the first street to the second), so every intersection is a road end where NPCs
+-- choose to go straight on or turn.
 local AVENUES = { 0, 200, 400 } -- x
 local STREETS = { -600, -800, -1000 } -- z (south to north)
 
@@ -194,16 +199,17 @@ local function cityMap(): Map
 	-- Exits and on-ramps: one per side, each a short one-lane ramp along the highway's right
 	-- shoulder (downtown is always on the right) that curves off to a street corner. Ramps start or
 	-- end in the middle of the intersection they join, so traffic flows straight on.
-	-- Exit 1 (west side, s ~1,200) and Exit 2 (east side, s ~2,500) lead in; the on-ramps (north
-	-- side, s ~1,950, and south side, s ~3,350) lead out. So downtown is a shortcut forward AND a
-	-- way back: from Exit 2 you can rejoin the jam 550 studs behind.
+	-- Exit 1 (west side, s ~1,000) and Exit 2 (east side, s ~2,400) lead in; the on-ramps (north
+	-- side, s ~2,100, and south side, s ~3,350) lead out. So downtown is a shortcut forward AND a
+	-- way back: from Exit 2 you can rejoin the jam about 300 studs behind. The exits are gated
+	-- (Config.City.ExitsGated): CityService.getShortcuts() has the exact distances.
 	table.insert(roads, {
 		name = "Exit 1",
 		kind = "ramp",
 		lanes = 1,
 		speedLimit = 40,
 		radius = 50,
-		next = "E800_E",
+		next = "E800-1_E",
 		points = { { x = -121, z = -560 }, { x = -121, z = -793 }, { x = 0, z = -793 } },
 	})
 	table.insert(roads, {
@@ -222,7 +228,7 @@ local function cityMap(): Map
 		lanes = 1,
 		speedLimit = 40,
 		radius = 50,
-		next = "E800_W",
+		next = "E800-2_W",
 		points = { { x = 521, z = -980 }, { x = 521, z = -807 }, { x = 400, z = -807 } },
 	})
 	table.insert(roads, {
@@ -235,24 +241,29 @@ local function cityMap(): Map
 		nextLane = "right",
 		points = { { x = 193, z = -600 }, { x = 193, z = -479 }, { x = 80, z = -479 } },
 	})
-	-- Streets and avenues. Each becomes two one-lane roads, <name>_N/_S or <name>_E/_W.
+	-- Streets and avenues, one segment per block side. Each segment becomes two one-lane roads,
+	-- <name>_N/_S or <name>_E/_W (A0-1_N drives north up the first block of A0).
 	for _, x in AVENUES do
-		table.insert(roads, {
-			name = "A" .. x,
-			kind = "street",
-			speedLimit = 35,
-			signalGroup = "NS",
-			points = { { x = x, z = STREETS[1] }, { x = x, z = STREETS[#STREETS] } },
-		})
+		for k = 1, #STREETS - 1 do
+			table.insert(roads, {
+				name = "A" .. x .. "-" .. k,
+				kind = "street",
+				speedLimit = 35,
+				signalGroup = "NS",
+				points = { { x = x, z = STREETS[k] }, { x = x, z = STREETS[k + 1] } },
+			})
+		end
 	end
 	for _, z in STREETS do
-		table.insert(roads, {
-			name = "E" .. -z,
-			kind = "street",
-			speedLimit = 35,
-			signalGroup = "EW",
-			points = { { x = AVENUES[1], z = z }, { x = AVENUES[#AVENUES], z = z } },
-		})
+		for k = 1, #AVENUES - 1 do
+			table.insert(roads, {
+				name = "E" .. -z .. "-" .. k,
+				kind = "street",
+				speedLimit = 35,
+				signalGroup = "EW",
+				points = { { x = AVENUES[k], z = z }, { x = AVENUES[k + 1], z = z } },
+			})
+		end
 	end
 	local blocks = {}
 	for i = 1, #AVENUES - 1 do
@@ -263,8 +274,9 @@ local function cityMap(): Map
 	return {
 		roads = roads,
 		blocks = blocks,
-		-- The middle avenue feeds both on-ramps, so downtown traffic drains back into the jam.
-		streetNext = { A200_N = "On-ramp N", A200_S = "On-ramp S" },
+		-- The middle avenue runs straight into both on-ramps, so downtown traffic drains back into the
+		-- jam (cars on E600 and E1000 can also turn onto them).
+		streetNext = { ["A200-2_N"] = "On-ramp N", ["A200-1_S"] = "On-ramp S" },
 	}
 end
 

@@ -49,14 +49,17 @@ Config.City = {
 	-- Downtown (the City map; CityService + TrafficService). The long road is still the jam; downtown
 	-- is a small grid inside its loop, close enough that the highway always looks onto it. The exits
 	-- into downtown are closed by boom gates, so downtown isn't a way out of the jam: a gate opens only
-	-- when CityService.openExit() is called (a match route through downtown). Turn ExitsGated off to
-	-- drive downtown freely while testing.
+	-- when CityService.openExit() is called (a match route through downtown), and anyone who gets
+	-- downtown some other way is put back in the jam. Turn ExitsGated off to drive downtown freely
+	-- while testing.
 	ExitsGated = true,
 	GateOpenSeconds = 45, -- an opened gate stays up at least this long, then closes once nobody is under it
+	GateMaxHoldSeconds = 15, -- ...or this much later regardless, so parking under the arm can't hold it open
+	ReturnMemorySeconds = 120, -- a player found downtown without a pass goes back to their last jam spot from this long ago at most (else the nearest)
 
 	-- Traffic lights: the NS and EW streets take turns.
 	GreenSeconds = 16,
-	AmberSeconds = 3, -- NPCs treat amber as red (they stop if they can)
+	AmberSeconds = 3, -- NPCs that can stop comfortably stop; the ones already too close carry on through
 	AllRedSeconds = 1.5,
 
 	-- NPC traffic on streets and ramps (the highway keeps Config.Jam's numbers).
@@ -66,7 +69,7 @@ Config.City = {
 	StreetSpacing = 55, -- average studs between NPC cars on a street
 	RampSpacing = 45,
 	TurnSpeed = 14, -- NPCs slow to this round a corner
-	TurnOdds = { Right = 5, Straight = 3, Left = 2 }, -- where NPCs go at the end of a street (relative odds)
+	TurnOdds = { Right = 5, Straight = 3, Left = 2 }, -- where NPCs go at each crossing (relative odds; no left turn across oncoming traffic)
 	MergeWaitSeconds = 4, -- an NPC waiting to merge takes any gap without margin after this long
 
 	-- Buildings.

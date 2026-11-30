@@ -17,7 +17,8 @@
 	  Main      true on the jam road (commutes, joining, standstills). Config.Map.MainRoadName wins.
 	  Features  "bridge:1012-1332;tunnel:4900-5574;city:0-400": what kind of stretch a spot is on.
 	  Next      the road NPCs continue onto at this road's end (a ramp into a street, an on-ramp
-	            into the highway). A street without Next turns onto whichever street it ends at.
+	            into the highway). A street without Next carries on, or turns onto whichever street
+	            or ramp starts where it ends.
 	  NextLane  "right" (merge into the rightmost lane of Next) or "left"; default keeps the lane number.
 	  Signals   "383:NS;183:EW": stop lines (distance along this road) and the traffic light group
 	            each follows. CityService runs the lights.
@@ -32,10 +33,13 @@
 	A road is { name, kind, main, lanes = { lane }, length, features, signals = { { s, group } },
 	gateS? }; a lane is { road, index, name, path (LaneMath.Path), speedLimit, links, linkFrom }.
 	lane.links lists where a car at the end of the lane can go next: { lane, fromS, toS, turn, side,
-	corner? }. A car hands over from this lane at fromS to link.lane at toS. turn is 1 (right), -1
-	(left) or 0 (straight on or merging); side is the way it moves (its blinker: a merge has turn 0
-	but side -1 or 1); corner, when set, is the point a turning car curves around. lane.linkFrom is
-	the earliest fromS (the lane's length when it leads nowhere): no NPC spawns past it.
+	corner?, waitS }. A car hands over from this lane at fromS to link.lane at toS. turn is 1 (right),
+	-1 (left) or 0 (straight on or merging); side is the way it moves (its blinker: a merge has turn 0
+	but side -1 or 1); corner, when set, is the point a turning car curves around. waitS is where a
+	car waits when its way on isn't clear: the stop line of the lights before the junction, or fromS.
+	lane.linkFrom is the earliest fromS (the lane's length when it leads nowhere): no NPC spawns past
+	it. There are no left turns where traffic comes the other way through the same junction: the lane
+	simulation can't make a turning car give way to it, so those cars go straight on or turn right.
 ]]
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -50,6 +54,7 @@ local KINDS = { highway = "highway", ramp = "ramp", street = "street" }
 local TURN_ANGLE = math.cos(math.rad(30)) -- ends meeting at more than 30 degrees turn; less is straight on
 local PARALLEL = 0.995 -- a merging lane counts as running alongside while its direction dot is above this
 local MERGE_STEP = 4 -- studs, when walking back along a merging lane
+local SIGNAL_REACH = 40 -- studs: a stop line this close before a hand-over is where cars wait for it
 
 local roads = {}
 local roadsByName = {}
@@ -264,12 +269,14 @@ local function computeLink(lane, nextLane)
 	local d, e = flat(endForward), flat(landForward)
 
 	-- A turn: the car curves round the corner where the two lane lines meet, starting TurnRadius
-	-- studs before it and finishing TurnRadius studs after it.
+	-- studs before it and finishing TurnRadius studs after it. When the corner lies further past
+	-- the lane's end than that, the curve starts at the end and is wider.
 	if d:Dot(e) < TURN_ANGLE then
 		local corner = meetPoint(endPoint, d, landPoint, e)
 		if corner then
-			local radius = Config.Map.TurnRadius
-			local fromS = path.length + (corner - endPoint):Dot(d) - radius
+			local ahead = (corner - endPoint):Dot(d)
+			local radius = math.max(Config.Map.TurnRadius, ahead)
+			local fromS = path.length + ahead - radius
 			local toS = landS + (corner - landPoint):Dot(e) + radius
 			if fromS > 0 and fromS <= path.length and toS > 0 and toS < nextPath.length then
 				local turn = if d:Cross(e).Y < 0 then 1 else -1
@@ -282,10 +289,13 @@ local function computeLink(lane, nextLane)
 	-- hand-over starts where the lane begins to run alongside the next one, at most MergeLength
 	-- before its end, and the car eases sideways into its new lane from there.
 	local fromS = path.length
+	-- Only a sideways offset makes a merge: a landing point further along the next lane (its start
+	-- a little ahead of this lane's end) is still straight on.
 	local across = Vector3.new(landPoint.X - endPoint.X, 0, landPoint.Z - endPoint.Z)
+	local sideways = across:Dot(d:Cross(Vector3.yAxis))
 	local side = 0
-	if across.Magnitude > 3 then
-		side = if across:Dot(d:Cross(Vector3.yAxis)) > 0 then 1 else -1
+	if math.abs(sideways) > 3 then
+		side = if sideways > 0 then 1 else -1
 		local limit = math.max(0, path.length - Config.Map.MergeLength)
 		local s = path.length
 		while s - MERGE_STEP >= limit do
@@ -301,14 +311,15 @@ local function computeLink(lane, nextLane)
 	return { lane = nextLane, fromS = fromS, toS = toS, turn = 0, side = side, corner = nil }
 end
 
--- A street with no Next turns onto any other street whose lane passes its end: never the street it
--- came down (its other half), and never onto the last stretch of a lane.
+-- A street with no Next carries on or turns onto any other street or ramp whose lane passes or
+-- starts at its end (an on-ramp starting in the junction): never the street it came down (its
+-- other half), never onto the highway, and never onto the last stretch of a lane (so not up an exit).
 local function streetLinks(road, lane)
 	local links = {}
 	local endPoint, endForward = LaneMath.sample(lane.path, lane.path.length)
 	local d = flat(endForward)
 	for _, other in roads do
-		if other ~= road and other.kind == "street" then
+		if other ~= road and other.kind ~= "highway" then
 			for _, nextLane in other.lanes do
 				local s, distance = LaneMath.project(nextLane.path, endPoint)
 				if distance < Config.Map.LaneWidth * 1.2 and s <= nextLane.path.length - 20 then
@@ -321,6 +332,44 @@ local function streetLinks(road, lane)
 		end
 	end
 	return links
+end
+
+-- No left turns across oncoming traffic: where another road's lane ends facing this one at the same
+-- junction, this lane loses its left turns (unless turning left is its only way on). A car turning
+-- left would cut through that traffic, and nothing in the lane simulation makes it give way.
+local function dropConflictingLefts()
+	local ends = {}
+	for _, road in roads do
+		for _, lane in road.lanes do
+			local point, forward = LaneMath.sample(lane.path, lane.path.length)
+			table.insert(ends, { lane = lane, point = point, forward = flat(forward) })
+		end
+	end
+	local reach = Config.Map.LaneWidth * 2.5
+	for _, a in ends do
+		local lefts = 0
+		for _, link in a.lane.links do
+			if link.turn == -1 then
+				lefts += 1
+			end
+		end
+		if lefts > 0 and lefts < #a.lane.links then
+			for _, b in ends do
+				local gap = Vector3.new(b.point.X - a.point.X, 0, b.point.Z - a.point.Z)
+				local facing = a.forward:Dot(b.forward) < -0.9 and gap:Dot(a.forward) > -Config.Map.LaneWidth * 0.5
+				if b.lane.road ~= a.lane.road and facing and gap.Magnitude < reach and math.abs(b.point.Y - a.point.Y) < 6 then
+					local kept = {}
+					for _, link in a.lane.links do
+						if link.turn ~= -1 then
+							table.insert(kept, link)
+						end
+					end
+					a.lane.links = kept
+					break
+				end
+			end
+		end
+	end
 end
 
 local function resolveLinks()
@@ -336,9 +385,21 @@ local function resolveLinks()
 			elseif road.kind == "street" and not road.nextName then
 				lane.links = streetLinks(road, lane)
 			end
+		end
+	end
+	dropConflictingLefts()
+	for _, road in roads do
+		for _, lane in road.lanes do
 			lane.linkFrom = lane.path.length
 			for _, link in lane.links do
 				lane.linkFrom = math.min(lane.linkFrom, link.fromS)
+				-- Wait at the lights' stop line, not in the middle of the junction.
+				link.waitS = link.fromS
+				for _, signal in road.signals do
+					if signal.s < link.waitS and signal.s >= link.fromS - SIGNAL_REACH then
+						link.waitS = signal.s
+					end
+				end
 			end
 		end
 	end

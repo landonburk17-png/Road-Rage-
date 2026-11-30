@@ -57,9 +57,9 @@ Workspace
 - Several connected roads (what the City map writes, all optional road attributes):
   - `Kind`: `Highway` (default, where the jam is), `Ramp` or `Street` (downtown: lighter traffic, no jam).
   - `Main = true` on the jam road (commutes, joining, standstills). `Config.Map.MainRoadName` overrides it.
-  - `Next` (a road name): NPCs reaching the end of this road carry on onto it. `NextLane = "right"` or `"left"` picks the lane they merge into. A `Street` without `Next` turns onto whichever street it ends at.
-  - `Signals` (for example `183:NS;383:NS`): stop lines at those distances, each following a traffic light group. `CityService` runs the lights, and lights `Signal` models with a `SignalGroup` attribute in `Workspace.RoadRage.CitySignals`.
-  - `Gate` (a distance): a boom gate closes this road (an exit into downtown) until `CityService.openExit` lifts it. Put the gate Model (attributes `Road`, `GateS`; parts `Arm`, `Board`) in `Workspace.RoadRage.ExitGates`.
+  - `Next` (a road name): NPCs reaching the end of this road carry on onto it. `NextLane = "right"` or `"left"` picks the lane they merge into. A `Street` without `Next` carries on, or turns onto whichever street or on-ramp starts where it ends (never left across oncoming traffic). The City map splits every street at each crossing (`A200-1_N` is avenue A200's first block, northbound), so every intersection is a road end.
+  - `Signals` (for example `183:NS;383:NS`): stop lines at those distances, each following a traffic light group. `CityService` runs the lights, and lights `Signal` models with a `SignalGroup` attribute in `Workspace.RoadRage.CitySignals` (the lamps are parts named `Red`, `Amber` and `Green`, direct children of the model).
+  - `Gate` (a distance): a boom gate closes this road (an exit into downtown) until `CityService.openExit` lifts it. Put the gate Model (attribute `Road` = the road's name) in `Workspace.RoadRage.ExitGates`. An invisible `Block` part across the road is what stops cars; `Arm` (long along X, hinged at its +X end by the post) and `Board` are the picture. Anyone who reaches a downtown road without coming through an open gate is put back in the jam.
 - Lane folders should contain only waypoints. They're hidden automatically when the game runs.
 - Once your roads exist, set `Config.Demo.BuildIfMissing = false`.
 

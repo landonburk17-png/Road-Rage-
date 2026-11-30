@@ -547,7 +547,45 @@ local function buildRamp(parent: Instance, cells, built): number
 			lastJoined = sample.s
 		end
 	end
-	return math.clamp(lastJoined + 14, 20, length - 45)
+	return math.clamp(lastJoined + 14, 20, math.max(20, length - 45))
+end
+
+-- Where a ramp starts (an exit) or ends (an on-ramp) on the highway's shoulder, the highway's
+-- barrier has a gap and the ramp's own barrier only starts at its edge: a nose wall joins the two,
+-- so nobody can slip off the end of the ramp onto the grass and drive into downtown that way.
+local function noseWalls(parent: Instance, builts, ramp)
+	for _, atStart in { true, false } do
+		local endSample = if atStart then ramp.samples[1] else ramp.samples[#ramp.samples]
+		for _, highway in builts do
+			if highway.kind == "highway" then
+				local nearest, nearestDistance = nil, math.huge
+				for _, sample in highway.samples do
+					local offset = sample.position - endSample.position
+					local distance = Vector3.new(offset.X, 0, offset.Z).Magnitude
+					if distance < nearestDistance and math.abs(offset.Y) < SAME_LEVEL then
+						nearest, nearestDistance = sample, distance
+					end
+				end
+				if nearest and nearestDistance < highway.asphaltHalf + ramp.asphaltHalf + 4 then
+					local side = if (endSample.position - nearest.position):Dot(nearest.right) >= 0 then 1 else -1
+					-- From the ramp's outer edge back to the highway's barrier line: upstream of an
+					-- exit's start, downstream of an on-ramp's end, where the barrier is whole again.
+					local a = offsetPoint(endSample, side * (ramp.asphaltHalf + 1), 0)
+					local frame = frameAt(highway.samples, nearest.s + (if atStart then -30 else 30))
+					local b = frame.Position + frame.RightVector * side * (highway.asphaltHalf + 1)
+					local flat = Vector3.new(b.X - a.X, 0, b.Z - a.Z)
+					if flat.Magnitude > 1 then
+						local length = flat.Magnitude + 2
+						local middle = (a + b) / 2
+						local facing = CFrame.lookAt(middle, middle + flat)
+						part(parent, "Barrier", Vector3.new(2, 3, length), facing * CFrame.new(0, 1.5, 0), CONCRETE, Enum.Material.Concrete)
+						local wall = part(parent, "InvisibleWall", Vector3.new(2, DEMO.WallHeight - 3, length), facing * CFrame.new(0, 3 + (DEMO.WallHeight - 3) / 2, 0), WHITE)
+						wall.Transparency = 1
+					end
+				end
+			end
+		end
+	end
 end
 
 local function buildStreet(parent: Instance, cells, built)
@@ -655,18 +693,23 @@ local function stopLine(parent: Instance, point: Vector3, travel: Vector3)
 	decor(line)
 end
 
--- Boom gate across an exit ramp. CityService swings the arm up when the exit opens.
+-- Boom gate across an exit ramp. CityService swings the arm up when the exit opens. The arm is only
+-- the picture: an invisible Block across the whole ramp is what stops cars (a car's only collider
+-- can be a low, flat chassis that would slide right under an arm).
 local function buildGate(folder: Instance, built, gateS: number)
 	local frame = frameAt(built.samples, gateS)
 	local half = built.asphaltHalf
 	local model = Instance.new("Model")
 	model.Name = built.name .. " Gate"
 	model:SetAttribute("Road", built.name)
-	model:SetAttribute("GateS", gateS)
-	part(model, "Post", Vector3.new(1.6, 5, 1.6), frame * CFrame.new(half + 2, 2.5, 0), WHITE, Enum.Material.Metal)
+	part(model, "Post", Vector3.new(1.6, 4.6, 1.6), frame * CFrame.new(half + 2, 2.3, 0), WHITE, Enum.Material.Metal)
 	local armLength = half * 2 + 3
-	local arm = part(model, "Arm", Vector3.new(armLength, 0.8, 0.8), frame * CFrame.new(half + 2 - armLength / 2, 4.4, 0), Color3.fromRGB(220, 40, 40))
-	arm.CanQuery = false
+	local arm = part(model, "Arm", Vector3.new(armLength, 0.8, 0.8), frame * CFrame.new(half + 2 - armLength / 2, 3.4, 0), Color3.fromRGB(220, 40, 40))
+	decor(arm)
+	local block = part(model, "Block", Vector3.new(half * 2 + 2, 8, 1), frame * CFrame.new(0, 4, 0), WHITE)
+	block.Transparency = 1
+	block.CanQuery = false
+	block.CanTouch = false
 	local board = part(model, "Board", Vector3.new(7, 3, 0.4), frame * CFrame.new(half + 2, 7, 0), Color3.fromRGB(150, 25, 25))
 	decor(board)
 	sign(board, Enum.NormalId.Back, "⛔ CLOSED")
@@ -961,6 +1004,7 @@ function DemoMapBuilder.buildIfMissing(): boolean
 			end
 		elseif built.kind == "ramp" then
 			gateAt[built] = buildRamp(scenery, cells, built)
+			noseWalls(scenery, builts, built)
 		else
 			buildStreet(scenery, cells, built)
 		end
@@ -982,6 +1026,11 @@ function DemoMapBuilder.buildIfMissing(): boolean
 		local stopS = roadS - (cross.asphaltHalf + 3)
 		if stopS < 5 then
 			return -- the road starts in this intersection: nothing to stop for
+		end
+		for _, existing in list do
+			if math.abs(existing.s - stopS) < 1 then
+				return -- the same corner, found again through the crossing street's other segment
+			end
 		end
 		local stopCentreS = if reverse then built.length - stopS else stopS
 		local frame = frameAt(built.samples, stopCentreS)
@@ -1009,7 +1058,7 @@ function DemoMapBuilder.buildIfMissing(): boolean
 			for _, crossing in crossings(ramp, street) do
 				if crossing[1] > ramp.length * 0.5 then
 					local endFrame = frameAt(ramp.samples, ramp.length)
-					local heading = compass(endFrame.LookVector)
+					local heading = compass(rotation:VectorToObjectSpace(endFrame.LookVector)) -- layout directions, like signalGroup
 					local group = if heading == "E" or heading == "W" then "EW" else "NS"
 					addApproach(ramp, ramp.signals, crossing[1], false, street, group)
 				end
