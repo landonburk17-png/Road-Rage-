@@ -24,7 +24,7 @@ When proposing a feature, name the pillar it serves and the 10-second clip it cr
 Server boot order (`Main.server.luau`): DataService → TrafficService → RageService → CommuteService → SabotageService → JamService → StateService. VehicleService and DemoMapBuilder are helpers.
 Client controllers (`Main.client.luau`): HudController, ShopController, EffectsController, InputController, VoiceRageController, TrafficVisualsController, JamController, plus the `UI` helper module.
 
-**The jam is the core game** (`Config.Jam`, `JamService`, `JamController`): bumper-to-bumper stop-and-go traffic, a neighbours card for players within voice range, quick chat, DRIVE AWAY (the lane ahead parts), tune out, and auto-join beside another player. See "The jam" in `docs/GAME_DESIGN.md`.
+**The jam is the core game** (`Config.Jam`, `JamService`, `JamController`): bumper-to-bumper stop-and-go traffic, a neighbours card for players within voice range, quick chat, DRIVE AWAY (the lane ahead parts), tune out, auto-join beside another player, window up/down with 🍩 snacks and 💦 water balloons (`Config.Window`), and the 🚨 fender-bender standstill cleared by a honk chorus (`Config.Standstill`). See "The jam" in `docs/GAME_DESIGN.md`.
 
 ## The host game: Road_Rage_V2 (lives in the place file, not in this repo)
 These are the team's own scripts. This repo is an add-on to them. Don't rewrite them unless the user asks.

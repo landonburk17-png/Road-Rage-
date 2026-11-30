@@ -11,6 +11,7 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
 
 local Shared = ReplicatedStorage:WaitForChild("RoadRage")
 local Config = require(Shared:WaitForChild("Config"))
@@ -130,6 +131,40 @@ function Effects.Mud(data)
 		for _, blob in holder:GetChildren() do
 			if blob:IsA("Frame") then
 				TweenService:Create(blob, TweenInfo.new(duration * 0.5), { BackgroundTransparency = 1 }):Play()
+			end
+		end
+	end)
+	task.delay(duration, function()
+		holder:Destroy()
+	end)
+end
+
+-- 💦 Water balloon from the driver beside you (JamService). Quick blue splat, wipers clear it.
+function Effects.Splash(data)
+	local duration = data.duration or 2.5
+	local holder = UI.new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Parent = overlay })
+	for _ = 1, 8 do
+		local size = rng:NextInteger(140, 300)
+		UI.new("Frame", {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromScale(rng:NextNumber(0.15, 0.85), rng:NextNumber(0.2, 0.85)),
+			Size = UDim2.fromOffset(size, math.floor(size * rng:NextNumber(0.6, 1))),
+			BackgroundColor3 = Color3.fromRGB(rng:NextInteger(70, 110), rng:NextInteger(160, 200), 255),
+			BackgroundTransparency = 0.25,
+			Parent = holder,
+		}, { UI.new("UICorner", { CornerRadius = UDim.new(1, 0) }) })
+	end
+	local touch = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
+	local windowHint = if touch then "tap 🪟" else "press " .. Config.Controls.Window.Name
+	local revenge = if (data.revengeSeconds or 0) > 0
+		then string.format(" Your next 💦 at them is free for %ds.", data.revengeSeconds)
+		else ""
+	toast(string.format("💦 SPLASH from %s! Roll your window up (%s).%s", data.from or "someone", windowHint, revenge))
+	shake(1.5, 0.25)
+	task.delay(duration * 0.4, function()
+		for _, blob in holder:GetChildren() do
+			if blob:IsA("Frame") then
+				TweenService:Create(blob, TweenInfo.new(duration * 0.6), { BackgroundTransparency = 1, Position = blob.Position + UDim2.fromScale(0, 0.15) }):Play()
 			end
 		end
 	end)

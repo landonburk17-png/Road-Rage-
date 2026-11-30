@@ -10,13 +10,20 @@
 	  - Neighbours: every ScanInterval, which players are within Config.Jam.ChatRadius of you, and
 	    on which side. Sent to the HUD in the State packet (getState).
 	  - Pairings: when someone pulls up next to you, when you've been together a while (buddy cash),
-	    and when one of you drove away (the other gets a little rage: being ditched is annoying).
+	    and when one of you drove away (a neutral "found a gap and moved on", no reward).
 	  - Quick chat: preset lines (shared/QuickChat) shown as a bubble over your car to players near you.
-	  - Tune out: a personal mute. Stops a player's voice reaching you (AudioDeviceInput access
-	    list), hides their bubbles, and ignores their honks for rage. Roblox's own mute/block still
-	    work as normal.
+	    Follows Roblox's preset rules: filtered by TextService, one line per 10 s, chat permissions.
+	  - Tune out: a personal mute. Voice is blocked both ways (AudioDeviceInput access lists), their
+	    bubbles and honk rage stop reaching you, and neither of you can throw at the other (except a
+	    free revenge balloon from someone you splashed first, which still lands). To them your window
+	    just looks up: a mute is never announced. Roblox's own mute/block still work.
 	  - Joining: drops a player into the jam right next to another player (or into the thick of it
 	    if they're alone), automatically on spawn and after falling off the road.
+	  - Windows (Config.Window): roll yours up or down. Up muffles your voice for everyone else and
+	    blocks window-to-window stuff. Down lets you pass a 🍩 snack (calms the other driver) or
+	    lob a 💦 water balloon (splashes their windshield, costs rage, bounces off a closed window).
+	  - Fender bender (Config.Standstill): every few minutes the whole jam stops dead. A HONK CHORUS
+	    from enough different players clears it early, and the jam surges forward after.
 
 	Pillars: 1 (the jam traps you), 2 (every neighbour is a frenemy), 3 (Drive Away spends rage),
 	4 (the jam parting as you leave is the clip), 5 (quick chat + honks work without voice).
@@ -26,6 +33,9 @@
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local TextChatService = game:GetService("TextChatService")
+local TextService = game:GetService("TextService")
 
 local Shared = ReplicatedStorage:WaitForChild("RoadRage")
 local Config = require(Shared:WaitForChild("Config"))
@@ -36,10 +46,15 @@ local RateLimiter = require(script.Parent.Parent:WaitForChild("Util"):WaitForChi
 local CommuteService = require(script.Parent:WaitForChild("CommuteService"))
 local DataService = require(script.Parent:WaitForChild("DataService"))
 local RageService = require(script.Parent:WaitForChild("RageService"))
+local SabotageService = require(script.Parent:WaitForChild("SabotageService"))
 local TrafficService = require(script.Parent:WaitForChild("TrafficService"))
 local VehicleService = require(script.Parent:WaitForChild("VehicleService"))
 
 local JC = Config.Jam
+local WC = Config.Window
+local SC = Config.Standstill
+local MUFFLE_NAME = "RoadRageWindowMuffle"
+local IS_STUDIO = RunService:IsStudio()
 
 local JamService = {}
 
@@ -56,9 +71,26 @@ local joinAt = {} -- [Player] = os.clock() to auto-join at
 local offRoadSince = {} -- [Player] = os.clock() they left the road (auto rejoin)
 local lastTracked = {} -- [Player] = { at = os.clock(), position } last time they were in traffic
 local hadCar = {} -- [Player] = true once their first car of the session has been seen
+local windowUp = {} -- [Player] = true while their window is rolled up
+local lastWindow = {} -- [Player] = os.clock() of their last window toggle
+local snackReadyAt = {} -- [Player] = os.clock()
+local balloonReadyAt = {} -- [Player] = os.clock()
+local snackPairAt = {} -- [Player giver] = { [Player receiver] = os.clock() of the last calming snack }
+local splashLog = {} -- [Player] = { { at = os.clock(), seen = { [UserId] = true } } } splashes in the last minute
+local inFlight = {} -- [Player] = true while a balloon is in the air toward them
+local balloonRevenge = {} -- [Player victim] = { attacker = Player, untilTime } one free balloon back
+local joinedJamAt = {} -- [Player] = os.clock() they were last dropped into the jam (balloon grace)
+local watchConnections = {} -- [Player] = { RBXScriptConnection } so leavers don't leak connections
+local standstill = nil -- the running fender bender: { endsAt, opensAt, needed, honks, notified }
+local chatAllowed = {} -- [Player] = { ok, untilTime } cached TextChatService:CanUserChatAsync
+local chatChecking = {} -- [Player] = true while a background CanUserChatAsync refresh is running
+local pairChatAllowed = {} -- [Player sender] = { [Player listener] = { ok, untilTime } } cached CanUsersChatAsync
+local filteredLines = {} -- [Player sender] = { [line id] = filtered text } (TextService, once per sender)
+local chatReadyAt = {} -- [Player] = os.clock() when their next quick-chat line is allowed
+
+local windowBubbleAt = {} -- [Player toggler] = { [Player viewer] = os.clock() of the last window bubble shown }
 
 local actionLimit = RateLimiter.new(4, 1)
-local chatLimit = RateLimiter.new(1, JC.QuickChatCooldown)
 local joinLimit = RateLimiter.new(1, 2)
 
 local Effect = Remotes.event("Effect")
@@ -73,9 +105,88 @@ local function inCommute(player: Player): boolean
 	return CommuteService.getRunInfo(player).state ~= "none"
 end
 
+-- A whole-number UserId. Live ids are positive, but Studio's multi-client test players are -1, -2...
+-- Rejects NaN, infinities and fractions before they reach GetPlayerByUserId.
+local function isUserId(value: any): boolean
+	return typeof(value) == "number" and value == value and value % 1 == 0 and value ~= 0 and math.abs(value) < 2 ^ 53
+end
+
 local function isTunedOut(listener: Player, speaker: Player): boolean
 	local set = tunedOut[listener]
 	return set ~= nil and set[speaker.UserId] == true
+end
+
+local function eitherTunedOut(a: Player, b: Player): boolean
+	return isTunedOut(a, b) or isTunedOut(b, a)
+end
+
+--------------------------------------------------------------------------------------------------
+-- Roblox chat permissions
+--------------------------------------------------------------------------------------------------
+
+-- Roblox's chat guidelines class preset phrases for gameplay as "not chat", but quick chat still
+-- follows Roblox chat permissions (age checks, parental controls) as the stricter choice: a player
+-- who can't chat can't send lines, and two players who can't chat with each other never see each
+-- other's. Relaxing this is a product decision, not a bug fix.
+-- The calls yield, so results are cached. On an error: allowed in Studio (test ids), blocked live,
+-- and asked again after ChatPermissionRetrySeconds (refreshChat, from getState).
+local function cachedChatAnswer(entry): boolean?
+	if entry and os.clock() < entry.untilTime then
+		return entry.ok
+	end
+	return nil
+end
+
+local function chatAnswer(call: () -> boolean)
+	local ok, result = pcall(call)
+	local allowed = if ok then result == true else IS_STUDIO
+	local ttl = if ok then JC.ChatPermissionCacheSeconds else JC.ChatPermissionRetrySeconds
+	return { ok = allowed, untilTime = os.clock() + ttl }
+end
+
+local function canChat(player: Player): boolean
+	local known = cachedChatAnswer(chatAllowed[player])
+	if known ~= nil then
+		return known
+	end
+	local entry = chatAnswer(function()
+		return TextChatService:CanUserChatAsync(player.UserId)
+	end)
+	if player.Parent then
+		chatAllowed[player] = entry
+	end
+	return entry.ok
+end
+
+-- Asks Roblox again in the background once the cached answer expires. The HUD only reads the cache
+-- (getState must never yield), and a client told "chat is off" never sends a line again, so without
+-- this one passing error would switch quick chat off for the rest of the session.
+local function refreshChat(player: Player)
+	if chatChecking[player] then
+		return
+	end
+	chatChecking[player] = true
+	task.spawn(function()
+		canChat(player) -- never throws: chatAnswer wraps the web call in pcall
+		chatChecking[player] = nil
+	end)
+end
+
+local function canChatWith(sender: Player, listener: Player): boolean
+	local byListener = pairChatAllowed[sender]
+	local known = cachedChatAnswer(byListener and byListener[listener])
+	if known ~= nil then
+		return known
+	end
+	local entry = chatAnswer(function()
+		return TextChatService:CanUsersChatAsync(sender.UserId, listener.UserId)
+	end)
+	if sender.Parent and listener.Parent then
+		byListener = pairChatAllowed[sender] or {}
+		pairChatAllowed[sender] = byListener
+		byListener[listener] = entry
+	end
+	return entry.ok
 end
 
 --------------------------------------------------------------------------------------------------
@@ -83,18 +194,29 @@ end
 --------------------------------------------------------------------------------------------------
 
 -- With VoiceChatService.UseAudioApi, each voice player has an AudioDeviceInput under their
--- Player. Its access list (Deny mode) names the listeners who must NOT hear it. We rebuild the
--- list from everyone who tuned this speaker out. VERIFY in a live server with two voice accounts.
+-- Player. Its access list (Deny mode) names the listeners who must NOT hear it. Tune out blocks
+-- voice both ways, so the list is everyone who tuned this speaker out plus everyone this speaker
+-- tuned out: the person you muted can't keep listening to you either. (setTunedOut is below the
+-- window code, because it also fakes a window bubble.) VERIFY in a live server with two voice accounts.
 local function applyVoiceBlocks(speaker: Player)
 	local device = speaker:FindFirstChildOfClass("AudioDeviceInput")
 	if not device then
 		return
 	end
-	local deny = {}
+	local deny, seen = {}, {}
+	local function add(userId: number)
+		if not seen[userId] then
+			seen[userId] = true
+			table.insert(deny, userId)
+		end
+	end
 	for listener, set in tunedOut do
 		if set[speaker.UserId] and listener.Parent then
-			table.insert(deny, listener.UserId)
+			add(listener.UserId)
 		end
+	end
+	for userId in tunedOut[speaker] or {} do
+		add(userId)
 	end
 	local ok, err = pcall(function()
 		device.AccessType = Enum.AccessModifierType.Deny
@@ -103,17 +225,6 @@ local function applyVoiceBlocks(speaker: Player)
 	if not ok and Config.Debug then
 		warn("[RoadRage] Couldn't update voice access list: " .. tostring(err))
 	end
-end
-
-local function setTunedOut(listener: Player, speaker: Player, on: boolean)
-	local set = tunedOut[listener]
-	if not set then
-		set = {}
-		tunedOut[listener] = set
-	end
-	set[speaker.UserId] = if on then true else nil
-	applyVoiceBlocks(speaker)
-	JamEvent:FireClient(listener, "Tuned", { userId = speaker.UserId, name = speaker.DisplayName, on = on })
 end
 
 --------------------------------------------------------------------------------------------------
@@ -156,7 +267,7 @@ local function pickJoinSpot(player: Player, road)
 			and track.s < road.length - JC.JoinEndMargin
 			and math.abs(track.v) <= JC.CrawlMax + 6
 			and not inCommute(other)
-			and not isTunedOut(other, player)
+			and not eitherTunedOut(other, player)
 		then
 			table.insert(candidates, other)
 		end
@@ -224,6 +335,7 @@ function JamService.join(player: Player, auto: boolean?): boolean
 		return false
 	end
 	offRoadSince[player] = nil
+	joinedJamAt[player] = os.clock()
 	JamEvent:FireClient(player, "Joined", { buddy = if buddy then buddy.DisplayName else nil })
 	return true
 end
@@ -280,33 +392,671 @@ end
 -- Quick chat
 --------------------------------------------------------------------------------------------------
 
+-- Roblox's preset-system guidelines: every preset goes through TextService filtering, even lines we
+-- wrote. FilterStringAsync needs the sender in the server, so each line is filtered once per sender
+-- and cached. If filtering fails, the line isn't shown: unfiltered text must never reach anyone
+-- (Studio's test players can't be filtered, so there it falls back to the line as written).
+local function filteredLine(player: Player, line): string?
+	local cache = filteredLines[player]
+	local known = cache and cache[line.id]
+	if known then
+		return known
+	end
+	-- Two tries: live servers sometimes get an error or an empty string back for a moment.
+	local text = nil
+	for attempt = 1, 2 do
+		local ok, result = pcall(function()
+			local filtered = TextService:FilterStringAsync(line.text, player.UserId, Enum.TextFilterContext.PublicChat)
+			return filtered:GetNonChatStringForBroadcastAsync()
+		end)
+		if ok and typeof(result) == "string" and result ~= "" then
+			text = result
+			break
+		end
+		if Config.Debug then
+			warn("[RoadRage] Quick chat filter failed (try " .. attempt .. "): " .. tostring(result))
+		end
+		if attempt < 2 then
+			task.wait(0.5)
+		end
+	end
+	if not text then
+		return if IS_STUDIO then line.text else nil -- a failure is never cached: the next send tries again
+	end
+	if player.Parent then
+		cache = filteredLines[player] or {}
+		filteredLines[player] = cache
+		cache[line.id] = text
+	end
+	return text
+end
+
 local function quickChat(player: Player, lineId: any)
 	if typeof(lineId) ~= "string" or #lineId > 32 then
 		return
 	end
 	local line = QuickChat.ById[lineId]
-	if not line or not chatLimit:allow(player) then
+	local now = os.clock()
+	if not line or now < (chatReadyAt[player] or 0) then
+		return -- the HUD shows the countdown (chatIn), so an early line is a stale tap or an exploit
+	end
+	local _, carRoot = VehicleService.getVehicle(player)
+	if not carRoot then
+		-- The bubble sits on your car (e.g. it just exploded). Nothing goes out, so only the short wait.
+		chatReadyAt[player] = now + JC.QuickChatRetryCooldown
+		toast(player, "💬 Get back in your car to use quick chat")
 		return
 	end
+	-- Spent before anything yields, so a second line can't slip in while we ask Roblox.
+	local spentUntil = now + JC.QuickChatCooldown
+	chatReadyAt[player] = spentUntil
+	if not canChat(player) then
+		toast(player, "💬 Chat is off for your account. Honk 📯 or roll your window down 🪟 instead!")
+		return
+	end
+	local text = filteredLine(player, line)
 	local _, root = VehicleService.getVehicle(player)
-	if not root then
+	if not player.Parent or chatReadyAt[player] ~= spentUntil then
+		-- Left, or Roblox was so slow that a newer line was handled meanwhile: drop this one and
+		-- leave the newer cooldown alone (never two lines less than 10 s apart).
 		return
 	end
+	if not text or not root then
+		-- Nothing went out, so this didn't count as a send: a short wait instead of the full cooldown
+		-- (still long enough that a filter outage can't be hammered).
+		chatReadyAt[player] = os.clock() + JC.QuickChatRetryCooldown
+		toast(player, if root then "💬 That line didn't go through. Try again in a moment" else "💬 Get back in your car to use quick chat")
+		return
+	end
+	-- The 10 s run from when the bubble actually shows, even if Roblox took a moment.
+	chatReadyAt[player] = os.clock() + JC.QuickChatCooldown
 	local payload = {
 		userId = player.UserId,
 		name = player.DisplayName,
-		text = line.text,
+		text = text,
 		color = line.color,
 		adornee = root,
 	}
+	JamEvent:FireClient(player, "Bubble", payload)
 	for _, other in Players:GetPlayers() do
-		if other == player then
-			JamEvent:FireClient(other, "Bubble", payload)
-		elseif not isTunedOut(other, player) then
+		if other ~= player and not isTunedOut(other, player) then
 			local _, otherRoot = VehicleService.getVehicle(other)
 			if otherRoot and (otherRoot.Position - root.Position).Magnitude <= JC.BubbleRange then
-				JamEvent:FireClient(other, "Bubble", payload)
+				-- One thread per listener: an uncached permission check is a web call, and nobody's
+				-- bubble should wait behind everyone else's.
+				task.spawn(function()
+					if canChatWith(player, other) and other.Parent and player.Parent then
+						JamEvent:FireClient(other, "Bubble", payload)
+					end
+				end)
 			end
+		end
+	end
+end
+
+--------------------------------------------------------------------------------------------------
+-- Windows: up muffles your voice, down lets you pass snacks and throw balloons
+--------------------------------------------------------------------------------------------------
+
+local function isWindowDown(player: Player): boolean
+	return windowUp[player] ~= true
+end
+
+-- Every Wire whose source is `source`. The default voice setup wires each player's
+-- AudioDeviceInput (under the Player) to an AudioEmitter on their character, and makes a new
+-- emitter + wire on every respawn. GetConnectedWires is the direct way to ask; the descendant search
+-- is a fallback in case that method isn't available. VERIFY both in a live voice server.
+local function wiresFrom(player: Player, source: Instance)
+	local found = {}
+	local ok, connected = pcall(function()
+		return (source :: any):GetConnectedWires("Output")
+	end)
+	if ok and typeof(connected) == "table" then
+		for _, wire in connected do
+			if typeof(wire) == "Instance" and wire:IsA("Wire") and wire.SourceInstance == source then
+				found[wire] = true
+			end
+		end
+	end
+	for _, root in { player, player.Character } do
+		if root then
+			for _, child in root:GetDescendants() do
+				if child:IsA("Wire") and child.SourceInstance == source then
+					found[child] = true
+				end
+			end
+		end
+	end
+	local list = {}
+	for wire in found do
+		table.insert(list, wire)
+	end
+	return list
+end
+
+-- Window up = a low-pass AudioFilter between your mic and everything it feeds, so you sound like
+-- you're behind glass. Window down = the filter is bypassed. Only the sound's tone changes: no audio
+-- is recorded, stored or sent anywhere by this. VERIFY in a live server with two voice accounts.
+local function applyWindowMuffle(player: Player)
+	local device = player:FindFirstChildOfClass("AudioDeviceInput")
+	if not device then
+		return
+	end
+	local up = windowUp[player] == true
+	local ok, result = pcall(function(): number?
+		local filter = device:FindFirstChild(MUFFLE_NAME)
+		if not filter then
+			if not up then
+				return nil -- never muffled: nothing to undo
+			end
+			filter = Instance.new("AudioFilter")
+			filter.Name = MUFFLE_NAME
+			filter.FilterType = Enum.AudioFilterType.Lowpass12dB
+			filter.Frequency = WC.MuffleFrequency
+			filter.Parent = device
+			local feed = Instance.new("Wire")
+			feed.Name = MUFFLE_NAME .. "Feed"
+			feed.SourceInstance = device
+			feed.TargetInstance = filter
+			feed.Parent = filter
+		end
+		-- Re-route every wire that leaves the mic (except our own feed) through the filter. Runs
+		-- again after respawns, because the new emitter gets a fresh wire straight from the mic.
+		for _, wire in wiresFrom(player, device) do
+			if wire.Parent ~= filter then
+				wire.SourceInstance = filter
+			end
+		end
+		filter.Bypass = not up
+		return #wiresFrom(player, filter)
+	end)
+	if not ok then
+		if Config.Debug then
+			warn("[RoadRage] Couldn't update window muffle: " .. tostring(result))
+		end
+	elseif up and result == 0 and Config.Debug then
+		-- Nothing to muffle: the default voice wires live somewhere we don't look, or haven't been
+		-- made yet. Snacks, balloons and the bubble still work; only the voice part is missing.
+		warn("[RoadRage] Window muffle found no voice wires for " .. player.Name)
+	end
+end
+
+local function inBubbleRange(viewer: Player, root: BasePart): boolean
+	local _, viewerRoot = VehicleService.getVehicle(viewer)
+	return viewerRoot ~= nil and (viewerRoot.Position - root.Position).Magnitude <= JC.BubbleRange
+end
+
+-- The quiet "🪟⬆ Window up" bubble over a car.
+local function windowBubble(player: Player, root: BasePart, down: boolean)
+	return {
+		userId = player.UserId,
+		name = player.DisplayName,
+		text = if down then "🪟⬇ Window down" else "🪟⬆ Window up",
+		color = Color3.fromRGB(170, 200, 230),
+		adornee = root,
+		quiet = true,
+	}
+end
+
+-- Each viewer gets at most one window bubble from a given player every BubbleThrottle seconds, so
+-- toggling (or tuning people out) can't become bubble spam. It's counted per viewer, so the fake
+-- bubble one muted player gets (setTunedOut) never uses up anyone else's.
+local function sendWindowBubble(toggler: Player, viewer: Player, payload)
+	local seen = windowBubbleAt[toggler]
+	if not seen then
+		seen = {}
+		windowBubbleAt[toggler] = seen
+	end
+	local now = os.clock()
+	if now - (seen[viewer] or -math.huge) < WC.BubbleThrottle then
+		return
+	end
+	seen[viewer] = now
+	JamEvent:FireClient(viewer, "Bubble", payload)
+end
+
+local function setWindow(player: Player, down: boolean)
+	if isWindowDown(player) == down then
+		return
+	end
+	windowUp[player] = if down then nil else true
+	applyWindowMuffle(player)
+	-- The state change always happens; only the bubble is throttled.
+	local _, root = VehicleService.getVehicle(player)
+	if root then
+		local payload = windowBubble(player, root, down)
+		for _, other in Players:GetPlayers() do
+			-- Either way round: someone you tuned out always sees your window as up (windowOpenFor),
+			-- and someone who tuned you out doesn't get your bubbles.
+			if other == player or (not eitherTunedOut(other, player) and inBubbleRange(other, root)) then
+				sendWindowBubble(player, other, payload)
+			end
+		end
+	end
+end
+
+local function toggleWindow(player: Player)
+	local now = os.clock()
+	if now - (lastWindow[player] or -math.huge) < WC.ToggleCooldown then
+		return
+	end
+	lastWindow[player] = now
+	setWindow(player, not isWindowDown(player))
+end
+
+-- Tune out (personal mute). The muted player is never told: to them your window simply looks up
+-- from now on (windowOpenFor). If it's really down, they get the same quiet bubble a real roll-up
+-- shows, through the same per-viewer throttle, so on the HUD a mute looks like a roll-up. With voice
+-- it doesn't quite: they hear silence (the two-way block), not the muffle a real roll-up makes.
+local function setTunedOut(listener: Player, speaker: Player, on: boolean)
+	local set = tunedOut[listener]
+	if not set then
+		set = {}
+		tunedOut[listener] = set
+	end
+	set[speaker.UserId] = if on then true else nil
+	-- Voice is blocked both ways, so both devices' lists change.
+	applyVoiceBlocks(speaker)
+	applyVoiceBlocks(listener)
+	JamEvent:FireClient(listener, "Tuned", { userId = speaker.UserId, name = speaker.DisplayName, on = on })
+	if isWindowDown(listener) and not isTunedOut(speaker, listener) then
+		local _, root = VehicleService.getVehicle(listener)
+		if root and inBubbleRange(speaker, root) then
+			sendWindowBubble(listener, speaker, windowBubble(listener, root, not on))
+		end
+	end
+end
+
+-- The neighbour entry for `target` if they're right beside `player` (left/right, within reach).
+local function besideMe(player: Player, target: Player)
+	for _, entry in neighbors[player] or {} do
+		if entry.player == target then
+			if (entry.side == "left" or entry.side == "right") and entry.distance <= WC.PassRadius then
+				return entry
+			end
+			return nil
+		end
+	end
+	return nil
+end
+
+-- The arc of a snack or balloon flying window to window, for everyone close enough to see it
+-- (or only the thrower, when the target mustn't learn about it). Returns who saw it, so the same
+-- people see it bounce, if it does.
+local function showToss(player: Player, target: Player, kind: string, onlyThrower: boolean?): { Player }
+	local viewers = {}
+	local _, fromRoot = VehicleService.getVehicle(player)
+	local _, toRoot = VehicleService.getVehicle(target)
+	if not fromRoot or not toRoot then
+		return viewers
+	end
+	local payload = { kind = kind, from = fromRoot, to = toRoot }
+	if onlyThrower then
+		JamEvent:FireClient(player, "Toss", payload)
+		return { player }
+	end
+	for _, other in Players:GetPlayers() do
+		-- Hidden from anyone the thrower or the target tuned out: to them that window always looks
+		-- up (windowOpenFor), so something flying through it would give the mute away.
+		local hidden = other ~= player and (isTunedOut(player, other) or isTunedOut(target, other))
+		if not hidden and inBubbleRange(other, fromRoot) then
+			table.insert(viewers, other)
+			JamEvent:FireClient(other, "Toss", payload)
+		end
+	end
+	return viewers
+end
+
+-- It hit a closed window and drops onto the road.
+local function showBounce(viewers: { Player }, player: Player, target: Player, kind: string)
+	local _, fromRoot = VehicleService.getVehicle(player)
+	local _, toRoot = VehicleService.getVehicle(target)
+	if not toRoot then
+		return
+	end
+	for _, other in viewers do
+		if other.Parent then
+			JamEvent:FireClient(other, "TossBounced", { kind = kind, from = fromRoot, to = toRoot })
+		end
+	end
+end
+
+-- `target`'s splashes in the last minute: when the latest one landed (target grace) and how many
+-- (per-target cap). With `viewer`, only the splashes that viewer was shown.
+local function recentSplashes(target: Player, now: number, viewer: Player?): (number, number)
+	local kept, latest, count = {}, -math.huge, 0
+	for _, entry in splashLog[target] or {} do
+		if now - entry.at < 60 then
+			table.insert(kept, entry)
+			if viewer == nil or entry.seen[viewer.UserId] then
+				latest = math.max(latest, entry.at)
+				count += 1
+			end
+		end
+	end
+	splashLog[target] = kept
+	return latest, count
+end
+
+-- Their free revenge balloon is aimed at exactly this player and hasn't expired.
+local function hasBalloonRevenge(player: Player, target: Player, now: number): boolean
+	local r = balloonRevenge[player]
+	return r ~= nil and r.attacker == target and now < r.untilTime
+end
+
+-- What the thrower sees as the target's window. Someone who tuned you out looks like they have
+-- their window up, so a mute is never revealed (Roblox's own mute is silent too).
+local function windowOpenFor(viewer: Player, target: Player): boolean
+	return isWindowDown(target) and not isTunedOut(target, viewer)
+end
+
+local function passSnack(player: Player, target: Player, now: number)
+	if not windowOpenFor(player, target) then
+		toast(player, "🪟 " .. target.DisplayName .. "'s window is up. Try again when it's down")
+		return
+	end
+	setWindow(player, true) -- you can't pass anything through glass: roll yours down
+	snackReadyAt[player] = now + WC.SnackCooldown
+	local viewers = showToss(player, target, "snack")
+	toast(player, "🍩 You passed " .. target.DisplayName .. " a donut. Wholesome.")
+	task.delay(WC.TossSeconds, function()
+		if not target.Parent then
+			return
+		end
+		if not windowOpenFor(player, target) then
+			-- They rolled up on your donut mid-air.
+			showBounce(viewers, player, target, "snack")
+			if player.Parent then
+				toast(player, "😢 " .. target.DisplayName .. " rolled the window up. The donut hit the glass.")
+			end
+			return
+		end
+		-- Calming the same person over and over does nothing new: one calm per pair per cooldown.
+		local given = snackPairAt[player] or {}
+		local calmed = 0
+		if now - (given[target] or -math.huge) >= WC.SnackPairCooldown then
+			calmed = RageService.calm(target, WC.SnackCalm)
+			if calmed > 0 then
+				given[target] = now
+			end
+		end
+		if player.Parent then
+			snackPairAt[player] = given -- never re-create bookkeeping for a giver who already left
+		end
+		JamEvent:FireClient(target, "Snack", { name = player.DisplayName, calm = math.floor(calmed + 0.5) })
+	end)
+end
+
+-- 💦 Water balloon: a jam prank, not a shop sabotage, so it keeps its own anti-grief counters
+-- (docs/MONETIZATION.md rule 3) instead of touching the sabotage ones. Otherwise a friend could
+-- splash you on purpose to make you immune to a paid Car Swap.
+local function throwBalloon(player: Player, target: Player, now: number)
+	-- A free revenge balloon (they splashed you first) can't be dodged: the attacker gave up their
+	-- protection, grace, per-minute cap, closed window and tune-out by throwing first. Only the
+	-- in-flight check still applies. It can't be farmed: each one needs a landed paid hit from the
+	-- target, is used up on the throw, and earns no revenge back.
+	local free = hasBalloonRevenge(player, target, now)
+	local mutedByTarget = isTunedOut(target, player) and not free
+	if not free then
+		local protected = SabotageService.isProtected(target)
+		if protected then
+			toast(player, "💦 " .. protected)
+			return
+		end
+		if now - (joinedJamAt[target] or -math.huge) < WC.BalloonJoinGrace then
+			toast(player, "💦 " .. target.DisplayName .. " just pulled in. Let them settle first.")
+			return
+		end
+		-- A hidden throw only counts the splashes its thrower was shown: anything else would tell
+		-- them about a splash that happened behind a window that looks closed to them.
+		local lastSplash, splashCount = recentSplashes(target, now, if mutedByTarget then player else nil)
+		if now - lastSplash < WC.BalloonTargetGrace then
+			toast(player, "💦 " .. target.DisplayName .. " is still drying off. Give them a sec.")
+			return
+		end
+		if splashCount >= WC.BalloonTargetMaxPerMinute then
+			toast(player, "💦 " .. target.DisplayName .. " has been splashed enough this minute.")
+			return
+		end
+	end
+	-- A hidden throw (they tuned you out) never touches them, so it neither waits for nor blocks
+	-- anyone else's balloon: you couldn't see those anyway (showToss hides them from you).
+	if inFlight[target] and not mutedByTarget then
+		toast(player, "💦 One's already in the air. Give it a sec.")
+		return
+	end
+	if not free and not RageService.spend(player, WC.BalloonRageCost) then
+		toast(player, string.format("💦 Water balloons cost %d rage. Get angrier.", WC.BalloonRageCost))
+		return
+	end
+	if free then
+		balloonRevenge[player] = nil
+	end
+	setWindow(player, true)
+	balloonReadyAt[player] = now + WC.BalloonCooldown
+	local wasOpen = windowOpenFor(player, target)
+	-- Thrown at someone who tuned you out: it plays out exactly like a closed window, for you only.
+	local viewers = showToss(player, target, "balloon", mutedByTarget)
+	if not mutedByTarget then
+		inFlight[target] = true
+	end
+	-- Hit or bounce is decided when it lands, so rolling the window up mid-air saves you. That's the clip.
+	task.delay(WC.TossSeconds, function()
+		if not mutedByTarget then
+			inFlight[target] = nil
+		end
+		if not target.Parent then
+			return
+		end
+		-- A throw that started hidden stays hidden even if they tune you back in mid-air; tuning you
+		-- out mid-air still saves them.
+		local muted = mutedByTarget or (isTunedOut(target, player) and not free)
+		if muted or (not free and not isWindowDown(target)) then
+			showBounce(viewers, player, target, "balloon")
+			if player.Parent then
+				toast(player, if wasOpen
+					then "😱 " .. target.DisplayName .. " rolled the window up JUST in time. It bounced off."
+					else "😎 " .. target.DisplayName .. " had the window up. It bounced off the glass.")
+			end
+			if not muted then
+				JamEvent:FireClient(target, "Bounced", { name = player.DisplayName, justInTime = wasOpen })
+			end
+			return
+		end
+		local landedAt = os.clock()
+		-- Who saw it (the toss viewers), for later hidden throws. UserIds, so no leaver is kept alive.
+		local seen = {}
+		for _, viewer in viewers do
+			seen[viewer.UserId] = true
+		end
+		local history = splashLog[target] or {}
+		table.insert(history, { at = landedAt, seen = seen })
+		splashLog[target] = history
+		-- Counterplay: the victim gets one free balloon back at the thrower for a little while
+		-- (not after a revenge hit, so it can't ping-pong forever for free).
+		local revengeSeconds = 0
+		if player.Parent and not free then
+			balloonRevenge[target] = { attacker = player, untilTime = landedAt + WC.BalloonRevengeWindow }
+			revengeSeconds = WC.BalloonRevengeWindow
+		end
+		if player.Parent then
+			toast(player, if free then "💦 REVENGE SPLASH on " .. target.DisplayName .. "!" else "💦 SPLASH! Direct hit on " .. target.DisplayName)
+		end
+		Effect:FireClient(target, "Splash", {
+			from = player.DisplayName,
+			duration = WC.BalloonSplashSeconds,
+			revengeSeconds = revengeSeconds,
+		})
+		RageService.add(target, WC.BalloonRage, "balloon")
+	end)
+end
+
+local function passItem(player: Player, kind: string, userId: any)
+	if not isUserId(userId) then
+		return
+	end
+	local target = Players:GetPlayerByUserId(userId)
+	if not target or target == player then
+		return
+	end
+	local now = os.clock()
+	local readyTable = if kind == "snack" then snackReadyAt else balloonReadyAt
+	if now < (readyTable[player] or 0) then
+		toast(player, string.format("%s Ready again in %ds", if kind == "snack" then "🍩" else "💦", math.ceil(readyTable[player] - now)))
+		return
+	end
+	if not besideMe(player, target) then
+		toast(player, "Pull up right beside " .. target.DisplayName .. " first (window to window) 🚗")
+		return
+	end
+	-- You can't pelt someone you've muted: muting must never be a shield for attacking, and a toss
+	-- out of a window that looks closed to them would tell them they're muted. That includes your
+	-- free revenge balloon: tune them back in to use it. If THEY muted you, it simply plays out like a
+	-- closed window (throwBalloon).
+	if isTunedOut(player, target) then
+		toast(player, "🔇 You tuned " .. target.DisplayName .. " out. Tune them back in first.")
+		return
+	end
+	if kind == "snack" then
+		passSnack(player, target, now)
+	else
+		throwBalloon(player, target, now)
+	end
+end
+
+--------------------------------------------------------------------------------------------------
+-- Fender bender: the whole jam stops; a honk chorus clears it
+--------------------------------------------------------------------------------------------------
+
+local function playersOnRoad()
+	local list = {}
+	for _, player in Players:GetPlayers() do
+		if TrafficService.getTrack(player) then
+			table.insert(list, player)
+		end
+	end
+	return list
+end
+
+-- Honkers needed right now: never more than the players still on the road (people leave mid-jam).
+local function chorusNeeded(jam): number
+	return math.max(1, math.min(jam.needed, #playersOnRoad()))
+end
+
+local function chorusHonkers(jam, now: number)
+	local honkers = {}
+	for honker, at in jam.honks do
+		if honker.Parent and now - at <= SC.ChorusWindow then
+			table.insert(honkers, honker)
+		end
+	end
+	return honkers
+end
+
+local function finishStandstill(chorus)
+	local jam = standstill
+	if not jam then
+		return
+	end
+	standstill = nil
+	TrafficService.endStandstill(SC.SurgeDuration, SC.SurgeSpeed)
+	local names = {}
+	if chorus then
+		for _, honker in chorus do
+			if honker.Parent then
+				table.insert(names, honker.DisplayName)
+				DataService.addCash(honker, SC.ChorusBonusCash)
+			end
+		end
+	end
+	-- Only the people who were in it (or are on the road now) hear that it's over.
+	local audience = table.clone(jam.notified)
+	for _, player in playersOnRoad() do
+		audience[player] = true
+	end
+	for player in audience do
+		if player.Parent then
+			JamEvent:FireClient(player, "StandstillOver", {
+				chorus = if chorus then names else nil,
+				cash = if chorus and table.find(chorus, player) then SC.ChorusBonusCash else 0,
+			})
+		end
+	end
+end
+
+local function onStandstillHonk(player: Player)
+	local jam = standstill
+	if not jam or not TrafficService.getTrack(player) then
+		return
+	end
+	local now = os.clock()
+	if now < jam.opensAt then
+		return
+	end
+	jam.honks[player] = now
+	local honkers = chorusHonkers(jam, now)
+	if #honkers >= chorusNeeded(jam) then
+		finishStandstill(honkers)
+	end
+end
+
+local function standstillTick(now: number, nextAt: number): number
+	local jam = standstill
+	if jam then
+		-- Re-checked every tick too: when someone leaves the road, fewer honkers are needed, and the
+		-- ones already honking shouldn't have to honk again.
+		if now >= jam.opensAt then
+			local honkers = chorusHonkers(jam, now)
+			if #honkers >= chorusNeeded(jam) then
+				finishStandstill(honkers)
+				return nextAt
+			end
+		end
+		if now >= jam.endsAt then
+			finishStandstill(nil)
+		end
+		return nextAt
+	end
+	if now < nextAt then
+		return nextAt
+	end
+	local onRoad = playersOnRoad()
+	if #onRoad < SC.MinPlayersOnRoad then
+		return now + SC.RetryDelay -- nobody to strand right now: check again soon
+	end
+	TrafficService.startStandstill(SC.Duration)
+	local jam = {
+		endsAt = now + SC.Duration,
+		opensAt = now + SC.ChorusOpensAfter,
+		needed = math.clamp(#onRoad, 1, SC.ChorusMaxHonkers),
+		honks = {},
+		notified = {},
+	}
+	standstill = jam
+	for _, player in onRoad do
+		jam.notified[player] = true
+		JamEvent:FireClient(player, "Standstill", {
+			duration = SC.Duration,
+			needed = jam.needed,
+			opensIn = SC.ChorusOpensAfter,
+		})
+	end
+	return now + SC.Duration + rng:NextNumber(SC.IntervalMin, SC.IntervalMax)
+end
+
+local function runStandstills()
+	local nextAt = os.clock() + SC.FirstDelay
+	while true do
+		task.wait(0.5)
+		local ok, result = pcall(standstillTick, os.clock(), nextAt)
+		if ok then
+			nextAt = result
+		else
+			warn("[RoadRage] Fender bender failed: " .. tostring(result))
+			-- Never leave the whole road frozen because of an error.
+			standstill = nil
+			TrafficService.endStandstill(0, 0)
+			nextAt = os.clock() + SC.IntervalMin
 		end
 	end
 end
@@ -327,8 +1077,12 @@ local function onAction(player: Player, action: any, arg: any)
 		if joinLimit:allow(player) then
 			JamService.join(player, false)
 		end
+	elseif action == "window" then
+		toggleWindow(player)
+	elseif action == "snack" or action == "balloon" then
+		passItem(player, action, arg)
 	elseif action == "tune" then
-		if typeof(arg) ~= "number" or arg ~= arg or arg % 1 ~= 0 then
+		if not isUserId(arg) then
 			return
 		end
 		local speaker = Players:GetPlayerByUserId(arg)
@@ -403,6 +1157,8 @@ local function updatePairings(player: Player, list, now: number)
 		if ticks > record.paid then
 			local track = TrafficService.getTrack(player)
 			-- Pay only if you've actually crept forward since the last payout (two parked alts earn nothing).
+			-- One way only: you earn nothing beside someone you tuned out, but they still earn beside
+			-- you, so the mute stays invisible to them.
 			if
 				track
 				and TrafficService.getTrack(other)
@@ -420,16 +1176,21 @@ local function updatePairings(player: Player, list, now: number)
 	for other, record in known do
 		if now - record.lastSeen > JC.PairGrace then
 			known[other] = nil
-			-- Ended because this player hit DRIVE AWAY? Tell both sides. The one left behind gets a
-			-- little rage: being ditched in traffic is annoying (and rage is a resource).
+			-- Ended because this player hit DRIVE AWAY? Tell both sides, with no blame and no reward:
+			-- nobody should earn anything for making someone leave. Each message is skipped only if its
+			-- receiver tuned the other one out. (Skipping both would itself give a mute away: everyone
+			-- can see the lane part, so a missing message is the tell.)
 			if
 				other.Parent
 				and record.lastSeen - record.since >= JC.DitchMinSeconds
 				and now - (lastEscape[player] or -math.huge) < JC.DroveAwayWindow
 			then
-				JamEvent:FireClient(player, "DroveAway", { name = other.DisplayName })
-				JamEvent:FireClient(other, "Ditched", { name = player.DisplayName })
-				RageService.add(other, JC.RageFromDitched, "ditched")
+				if not isTunedOut(player, other) then
+					JamEvent:FireClient(player, "DroveAway", { name = other.DisplayName })
+				end
+				if not isTunedOut(other, player) then
+					JamEvent:FireClient(other, "Ditched", { name = player.DisplayName })
+				end
 			end
 		end
 	end
@@ -549,10 +1310,38 @@ function JamService.getState(player: Player)
 			seconds = if record then math.floor(now - record.since) else 0,
 			mic = other:FindFirstChildOfClass("AudioDeviceInput") ~= nil,
 			tunedOut = isTunedOut(player, other),
+			windowDown = windowOpenFor(player, other), -- someone who tuned you out always looks "window up"
+			canPass = (entry.side == "left" or entry.side == "right") and entry.distance <= WC.PassRadius,
 		})
 	end
 	local readyAt = escapeReadyAt[player] or 0
+	local jam = standstill
+	local standstillInfo = nil
+	if jam and TrafficService.getTrack(player) then
+		standstillInfo = {
+			endsIn = math.max(0, math.ceil(jam.endsAt - now)),
+			opensIn = math.max(0, math.ceil(jam.opensAt - now)),
+			needed = chorusNeeded(jam),
+			have = #chorusHonkers(jam, now),
+		}
+	end
+	local revenge = balloonRevenge[player]
+	local chat = chatAllowed[player]
+	if not chat or now >= chat.untilTime then
+		refreshChat(player) -- background: getState runs inside StateService's loop and must not yield
+	end
 	return {
+		canChat = if chat then chat.ok else nil, -- nil until the first permission check comes back
+		chatIn = math.max(0, math.ceil((chatReadyAt[player] or 0) - now)), -- quick-chat cooldown
+		windowDown = isWindowDown(player),
+		snackIn = math.max(0, math.ceil((snackReadyAt[player] or 0) - now)),
+		balloonIn = math.max(0, math.ceil((balloonReadyAt[player] or 0) - now)),
+		balloonRageCost = WC.BalloonRageCost,
+		-- Your free revenge balloon (after being splashed) is aimed at this player.
+		balloonRevengeUserId = if revenge and now < revenge.untilTime and revenge.attacker.Parent
+			then revenge.attacker.UserId
+			else nil,
+		standstill = standstillInfo,
 		neighbors = shown,
 		escapeReady = now >= readyAt,
 		escapeIn = math.max(0, math.ceil(readyAt - now)),
@@ -579,6 +1368,9 @@ function JamService.start()
 
 	-- Honking at the player next to you annoys them a little (unless they tuned you out).
 	RageService.Honked.Event:Connect(function(player: Player)
+		if SC.Enabled then
+			onStandstillHonk(player)
+		end
 		for _, entry in neighbors[player] or {} do
 			local other = entry.player
 			if other.Parent and not isTunedOut(other, player) then
@@ -590,11 +1382,24 @@ function JamService.start()
 
 	-- Re-apply voice blocks when a player's voice input appears (it can arrive after join).
 	local function watch(player: Player)
-		player.ChildAdded:Connect(function(child)
-			if child:IsA("AudioDeviceInput") then
-				task.defer(applyVoiceBlocks, player)
-			end
-		end)
+		refreshChat(player) -- warm the cache so the HUD knows whether to show 💬 CHAT
+		if not WC.StartsDown then
+			windowUp[player] = true
+			task.delay(1, applyWindowMuffle, player)
+		end
+		watchConnections[player] = {
+			player.ChildAdded:Connect(function(child)
+				if child:IsA("AudioDeviceInput") then
+					task.defer(applyVoiceBlocks, player)
+					task.delay(1, applyWindowMuffle, player)
+				end
+			end),
+			-- A respawn gets a fresh AudioEmitter + Wire from the default voice setup: re-route it.
+			player.CharacterAdded:Connect(function()
+				task.delay(1, applyWindowMuffle, player)
+				task.delay(4, applyWindowMuffle, player)
+			end),
+		}
 	end
 	Players.PlayerAdded:Connect(watch)
 	for _, player in Players:GetPlayers() do
@@ -606,8 +1411,35 @@ function JamService.start()
 		escapeReadyAt[player], lastEscape[player], buddyCash[player] = nil, nil, nil
 		seenCar[player], joinAt[player], offRoadSince[player] = nil, nil, nil
 		lastTracked[player], hadCar[player] = nil, nil
+		windowUp[player], lastWindow[player], snackPairAt[player] = nil, nil, nil
+		snackReadyAt[player], balloonReadyAt[player] = nil, nil
+		splashLog[player], inFlight[player], balloonRevenge[player], joinedJamAt[player] = nil, nil, nil, nil
+		chatAllowed[player], chatChecking[player], pairChatAllowed[player] = nil, nil, nil
+		filteredLines[player], chatReadyAt[player], windowBubbleAt[player] = nil, nil, nil
+		for _, seen in windowBubbleAt do
+			seen[player] = nil
+		end
+		for _, byListener in pairChatAllowed do
+			byListener[player] = nil
+		end
+		for _, connection in watchConnections[player] or {} do
+			connection:Disconnect()
+		end
+		watchConnections[player] = nil
 		for _, known in pairings do
 			known[player] = nil
+		end
+		for _, given in snackPairAt do
+			given[player] = nil
+		end
+		for victim, r in balloonRevenge do
+			if r.attacker == player then
+				balloonRevenge[victim] = nil
+			end
+		end
+		if standstill then
+			standstill.honks[player] = nil
+			standstill.notified[player] = nil
 		end
 		for _, announced in lastAnnounced do
 			announced[player] = nil
@@ -624,6 +1456,10 @@ function JamService.start()
 			end
 		end
 	end)
+
+	if SC.Enabled then
+		task.spawn(runStandstills)
+	end
 
 	while true do
 		local ok, err = pcall(scan)

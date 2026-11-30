@@ -2,7 +2,7 @@
 
 A heavy-traffic, rage-inducing, voice-chat driving game for Roblox, set up as a **Claude project** so most of it can be built by AI.
 
-- 🚦 **Traffic that hates you.** Nine NPC driver personalities (brake checkers, Sunday drivers, merge monsters...) running on a real traffic simulation.
+- 🚦 **Traffic that hates you.** Eleven NPC driver personalities (brake checkers, Sunday drivers, merge monsters...) running on a real traffic simulation.
 - ⏱️ **The commute.** Clock in before 9:00 AM and race everyone in the server to the exit.
 - 😈 **Sabotage shop.** 16 items, bought with earned cash or Robux. Insurance reflects attacks, and every victim gets a free revenge.
 - 🤬 **Rage meter.** Honking, yelling into your mic and getting wrecked fill it. Rage Mode launches cars out of your way.
