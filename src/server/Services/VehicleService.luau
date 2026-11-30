@@ -1,0 +1,195 @@
+--[[
+	VehicleService: finds the car a player is driving and moves cars around safely.
+
+	Works with most Roblox car kits: the driver sits in a VehicleSeat somewhere inside the car
+	Model. If your kit uses a plain Seat for the driver, see Config.Vehicle.AcceptPlainSeats.
+]]
+
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+
+local Shared = ReplicatedStorage:WaitForChild("RoadRage")
+local Config = require(Shared:WaitForChild("Config"))
+local Remotes = require(Shared:WaitForChild("Remotes"))
+
+local VehicleService = {}
+
+-- The outermost Model containing `inst`, stopping below Workspace and folders.
+local function carModelFor(inst: Instance): Model?
+	local model = inst:FindFirstAncestorWhichIsA("Model")
+	if not model then
+		return nil
+	end
+	while model.Parent and model.Parent ~= workspace and model.Parent:IsA("Model") do
+		model = model.Parent
+	end
+	return model
+end
+
+local function driverSeat(player: Player): BasePart?
+	local character = player.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	local seat = humanoid and humanoid.SeatPart
+	if not seat then
+		return nil
+	end
+	if seat:IsA("VehicleSeat") then
+		return seat
+	end
+	if Config.Vehicle.AcceptPlainSeats and seat:GetAttribute("RoadRageDriverSeat") then
+		return seat
+	end
+	return nil
+end
+
+-- Returns (carModel, rootPart, seat) for the car the player is driving, or nil.
+function VehicleService.getVehicle(player: Player): (Model?, BasePart?, BasePart?)
+	local seat = driverSeat(player)
+	if not seat then
+		return nil, nil, nil
+	end
+	local model = carModelFor(seat)
+	if not model or model == player.Character then
+		return nil, nil, nil
+	end
+	return model, model.PrimaryPart or seat, seat
+end
+
+-- Rough bumper-to-bumper length of a car (cached on the model as an attribute).
+function VehicleService.getLength(model: Model): number
+	local cached = model:GetAttribute("RoadRageLength")
+	if typeof(cached) == "number" then
+		return cached
+	end
+	local _, size = model:GetBoundingBox()
+	local length = math.clamp(math.max(size.X, size.Z), 8, 60)
+	model:SetAttribute("RoadRageLength", length)
+	return length
+end
+
+local function yaw(direction: Vector3): number
+	return math.atan2(-direction.X, -direction.Z)
+end
+
+-- Teleports the player's car onto a lane CFrame (from LaneMath.cframeAt), facing down the road.
+-- Works for any car rig: turns around the bounding-box centre and keeps the car upright.
+function VehicleService.placeOnLane(player: Player, laneCFrame: CFrame): boolean
+	local model, _, seat = VehicleService.getVehicle(player)
+	if not model or not seat then
+		return false
+	end
+	local pivot = model:GetPivot()
+	local boxCFrame, boxSize = model:GetBoundingBox()
+	local turn = CFrame.Angles(0, yaw(laneCFrame.LookVector) - yaw(seat.CFrame.LookVector), 0)
+	local target = laneCFrame.Position + Vector3.new(0, boxSize.Y / 2 + 0.75, 0)
+	local pivotFromCentre = CFrame.new(boxCFrame.Position):Inverse() * pivot
+	model:PivotTo(CFrame.new(target) * turn * pivotFromCentre)
+	for _, part in model:GetDescendants() do
+		if part:IsA("BasePart") then
+			part.AssemblyLinearVelocity = Vector3.zero
+			part.AssemblyAngularVelocity = Vector3.zero
+		end
+	end
+	-- If the driver's client owns the car's physics, it zeroes momentum on its side too.
+	Remotes.event("Effect"):FireClient(player, "Teleported", {})
+	return true
+end
+
+--------------------------------------------------------------------------------------------------
+-- Server-simulated cars
+-- Some games (Road_Rage_V2 included) simulate player cars on the server. Velocity changes made
+-- on a client are ignored for those, so pushes, spins and speed caps have to happen here.
+--------------------------------------------------------------------------------------------------
+
+function VehicleService.isServerOwned(root: BasePart): boolean
+	local ok, owner = pcall(function()
+		return root:GetNetworkOwner()
+	end)
+	return ok and owner == nil
+end
+
+local caps = {} -- [Player] = { maxSpeed, untilTime }
+local pushes = {} -- [Player] = { perSecond, untilTime }
+local pauseCount = setmetatable({}, { __mode = "k" }) -- [Constraint] = active pauses
+local physicsLoop = nil
+
+-- Arcade rigs hold their speed with VectorForce/LinearVelocity and their heading with
+-- AngularVelocity. Pause those briefly so a push or spin isn't instantly cancelled out.
+local function pauseConstraints(model: Model, classNames: { string }, duration: number)
+	local paused = {}
+	for _, inst in model:GetDescendants() do
+		if inst:IsA("Constraint") and table.find(classNames, inst.ClassName) and (inst.Enabled or pauseCount[inst]) then
+			pauseCount[inst] = (pauseCount[inst] or 0) + 1
+			inst.Enabled = false
+			table.insert(paused, inst)
+		end
+	end
+	task.delay(duration, function()
+		for _, inst in paused do
+			local remaining = (pauseCount[inst] or 1) - 1
+			pauseCount[inst] = if remaining > 0 then remaining else nil
+			if remaining <= 0 and inst.Parent then
+				inst.Enabled = true
+			end
+		end
+	end)
+end
+
+local function ensurePhysicsLoop()
+	if physicsLoop then
+		return
+	end
+	physicsLoop = RunService.Heartbeat:Connect(function(dt)
+		local now = os.clock()
+		for player, push in pushes do
+			local _, root, seat = VehicleService.getVehicle(player)
+			if now >= push.untilTime or not root or not seat then
+				pushes[player] = nil
+			else
+				root.AssemblyLinearVelocity += seat.CFrame.LookVector * (push.perSecond * dt)
+			end
+		end
+		for player, cap in caps do
+			local _, root = VehicleService.getVehicle(player)
+			if now >= cap.untilTime or not root then
+				caps[player] = nil
+			else
+				local velocity = root.AssemblyLinearVelocity
+				local flat = Vector3.new(velocity.X, 0, velocity.Z)
+				if flat.Magnitude > cap.maxSpeed then
+					local capped = flat.Unit * cap.maxSpeed
+					root.AssemblyLinearVelocity = Vector3.new(capped.X, velocity.Y, capped.Z)
+				end
+			end
+		end
+	end)
+end
+
+-- Applies a physics effect to a server-simulated car: "spin" | "speedCap" | "push".
+-- Returns false and does nothing when the driver's client owns the car (EffectsController
+-- handles those cars).
+function VehicleService.applyServerPhysics(player: Player, kind: string, params): boolean
+	local model, root, seat = VehicleService.getVehicle(player)
+	if not model or not root or not seat or not VehicleService.isServerOwned(root) then
+		return false
+	end
+	params = params or {}
+	local now = os.clock()
+	if kind == "spin" then
+		pauseConstraints(model, { "AngularVelocity" }, params.spinDuration or 1.2)
+		root.AssemblyLinearVelocity *= 0.6
+		root.AssemblyAngularVelocity = Vector3.new(0, if math.random() < 0.5 then -8 else 8, 0)
+	elseif kind == "speedCap" then
+		caps[player] = { maxSpeed = params.maxSpeed or 30, untilTime = now + (params.duration or 8) }
+	elseif kind == "push" then
+		local duration = params.duration or 1.6
+		pauseConstraints(model, { "VectorForce", "LinearVelocity" }, duration)
+		pushes[player] = { perSecond = (params.boost or 90) / duration, untilTime = now + duration }
+	else
+		return false
+	end
+	ensurePhysicsLoop()
+	return true
+end
+
+return VehicleService

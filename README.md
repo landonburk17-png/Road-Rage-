@@ -1,0 +1,91 @@
+# Rush Hour Rage 🚗💢
+
+A heavy-traffic, rage-inducing, voice-chat driving game for Roblox, set up as a **Claude project** so most of it can be built by AI.
+
+- 🚦 **Traffic that hates you.** Nine NPC driver personalities (brake checkers, Sunday drivers, merge monsters...) running on a real traffic simulation.
+- ⏱️ **The commute.** Clock in before 9:00 AM and race everyone in the server to the exit.
+- 😈 **Sabotage shop.** 16 items, bought with earned cash or Robux. Insurance reflects attacks, and every victim gets a free revenge.
+- 🤬 **Rage meter.** Honking, yelling into your mic and getting wrecked fill it. Rage Mode launches cars out of your way.
+- 🎙️ **Voice.** Proximity voice in cars plus yell-to-rage, and every voice feature has a non-voice equivalent.
+
+> **Status:** All of this was written without running it in Studio yet. Run it once (`/playtest`, or just press Play) and fix whatever turns up before you build on it.
+
+## Quick start
+
+### Option A: Rojo (recommended)
+1. Install [Rojo](https://rojo.space) (for example `rokit add rojo-rbx/rojo`) and the Rojo Studio plugin.
+2. In this folder, run `rojo serve`.
+3. In Studio, open your driving game (or a fresh Baseplate), then Rojo plugin → **Connect**.
+4. Press **Play**. If there are no roads set up yet, a demo highway is built at `(2500, 1, 0)`. Sit in any car with a VehicleSeat and press **START COMMUTE**.
+
+### Option B: Claude + the Roblox Studio MCP (no Rojo)
+Open your place in Studio, then ask Claude in this folder to *"install the game into Studio"*. It uses the `/install-to-studio` skill and confirms the place before changing anything.
+
+### Option C: Insert from File (no extra tools)
+1. Run `powershell -ExecutionPolicy Bypass -File tools\build-rbxmx.ps1` (or ask Claude to). It writes three files to `build/`.
+2. In Studio's Explorer, right-click each target, choose **Insert from File...**, and pick its file:
+   - `RoadRage_ReplicatedStorage.rbxmx` → **ReplicatedStorage**
+   - `RoadRage_ServerScriptService.rbxmx` → **ServerScriptService**
+   - `RoadRage_StarterPlayerScripts.rbxmx` → **StarterPlayer › StarterPlayerScripts**
+3. To update later, delete the three add-on folders (`ReplicatedStorage.RoadRage`, `ServerScriptService.RoadRageServer`, `StarterPlayerScripts.RoadRage`) and insert the new build. Leave your own `RoadRage` Script, `RoadRageConfig` and `RoadRageClient` alone.
+
+### Option D: a ready-to-play test copy of your place
+`powershell -ExecutionPolicy Bypass -File tools\make-test-place.ps1 -Place "C:\path\to\Road_Rage_V2.rbxlx"`
+writes `build\Road_Rage_V2_Traffic.rbxlx` (your place plus the add-on; the original is never modified) and a `Launch ... Test.bat` next to it. Double-click either one, then press Play (F5). Rerun it after every change to `src/`.
+
+## Map setup (your own roads)
+
+```
+Workspace
+└── RoadRage (Folder)
+    ├── Roads (Folder)
+    │   └── Highway (Model or Folder)      ← optional attribute SpeedLimit (studs/s)
+    │       ├── Lane1 (Folder)             ← leftmost lane in the direction of travel
+    │       │   ├── 1 (Part)               ← small parts on the road surface, in driving order
+    │       │   ├── 2 (Part)
+    │       │   └── ...
+    │       └── Lane2, Lane3 ...
+    ├── StartLine (Part)                   ← where the commute timer starts (optional)
+    └── FinishLine (Part)                  ← where it stops (optional)
+```
+
+- Put a waypoint every 50-100 studs on straights and every 10-20 studs through curves. Lanes in the same road should run parallel.
+- Traffic flows from waypoint 1 to N. For a two-way road, make two roads, one per direction.
+- Lane folders should contain only waypoints. They're hidden automatically when the game runs.
+- Once your roads exist, set `Config.Demo.BuildIfMissing = false`.
+
+## Hooking up your cars
+- Works with any car where the driver sits in a **VehicleSeat** inside the car's Model, which covers most car kits.
+- If your driver seat is a plain `Seat`, set `Config.Vehicle.AcceptPlainSeats = true` and give that seat the attribute `RoadRageDriverSeat = true`.
+- Custom NPC car models are optional. Put them in `ServerStorage.RoadRage.NpcCars`: a Model with a PrimaryPart whose front faces forward, plus an optional `Body` attribute ("Sedan", "Truck", ...). Without them, simple blocky cars are generated.
+- If your game **already sets `MarketplaceService.ProcessReceipt`**, set `Config.Monetization.OwnProcessReceipt = false` and forward receipts as shown in `docs/MONETIZATION.md`.
+- If your game already shows "Cash" or "Best" in leaderstats, ours are skipped.
+
+## Robux, sounds, voice
+- **Robux products:** create Developer Products and paste their ids into `SabotageCatalog.luau`. Until then, everything works with in-game cash. See `docs/MONETIZATION.md`.
+- **Sounds:** fill in `Config.Sounds` (horn, clown horn, siren, train horn) with audio you own or Roblox-made library audio.
+- **Voice:** enable voice in Game Settings and set `VoiceChatService.UseAudioApi = Enabled`. See `docs/VOICE_CHAT.md`.
+
+## Building it with Claude
+- **Claude Code** (best, because it can drive Studio through the Roblox Studio MCP): open this folder and `CLAUDE.md` loads automatically. Try:
+  - `/add-npc-driver Rubbernecker who slows down near crashes`
+  - `/add-sabotage a pigeon that poops on the target's windshield`
+  - `/playtest`
+  - `/ship-check`
+- **Claude Project on claude.ai/code:** from Claude Code in this folder, run `/send-to-project`.
+- **claude.ai chat Project:** see `claude-ai-project/PROJECT_INSTRUCTIONS.md`.
+
+## Folder map
+```
+CLAUDE.md                   ← Claude's project brain (rules, architecture, workflow)
+docs/                       ← design, monetization, viral playbook, voice
+src/shared/                 ← Config, LaneMath, DriverPersonalities, SabotageCatalog, Remotes
+src/server/                 ← Main + Services (Traffic, Commute, Sabotage, Rage, Data, State...)
+src/client/                 ← Main + Controllers (HUD, Shop, Effects, Input, VoiceRage, TrafficVisuals)
+.claude/skills/             ← /add-sabotage /add-npc-driver /install-to-studio /playtest /ship-check
+.claude/agents/             ← luau-reviewer, roblox-compliance
+claude-ai-project/          ← instructions for a claude.ai Project
+tools/build-rbxmx.ps1       ← packs src/ into build/*.rbxmx for "Insert from File"
+tools/make-test-place.ps1   ← copies your .rbxlx with the add-on merged in, plus a launcher
+default.project.json        ← Rojo mapping
+```

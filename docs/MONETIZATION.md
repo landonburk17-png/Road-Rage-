@@ -1,0 +1,88 @@
+# Monetization: "Pay to get ahead, pay to sabotage" (done fairly)
+
+The pitch is pay-to-get-ahead and pay-to-sabotage. That can turn into a pay-to-bully game that kids quit and that gets reported. The rules below keep it a game people come back to *and* spend in. **They're already built into `SabotageService`. Don't remove them.**
+
+## Principles
+
+1. **Everything has an earnable path.** Every item has a `cashPrice` that comes from commutes. Robux skips the grind. Paying is never the only way.
+2. **Counterplay always exists.** Insurance blocks *and reflects*. Every victim gets a free revenge for 60 seconds. Victims gain rage (power) when they're hit.
+3. **No one gets farmed.** Per-target immunity (10 s after a hit), a cap of 4 hits per target per minute, new-player protection (45 s), and per-buyer cooldowns.
+4. **Nobody pays for nothing.** If a Robux sabotage can't land (target left, got protected, road too busy), the buyer gets a token for it, automatically.
+5. **Clear prices, no paid randomness.** No mystery boxes. If you ever add them, follow the paid random items rules below.
+6. **Attribution is the product.** People pay to be *seen* sabotaging someone. Announcements with names are a feature.
+
+## The catalog (`src/shared/SabotageCatalog.luau`)
+
+| Item | Kind | R$ (suggested) | Cash | Cooldown | What it does |
+|---|---|---|---|---|---|
+| 🟤 Mud Splat | Sabotage | 15 | 150 | 15 s | Mud on the target's windshield for 6 s |
+| 🔦 High Beams | Sabotage | 15 | 150 | 15 s | Flickering blinding brights for 5 s |
+| 🙃 Flip Out | Sabotage | 25 | 300 | 30 s | Target's camera upside-down for 5 s |
+| 🤡 Clown Horn | Sabotage | 10 | 100 | 20 s | Target's horn honks like a clown for 2 min |
+| 👵 Grandma Convoy | Sabotage | 35 | 400 | 25 s | 5 Sunday Drivers pull out in front of the target |
+| 🛢️ Oil Slick | Sabotage | 49 | 600 | 30 s | Target spins out |
+| 🛞 Flat Tire | Sabotage | 49 | 600 | 30 s | Target's speed is capped for 8 s |
+| 🚧 Surprise Roadwork | Sabotage | 49 | 500 | 40 s | Target's lane gets coned off just ahead of them |
+| 🚛 Truck Wall | Sabotage | 99 | 1,200 | 60 s | Trucks crawl side-by-side across every lane |
+| 🔀 Car Swap | Sabotage | 149 | 2,000 | 120 s | Swap places with a player ahead of you |
+| 🔥 Nitro | Boost | 25 | 250 | 10 s | Burst of speed |
+| 🚨 Siren | Boost | 49 | 600 | 45 s | Traffic in your lane pulls over for 10 s |
+| 🚁 Airlift | Boost | 99 | 1,500 | 90 s | Helicopter drops you 300 studs ahead |
+| 🛡️ Insurance | Defense | 25 | 250 | 2 s | Blocks + reflects the next sabotage (stacks) |
+| 🚗 Rush Hour | Chaos | 199 | 5,000 | 180 s | Traffic x1.8 for the whole server for 60 s |
+| 🚂 Freight Train | Chaos | 149 | 2,500 | 120 s | A train blocks the road in front of the leader |
+
+A commute pays about 100-400 cash, so the cheap sabotages cost about one commute. Tune it in `Config.Commute` and the catalog.
+
+**Shop copy rule:** every blockable item shows "🛡️ Insurance can block & reflect this." (the shop adds it automatically). Product descriptions in Creator Hub should say the same. Buyers must know a sabotage can bounce back.
+
+## Setting up Robux products
+
+1. Publish the place (File → Publish to Roblox). Products belong to the experience.
+2. Creator Hub → your experience → **Monetization → Developer Products** → create one product per catalog item. Use the item's name, a matching icon, and the description from the catalog plus the Insurance line.
+3. Copy each product ID into `productId` in `SabotageCatalog.luau`. Robux buttons stay hidden while `productId = 0`, so everything works with cash only until then.
+4. Test in Studio. Studio purchase prompts are free test purchases and `ProcessReceipt` still fires.
+5. Or have Claude do steps 2-3: the Roblox Studio MCP has an `rbx-open-cloud-usage` skill that can create developer products through Open Cloud. Ask for prices to be confirmed before anything is created.
+
+### ProcessReceipt (important if your game already sells things)
+Roblox allows **one** `MarketplaceService.ProcessReceipt` handler per game.
+- If Road Rage is your only monetization, leave `Config.Monetization.OwnProcessReceipt = true`.
+- If your game **already** sets `ProcessReceipt`, set it to `false` and forward from your handler:
+  ```lua
+  local decision = SabotageService.processReceipt(receiptInfo)
+  -- returns NotProcessedYet for products that aren't Road Rage items, so handle yours as usual
+  ```
+- The handler is idempotent. Granted purchase IDs are recorded in the `RoadRage_Purchases_v1` DataStore, plus an in-memory guard. A failure returns `NotProcessedYet` so Roblox retries.
+
+## Game passes to add next (not built yet)
+
+| Pass | Why it sells | Fairness note |
+|---|---|---|
+| **VIP Commuter** | 2x cash, 1 free Insurance per run, gold plate, VIP chat tag | Grind speed, not power |
+| **Horn Pack** | Air horn, goat scream, train horn, "La Cucaracha" (audio you own) | Pure cosmetic, very clip-able |
+| **Megaphone** | Your voice carries further (range, **not** volume) | Voice users only; cap loudness |
+| **Car packs** | Monster truck, school bus, ice cream truck skins | Keep car stats close so it isn't pay-to-win |
+| **Starter Pack** (once per account) | Bundle: 3 Insurance + 3 Mud + Nitro, cheap | Offer it once. No fake countdowns. |
+
+## Free-player monetization: rewarded video ads
+
+Roblox's rewarded video ads (`AdService`: `CreateAdRewardFromDevProductId` + `ShowRewardedVideoAdAsync`) let a player watch an ad for a reward, like a free Grandma Convoy token. That fits well, because non-payers get sabotage power and you still earn. According to Roblox's docs at the time of writing:
+- the creator account needs to be 13+ and ID-verified
+- the game must be public with roughly 2,000+ unique visitors a month
+- rewards can't be randomized
+
+Check the current requirements in Creator Hub before you build it.
+
+## Pricing levers
+- **Price optimization:** Creator Hub can run automatic price experiments on developer products. Use it instead of guessing.
+- **Regional pricing:** Roblox can localize product prices. The shop already shows the live price from `GetProductInfo`.
+- **Impulse tier (10-49 R$)** drives most purchases in sabotage games. Keep the cheap, funny items cheap.
+
+## Compliance checklist (also run `/ship-check`)
+- [ ] **Paid random items:** if you add mystery boxes, wheels or loot crates, you must show all odds (summing to 100%) before purchase and check `PolicyService:GetPolicyInfoForPlayerAsync(player).ArePaidRandomItemsRestricted`. Restricted players get a non-random alternative.
+- [ ] **No off-platform payments** for in-game benefits. For example, no "donate on TikTok Live to spawn traffic" features tied to real-money gifts.
+- [ ] Product names and descriptions match what actually happens, including "can be blocked by Insurance."
+- [ ] Any text players write (license plates, chat lines) goes through `TextService:FilterStringAsync` before anyone else sees it.
+- [ ] Audio is either yours or Roblox-made library audio.
+- [ ] The Maturity & Compliance questionnaire in Creator Hub is filled in honestly (voice, social features, crude humor).
+- [ ] The anti-grief guardrails in `SabotageService` are intact.

@@ -1,0 +1,15 @@
+# Roblox place files - the source of truth is src/
+*.rbxl
+*.rbxlx
+*.rbxl.lock
+*.rbxlx.lock
+sourcemap.json
+build/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+
+# Personal Claude settings
+.claude/settings.local.json

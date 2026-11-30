@@ -1,0 +1,136 @@
+--!strict
+--[[
+	Config: every tunable number in one place.
+	Rebalance here, not inside service logic.
+	Units: distances in studs, speeds in studs/second, times in seconds.
+]]
+
+local Config = {}
+
+Config.Debug = false -- prints traffic counts and purchase diagnostics to the Output window
+
+Config.Map = {
+	RootFolderName = "RoadRage", -- Workspace.RoadRage
+	RoadsFolderName = "Roads", -- Workspace.RoadRage.Roads.<RoadName>.Lane1..LaneN.<waypoint parts 1..N>
+	MainRoadName = "", -- road used for commutes ("" = first road found)
+	DefaultSpeedLimit = 60, -- used when a lane/road has no SpeedLimit attribute
+	LaneWidth = 14, -- distance between lane centres; a car within 0.75x this of a lane is "in" it
+}
+
+Config.Demo = {
+	BuildIfMissing = true, -- builds a 4-lane test highway if Workspace.RoadRage.Roads doesn't exist yet
+	Origin = Vector3.new(2500, 1, 0), -- start of the demo road (it runs toward -Z). Move it if it overlaps your map.
+	Lanes = 4,
+	Length = 3000,
+}
+
+Config.Vehicle = {
+	-- Drivers sit in VehicleSeats. If your cars use a plain Seat for the driver,
+	-- set this to true and give that Seat the attribute RoadRageDriverSeat = true.
+	AcceptPlainSeats = false,
+}
+
+Config.Traffic = {
+	SimHz = 30, -- traffic simulation steps per second
+	MaxCars = 80, -- cap for ambient traffic
+	MaxCarsHard = 110, -- sabotage convoys may go over MaxCars up to this
+	AheadWindow = 450, -- keep traffic alive this far ahead of every driver
+	BehindWindow = 120, -- ...and this far behind
+	AmbientWindow = 600, -- with nobody on the road, keep traffic on this stretch after the on-ramp
+	MinSpawnGapToPlayer = 140, -- never pop a car into existence closer than this to a player
+	SpacingAverage = 60, -- average studs between NPC cars in a lane (LOWER = heavier traffic)
+	SpawnPerTick = 4,
+	ManageInterval = 0.4, -- spawn/despawn pass
+	TrackInterval = 0.1, -- how often player cars are projected onto lanes
+	DecisionIntervalMin = 1.2, -- NPCs reconsider lane changes every 1.2-2.6 s
+	DecisionIntervalMax = 2.6,
+	LaneChangeDuration = 1.8,
+	HardBrakeDecel = 70,
+	CrashDeviation = 14, -- shove an NPC this far off its line and it "crashes" (hazards on, traffic piles up)
+	CrashDuration = 6,
+	FlingDespawnAfter = 2.5, -- Rage Mode launches NPC cars; they vanish after this
+	HonkReactionRange = 70,
+	BrakeCheckRange = 40,
+	SirenRange = 220,
+	PhysicsForceFactor = 6, -- AlignPosition force = car weight x this. Raise to make NPCs harder to shove.
+	PhysicsTorquePerMass = 2000,
+	PhysicsResponsiveness = 45,
+	ShowDriverLabels = true, -- floating "Sunday Driver" style tags over the annoying NPCs
+}
+
+Config.Rage = {
+	Max = 100,
+	DecayPerSecond = 1.5,
+	FromHonk = 2,
+	FromVoicePerReport = 3, -- x loudness (0..1); clients report at most ~4 times per second
+	FromSabotaged = 25,
+	FromBrakeChecked = 12,
+	FromStuckPerSecond = 2, -- crawling below StuckSpeed on the road
+	StuckSpeed = 6,
+	RageModeDuration = 5,
+	RageModeFlingRadius = 35,
+	RageModeBoost = 60, -- extra studs/s pushed into your car during Rage Mode
+	VoiceThreshold = 0.12, -- AudioAnalyzer.RmsLevel that counts as yelling (tune in playtests!)
+	VoiceLoud = 0.5, -- RmsLevel that counts as full-volume screaming
+}
+
+Config.Commute = {
+	StartOffset = 60, -- where the timer starts if there's no Workspace.RoadRage.StartLine part
+	FinishOffset = 60, -- distance before the road's end if there's no FinishLine part
+	ParTime = 180, -- seconds; beat it to clock in "on time"
+	ClockStartMinutes = 8 * 60 + 45, -- the in-game clock starts at 8:45 AM...
+	ClockSecondsPerRealSecond = 5, -- ...so 180 real seconds lands exactly on 9:00 AM
+	BaseReward = 100,
+	OnTimeBonusPerSecond = 2,
+	SabotageHitBonus = 15,
+	AbandonAfterNoVehicle = 15,
+	StandingsInterval = 1,
+}
+
+Config.Sabotage = {
+	TargetGraceSeconds = 10, -- after a sabotage lands, that player is immune for this long
+	TargetMaxPerMinute = 4, -- anti-bullying cap per target
+	NewPlayerProtection = 45, -- seconds after joining before anyone can target you
+	RevengeWindow = 60, -- a free revenge on your attacker expires after this
+	IntentTimeout = 120, -- how long a Robux purchase remembers who you picked
+	StartingCash = 300,
+	StartingShields = 1,
+	StartingTokens = { MudSplat = 1, Nitro = 1 } :: { [string]: number },
+	DailyShields = 1,
+	DailyTokens = { GrandmaConvoy = 1 } :: { [string]: number },
+}
+
+Config.Monetization = {
+	-- MarketplaceService.ProcessReceipt can only have ONE handler per game.
+	-- Road_Rage_V2 already sets it (ServerScriptService.RoadRage), so this is false. When you add
+	-- Developer Products for sabotage items, forward their receipts from that handler to
+	-- SabotageService.processReceipt(receiptInfo).
+	OwnProcessReceipt = false,
+}
+
+Config.Integration = {
+	-- The host game's horn. Honks sent through this RemoteEvent with this action also count as
+	-- Road Rage honks (NPC reactions + rage). Set HornRemoteName = "" to turn it off.
+	HornRemoteName = "RoadRageEvent",
+	HornAction = "horn",
+}
+
+Config.Controls = {
+	Honk = Enum.KeyCode.H,
+	Rage = Enum.KeyCode.R,
+	Shop = Enum.KeyCode.B,
+	GamepadHonk = Enum.KeyCode.ButtonX,
+	GamepadRage = Enum.KeyCode.ButtonY,
+	GamepadShop = Enum.KeyCode.DPadUp,
+}
+
+Config.Sounds = {
+	-- Use audio you own or Roblox-made library sounds (Creator Store -> Audio).
+	-- "" = silent. The game still shows visual feedback for every sound.
+	Horn = "",
+	ClownHorn = "",
+	Siren = "",
+	TrainHorn = "",
+}
+
+return Config

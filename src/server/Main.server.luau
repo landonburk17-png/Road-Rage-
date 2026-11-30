@@ -1,0 +1,45 @@
+--[[
+	Road Rage server entry point. Boots every service in dependency order.
+
+	Each service may define:
+	  init()  - set up state; must not yield for long
+	  start() - connect remotes and run loops (runs in its own thread, may loop forever)
+]]
+
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Shared = ReplicatedStorage:WaitForChild("RoadRage")
+require(Shared:WaitForChild("Remotes")) -- creates the RemoteEvents before anything else needs them
+
+local Services = script.Parent:WaitForChild("Services")
+require(Services:WaitForChild("DemoMapBuilder")).buildIfMissing()
+
+local ORDER = {
+	"DataService",
+	"TrafficService",
+	"RageService",
+	"CommuteService",
+	"SabotageService",
+	"StateService",
+}
+
+local services = {}
+for _, name in ORDER do
+	services[name] = require(Services:WaitForChild(name))
+end
+
+for _, name in ORDER do
+	local service = services[name]
+	if service.init then
+		service.init()
+	end
+end
+
+for _, name in ORDER do
+	local service = services[name]
+	if service.start then
+		task.spawn(service.start)
+	end
+end
+
+print("[RoadRage] Server started")

@@ -1,0 +1,214 @@
+--[[
+	RageService: the rage meter, honking, mic rage and RAGE MODE.
+
+	Rage fills from honking, yelling into the mic (VoiceRage), being sabotaged, getting
+	brake-checked, and crawling in traffic. At 100 the player can trigger RAGE MODE:
+	a few seconds of boost where NPC cars around you get launched out of the way.
+	It's the release valve for the frustration - and the moment people clip.
+]]
+
+local Debris = game:GetService("Debris")
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Shared = ReplicatedStorage:WaitForChild("RoadRage")
+local Config = require(Shared:WaitForChild("Config"))
+local Remotes = require(Shared:WaitForChild("Remotes"))
+local RateLimiter = require(script.Parent.Parent:WaitForChild("Util"):WaitForChild("RateLimiter"))
+local TrafficService = require(script.Parent:WaitForChild("TrafficService"))
+local VehicleService = require(script.Parent:WaitForChild("VehicleService"))
+
+local RC = Config.Rage
+
+local RageService = {}
+
+local rage = {} -- [Player] = 0..Max
+local ready = {} -- [Player] = true when Rage Mode can be triggered
+local ragingUntil = {} -- [Player] = os.clock() time
+local clownUntil = {} -- [Player] = os.clock() time (Clown Horn sabotage)
+
+local honkLimit = RateLimiter.new(4, 1)
+local voiceLimit = RateLimiter.new(5, 1)
+local activateLimit = RateLimiter.new(2, 1)
+
+local Effect = Remotes.event("Effect")
+local Announce = Remotes.event("Announce")
+
+function RageService.add(player: Player, amount: number, _reason: string?)
+	if amount <= 0 or ready[player] then
+		return
+	end
+	if (ragingUntil[player] or 0) > os.clock() then
+		return
+	end
+	local value = math.min(RC.Max, (rage[player] or 0) + amount)
+	rage[player] = value
+	if value >= RC.Max then
+		ready[player] = true
+		Effect:FireClient(player, "RageReady", {})
+	end
+end
+
+function RageService.reset(player: Player)
+	rage[player] = 0
+	ready[player] = nil
+end
+
+function RageService.getState(player: Player)
+	return {
+		value = rage[player] or 0,
+		ready = ready[player] == true,
+		raging = (ragingUntil[player] or 0) > os.clock(),
+	}
+end
+
+function RageService.setClownHorn(player: Player, duration: number)
+	clownUntil[player] = os.clock() + duration
+end
+
+local function playSound(parent: Instance, soundId: string)
+	if soundId == "" then
+		return
+	end
+	local sound = Instance.new("Sound")
+	sound.SoundId = soundId
+	sound.RollOffMaxDistance = 250
+	sound.Parent = parent
+	sound:Play()
+	Debris:AddItem(sound, 5)
+end
+
+-- A floating "HONK!" so the honk reads even with sound off (and for players without voice).
+local function showHonk(root: BasePart, clown: boolean)
+	if root:FindFirstChild("RoadRageHonk") then
+		return
+	end
+	local gui = Instance.new("BillboardGui")
+	gui.Name = "RoadRageHonk"
+	gui.Size = UDim2.fromOffset(130, 40)
+	gui.StudsOffset = Vector3.new(0, 7, 0)
+	gui.MaxDistance = 160
+	gui.LightInfluence = 0
+	local label = Instance.new("TextLabel")
+	label.Size = UDim2.fromScale(1, 1)
+	label.BackgroundTransparency = 1
+	label.Text = if clown then "🤡 HONK HONK" else "📯 HONK!"
+	label.TextColor3 = if clown then Color3.fromRGB(255, 120, 220) else Color3.fromRGB(255, 230, 60)
+	label.TextStrokeTransparency = 0.2
+	label.Font = Enum.Font.FredokaOne
+	label.TextScaled = true
+	label.Parent = gui
+	gui.Parent = root
+	Debris:AddItem(gui, 0.7)
+end
+
+local function onHonk(player: Player)
+	if not honkLimit:allow(player) then
+		return
+	end
+	local _, root = VehicleService.getVehicle(player)
+	if not root then
+		return
+	end
+	local clown = (clownUntil[player] or 0) > os.clock()
+	playSound(root, if clown then Config.Sounds.ClownHorn else Config.Sounds.Horn)
+	showHonk(root, clown)
+	RageService.add(player, RC.FromHonk, "honk")
+	TrafficService.onHonk(player)
+end
+
+-- level = how loud the player is yelling, 0..1, measured on their own device.
+local function onVoice(player: Player, level: any)
+	if typeof(level) ~= "number" or level ~= level then
+		return -- not a number, or NaN
+	end
+	if not voiceLimit:allow(player) or not VehicleService.getVehicle(player) then
+		return
+	end
+	RageService.add(player, math.clamp(level, 0, 1) * RC.FromVoicePerReport, "voice")
+end
+
+local function onActivate(player: Player)
+	if not activateLimit:allow(player) or not ready[player] then
+		return
+	end
+	local model = VehicleService.getVehicle(player)
+	if not model then
+		return
+	end
+	ready[player] = nil
+	rage[player] = 0
+	local untilTime = os.clock() + RC.RageModeDuration
+	ragingUntil[player] = untilTime
+	local serverPhysics = VehicleService.applyServerPhysics(player, "push", {
+		boost = RC.RageModeBoost,
+		duration = RC.RageModeDuration,
+	})
+	Effect:FireClient(player, "RageMode", {
+		duration = RC.RageModeDuration,
+		boost = RC.RageModeBoost,
+		serverPhysics = serverPhysics,
+	})
+	Announce:FireAllClients({ kind = "rage", text = "🤬 " .. player.DisplayName .. " is in RAGE MODE!" })
+
+	local glow = Instance.new("Highlight")
+	glow.FillColor = Color3.fromRGB(255, 40, 20)
+	glow.OutlineColor = Color3.fromRGB(255, 200, 0)
+	glow.FillTransparency = 0.5
+	glow.Parent = model
+	Debris:AddItem(glow, RC.RageModeDuration)
+
+	task.spawn(function()
+		while os.clock() < untilTime and player.Parent do
+			TrafficService.flingNear(player, RC.RageModeFlingRadius)
+			task.wait(0.2)
+		end
+	end)
+end
+
+function RageService.start()
+	Remotes.event("Honk").OnServerEvent:Connect(onHonk)
+	Remotes.event("VoiceRage").OnServerEvent:Connect(onVoice)
+	Remotes.event("ActivateRage").OnServerEvent:Connect(onActivate)
+
+	-- Honks through the host game's own horn remote count too (Config.Integration).
+	local hornRemoteName = Config.Integration.HornRemoteName
+	if hornRemoteName ~= "" then
+		task.spawn(function()
+			local hostRemote = ReplicatedStorage:WaitForChild(hornRemoteName, 30)
+			if hostRemote and hostRemote:IsA("RemoteEvent") then
+				hostRemote.OnServerEvent:Connect(function(player, action)
+					if action == Config.Integration.HornAction then
+						onHonk(player)
+					end
+				end)
+			end
+		end)
+	end
+
+	TrafficService.BrakeChecked.Event:Connect(function(player: Player)
+		RageService.add(player, RC.FromBrakeChecked, "brakeCheck")
+		Effect:FireClient(player, "BrakeChecked", {})
+	end)
+
+	Players.PlayerRemoving:Connect(function(player)
+		rage[player], ready[player], ragingUntil[player], clownUntil[player] = nil, nil, nil, nil
+	end)
+
+	-- Passive rage from crawling in traffic, and slow decay otherwise.
+	task.spawn(function()
+		while true do
+			local dt = task.wait(0.5)
+			for _, player in Players:GetPlayers() do
+				local track = TrafficService.getTrack(player)
+				if track and math.abs(track.v) < RC.StuckSpeed then
+					RageService.add(player, RC.FromStuckPerSecond * dt, "stuck")
+				elseif not ready[player] and (rage[player] or 0) > 0 then
+					rage[player] = math.max(0, rage[player] - RC.DecayPerSecond * dt)
+				end
+			end
+		end
+	end)
+end
+
+return RageService

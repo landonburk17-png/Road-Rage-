@@ -1,0 +1,46 @@
+--[[
+	StateService: pushes each player's HUD state 4 times per second.
+	One small packet is simpler than wiring a dozen events, and it self-heals if one drops.
+]]
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Shared = ReplicatedStorage:WaitForChild("RoadRage")
+local Remotes = require(Shared:WaitForChild("Remotes"))
+local CommuteService = require(script.Parent:WaitForChild("CommuteService"))
+local DataService = require(script.Parent:WaitForChild("DataService"))
+local RageService = require(script.Parent:WaitForChild("RageService"))
+local SabotageService = require(script.Parent:WaitForChild("SabotageService"))
+local TrafficService = require(script.Parent:WaitForChild("TrafficService"))
+
+local PUSH_INTERVAL = 0.25
+
+local StateService = {}
+
+function StateService.start()
+	local State = Remotes.event("State")
+	while true do
+		for _, player in Players:GetPlayers() do
+			local profile = DataService.get(player)
+			if profile then
+				local rage = RageService.getState(player)
+				State:FireClient(player, {
+					cash = profile.cash,
+					shields = profile.shields,
+					tokens = profile.tokens,
+					rage = rage.value,
+					rageReady = rage.ready,
+					raging = rage.raging,
+					onRoad = TrafficService.getTrack(player) ~= nil,
+					commute = CommuteService.getRunInfo(player),
+					revenge = SabotageService.getRevenge(player),
+					cooldowns = SabotageService.getCooldowns(player),
+				})
+			end
+		end
+		task.wait(PUSH_INTERVAL)
+	end
+end
+
+return StateService

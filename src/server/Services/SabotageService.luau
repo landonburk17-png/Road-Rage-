@@ -1,0 +1,505 @@
+--[[
+	SabotageService: the shop. Validates a request, charges for it (cash, token, revenge or Robux)
+	and runs the effect.
+
+	Guardrails that keep it funny instead of cruel (don't remove them - see docs/MONETIZATION.md):
+	  - per-buyer cooldowns, a per-target immunity window and a per-minute cap on each target
+	  - new players are protected for their first seconds in the server
+	  - Insurance blocks AND reflects; every victim gets a free revenge on their attacker
+	  - a Robux purchase that can't land is banked as a token, so nobody pays for nothing
+]]
+
+local DataStoreService = game:GetService("DataStoreService")
+local MarketplaceService = game:GetService("MarketplaceService")
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+
+local Shared = ReplicatedStorage:WaitForChild("RoadRage")
+local Catalog = require(Shared:WaitForChild("SabotageCatalog"))
+local Config = require(Shared:WaitForChild("Config"))
+local LaneMath = require(Shared:WaitForChild("LaneMath"))
+local Remotes = require(Shared:WaitForChild("Remotes"))
+local RateLimiter = require(script.Parent.Parent:WaitForChild("Util"):WaitForChild("RateLimiter"))
+local CommuteService = require(script.Parent:WaitForChild("CommuteService"))
+local DataService = require(script.Parent:WaitForChild("DataService"))
+local RageService = require(script.Parent:WaitForChild("RageService"))
+local TrafficService = require(script.Parent:WaitForChild("TrafficService"))
+local VehicleService = require(script.Parent:WaitForChild("VehicleService"))
+
+local SC = Config.Sabotage
+local NEW_PLAYER_PROTECTION = if RunService:IsStudio() then 5 else SC.NewPlayerProtection
+
+local SabotageService = {}
+
+local cooldowns = {} -- [Player] = { [itemId] = os.clock() time it's usable again }
+local incoming = {} -- [Player] = { os.clock() times sabotages landed on them }
+local joinedAt = {} -- [Player] = os.clock()
+local intents = {} -- [Player] = { itemId, targetUserId, at } while the Robux prompt is open
+local revenge = {} -- [Player] = { attackerUserId, attackerName, untilTime }
+local grantedThisSession = {} -- [receiptKey] = true
+
+local buyLimit = RateLimiter.new(3, 1)
+
+local purchasesOk, purchaseStore = pcall(function()
+	return DataStoreService:GetDataStore("RoadRage_Purchases_v1")
+end)
+
+local Effect = Remotes.event("Effect")
+local Announce = Remotes.event("Announce")
+
+local function toast(player: Player, text: string)
+	Effect:FireClient(player, "Toast", { text = text })
+end
+
+local function announce(kind: string, text: string, extra: { [string]: any }?)
+	local payload = extra or {}
+	payload.kind = kind
+	payload.text = text
+	Announce:FireAllClients(payload)
+end
+
+--------------------------------------------------------------------------------------------------
+-- Guardrails
+--------------------------------------------------------------------------------------------------
+
+local function protectionReason(target: Player, now: number): string?
+	if now - (joinedAt[target] or 0) < NEW_PLAYER_PROTECTION then
+		return target.DisplayName .. " just joined - they're protected for a moment"
+	end
+	local list = incoming[target]
+	if list and #list > 0 then
+		local recent, last = 0, 0
+		for _, t in list do
+			if now - t < 60 then
+				recent += 1
+			end
+			last = math.max(last, t)
+		end
+		if now - last < SC.TargetGraceSeconds then
+			return string.format("%s is still recovering (%ds)", target.DisplayName, math.ceil(SC.TargetGraceSeconds - (now - last)))
+		end
+		if recent >= SC.TargetMaxPerMinute then
+			return target.DisplayName .. " has had enough this minute - pick someone else"
+		end
+	end
+	return nil
+end
+
+local function markIncoming(target: Player, now: number)
+	local kept = {}
+	for _, t in incoming[target] or {} do
+		if now - t < 60 then
+			table.insert(kept, t)
+		end
+	end
+	table.insert(kept, now)
+	incoming[target] = kept
+end
+
+local function setCooldown(player: Player, item)
+	cooldowns[player] = cooldowns[player] or {}
+	cooldowns[player][item.id] = os.clock() + item.cooldown
+end
+
+local function anyOtherDriver(buyer: Player): Player?
+	local options = {}
+	for _, other in Players:GetPlayers() do
+		if other ~= buyer and TrafficService.getTrack(other) then
+			table.insert(options, other)
+		end
+	end
+	if #options == 0 then
+		return nil
+	end
+	return options[math.random(1, #options)]
+end
+
+local function resolveTarget(buyer: Player, target: any): Player?
+	if typeof(target) == "number" then
+		return Players:GetPlayerByUserId(target)
+	elseif target == "Leader" then
+		return CommuteService.getLeader(buyer) or anyOtherDriver(buyer)
+	elseif target == "Ahead" then
+		return CommuteService.getAhead(buyer) or anyOtherDriver(buyer)
+	elseif target == "Behind" then
+		return CommuteService.getBehind(buyer) or anyOtherDriver(buyer)
+	end
+	return nil
+end
+
+-- Returns (ok, reason, target). skipCooldown is used when Robux has already been paid.
+local function validate(buyer: Player, item, rawTarget: any, skipCooldown: boolean?): (boolean, string?, Player?)
+	local now = os.clock()
+	if not skipCooldown then
+		local readyAt = cooldowns[buyer] and cooldowns[buyer][item.id]
+		if readyAt and readyAt > now then
+			return false, string.format("%s is recharging (%ds)", item.name, math.ceil(readyAt - now)), nil
+		end
+	end
+	if item.target == "Player" then
+		local target = resolveTarget(buyer, rawTarget)
+		if not target or not target.Parent then
+			return false, "Pick a target who's on the road", nil
+		end
+		if target == buyer then
+			return false, "You can't sabotage yourself... yet", nil
+		end
+		local targetTrack = TrafficService.getTrack(target)
+		if not targetTrack then
+			return false, target.DisplayName .. " isn't on the road right now", nil
+		end
+		local reason = protectionReason(target, now)
+		if reason then
+			return false, reason, nil
+		end
+		if item.effect == "swap" then
+			local mine = TrafficService.getTrack(buyer)
+			if not mine or mine.road ~= targetTrack.road or targetTrack.s <= mine.s then
+				return false, "Car Swap only works on someone ahead of you on the road", nil
+			end
+		end
+		return true, nil, target
+	elseif item.target == "Self" then
+		if item.effect ~= "insurance" and not TrafficService.getTrack(buyer) then
+			return false, "Get on the road first", nil
+		end
+		return true, nil, buyer
+	end
+	return true, nil, nil
+end
+
+--------------------------------------------------------------------------------------------------
+-- Effects: handler(item, attacker, victim) -> boolean (did it happen?)
+-- For "Self" items attacker and victim are both the buyer.
+--------------------------------------------------------------------------------------------------
+
+local Effects = {}
+SabotageService.Effects = Effects
+
+-- Screen/physics effects that play on the victim's own client (EffectsController).
+function Effects.client(item, attacker: Player, victim: Player): boolean
+	local params = table.clone(item.params)
+	params.from = attacker.DisplayName
+	-- Server-simulated cars get the physics part here; the client then only plays the visuals.
+	if params.physics then
+		params.serverPhysics = VehicleService.applyServerPhysics(victim, params.physics, params)
+	end
+	Effect:FireClient(victim, item.params.clientEffect, params)
+	return true
+end
+
+function Effects.convoy(item, _attacker: Player, victim: Player): boolean
+	local p = item.params
+	return TrafficService.spawnConvoy(victim, p.personality, p.count, p)
+end
+
+function Effects.construction(item, _attacker: Player, victim: Player): boolean
+	return TrafficService.addConstruction(victim, item.params.length, item.params.duration)
+end
+
+function Effects.clownHorn(item, attacker: Player, victim: Player): boolean
+	RageService.setClownHorn(victim, item.params.duration)
+	toast(victim, "🤡 " .. attacker.DisplayName .. " gave you a clown horn. Honk proudly.")
+	return true
+end
+
+function Effects.swap(_item, attacker: Player, victim: Player): boolean
+	local a, b = TrafficService.getTrack(attacker), TrafficService.getTrack(victim)
+	if not a or not b or a.road ~= b.road then
+		return false
+	end
+	local cframeA = LaneMath.cframeAt(a.lane.path, a.s)
+	local cframeB = LaneMath.cframeAt(b.lane.path, b.s)
+	TrafficService.clearSpot(a.lane, a.s, 25)
+	TrafficService.clearSpot(b.lane, b.s, 25)
+	local movedA = VehicleService.placeOnLane(attacker, cframeB)
+	local movedB = VehicleService.placeOnLane(victim, cframeA)
+	if movedA then
+		Effect:FireClient(attacker, "Swap", {})
+	end
+	if movedB then
+		Effect:FireClient(victim, "Swap", { from = attacker.DisplayName })
+	end
+	return movedA and movedB
+end
+
+function Effects.siren(item, buyer: Player): boolean
+	TrafficService.addSiren(buyer, item.params.duration)
+	Effect:FireClient(buyer, "Siren", item.params)
+	return true
+end
+
+function Effects.helicopter(item, buyer: Player): boolean
+	local spot = TrafficService.findClearSpotAhead(buyer, item.params.distance)
+	if not spot then
+		return false
+	end
+	Effect:FireClient(buyer, "Helicopter", {})
+	task.delay(0.5, function()
+		if buyer.Parent then
+			VehicleService.placeOnLane(buyer, spot)
+		end
+	end)
+	return true
+end
+
+function Effects.insurance(_item, buyer: Player): boolean
+	DataService.addShields(buyer, 1)
+	return true
+end
+
+function Effects.rushHour(item, _buyer: Player): boolean
+	TrafficService.setDensityMultiplier(item.params.multiplier, item.params.duration)
+	return true
+end
+
+function Effects.train(item, buyer: Player): boolean
+	local leader = CommuteService.getLeader(nil)
+	local subject = leader or buyer
+	local track = TrafficService.getTrack(subject)
+	if not track then
+		return false
+	end
+	-- If the buyer is leading, the train drops behind them and blocks the chasers.
+	local s = if subject == buyer then track.s - 140 else track.s + item.params.ahead
+	return TrafficService.addTrainCrossing(track.road, s, item.params.duration)
+end
+
+--------------------------------------------------------------------------------------------------
+-- Running an item
+--------------------------------------------------------------------------------------------------
+
+local function execute(buyer: Player, item, target: Player?): (boolean, string)
+	local handler = Effects[item.effect]
+	if not handler then
+		warn("[RoadRage] No effect handler named " .. tostring(item.effect))
+		return false, "That item isn't wired up yet"
+	end
+	local now = os.clock()
+
+	-- Insurance: block it, and bounce it back unless the attacker is insured too.
+	if item.target == "Player" and target and item.blockable and DataService.useShield(target) then
+		markIncoming(target, now)
+		setCooldown(buyer, item)
+		if item.effect == "swap" or DataService.useShield(buyer) then
+			announce("blocked", string.format("🛡️ %s's Insurance blocked %s's %s!", target.DisplayName, buyer.DisplayName, item.name))
+		else
+			handler(item, target, buyer)
+			RageService.add(buyer, Config.Rage.FromSabotaged, "reflected")
+			announce("reflected", string.format("🪞 %s's Insurance REFLECTED %s's %s right back at them!", target.DisplayName, buyer.DisplayName, item.name), {
+				attackerId = target.UserId,
+				targetId = buyer.UserId,
+			})
+		end
+		return true, "Blocked by Insurance!"
+	end
+
+	if not handler(item, buyer, target or buyer) then
+		return false, "Couldn't do that right now - try again in a moment"
+	end
+	setCooldown(buyer, item)
+
+	if item.target == "Player" and target then
+		markIncoming(target, now)
+		RageService.add(target, Config.Rage.FromSabotaged, "sabotaged")
+		revenge[target] = { attackerUserId = buyer.UserId, attackerName = buyer.DisplayName, untilTime = now + SC.RevengeWindow }
+		CommuteService.creditSabotage(buyer)
+		DataService.bump(buyer, "sabotagesLanded")
+		DataService.bump(target, "timesSabotaged")
+		Effect:FireClient(target, "Sabotaged", { from = buyer.DisplayName, item = item.name, emoji = item.emoji })
+		announce("sabotage", string.format("%s %s hit %s with %s!", item.emoji, buyer.DisplayName, target.DisplayName, item.name), {
+			attackerId = buyer.UserId,
+			targetId = target.UserId,
+		})
+	elseif item.announce then
+		announce("item", string.format("%s %s used %s!", item.emoji, buyer.DisplayName, item.name))
+	end
+	return true, item.name .. "!"
+end
+
+local function onBuy(player: Player, itemId: any, rawTarget: any, payWith: any)
+	if typeof(itemId) ~= "string" or typeof(payWith) ~= "string" then
+		return { ok = false, message = "Bad request" }
+	end
+	if rawTarget ~= nil and typeof(rawTarget) ~= "number" and typeof(rawTarget) ~= "string" then
+		return { ok = false, message = "Bad target" }
+	end
+	if not buyLimit:allow(player) then
+		return { ok = false, message = "Slow down!" }
+	end
+	local item = Catalog.ById[itemId]
+	if not item then
+		return { ok = false, message = "Unknown item" }
+	end
+	if not DataService.get(player) then
+		return { ok = false, message = "Still loading your save..." }
+	end
+
+	if payWith == "revenge" then
+		local r = revenge[player]
+		if not r or r.untilTime < os.clock() then
+			return { ok = false, message = "No revenge available" }
+		end
+		if not item.revengeAllowed then
+			return { ok = false, message = item.name .. " can't be used for revenge" }
+		end
+		rawTarget = r.attackerUserId
+	end
+
+	local ok, reason, target = validate(player, item, rawTarget)
+	if not ok then
+		return { ok = false, message = reason }
+	end
+
+	if payWith == "cash" then
+		if not item.cashPrice then
+			return { ok = false, message = "Robux only" }
+		end
+		if not DataService.spendCash(player, item.cashPrice) then
+			return { ok = false, message = "Not enough cash - finish commutes to earn more" }
+		end
+		local done, message = execute(player, item, target)
+		if not done then
+			DataService.addCash(player, item.cashPrice)
+		end
+		return { ok = done, message = message }
+	elseif payWith == "token" then
+		if not DataService.useToken(player, item.id) then
+			return { ok = false, message = "No tokens left" }
+		end
+		local done, message = execute(player, item, target)
+		if not done then
+			DataService.addToken(player, item.id, 1)
+		end
+		return { ok = done, message = message }
+	elseif payWith == "revenge" then
+		local done, message = execute(player, item, target)
+		if done then
+			revenge[player] = nil
+		end
+		return { ok = done, message = message }
+	elseif payWith == "robux" then
+		if item.productId == 0 then
+			return { ok = false, message = "This Robux product isn't set up yet (see docs/MONETIZATION.md)" }
+		end
+		intents[player] = {
+			itemId = item.id,
+			targetUserId = if target and item.target == "Player" then target.UserId else nil,
+			at = os.clock(),
+		}
+		MarketplaceService:PromptProductPurchase(player, item.productId)
+		return { ok = true, message = "prompt" }
+	end
+	return { ok = false, message = "Bad payment type" }
+end
+
+--------------------------------------------------------------------------------------------------
+-- Robux purchases
+--------------------------------------------------------------------------------------------------
+
+local function grantProduct(player: Player, item)
+	local intent = intents[player]
+	intents[player] = nil
+	local rawTarget = nil
+	if intent and intent.itemId == item.id and os.clock() - intent.at < SC.IntentTimeout then
+		rawTarget = intent.targetUserId
+	end
+	local ok, _, target = validate(player, item, rawTarget, true)
+	local canRun = ok and (item.target ~= "Player" or rawTarget ~= nil)
+	local done = canRun and execute(player, item, target)
+	if not done then
+		-- Target left, got protected, or the road was busy: bank it so they can use it later.
+		DataService.addToken(player, item.id, 1)
+		toast(player, string.format("%s %s couldn't land right now - saved as a free token 🎟️", item.emoji, item.name))
+	end
+end
+
+-- Exposed so games that already own MarketplaceService.ProcessReceipt can forward to it.
+-- Returns NotProcessedYet for products that aren't in the catalog.
+function SabotageService.processReceipt(receiptInfo)
+	local item = Catalog.ByProductId[receiptInfo.ProductId]
+	if not item then
+		return Enum.ProductPurchaseDecision.NotProcessedYet
+	end
+	local key = receiptInfo.PlayerId .. "_" .. receiptInfo.PurchaseId
+	if grantedThisSession[key] then
+		return Enum.ProductPurchaseDecision.PurchaseGranted
+	end
+	if purchasesOk then
+		local ok, alreadyGranted = pcall(function()
+			return purchaseStore:GetAsync(key)
+		end)
+		if not ok then
+			return Enum.ProductPurchaseDecision.NotProcessedYet
+		end
+		if alreadyGranted then
+			grantedThisSession[key] = true
+			return Enum.ProductPurchaseDecision.PurchaseGranted
+		end
+	end
+	local player = Players:GetPlayerByUserId(receiptInfo.PlayerId)
+	if not player or not DataService.waitFor(player, 10) then
+		return Enum.ProductPurchaseDecision.NotProcessedYet
+	end
+	local ok, err = pcall(grantProduct, player, item)
+	if not ok then
+		warn("[RoadRage] Granting " .. item.id .. " failed: " .. tostring(err))
+		return Enum.ProductPurchaseDecision.NotProcessedYet
+	end
+	grantedThisSession[key] = true
+	if purchasesOk then
+		pcall(function()
+			purchaseStore:SetAsync(key, true)
+		end)
+	end
+	DataService.saveAsync(player)
+	return Enum.ProductPurchaseDecision.PurchaseGranted
+end
+
+--------------------------------------------------------------------------------------------------
+-- State for the HUD
+--------------------------------------------------------------------------------------------------
+
+function SabotageService.getRevenge(player: Player)
+	local r = revenge[player]
+	if not r then
+		return nil
+	end
+	local left = r.untilTime - os.clock()
+	if left <= 0 then
+		revenge[player] = nil
+		return nil
+	end
+	return { attackerUserId = r.attackerUserId, attackerName = r.attackerName, seconds = math.ceil(left) }
+end
+
+function SabotageService.getCooldowns(player: Player)
+	local out = {}
+	local now = os.clock()
+	for id, readyAt in cooldowns[player] or {} do
+		if readyAt > now then
+			out[id] = math.ceil(readyAt - now)
+		end
+	end
+	return out
+end
+
+function SabotageService.start()
+	Remotes.func("BuyItem").OnServerInvoke = onBuy
+	if Config.Monetization.OwnProcessReceipt then
+		MarketplaceService.ProcessReceipt = SabotageService.processReceipt
+	end
+	local function onJoin(player: Player)
+		joinedAt[player] = os.clock()
+	end
+	Players.PlayerAdded:Connect(onJoin)
+	for _, player in Players:GetPlayers() do
+		onJoin(player)
+	end
+	Players.PlayerRemoving:Connect(function(player)
+		cooldowns[player], incoming[player], joinedAt[player], intents[player], revenge[player] = nil, nil, nil, nil, nil
+	end)
+end
+
+return SabotageService

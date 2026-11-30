@@ -1,0 +1,36 @@
+--[[
+	Road Rage client entry point. Starts each controller in order.
+	Every controller receives a table of all controllers so they can call each other
+	(e.g. InputController -> ShopController.toggle()). start() must not yield for long.
+]]
+
+local Controllers = script.Parent:WaitForChild("Controllers")
+
+local ORDER = {
+	"HudController",
+	"ShopController",
+	"EffectsController",
+	"InputController",
+	"VoiceRageController",
+	"TrafficVisualsController",
+}
+
+local loaded = {}
+for _, name in ORDER do
+	local ok, result = pcall(require, Controllers:WaitForChild(name))
+	if ok then
+		loaded[name] = result
+	else
+		warn("[RoadRage] Couldn't load " .. name .. ": " .. tostring(result))
+	end
+end
+
+for _, name in ORDER do
+	local controller = loaded[name]
+	if controller and controller.start then
+		local ok, err = pcall(controller.start, loaded)
+		if not ok then
+			warn("[RoadRage] " .. name .. ".start failed: " .. tostring(err))
+		end
+	end
+end

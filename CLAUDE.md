@@ -1,0 +1,84 @@
+# Rush Hour Rage: guide for Claude
+
+A Roblox driving game about heavy traffic, rage, sabotage and voice chat. This repo is meant to be
+extended mostly by AI. Read this file first, then the doc for your task:
+
+- `docs/GAME_DESIGN.md`: pillars, systems, NPC cast, and the **Status** table (built vs backlog)
+- `docs/MONETIZATION.md`: the sabotage economy and its fairness rules
+- `docs/VIRAL_PLAYBOOK.md`: growth features and why they matter
+- `docs/VOICE_CHAT.md`: voice features, setup and platform limits
+
+## Design pillars (check every feature against these)
+1. **Traffic is the villain.** 2. **Every rival is a frenemy.** 3. **Rage is a resource.**
+4. **Clip-able in 10 seconds.** 5. **Fun without voice.**
+When proposing a feature, name the pillar it serves and the 10-second clip it creates.
+
+## Repo map
+| Path | Becomes in Studio | Contents |
+|---|---|---|
+| `src/shared` | `ReplicatedStorage.RoadRage` | Config, LaneMath, DriverPersonalities, SabotageCatalog, Remotes |
+| `src/server` | `ServerScriptService.RoadRageServer` | `Main.server`, `Services/*`, `Util/RateLimiter` |
+| `src/client` | `StarterPlayer.StarterPlayerScripts.RoadRage` | `Main.client`, `Controllers/*` |
+| `default.project.json` | Rojo mapping | `src/` is the source of truth, not the place file |
+
+Server boot order (`Main.server.luau`): DataService → TrafficService → RageService → CommuteService → SabotageService → StateService. VehicleService and DemoMapBuilder are helpers.
+Client controllers (`Main.client.luau`): HudController, ShopController, EffectsController, InputController, VoiceRageController, TrafficVisualsController, plus the `UI` helper module.
+
+## The host game: Road_Rage_V2 (lives in the place file, not in this repo)
+These are the team's own scripts. This repo is an add-on to them. Don't rewrite them unless the user asks.
+- `ServerScriptService.RoadRage` (Script): spawns each player's arcade car in `workspace.RageCars` (Model `<Name>_Car`, attribute `DriverId`, invisible `Chassis` PrimaryPart, hidden VehicleSeat). **The server simulates these cars** (VectorForce + AngularVelocity, driven by client input). It also runs the garage, cash ($12 per 5 s of driving), the Chaos abilities (Brake/Spin/Launch/EMP/Explode/Nuke), car HP and explosions, the traffic lights in `workspace.RageCity` (`Signal_<NS|EW>_<Red|Amber|Green>` parts), DataStore `RoadRageV1`, and the game's only `ProcessReceipt`.
+- `ReplicatedStorage.RoadRageConfig`: cars, ability prices, Robux cash packs.
+- `StarterPlayerScripts.RoadRageClient`: their HUD (brand top-left, wallet top-right, dock bottom-centre, dashboard bottom-right), WASD/H/C bindings through ContextActionService, and a Scriptable chase camera at RenderPriority Camera + 1.
+- One RemoteEvent, `ReplicatedStorage.RoadRageEvent`, with actions `input`, `sync`, `buyCar`, `ability`, `horn`, `reset`.
+
+How the add-on fits in:
+- Our server code lives in `ServerScriptService.RoadRageServer`. (`RoadRage` there is their Script.)
+- Physics effects on their cars go through `VehicleService.applyServerPhysics`, because the server owns those cars. `Config.Integration` hooks their horn into our honk and rage logic.
+- `Config.Monetization.OwnProcessReceipt = false`: their handler owns purchases.
+- Our HUD stays out of their layout: our wallet sits under theirs, and our buttons are on the right edge.
+- For now there are two economies (their cash and our 💢 cash) and two sabotage menus (their CHAOS and our SHOP). Merging them is the obvious next step. Ask the user before changing their scripts.
+
+## Architecture rules
+- **Server authoritative.** Clients send intents only (Honk, BuyItem, StartCommute...). For every client→server remote: type-check every argument (`typeof`, NaN), rate-limit with `RateLimiter`, and re-validate on the server.
+- **All remotes are declared in `src/shared/Remotes.luau`.** Add new ones there.
+- **Numbers go in `Config.luau`. Content goes in catalogs.** A new sabotage is a `SabotageCatalog` entry plus a handler. A new NPC is a `DriverPersonalities` entry (plus a behaviour in TrafficService only if it needs new logic).
+- **A player's car is physically owned by that player's client.** Anything that pushes, spins or slows a player car runs in `EffectsController`: the server fires an `Effect`. Teleports go through `VehicleService.placeOnLane` on the server.
+- **NPC traffic** is a 1-D lane simulation (Intelligent Driver Model) that steers server-owned physical cars through AlignPosition/AlignOrientation. Never anchor NPC cars or move them with CFrame tweens.
+- **Services:** `init()` sets up state without long yields. `start()` connects events and may loop (it runs in its own thread). New service → add it to `ORDER` in `Main.server.luau`. Same for controllers in `Main.client.luau`.
+- **HUD state** arrives in StateService's 4 Hz `State` packet. To show something new, add a field there and read it in the HUD. Don't add one remote per value.
+- **Never trust** client-sent positions, prices, targets, cooldowns or loudness. Clamp everything.
+
+## Luau style
+- Tabs, double quotes, PascalCase modules, camelCase locals/functions, UPPER_CASE constants.
+- `--!strict` for pure-logic modules (LaneMath, catalogs). Services may stay non-strict.
+- `task.wait` / `task.spawn` / `task.delay`, never `wait` / `spawn` / `delay`. Use generalized iteration (`for k, v in t do`).
+- Wrap DataStore / Marketplace / HTTP calls in `pcall` with retries.
+- Watch multi-returns: `f(a, LaneMath.project(...))` passes the distance as an extra argument. Wrap it in parentheses to keep only the first value.
+- Every module starts with a block comment explaining its job. Comment the *why*.
+
+## Roblox rules (non-negotiable)
+- One `MarketplaceService.ProcessReceipt` per game (`Config.Monetization.OwnProcessReceipt`). Keep it idempotent. A purchased sabotage that can't land is refunded as a token.
+- Keep the anti-grief guardrails in SabotageService: cooldowns, target immunity, per-minute cap, new-player protection, Insurance, revenge.
+- No paid random items unless odds are shown and `PolicyService` `ArePaidRandomItemsRestricted` is respected.
+- Any player-written text shown to others goes through `TextService:FilterStringAsync`.
+- Voice is age-checked and 13+, so every voice feature needs a non-voice equivalent. Never record or transmit audio. Mic features may only send a loudness number.
+- No real-money or off-platform payments that grant in-game benefits.
+- Only use audio/assets we own or Roblox-made library assets.
+
+## Roblox APIs change fast
+Before using an API you're not sure about (Audio API, AdService, CaptureService, Open Cloud, anything recent), check the current docs. With the Roblox Studio MCP connected, call `list_roblox_skills` → `get_roblox_skill` (for example `rbx-docs-search`, `rbx-open-cloud-usage`, `rbx-instrument-analytics`). Otherwise read create.roblox.com/docs. Don't trust memory.
+
+## Working with Studio
+- Preferred: Rojo (`rojo serve`, then Rojo plugin → Connect). Edits in `src/` sync live.
+- No Rojo: `/install-to-studio` pushes `src/` into the open place through the Roblox Studio MCP. Confirm which place first.
+- No Rojo and no MCP: run `tools/build-rbxmx.ps1` and have the user add the three `build/*.rbxmx` files with right-click → Insert from File (README, Option C). Rebuild after every `src/` change.
+- Fastest for the user: `tools/make-test-place.ps1 -Place <their .rbxlx>` makes `build/<Place>_Traffic.rbxlx` (their place plus the add-on, original untouched) and a launcher .bat. The team's place file was `Downloads\Road_Rage_V2.rbxlx` on 2026-11-29.
+- Verify with `/playtest`. Fix every error, and every warning that starts with `[RoadRage]`.
+- **Never save or publish the place unless the user asks.**
+
+## Skills and subagents in this repo
+- Skills: `/add-sabotage`, `/add-npc-driver`, `/install-to-studio`, `/playtest`, `/ship-check`
+- Subagents: `luau-reviewer` (after any `src/` change), `roblox-compliance` (before publishing, or when monetization, voice, text or social features change)
+
+## Definition of done
+The code runs in Studio, `/playtest` shows no `[RoadRage]` errors, new numbers live in `Config`, and the Status table in `docs/GAME_DESIGN.md` is updated.

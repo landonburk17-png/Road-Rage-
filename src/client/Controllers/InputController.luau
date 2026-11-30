@@ -1,0 +1,53 @@
+--[[
+	InputController: honk, rage and shop on keyboard, gamepad and the on-screen buttons.
+	Key bindings live in Config.Controls.
+]]
+
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
+
+local Shared = ReplicatedStorage:WaitForChild("RoadRage")
+local Config = require(Shared:WaitForChild("Config"))
+local Remotes = require(Shared:WaitForChild("Remotes"))
+
+local Input = {}
+
+local controllers = nil
+local lastHonk = 0
+
+function Input.honk()
+	if os.clock() - lastHonk < 0.22 then
+		return
+	end
+	lastHonk = os.clock()
+	Remotes.event("Honk"):FireServer()
+end
+
+function Input.rage()
+	local state = controllers.HudController.state
+	if state and state.rageReady then
+		Remotes.event("ActivateRage"):FireServer()
+	else
+		controllers.HudController.toast("Rage isn't full yet 😤 Honk, yell, or sit in traffic")
+	end
+end
+
+function Input.start(ctx)
+	controllers = ctx
+	local keys = Config.Controls
+	UserInputService.InputBegan:Connect(function(input, gameProcessed)
+		if gameProcessed then
+			return -- typing in chat, clicking a button, etc.
+		end
+		local key = input.KeyCode
+		if key == keys.Honk or key == keys.GamepadHonk then
+			Input.honk()
+		elseif key == keys.Rage or key == keys.GamepadRage then
+			Input.rage()
+		elseif key == keys.Shop or key == keys.GamepadShop then
+			controllers.ShopController.toggle()
+		end
+	end)
+end
+
+return Input
