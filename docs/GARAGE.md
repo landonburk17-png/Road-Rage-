@@ -1,6 +1,6 @@
 # Car collection
 
-Open **GARAGE** on the driving dock. The arrows cycle through the collection and the original five cars. The preview uses the same body geometry as the drivable car. Time unlocks happen automatically while a player is in the experience, including solo or parked. **DRIVE** equips the car and respawns it through the original driving controller.
+Open **GARAGE** on the driving dock. The scrolling list shows collection cars first, followed by the originals. Choose **VIEW** for a 3D preview. **BACK** returns to the list. The preview uses the same body geometry as the drivable car. Time unlocks happen automatically while a player is in the experience, including solo or parked. **DRIVE** equips the car and respawns it through the original driving controller.
 
 | Car | Body | Default total playtime |
 |---|---|---|
@@ -22,7 +22,7 @@ Edit `src/shared/CarCatalog.luau`. Each row defines the permanent ID, display na
 
 ## Install and verify
 
-For the original V2 place, run the README's Option D, or sync `rojo serve garage.project.json` into a test copy. The garage project maps both host scripts and the add-on, and keeps the place's existing `ReplicatedStorage.RoadRageConfig` with its original car and product settings. For hand installation, insert the three add-on folders, then copy the complete source from `host/RoadRage.server.luau` into **ServerScriptService.RoadRage** and `host/RoadRageClient.client.luau` into **StarterPlayer.StarterPlayerScripts.RoadRageClient**. If your host contains custom edits, merge the garage changes into those scripts first.
+For the V2 place, run `rojo serve` from the repository root, or use the README’s Option D. After updating an older checkout, stop Play and restart Rojo, reconnect the plugin in Edit mode, then press Play and open GARAGE. The first entry is Sand Flea. `rojo serve garage.project.json` also works. The garage project maps both host scripts and the add-on, and keeps the place's existing `ReplicatedStorage.RoadRageConfig` with its original car and product settings. For hand installation, insert the three add-on folders, then copy the complete source from `host/RoadRage.server.luau` into **ServerScriptService.RoadRage** and `host/RoadRageClient.client.luau` into **StarterPlayer.StarterPlayerScripts.RoadRageClient**. If your host contains custom edits, merge the garage changes into those scripts first.
 
 In Studio, open GARAGE, cycle through all models and equip an original you own. Stay three minutes, equip Sand Flea, drive, reset, and rejoin. Test rejoining with Studio API Services enabled on a published test place. The garage uses a separate Studio store. A failed load displays a session-only notice and prevents writes to the affected save. For game passes, test an existing owner, purchase completion, and cancel on a published test experience with a real pass configured.
 

@@ -1,0 +1,23 @@
+{
+  "name": "road-rage-traffic-addon",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": {
+      "RoadRage": {
+        "$path": "src/shared"
+      }
+    },
+    "ServerScriptService": {
+      "RoadRageServer": {
+        "$path": "src/server"
+      }
+    },
+    "StarterPlayer": {
+      "StarterPlayerScripts": {
+        "RoadRage": {
+          "$path": "src/client"
+        }
+      }
+    }
+  }
+}
