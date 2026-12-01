@@ -433,23 +433,27 @@ local function driveAway(player: Player)
 		end
 		return
 	end
-	local inLane, othersAside, playerAhead = TrafficService.openEscape(player, JC.EscapeDuration, true)
-	if inLane == 0 or playerAhead then
-		-- Nothing to part, or another player (or the traffic walling them in) right in front, where the
-		-- parting always stops (closer than Config.Jam.EscapeMinReach): don't burn the charge or the
-		-- rage, and no shove into them. Cars already aside for someone else's Drive Away or a match
-		-- corridor only wait for THAT player, so they'd pull back in on top of you once they're past:
-		-- they wait for you too (free, the lane was already open, and no shove). Not for a racer: a
+	local inLane, othersAside, reach, why = TrafficService.openEscape(player, JC.EscapeDuration, true)
+	local blocked = reach < JC.EscapeMinReach
+	if inLane == 0 or blocked then
+		-- Nothing to part, or the opening would end right in front of you (closer than
+		-- Config.Jam.EscapeMinReach) at another player, the car right behind them, or a car with nowhere
+		-- to pull over: don't burn the charge or the rage, and no shove into them. Cars already aside for
+		-- someone else's Drive Away or a match corridor only wait for THAT player, so they'd pull back in
+		-- on top of you once they're past: they wait for you too (free, and no shove). That doesn't open
+		-- your traffic wall: someone else's opening isn't your way out of the box. Not for a racer: a
 		-- racer is never handed a parted lane for free.
-		if othersAside > 0 and not playerAhead and not inCommute(player) then
+		if othersAside > 0 and not blocked and not inCommute(player) then
 			lastEscape[player] = now
-			TrafficService.openEscape(player, JC.EscapeDuration)
+			TrafficService.openEscape(player, JC.EscapeDuration, false, true)
 		end
 		if skipping then
 			lastEscape[player] = now
 			skipHook(player, true) -- nothing to part, but the skip still counts
-		elseif playerAhead then
-			toast(player, "🚗 Another player is in the way right in front of you. Switch lanes first!")
+		elseif why == "player" then
+			toast(player, "🚗 Another player is ahead of you in this lane, so there's nothing to part.")
+		elseif why == "stuck" then
+			toast(player, "🚗 The car in front of you has nowhere to pull over. Try again in a moment!")
 		else
 			toast(player, "💨 The lane ahead is already clear. Floor it!")
 		end

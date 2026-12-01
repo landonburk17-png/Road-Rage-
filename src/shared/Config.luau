@@ -273,6 +273,8 @@ Config.Wall = {
 	ColumnGap = 2.5, -- bumper gap between the cars in a side column (too small to squeeze through)
 	ColumnOverhang = 8, -- side columns reach this far past the front and rear cars (covers the corners)
 	ColumnLean = 2, -- studs the side columns sit toward you, so you can't split lanes between them
+	ColumnSqueeze = 4, -- ...and this far while someone else's opening (Drive Away, a match corridor, a siren)
+	-- comes past in that lane, so they get by on the far side and you stay boxed in (a pocket's empty lanes too)
 	SteerBlock = true, -- the cars in front and behind shift sideways to stay in your way
 	BlockMaxShift = 7, -- ...up to this far from their lane centre, staying inside their lane...
 	BlockSteerSpeed = 20, -- ...at this many studs/s (fast enough that a hard swerve doesn't beat it)
