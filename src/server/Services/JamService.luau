@@ -346,14 +346,22 @@ local function pickJoinSpot(player: Player, road)
 			end
 		end
 		for step = 0, 6 do
-			local s = lastS - step * 20
-			if s <= 20 then
-				break
-			end
+			-- (Never in the road's first 20 studs: someone who left from right at the start goes back just
+			-- past it, which is still short of anything that was bought ahead of them.)
+			local raw = lastS - step * 20
+			local s = math.max(raw, 21)
 			for _, lane in order do
-				if s < lane.path.length - 40 and not playerNear(lane, s, player) and TrafficService.canPlaceAt(lane, s, JC.JoinPocket) then
+				if
+					s < lane.path.length - 40
+					and not pastObstacle(s)
+					and not playerNear(lane, s, player)
+					and TrafficService.canPlaceAt(lane, s, JC.JoinPocket)
+				then
 					return lane, s, nil
 				end
+			end
+			if raw <= 21 then
+				break
 			end
 		end
 	end
@@ -1407,7 +1415,11 @@ local function autoJoin(player: Player, model: Model?, now: number)
 	end
 	if joinAt[player] and now >= joinAt[player] then
 		joinAt[player] = nil
-		JamService.join(player, true)
+		if not JamService.join(player, true) and TrafficService.recentJamSpot(player, JC.LastSpotMemory) then
+			-- Nowhere to put them back yet (a paid obstacle filling the stretch behind where they left):
+			-- try again shortly, while that spot is still remembered.
+			joinAt[player] = now + JC.AutoJoinDelay
+		end
 		return
 	end
 	local last = lastTracked[player]
