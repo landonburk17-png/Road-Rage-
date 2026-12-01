@@ -57,8 +57,8 @@ Config.City = {
 	GateMaxHoldSeconds = 15, -- ...or this much later regardless, so parking under the arm can't hold it open
 	ReturnMemorySeconds = 120, -- a player found downtown without a pass goes back to their last jam spot from this long ago at most (else the nearest)
 	-- On a ramp lane beside the jam without a pass (an exit before its shut gate, an on-ramp's last
-	-- stretch) you may roll along with the jam, not drive past it: this many studs ahead of how far the
-	-- jam beside you moved since you left it, and you go back to where you left.
+	-- stretch, or the shoulder past it) you may roll along with the jam, not drive past it: this many
+	-- studs ahead of how far the jam beside you moved since you left it, and you go back level with it.
 	SideLaneSlack = 25,
 
 	-- Traffic lights: the NS and EW streets take turns.
