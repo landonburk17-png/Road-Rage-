@@ -85,6 +85,36 @@ Config.Vehicle = {
 	AcceptPlainSeats = false,
 }
 
+Config.CarRig = {
+	-- Driving physics for Road_Rage_V2's server-simulated cars (Services/CarRig, called by the host
+	-- script every Heartbeat). Accelerations are studs/s²; "gain" numbers are per second.
+	RollerRadius = 0.9, -- rounded colliders at the nose and tail: seams and curbs up to about this high roll under them
+	GroundProbe = 1, -- studs below the chassis floor that still count as "on the ground" (5 rays)
+	MaxGroundSlope = 55, -- degrees: anything steeper isn't ground (an NPC's side, a wall)
+	Accel = 2.5, -- speed error * this = acceleration along the car (the host's original gain)
+	CoastBrake = 2, -- the same with no throttle: rolls to a stop
+	LateralGrip = 6, -- sideways slip * this = sideways acceleration (the tyres; the chassis has no friction)
+	MaxAccel = 150,
+	ReverseFactor = 0.4, -- reverse top speed as a share of the car's top speed
+	HoldSlope = 40, -- degrees: on ground up to this steep, gravity along the slope is cancelled (no rolling back)
+	SteerRate = 1.85, -- rad/s at full lock
+	FullSteerSpeed = 15, -- studs/s: steering is scaled down below this (no turning on the spot)
+	YawResponse = 10,
+	MaxYawAccel = 40, -- rad/s²
+	GroundTilt = 25, -- on the ground the car follows the slope under its wheels; it is never held level
+	GroundTiltDamping = 6,
+	AirTilt = 10, -- in the air it turns back upright
+	AirTiltDamping = 3,
+	MaxTiltAccel = 60, -- rad/s²
+	BoostSpeedScale = 0.6, -- a push of N studs/s (Rage Mode, Drive Away, Nitro) raises top speed by N * this
+	SpinYaw = 8, -- rad/s during a sabotage spin
+	AutopilotHold = 0.25, -- seconds an Auto Drive command stays valid without being refreshed
+	UnstickSeconds = 1.2, -- off the ground and stopped this long: put back on the lane
+	OnCarsSeconds = 2, -- resting only on other cars (an NPC's roof) this long: the same
+	UnstickSpeed = 3, -- studs/s: "stopped"
+	UnstickPocket = 20, -- studs of the lane cleared of NPCs (centre to centre) where an unstuck car lands
+}
+
 Config.Traffic = {
 	SimHz = 30, -- traffic simulation steps per second
 	MaxCars = 80, -- cap for ambient traffic
@@ -490,14 +520,9 @@ Config.AutoDrive = {
 	LookAheadMax = 24,
 	SteerGain = 2.2,
 	MaxYawRate = 1.85, -- rad/s, the host's own full-lock steering rate
-	FullSteerSpeed = 15, -- the host scales steering by speed / 15 ...
-	MinSteerFactor = 0.25, -- ...we keep a little at a crawl so it can straighten up at 2 studs/s
+	MinSteerFactor = 0.25, -- CarRig scales steering by speed; we keep a little at a crawl so it can straighten up at 2 studs/s
 	WrongWayDegrees = 100, -- facing further off the lane than this: hand the wheel back
-	-- Speed control: the host rig's own numbers (ServerScriptService.RoadRage)
-	Accel = 2.5,
-	UprightGain = 5,
-	GroundProbe = 2.4,
-	HostSpinYaw = 7, -- the AngularVelocity.Y the host writes during a CHAOS Spin
+	-- Speed control and steering are CarRig's (Config.CarRig): we only hand it a target speed and yaw rate.
 	HostStopSeconds = { Brake = 3, EMP = 5 }, -- CHAOS that stops a car, and for how long
 	PauseCooldown = 8, -- one Brake / EMP pause per target per this many seconds (the host's protection window)
 	HostAbilityRange = 180, -- studs: the host's CHAOS range, so a far-away fake ability packet can't pause anyone

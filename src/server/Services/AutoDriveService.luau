@@ -9,12 +9,11 @@
 	wherever you land).
 
 	How it drives a Road_Rage_V2 car
-	  The host script simulates each car on the server: every Heartbeat it writes the car's
-	  VectorForce (speed) and AngularVelocity (steering) from the driver's last WASD input. We write
-	  the same two constraints in PreSimulation, which runs after that Heartbeat and before the next
-	  physics step, so for an auto-driving car our values are the ones the physics uses, with the
-	  host's own formula (force = speed error * mass * 2.5, the same upright correction). Nothing in
-	  the host script changes, and when Auto Drive is off we write nothing at all.
+	  The host script simulates each car on the server through CarRig, every Heartbeat, from the
+	  driver's last WASD input. Every physics step we hand CarRig an autopilot command (target speed
+	  and yaw rate, CarRig.setAutopilot); while it's fresh CarRig drives with it instead of the pedals,
+	  through the same physics. Boosts and CHAOS stops still win over it. When Auto Drive is off we send
+	  nothing, and the command runs out on its own (Config.CarRig.AutopilotHold).
 
 	Handing control back
 	  We listen (read only) to the host's RoadRageEvent: any non-zero "input" (keyboard, gamepad and
@@ -50,6 +49,7 @@ local LaneMath = require(Shared:WaitForChild("LaneMath"))
 local Remotes = require(Shared:WaitForChild("Remotes"))
 
 local Services = script.Parent
+local CarRig = require(Services:WaitForChild("CarRig"))
 local CommuteService = require(Services:WaitForChild("CommuteService"))
 local JamService = require(Services:WaitForChild("JamService"))
 local TrafficService = require(Services:WaitForChild("TrafficService"))
@@ -70,8 +70,6 @@ local toggleLimit = RateLimiter.new(3, 2)
 local senseList = {} -- folders that can hold something in front of us (refreshSenseList)
 local castParams = RaycastParams.new()
 castParams.FilterType = Enum.RaycastFilterType.Include
-local groundParams = RaycastParams.new()
-groundParams.FilterType = Enum.RaycastFilterType.Exclude
 
 -- What can be in front of us: NPC traffic, player cars, paid roadwork and freight trains.
 -- Refreshed once a second, because roadwork and trains come and go.
@@ -93,11 +91,6 @@ local function refreshSenseList()
 	senseList = list
 end
 
--- The constraints the host's arcade rig drives the car with, or nil for any other car kit.
-local function rigOf(root: BasePart): (VectorForce?, AngularVelocity?)
-	return root:FindFirstChildOfClass("VectorForce"), root:FindFirstChildOfClass("AngularVelocity")
-end
-
 local function notify(player: Player, data)
 	Remotes.event("JamEvent"):FireClient(player, "AutoDrive", data)
 end
@@ -107,7 +100,9 @@ local function stop(player: Player, reason: string)
 		return
 	end
 	drivers[player] = nil
-	-- The host writes its own values again from the next Heartbeat on; nothing to restore.
+	-- Hand the pedals back now rather than when the last command runs out.
+	local _, root = VehicleService.getVehicle(player)
+	CarRig.clearAutopilot(root)
 	notify(player, { on = false, reason = reason })
 end
 
@@ -117,8 +112,7 @@ local function blocker(player: Player): string?
 	if not model or not root then
 		return "nocar"
 	end
-	local force, turn = rigOf(root)
-	if not force or not turn or not VehicleService.isServerOwned(root) then
+	if not CarRig.get(root) or not VehicleService.isServerOwned(root) then
 		return "unsupported"
 	end
 	if not TrafficService.getTrack(player) then
@@ -284,7 +278,7 @@ local function plan(player: Player, d, now: number)
 	end
 end
 
--- Every physics step: write the host rig's two constraints from the plan (see the header).
+-- Every physics step: hand CarRig the plan (see the header).
 local function drive(player: Player, d, now: number)
 	if now < d.pausedUntil then
 		return -- Brake / EMP: let the host's own stop play out
@@ -293,26 +287,13 @@ local function drive(player: Player, d, now: number)
 	if not model or not root then
 		return
 	end
-	local force, turn = rigOf(root)
-	if not force or not turn then
-		return
-	end
-	if not force.Enabled or not turn.Enabled or math.abs(turn.AngularVelocity.Y - AC.HostSpinYaw) < 0.01 then
-		-- A sabotage push/spin has paused the rig (VehicleService.pauseConstraints), or the host's
-		-- CHAOS Spin is running: don't steer out of it, and give the car a moment to settle after.
+	if now < CarRig.overriddenUntil(root) then
+		-- A boost or spin (sabotage or the host's CHAOS Spin) is steering the car: don't steer out of
+		-- it, and give the car a moment to settle after before judging which way it faces.
 		d.spinUntil = now + AC.SpinSettle
 		return
 	end
-	local forward = flat(root.CFrame.LookVector)
-	local planar = root.AssemblyLinearVelocity * Vector3.new(1, 0, 1)
-	groundParams.FilterDescendantsInstances = { model }
-	local grounded = workspace:Raycast(root.Position, Vector3.new(0, -AC.GroundProbe, 0), groundParams) ~= nil
-	local delta = forward * d.speed - planar
-	force.Force = if grounded then delta * root.AssemblyMass * AC.Accel else Vector3.zero
-	local correction = root.CFrame.UpVector:Cross(Vector3.yAxis) * AC.UprightGain
-	-- Same speed scaling as the host's steering: no turning on the spot.
-	local yaw = d.yaw * math.clamp(planar.Magnitude / AC.FullSteerSpeed, AC.MinSteerFactor, 1)
-	turn.AngularVelocity = Vector3.new(correction.X, yaw, correction.Z)
+	CarRig.setAutopilot(root, d.speed, d.yaw, AC.MinSteerFactor)
 end
 
 -- The host's RoadRageEvent, read only: driver input hands control back; Brake / EMP pause us.
