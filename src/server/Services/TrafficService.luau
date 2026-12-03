@@ -453,8 +453,9 @@ local function spawnCar(lane, s: number, personality, force: boolean?)
 		partSide = 0, -- -1 = left, 1 = right, 0 = in lane
 		partedBy = nil,
 		partedAlso = nil, -- [Player] = true: took this car over while it was aside for partedBy; it waits for them too
-		squeezeUntil = 0, -- a wall car leaning toward its box for someone else's opening (squeezeIn)...
+		squeezeUntil = 0, -- leaning to one side of its lane for someone else's opening (squeezeIn)...
 		squeezeFor = nil, -- ...until these players ([Player] = true) are past it
+		squeezeDir = 0, -- ...toward this side (-1 / 1): a side column's box, and the opening's cars around it
 		paceUntil = 0, -- held to paceSpeed (MatchService: keeps two matched players level)
 		paceSpeed = 0,
 		yieldUntil = 0, -- making room for a player drifting into this lane (applyCourtesy)
@@ -688,7 +689,7 @@ local function startLaneChange(car, target, now: number)
 end
 
 local function considerLaneChange(car, occupancy, now: number)
-	if car.escort or car.toLane or now < car.noLaneChangeUntil or now < car.crashedUntil or now < car.stallUntil or now < car.partedUntil then
+	if car.escort or car.toLane or now < car.noLaneChangeUntil or now < car.crashedUntil or now < car.stallUntil or now < car.partedUntil or now < car.squeezeUntil then
 		return
 	end
 	-- Near a road end the car has picked (or is about to pick) its way on: changing lane there
@@ -828,12 +829,36 @@ local function squeezable(car, ownBox, now: number): boolean
 		and not otherWall(car, ownBox, now)
 end
 
-local function squeezeIn(car, player: Player?, untilTime: number)
+-- Makes a car lean toward `dir` for an opening until untilTime, or until `player` is past it
+-- (squeezing). A car already leaning keeps its side: swinging it across would put it in someone's way.
+local function squeezeIn(car, player: Player?, untilTime: number, dir: number)
+	if car.squeezeDir == 0 or os.clock() >= car.squeezeUntil then
+		car.squeezeDir = dir
+		car.squeezeFor = nil
+	end
 	car.squeezeUntil = math.max(car.squeezeUntil, untilTime)
 	if player then
 		car.squeezeFor = car.squeezeFor or {}
 		car.squeezeFor[player] = true
 	end
+end
+
+-- How far a leaning car sits off its lane's centre: ColumnSqueeze, less for a wide car (a truck or a
+-- bus), so it stays inside its lane and never shoves the boxed player beside it.
+local function squeezeOffset(car): number
+	return math.max(0, math.min(WC.ColumnSqueeze, Config.Map.LaneWidth / 2 + 0.5 - car.width / 2))
+end
+
+-- Which way a car in an opening leans instead of pulling aside: another box's side column toward its
+-- box (squeezable), or a car still leaning for someone else's opening its own way. 0 = it doesn't.
+local function leanOf(car, ownBox, now: number): number
+	if squeezable(car, ownBox, now) then
+		return car.escort.squeeze
+	end
+	if not car.escort and car.squeezeDir ~= 0 and now < car.squeezeUntil then
+		return car.squeezeDir
+	end
+	return 0
 end
 
 -- Where an opened stretch of `lane` (a Drive Away, a match corridor, a siren) has to end: just short
@@ -956,6 +981,50 @@ local function partSideFor(car, preferred: number, line: number, owner: Player?,
 	return pick
 end
 
+-- An opening's cars, nearest first, around a side column that leans in (leanOf). The column can't pull
+-- aside (that would open its box), so the rest lean the same way rather than pulling over to the far
+-- side, which leaves one straight way past along the far side of the lane, and they keep rolling, so
+-- the column keeps up with its box. Returns that side (0: nothing leans, the cars pull aside as usual)
+-- and how many of the cars the opening may take: it ends at the first leaning car when the cars can't
+-- all go one way (columns leaning both ways, the opener driving along that side, a car already aside
+-- on the far side, or a player or roadwork beside one).
+local function openingLean(list, ownBox, line: number, owner: Player?, now: number): (number, number)
+	local lean, first = 0, nil
+	local count = #list
+	for i, car in list do
+		local dir = leanOf(car, ownBox, now)
+		if dir ~= 0 then
+			if lean == 0 then
+				lean, first = dir, i
+			elseif dir ~= lean then
+				count = i - 1
+				break
+			end
+		end
+	end
+	if lean == 0 then
+		return 0, count
+	end
+	local ok = line ~= lean
+	for i = 1, count do
+		if not ok then
+			break
+		end
+		local car = list[i]
+		if leanOf(car, ownBox, now) == 0 then
+			if car.partSide ~= 0 then
+				ok = car.partSide == lean
+			else
+				ok = not sideBusy(car, lean, owner, now)
+			end
+		end
+	end
+	if ok then
+		return lean, count
+	end
+	return 0, first - 1
+end
+
 local function applySirens(now: number)
 	for player, untilTime in sirens do
 		local track = tracks[player]
@@ -966,6 +1035,7 @@ local function applySirens(now: number)
 			local reach = clearUpTo(track.lane, trackS, trackS + TC.SirenRange, player, now) - trackS
 			local ownBox = walled[player]
 			local line = lineOf(track, track.lane)
+			local reached = {}
 			for _, car in cars do
 				if
 					not car.dead
@@ -976,22 +1046,37 @@ local function applySirens(now: number)
 				then
 					local ds = car.s - trackS
 					if ds > 0 and ds < reach then
-						if squeezable(car, ownBox, now) then
-							squeezeIn(car, player, now + 0.5) -- another box's side column: it leans in instead
-							continue
-						end
-						if now >= car.sirenSlowUntil then
-							-- Just reached by the siren: pulls over to the right, unless a player or roadwork is
-							-- there or the siren is coming up that side; then left, or it stays in lane. It keeps
-							-- that side: swinging across the lane would put it in front of the siren.
-							car.sirenSide = partSideFor(car, 1, line, player, now)
-						end
-						car.wantsOutUntil = now + 0.5
-						car.sirenSlowUntil = now + 0.5
-						if car.nextDecision > now + 0.3 then
-							car.nextDecision = now + rng:NextNumber(0, 0.3)
-						end
+						table.insert(reached, car)
 					end
+				end
+			end
+			-- A side column in the way leans toward its box: the rest pull over that same way, so the
+			-- siren gets one straight way past on the far side (openingLean).
+			local pullSide = 1
+			for _, car in reached do
+				local dir = leanOf(car, ownBox, now)
+				if dir ~= 0 then
+					pullSide = if dir == line then 1 else dir
+					break
+				end
+			end
+			for _, car in reached do
+				local dir = leanOf(car, ownBox, now)
+				if dir ~= 0 then
+					squeezeIn(car, player, now + 0.5, dir) -- a side column leans in instead of pulling over
+					continue
+				end
+				if now >= car.sirenSlowUntil then
+					-- Just reached by the siren: pulls over to the right (or the side a column leans to),
+					-- unless a player or roadwork is there or the siren is coming up that side; then the
+					-- other side, or it stays in lane. It keeps that side: swinging across the lane would
+					-- put it in front of the siren.
+					car.sirenSide = partSideFor(car, pullSide, line, player, now)
+				end
+				car.wantsOutUntil = now + 0.5
+				car.sirenSlowUntil = now + 0.5
+				if car.nextDecision > now + 0.3 then
+					car.nextDecision = now + rng:NextNumber(0, 0.3)
 				end
 			end
 		end
@@ -1250,6 +1335,9 @@ end
 -- player who is really level with it (alongside it in its lane) stops it: it holds where it is, so it
 -- never steers into them and never moves out of their way either.
 local function escortLateral(car, escort, now: number): number
+	if car.squeezeDir ~= 0 and squeezing(car, now) then
+		return car.squeezeDir * squeezeOffset(car)
+	end
 	local steer = escort.steer
 	if steer then
 		local track = tracks[steer]
@@ -1265,9 +1353,6 @@ local function escortLateral(car, escort, now: number): number
 			local highest = if car.lane.index == #car.lane.road.lanes then edgeReach else laneReach
 			return math.clamp(track.lateral, lowest, highest)
 		end
-	end
-	if escort.squeeze ~= 0 and squeezing(car, now) then
-		return escort.squeeze * WC.ColumnSqueeze
 	end
 	return escort.lean or 0
 end
@@ -1673,6 +1758,10 @@ local function simStep(dt: number, now: number)
 			targetLateral = car.partSide * JC.EscapeSideOffset
 		elseif escort then
 			targetLateral = escortLateral(car, escort, now)
+		elseif car.squeezeDir ~= 0 and squeezing(car, now) then
+			-- Leaning for someone else's opening (openingLean), or a side column its box let go of before
+			-- the opener was past: it stays on that side rather than sliding back into their way.
+			targetLateral = car.squeezeDir * squeezeOffset(car)
 		elseif now < car.sirenSlowUntil and not car.toLane then
 			targetLateral = 5 * car.sirenSide
 		elseif yielding and not car.toLane then
@@ -1921,6 +2010,7 @@ local function wallCandidate(car, now: number, used, key: number): boolean
 		or now < car.partedUntil
 		or now < car.crashedUntil
 		or now < car.sirenSlowUntil
+		or (now < car.squeezeUntil and car.escortKey ~= key) -- leaning for an opening, not for this box
 	then
 		return false
 	end
@@ -3170,12 +3260,24 @@ function TrafficService.openEscape(player: Player, duration: number, dryRun: boo
 	-- (partSideFor). A car that's already aside (a match corridor, another Drive Away) stays on its
 	-- side: swinging it across the lane would put it in front of whoever is driving through. A car with
 	-- nowhere to go ends the opening there (it stays in lane, so the dry run and the shove see it).
+	-- Past another box's side column they all lean toward that box instead, and the player gets by on
+	-- the far side (openingLean); when they can't, the opening ends at the column.
+	local lean, count = openingLean(ahead, ownBox, line, player, now)
+	if count < #ahead then
+		local car = ahead[count + 1]
+		reach = car.s - car.length / 2 - 2 - trackS
+		why = "player"
+	end
 	local moves = {}
-	for i, car in ahead do
-		if squeezable(car, ownBox, now) then
-			table.insert(moves, { car = car, squeeze = true })
+	for i = 1, count do
+		local car = ahead[i]
+		local dir = leanOf(car, ownBox, now)
+		if dir ~= 0 then
+			table.insert(moves, { car = car, squeeze = dir })
 		elseif car.partSide ~= 0 then
 			table.insert(moves, { car = car, side = car.partSide })
+		elseif lean ~= 0 then
+			table.insert(moves, { car = car, squeeze = lean })
 		else
 			local side = partSideFor(car, asideSide(car, if i % 2 == 1 then 1 else -1, player, now), line, player, now)
 			if side == 0 then
@@ -3190,15 +3292,16 @@ function TrafficService.openEscape(player: Player, duration: number, dryRun: boo
 		-- Cars that are already aside (someone else's Drive Away, or a match corridor) don't count:
 		-- nobody is charged for a lane that's already open. But they only wait for the player they
 		-- were parted for (simStep's hold), so they'd pull back in on top of this one: the second
-		-- count tells the caller to take them over. (A column leaning in for someone else, the same.)
+		-- count tells the caller to take them over. (A car leaning for someone else, the same; one
+		-- already leaning for this player costs nothing again.)
 		local moving, othersAside = 0, 0
 		for _, move in moves do
 			local car = move.car
 			if move.squeeze then
-				if now < car.squeezeUntil and car.squeezeFor and not car.squeezeFor[player] then
-					othersAside += 1
-				else
+				if now >= car.squeezeUntil then
 					moving += 1
+				elseif not (car.squeezeFor and car.squeezeFor[player]) then
+					othersAside += 1
 				end
 			elseif now >= car.partedUntil then
 				moving += 1
@@ -3215,7 +3318,7 @@ function TrafficService.openEscape(player: Player, duration: number, dryRun: boo
 	for _, move in moves do
 		local car = move.car
 		if move.squeeze then
-			squeezeIn(car, player, now + duration)
+			squeezeIn(car, player, now + duration, move.squeeze)
 			continue
 		end
 		if car.partSide == 0 then
@@ -3302,6 +3405,7 @@ function TrafficService.partLane(lane, fromS: number, toS: number, duration: num
 	if toS <= fromS or racerIn(lane, fromS - RACER_MARGIN, toS) then
 		return 0
 	end
+	local stretch = {}
 	for _, car in cars do
 		if
 			not car.dead
@@ -3313,36 +3417,50 @@ function TrafficService.partLane(lane, fromS: number, toS: number, duration: num
 			and car.s < toS
 			and not otherWall(car, ownBox, now)
 		then
-			if squeezable(car, ownBox, now) then
-				squeezeIn(car, owner, now + duration) -- another box's side column: it leans in instead
-				count += 1
+			table.insert(stretch, car)
+		end
+	end
+	table.sort(stretch, function(a, b)
+		return a.s < b.s
+	end)
+	-- Past another box's side column the cars lean toward that box instead of pulling aside, so the
+	-- owner gets one straight way past on the far side; when they can't, the stretch ends at the column.
+	local lean, take = openingLean(stretch, ownBox, line, owner, now)
+	for i = 1, take do
+		local car = stretch[i]
+		local dir = leanOf(car, ownBox, now)
+		if dir == 0 and car.partSide == 0 and lean ~= 0 then
+			dir = lean
+		end
+		if dir ~= 0 then
+			squeezeIn(car, owner, now + duration, dir)
+			count += 1
+			continue
+		end
+		if car.partSide == 0 then
+			-- The side asked for (away from the player being met), unless a player or roadwork is
+			-- there or the owner is driving along that side; then the other side. Neither: it stays
+			-- in lane rather than being pushed into someone or the cones.
+			local pick = partSideFor(car, side or asideSide(car, if car.id % 2 == 1 then 1 else -1, owner, now), line, owner, now)
+			if pick == 0 then
 				continue
 			end
-			if car.partSide == 0 then
-				-- The side asked for (away from the player being met), unless a player or roadwork is
-				-- there or the owner is driving along that side; then the other side. Neither: it stays
-				-- in lane rather than being pushed into someone or the cones.
-				local pick = partSideFor(car, side or asideSide(car, if car.id % 2 == 1 then 1 else -1, owner, now), line, owner, now)
-				if pick == 0 then
-					continue
-				end
-				car.partSide = pick
-				setBlinker(car, pick)
-			end
-			-- Someone else's Drive Away still has these cars: they keep waiting for that player, and for
-			-- this owner too.
-			if car.partedBy == nil or car.partedBy == owner or now >= car.partedUntil then
-				if now >= car.partedUntil then
-					car.partedAlso = nil
-				end
-				car.partedBy = owner
-			elseif owner then
-				car.partedAlso = car.partedAlso or {}
-				car.partedAlso[owner] = true
-			end
-			car.partedUntil = math.max(car.partedUntil, now + duration)
-			count += 1
+			car.partSide = pick
+			setBlinker(car, pick)
 		end
+		-- Someone else's Drive Away still has these cars: they keep waiting for that player, and for
+		-- this owner too.
+		if car.partedBy == nil or car.partedBy == owner or now >= car.partedUntil then
+			if now >= car.partedUntil then
+				car.partedAlso = nil
+			end
+			car.partedBy = owner
+		elseif owner then
+			car.partedAlso = car.partedAlso or {}
+			car.partedAlso[owner] = true
+		end
+		car.partedUntil = math.max(car.partedUntil, now + duration)
+		count += 1
 	end
 	return count
 end
