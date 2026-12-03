@@ -487,8 +487,8 @@ local function build()
 	local chatWidth = if isTouch then 330 else 380
 	local chatPanel = UI.glass({
 		Name = "QuickChat",
-		AnchorPoint = L.panel.anchor,
-		Position = L.panel.position,
+		AnchorPoint = L.quickChat.anchor,
+		Position = L.quickChat.position,
 		Size = UDim2.fromOffset(chatWidth, 36 + lineRows * (lineHeight + 4)),
 		Visible = false,
 		Parent = root,
@@ -651,9 +651,9 @@ function Jam.refresh()
 	local s = jamState
 	local neighbors = if s then s.neighbors or {} else {}
 	-- The panel shows on the road (for WINDOW and FIND SOMEONE), whenever someone's beside you, and
-	-- while looking to chat. Quick chat takes its slot while open.
+	-- while looking to chat. On phones quick chat takes its slot while open.
 	local wanted = onRoad or #neighbors > 0 or refs.matchShown
-	refs.card.Visible = wanted and panelOpen and not chatOpen
+	refs.card.Visible = wanted and panelOpen and not (chatOpen and isTouch) -- phones share one slot
 	-- Phones: the open panel shares the top of the screen with the kill feed, so the feed steps aside.
 	if isTouch then
 		hud().setFeedHidden(refs.card.Visible or chatOpen)

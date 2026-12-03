@@ -673,6 +673,11 @@ local function buildLayout()
 		panel = if touch
 			then { width = 270, anchor = Vector2.new(1, 0), position = UDim2.new(1, clusterLeft - 12, 0, 50), startOpen = false }
 			else { width = 330, anchor = Vector2.new(1, 0.5), position = UDim2.new(1, -(margin + 108 + 10), 0.5, 0), startOpen = true },
+		-- Quick chat: top right on computers, out of the way of the 👥 panel and the player's HUD
+		-- (Landon). Phones keep it in the panel's slot.
+		quickChat = if touch
+			then { anchor = Vector2.new(1, 0), position = UDim2.new(1, clusterLeft - 12, 0, 50) }
+			else { anchor = Vector2.new(1, 0), position = UDim2.new(1, -margin, 0, margin) },
 		wallet = { height = if touch then 34 else 40, position = UDim2.fromOffset(margin, if touch then 8 else 12) },
 		-- Top centre: the 🚨 fender bender banner or JOIN THE JAM, with the kill feed under it. (The host
 		-- game's own notice box, used only without the add-on, sits at `notice`.)
