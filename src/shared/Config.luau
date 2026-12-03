@@ -513,6 +513,37 @@ Config.Economy = {
 	MaxStoredReceipts = 50, -- newest cash-pack purchase ids kept in the profile for idempotency
 }
 
+Config.Collection = {
+	-- Car collecting: rarity, sets, the daily streak, the daily lot, car spotting and the plate over
+	-- every car (docs/GARAGE.md). The cars themselves are in CarCatalog. false = the six playtime cars
+	-- only, with none of the daily or social parts.
+	Enabled = true,
+	RarityPoints = { Common = 1, Uncommon = 2, Rare = 4, Epic = 8, Legendary = 15 }, -- collection score per car
+	AnnounceRank = 4, -- unlocking a car of this rarity rank or above (4 = Epic) is announced to the server
+	-- Sets: finishing one pays cash once and raises the cash you earn for driving, for good.
+	SetCashReward = 2500,
+	SetDriveBonus = 0.05, -- +5% driving cash per completed set
+	MaxDriveBonus = 0.3,
+	-- Daily streak: the first join of each UTC day counts. Missing GraceDays days keeps the streak.
+	Streak = {
+		GraceDays = 1,
+		Cash = { 150, 200, 250, 300, 400, 500, 1000 }, -- day 1..7, then it repeats
+	},
+	-- The daily lot: which `dealer` cars are for sale today (the same for everyone, changes at 00:00 UTC).
+	Dealer = {
+		Slots = 2,
+		Discount = 0.25, -- off the first car in today's lot
+	},
+	-- Car spotting: staying near another player's collection car adds it to your book.
+	Spot = {
+		Range = 45, -- studs, about three lanes
+		Seconds = 4, -- how long you have to stay that close
+		Interval = 2, -- seconds between checks
+		Cash = { Common = 25, Uncommon = 50, Rare = 100, Epic = 250, Legendary = 600 }, -- once per car
+	},
+	PlateDistance = 70, -- studs from which the plate over a car can be read
+}
+
 Config.Integration = {
 	-- The host game's horn. Honks sent through this RemoteEvent with this action also count as
 	-- Road Rage honks (NPC reactions + rage). Set HornRemoteName = "" to turn it off.

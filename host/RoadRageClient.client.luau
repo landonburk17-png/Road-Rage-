@@ -65,41 +65,28 @@ local function add(top,detail,action,fn,order)
  return d
 end
 local refresh
-local previewPosition
-local garageScroll = Vector2.zero
 local garage = GarageView.new(gui, cfg.Cars, function(action, id)
 	remote:FireServer(action, id)
 end, function()
-	mode = "GARAGE"
+	mode = nil
 	refresh()
 end)
 refresh=function()
- garage.clearList()
+ -- GARAGE opens the collection book (RoadRage.Controllers.GarageView) instead of a list in this panel.
+ if mode == "GARAGE" then mode = "CAR PREVIEW" end
  for _,v in ipairs(scroll:GetChildren()) do if v:IsA('Frame') then v:Destroy() end end
- garage.visible(mode == "CAR PREVIEW", previewPosition)
+ garage.visible(mode == "CAR PREVIEW")
  panel.Visible = mode ~= nil and mode ~= "CAR PREVIEW"
- if not panel.Visible then
-	if mode == nil then garageScroll = Vector2.zero end
-	return
- end
+ if not panel.Visible then return end
  title.Text = mode
- if mode == "GARAGE" then
-	local count = garage.populateList(add, function(position)
-		garageScroll = scroll.CanvasPosition
-		previewPosition = position
-		mode = "CAR PREVIEW"
-		refresh()
-	end)
-	sub.Text = string.format("%d cars  ·  Select a ride to preview or equip.", count)
-	scroll.CanvasPosition = garageScroll
- elseif mode=='CHAOS' then sub.Text='Choose a nearby driver or start a server event.';add(target and target.DisplayName or 'Select a driver','Target within 180 studs','TARGET',function() mode='TARGETS';refresh() end)
+ if mode=='CHAOS' then sub.Text='Choose a nearby driver or start a server event.';add(target and target.DisplayName or 'Select a driver','Target within 180 studs','TARGET',function() mode='TARGETS';refresh() end)
  local descriptions={Brake='Stops their engine briefly',Spin='Spins their car around',Launch='Sends them airborne',EMP='Disables their engine',Explode='Destroys their vehicle',Nuke='Server-wide destruction'}
  for _,key in ipairs({'Brake','Spin','Launch','EMP','Explode','Nuke'}) do local a=cfg.Abilities[key];add(key=='Nuke' and 'SERVER NUKE' or key,descriptions[key],'$'..a.price,function() if key~='Nuke' and not target then flash('Select a driver first');return end;remote:FireServer('ability',key,target and target.UserId) end) end
  elseif mode=='TARGETS' then sub.Text='Nearby drivers only. Protected drivers cannot be targeted.';local any=false;local ownCar=getCar(p);for _,q in ipairs(Players:GetPlayers()) do local m=getCar(q);if q~=p and m and ownCar then local dist=(m.PrimaryPart.Position-ownCar.PrimaryPart.Position).Magnitude;if dist<=180 then any=true;add(q.DisplayName,math.floor(dist)..' studs away','SELECT',function() target=q;mode='CHAOS';refresh() end) end end end;if not any then add('No nearby drivers','Drive closer to another car.','BACK',function() mode='CHAOS';refresh() end) end
  elseif mode=='CASH' then sub.Text='Optional cash packs. Purchases are handled by Roblox.';local found=false;for id,amount in pairs(unified and economy.CashPacks or cfg.Products) do found=true;add('$'..amount,'Robux cash pack','BUY',function() Market:PromptProductPurchase(p,id) end) end;if not found then add('Coming soon','Products not configured','CLOSE',function() mode=nil;refresh() end) end end
 end
 button(panel,'Close','X',UDim2.fromOffset(32,30),UDim2.new(1,-42,0,10),steel,function() mode=nil;refresh() end)
-for i,name in ipairs({'GARAGE',unified and 'SHOP' or 'CHAOS','CASH','RESET'}) do button(dock,name,name,UDim2.fromOffset(82,36),UDim2.fromOffset(8+(i-1)*87,9),(name=='CHAOS' or name=='SHOP') and Color3.fromRGB(146,67,40) or steel,function() if name=='RESET' then remote:FireServer('reset') elseif name=='SHOP' then mode=nil;refresh();local open=p:FindFirstChild('RoadRageOpenShop');if open then open:Fire() else flash('Shop is still loading...') end else if mode==name then mode=nil else mode=name end;refresh() end end) end
+for i,name in ipairs({'GARAGE',unified and 'SHOP' or 'CHAOS','CASH','RESET'}) do button(dock,name,name,UDim2.fromOffset(82,36),UDim2.fromOffset(8+(i-1)*87,9),(name=='CHAOS' or name=='SHOP') and Color3.fromRGB(146,67,40) or steel,function() if name=='RESET' then remote:FireServer('reset') elseif name=='SHOP' then mode=nil;refresh();local open=p:FindFirstChild('RoadRageOpenShop');if open then open:Fire() else flash('Shop is still loading...') end else if mode==name or (name=='GARAGE' and mode=='CAR PREVIEW') then mode=nil else mode=name end;refresh() end end) end
 remote.OnClientEvent:Connect(function(action,a,b,c,d,progress)
  if action=='state' then garage.state(a,b,c,progress);cash,owned,selected,hp=a,b,c,d;cashText.Text='$'..tostring(math.floor(cash));local spec=Catalog.byId[selected] or cfg.Cars[selected];local fraction=math.clamp(hp/spec.hp,0,1);carText.Text=string.upper(spec.label);healthText.Text='INTEGRITY  '..math.floor(fraction*100)..'%';healthBar.Size=UDim2.fromScale(fraction,1);healthBar.BackgroundColor3=fraction>.35 and green or red
  elseif action=='notice' then flash(a)

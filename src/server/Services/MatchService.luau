@@ -49,6 +49,7 @@ local Config = require(Shared:WaitForChild("Config"))
 local Remotes = require(Shared:WaitForChild("Remotes"))
 local CommuteService = require(script.Parent:WaitForChild("CommuteService"))
 local JamService = require(script.Parent:WaitForChild("JamService"))
+local GarageService = require(script.Parent:WaitForChild("GarageService")) -- collection stats (car unlocks)
 local TrafficService = require(script.Parent:WaitForChild("TrafficService"))
 local VehicleService = require(script.Parent:WaitForChild("VehicleService"))
 
@@ -338,6 +339,9 @@ end
 local function setTogether(match, now: number)
 	match.state = "together"
 	match.togetherAt = now
+	-- Counts toward the "meet N chat partners" cars. A pair is only matched once per session, so it can't be farmed.
+	GarageService.addStat(match.a, "chats", 1)
+	GarageService.addStat(match.b, "chats", 1)
 	local quietBy = if match.pendingEnd then match.pendingEnd.by else nil
 	for _, player in { match.a, match.b } do
 		local other = partnerOf(match, player)

@@ -15,6 +15,7 @@ local Shared = ReplicatedStorage:WaitForChild("RoadRage")
 local Config = require(Shared:WaitForChild("Config"))
 local Remotes = require(Shared:WaitForChild("Remotes"))
 local RateLimiter = require(script.Parent.Parent:WaitForChild("Util"):WaitForChild("RateLimiter"))
+local GarageService = require(script.Parent:WaitForChild("GarageService")) -- collection stats (car unlocks)
 local TrafficService = require(script.Parent:WaitForChild("TrafficService"))
 local VehicleService = require(script.Parent:WaitForChild("VehicleService"))
 
@@ -143,6 +144,7 @@ local function onHonk(player: Player)
 	showHonk(root, clown)
 	RageService.add(player, RC.FromHonk, "honk")
 	TrafficService.onHonk(player)
+	GarageService.addStat(player, "honks", 1)
 	RageService.Honked:Fire(player)
 end
 

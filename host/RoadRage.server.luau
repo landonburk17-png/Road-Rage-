@@ -85,6 +85,7 @@ local function spawnCar(p,char)
  local smoke=Instance.new('Smoke');smoke.Enabled=false;smoke.Color=Color3.fromRGB(65,65,68);smoke.Opacity=.28;smoke.Size=2;smoke.RiseVelocity=6;smoke.Parent=root;s.smoke=smoke
  -- Driving physics (ground rays, rounded nose and tail colliders, drive, steering, boosts): ServerScriptService.RoadRageServer.Services.CarRig
  CarRig.attach(m,root)
+ Garage.decorate(p,m,root) -- collection plate: car name in its rarity colour and the driver's collection score
  s.car=m;s.seat=seat;s.hp=spec.hp;s.spawned=os.clock();s.lastHit=0;s.lastReward=os.clock();s.input={0,0};s.lastInput=0
  root:SetNetworkOwner(nil);hum.JumpPower=0;hum.JumpHeight=0;hum:SetStateEnabled(Enum.HumanoidStateType.Jumping,false);char:PivotTo(origin*CFrame.new(0,2,0));seat:Sit(hum);task.defer(function() if s.car==m and root.Parent then root:SetNetworkOwner(nil) end end)
  local function onHit(hit)
@@ -122,6 +123,9 @@ local function join(p)
  p.CharacterAdded:Connect(function(c) spawnCar(p,c) end);if p.Character then task.spawn(spawnCar,p,p.Character) else task.spawn(loadCharacter,p) end
 end
 Garage.Changed:Connect(function(p) if states[p] and p.Parent==Players then sync(p) end end)
+-- Collection rewards (daily streak, spotted cars, finished sets) are paid into whichever wallet is live.
+Garage.Reward:Connect(function(p,amount,msg) local s=states[p];if s and p.Parent==Players then addCash(p,s,amount);if msg then send(p,msg) end end end)
+Garage.Notice:Connect(function(p,msg) if p then if p.Parent==Players then send(p,msg) end else remote:FireAllClients('notice',msg) end end)
 Players.PlayerAdded:Connect(join);for _,p in ipairs(Players:GetPlayers()) do task.spawn(join,p) end
 Players.PlayerRemoving:Connect(function(p) save(p);local s=states[p];if s and s.car then s.car:Destroy() end;states[p]=nil end)
 game:BindToClose(function() for p in pairs(states) do save(p) end end)
@@ -154,7 +158,14 @@ remote.OnServerEvent:Connect(function(p,action,a,b)
 	local car = specFor(a)
 	if not car then return end
 	if Catalog.byId[a] then
-		if not Garage.owns(p, a) then send(p, "This car is still locked"); return end
+		if not Garage.owns(p, a) then
+			-- Cash cars and today's dealer lot: the garage names the price, this script takes the cash.
+			local price = Garage.priceFor(p, a)
+			if not price then send(p, "This car is still locked"); return end
+			if not spendCash(p, s, price) then send(p, "Not enough cash"); return end
+			Garage.purchased(p, a)
+			if not Garage.owns(p, a) then return end
+		end
 	elseif not ownsLegacy(p, s, a) then
 		if not spendCash(p, s, car.price) then send(p, "Not enough cash"); return end
 		unlockLegacy(p, s, a)
@@ -195,7 +206,7 @@ Run.Heartbeat:Connect(function(dt)
  CarRig.step(r,throttle,steer,spec.speed,(s.braked or 0)>now)
  if s.smoke then s.smoke.Enabled=s.hp<spec.hp*.35 end
  if r.Position.Y< -15 or r.CFrame.UpVector.Y<.15 and math.abs(v.Y)<3 then destroyCar(p)
- elseif now-s.lastReward>=5 then s.lastReward=now;if planar.Magnitude>10 then addCash(p,s,12) end end
+ elseif now-s.lastReward>=5 then s.lastReward=now;if planar.Magnitude>10 then addCash(p,s,Garage.drivePay(p,12)) end end
  end end
  if autosave>60 then autosave=0;for p in pairs(states) do task.spawn(save,p) end end
 end)

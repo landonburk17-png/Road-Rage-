@@ -24,4 +24,38 @@ local migrated = visit(old, "D", 600)
 assert(migrated.owned.OldCar and migrated.owned.Van and migrated.future == "keep")
 assert(not migrated.owned.Pass and not old.owned.Van)
 assert(Ledger.read(false).seconds == 0)
-print("Garage ledger passed thresholds, retries, overlapping sessions, ownership, selection and older saves")
+
+-- Collection rules: playtime, stats, streak, spotting, sets and collection size, chained.
+local book = {
+	{ id = "Time", minutes = 1, set = "A" }, { id = "Honk", stat = { key = "honks", goal = 10 }, set = "A" },
+	{ id = "Streak", streak = 3, set = "B" }, { id = "Spot", spots = 2, set = "B" },
+	{ id = "Sets", sets = 1, set = "C" }, { id = "Many", cars = 4, set = "C" },
+}
+local view = { seconds = 60, owned = {}, stats = { honks = 10 }, spotted = {}, streakBest = 0 }
+local fresh = Ledger.unlock(view, book)
+assert(view.owned.Time and view.owned.Honk and view.owned.Sets and not view.owned.Many and #fresh == 3)
+view.streakBest = 3
+Ledger.unlock(view, book)
+assert(view.owned.Streak and view.owned.Many and not view.owned.Spot)
+local done, doneCount = Ledger.completedSets(view.owned, book)
+assert(done.A and done.C and not done.B and doneCount == 2)
+
+-- Daily check-in: once per day, one day of grace, then a reset that keeps the best streak.
+local d1, c1 = Ledger.daily(nil, 100, 1)
+assert(c1 and d1.streak.count == 1)
+local d2, c2 = Ledger.daily(d1, 100, 1)
+assert(not c2 and d2.streak.count == 1)
+local d3 = Ledger.daily(d2, 101, 1)
+local d4 = Ledger.daily(d3, 103, 1)
+assert(d4.streak.count == 3 and d4.streak.best == 3)
+local d5 = Ledger.daily(d4, 106, 1)
+assert(d5.streak.count == 1 and d5.streak.best == 3 and d5.streak.day == 106)
+
+-- Stat counters are credited per visit, like seconds; spotted cars are a union.
+local s1 = Ledger.checkpoint(d5, "A", { seconds = 5, owned = {}, now = 3600, stats = { honks = 4 }, spotted = { X = true } }, book)
+assert(s1.stats.honks == 4 and s1.spotted.X and s1.streak.best == 3 and s1.owned.Streak)
+local s2 = Ledger.checkpoint(s1, "A", { seconds = 5, owned = {}, now = 3600, stats = { honks = 4 } }, book)
+assert(s2.stats.honks == 4 and s2.spotted.X)
+local s3 = Ledger.checkpoint(s2, "B", { seconds = 1, owned = {}, now = 3600, stats = { honks = 6 }, spotted = { Y = true } }, book)
+assert(s3.stats.honks == 10 and s3.owned.Honk and s3.owned.Spot)
+print("Garage ledger passed thresholds, retries, overlapping sessions, ownership, selection, older saves, collection rules, streaks and stat counters")

@@ -156,7 +156,7 @@ Each map is a new `Workspace.RoadRage.Roads.<Road>` with lanes. The traffic syst
 | SabotageService repaired (2026-11-30): the PR #3 merge had dropped an `end` (the add-on server could not start at all) and left a second, broken `processReceipt`. Both fixed; one receipt handler with the in-flight lock and the cash-pack branch. A Robux sabotage that can't land for a player whose save didn't load now waits for Roblox to redeliver it instead of banking a token that would never be saved | ⚠️ Fixed, needs Studio test |
 | Developer Products created and IDs filled in | ❌ You do this in Creator Hub |
 | Horn/siren/train sound IDs | ❌ Fill in `Config.Sounds` |
-| Player garage, six collection bodies, playtime unlocks and optional game passes | Built; needs Studio driving and live pass tests. See [garage settings](GARAGE.md). |
+| 🚗 Car collection (2026-12-03, `Config.Collection`): 24 cars in 6 sets and 5 rarities, 20 part-built body styles designed and previewed in `tools/car-preview`; earned by playtime, cash, the daily lot, the daily streak, honks / chats / commutes / sabotages, car spotting, sets and collection size; collection book with silhouettes and a "NEW CAR" reveal; plates, underglow and sparkles on the road; set bonus on driving cash. Optional game pass per car (none configured) | ⚠️ Built, not play-tested (no Studio in the cloud session). Car shapes were checked in rendered previews only: finishes, glow and the book layout need a look in Studio. See [the collection](GARAGE.md) for the checklist |
 | FTUE tooltips, cosmetics, job titles, more maps | ❌ Backlog |
 | Megaphone | ❌ Backlog (`VOICE_CHAT.md`) |
 | CaptureService share prompts, invites, analytics funnel | ❌ Backlog (`VIRAL_PLAYBOOK.md`) |

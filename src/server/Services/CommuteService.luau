@@ -16,6 +16,7 @@ local LaneMath = require(Shared:WaitForChild("LaneMath"))
 local Remotes = require(Shared:WaitForChild("Remotes"))
 local RateLimiter = require(script.Parent.Parent:WaitForChild("Util"):WaitForChild("RateLimiter"))
 local DataService = require(script.Parent:WaitForChild("DataService"))
+local GarageService = require(script.Parent:WaitForChild("GarageService")) -- collection stats (car unlocks)
 local RageService = require(script.Parent:WaitForChild("RageService"))
 local TrafficService = require(script.Parent:WaitForChild("TrafficService"))
 local VehicleService = require(script.Parent:WaitForChild("VehicleService"))
@@ -121,6 +122,7 @@ local function finish(player: Player, run)
 		+ run.sabotagesLanded * CC.SabotageHitBonus
 	DataService.addCash(player, reward)
 	local personalBest = DataService.recordCommute(player, elapsed)
+	GarageService.addStat(player, "commutes", 1)
 	RageService.reset(player)
 	Effect:FireClient(player, "CommuteFinished", {
 		elapsed = elapsed,

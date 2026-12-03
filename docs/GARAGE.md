@@ -1,29 +1,94 @@
 # Car collection
 
-Open **GARAGE** on the driving dock. The scrolling list shows collection cars first, followed by the originals. Choose **VIEW** for a 3D preview. **BACK** returns to the list. The preview uses the same body geometry as the drivable car. Time unlocks happen automatically while a player is in the experience, including solo or parked. **DRIVE** equips the car and respawns it through the original driving controller.
+Collecting cars is the reason to come back. The jam, chat matching, rage and sabotage stay as they are; the collection sits on top and gives every session a goal. Open **GARAGE** on the driving dock to see the collection book.
 
-| Car | Body | Default total playtime |
-|---|---|---|
-| Sand Flea | Open roll-cage buggy | 3 minutes |
-| Night Cab | Checker taxi | 10 minutes |
-| Parcel Rocket | Delivery van | 20 minutes |
-| Coastliner | Surf wagon | 30 minutes |
-| Trailbreaker | Off-roader | 45 minutes |
-| Slipstream GT | Winged coupe | 60 minutes |
+**Pillars:** *Every rival is a frenemy* (the rare car beside you is one you want, and spotting it fills your book) and *Clip-able in 10 seconds*. **The clip:** a gold Legendary with underglow rolls up window to window in the jam, the "👀 Spotted" toast fires, and the other player's book flips a silhouette into the real car.
 
-## Configure a car
+Switch: `Config.Collection.Enabled` (on by default). Off leaves the six playtime cars and nothing else.
 
-Edit `src/shared/CarCatalog.luau`. Each row defines the permanent ID, display name, body style, width, length, paint, trim, speed, HP and unlock options. Add a row and reuse a body style for a new variant. New silhouettes go in `src/shared/CarBody.luau`.
+## The cars
 
-- Set `minutes` for a playtime unlock.
-- Set `passId` to a game pass from this experience for permanent Robux access. Its price and sale status are set in Creator Hub. **VIEW ROBUX PASS** opens Roblox's purchase prompt.
-- Set both to offer either route. Omit `minutes` for a pass-exclusive car. All six launch entries use example times and have no pass assigned.
-- Keep IDs stable after release. Existing owners retain an unlocked car when requirements change.
+24 cars in 6 sets of 4. Rarity sets the plate colour, the collection score and the road effects: Epic cars have a neon underglow, Legendary cars add a light and sparkles.
 
-## Install and verify
+| Set | Car | Rarity | How it is earned |
+|---|---|---|---|
+| Rush Hour Regulars | Night Cab | Common | 10 minutes of playtime |
+| | Parcel Rocket | Common | 20 minutes |
+| | Beige Bean | Common | $1,500 cash |
+| | Short Bus | Uncommon | Finish 3 commutes |
+| Weekend Warriors | Sand Flea | Common | 3 minutes |
+| | Coastliner | Uncommon | 30 minutes |
+| | Trailbreaker | Uncommon | 45 minutes |
+| | Mud King | Rare | Daily lot, $9,000 |
+| Working Stiffs | Haul Boss | Uncommon | $3,500 cash |
+| | Sweet Tooth | Rare | Meet 15 chat partners (🔍 Looking to chat) |
+| | Tow Rage | Rare | Daily lot, $9,500 |
+| | Long Story | Epic | Daily lot, $20,000 |
+| Street Legends | Slipstream GT | Rare | 60 minutes |
+| | Brawler | Rare | $7,500 cash |
+| | Flatline | Epic | Daily lot, $18,000 |
+| | Apex R | Legendary | 10 hours of playtime |
+| Road Ragers | Demo Derby | Uncommon | Land 5 sabotages |
+| | Air Horn | Rare | Honk 1,000 times |
+| | Grudge | Epic | Land 40 sabotages |
+| | Rage Rocket | Epic | 7-day login streak |
+| Golden Hour | Gold Rush | Epic | Spot 12 different cars |
+| | Chrome Bean | Epic | Complete 2 sets |
+| | Sun King | Legendary | Complete 4 sets |
+| | Gridlock King | Legendary | Own 20 cars |
 
-For the V2 place, run `rojo serve` from the repository root, or use the README’s Option D. After updating an older checkout, stop Play and restart Rojo, reconnect the plugin in Edit mode, then press Play and open GARAGE. The first entry is Sand Flea. `rojo serve garage.project.json` also works. The garage project maps both host scripts and the add-on, and keeps the place's existing `ReplicatedStorage.RoadRageConfig` with its original car and product settings. For hand installation, insert the three add-on folders, then copy the complete source from `host/RoadRage.server.luau` into **ServerScriptService.RoadRage** and `host/RoadRageClient.client.luau` into **StarterPlayer.StarterPlayerScripts.RoadRageClient**. If your host contains custom edits, merge the garage changes into those scripts first.
+The host's five original cars (Rust Bucket, Toddler, Road Bully, Menace, Tank) stay in the book under **Originals** and are bought with cash as before.
 
-In Studio, open GARAGE, cycle through all models and equip an original you own. Stay three minutes, equip Sand Flea, drive, reset, and rejoin. Test rejoining with Studio API Services enabled on a published test place. The garage uses a separate Studio store. A failed load displays a session-only notice and prevents writes to the affected save. For game passes, test an existing owner, purchase completion, and cancel on a published test experience with a real pass configured.
+## Why players come back
 
-New garage records track played seconds, owned collection IDs and the equipped ID. Existing car purchases, wallet and receipts still use their original paths. The server periodically checkpoints time and saves on exit. The ledger regression test runs with `luau tests/garage-ledger.luau`.
+- **Daily streak.** The first join of each UTC day pays cash ($150 rising to $1,000 on day 7, then repeating) and counts toward the Rage Rocket. Missing one day keeps the streak (`Streak.GraceDays`).
+- **The daily lot.** Four cars are only sold at the lot, which stocks two of them per day, the first at 25% off. It is the same for everyone and changes at 00:00 UTC, so "is the Flatline in today?" is a reason to open the game.
+- **Car spotting.** Stay within 45 studs of another player's collection car for 4 seconds and it is added to your book, with a one-time cash reward ($25 Common to $600 Legendary). Cars you have neither spotted nor can buy today are silhouettes named "???". Twelve spots earn the Gold Rush.
+- **Sets.** Finishing a set pays $2,500 once and adds 5% to driving cash for good (30% at most).
+- **Long goals.** Apex R (10 hours), Grudge (40 sabotages), Sun King and Gridlock King take weeks.
+
+## Showing off
+
+Cars are seen window to window in the jam, so the collection is visible there: a plate over every car shows its name in the rarity colour and the driver's collection score (★), Epic and Legendary cars glow, an Epic or Legendary unlock is announced to the server, and every unlock opens a "NEW CAR" reveal with a spinning model.
+
+## Fairness
+
+- Every car has a free path. Nothing is random: the lot is fixed per day and shown with its price, and there are no crates.
+- `passId` on a catalog row sells that one named car as a game pass (no pass is configured yet). A pass never replaces the free path.
+- Cars differ in speed and HP the way the originals already do; the jam itself is not a race, and no Legendary is the best at everything.
+- Only the server grants cars: by its own clock and counters, by MarketplaceService for passes, and for cash after the host script has taken the money. The client sends a car id and nothing else.
+
+## How the cars look, and what code can and cannot do
+
+Each body is built from Roblox parts (boxes, wedges, cylinders, balls): 20 body styles of 60 to 90 parts each, shared by the 24 cars through paint, accent and finish. They read as chunky, toy-like low-poly cars.
+
+- **Designing without Studio.** `tools/car-preview/designs.js` is the source for every body. `node tools/car-preview/build.js` writes `src/shared/CarBlueprints.luau`; `node tools/car-preview/preview.js` renders every catalog car to `tools/car-preview/out/sheet-N.png` (setup once: `cd tools/car-preview && npm install --ignore-scripts`). The preview shows shape and colour. It does not show Roblox lighting, reflections or neon glow.
+- **What parts cannot do:** curved panels, real wheel arches, decals and smooth reflections. Finishes (Gloss, Metallic, Pearl, Chrome, Gold) are `Reflectance` values on SmoothPlastic in `CarBody.luau` and need a look in Studio.
+- **The next step up** is real meshes. `CarBody.build` is the only place that makes a body, so a catalog row could point at a mesh model instead of a blueprint without touching the collection. Meshes live in the place file, not in this repo, so that step needs Studio open.
+
+## Add or change a car
+
+- **A new car on an existing body:** add a row to `src/shared/CarCatalog.luau` (id, label, body, set, rarity, colours, finish, speed, hp, and one unlock rule). Keep ids stable after release: owners keep a car when its rule changes.
+- **A new body:** write it in `tools/car-preview/designs.js`, add it to `designs`, run the build and the preview.
+- **Numbers** (rarity points, streak cash, lot size and discount, spotting range and rewards, set bonus) are in `Config.Collection`.
+
+## Saving
+
+One record per player in DataStore `RoadRage_Garage_v1` (a separate store in Studio): playtime, owned cars, equipped car, stat counters, spotted cars, paid set rewards and the streak. It is written with `UpdateAsync` and retries, every 60 seconds (10 seconds after a change) and on leave and shutdown. Playtime and counters are credited per server visit, and the owned and spotted lists only grow, so two servers holding the same player for a moment cannot lose or double anything. The daily check-in happens inside the load's `UpdateAsync`, so it counts once per day. A save that fails to load gives a session-only garage that is never written back. Cash stays in the host's wallet (or the merged one): the garage asks the host to pay rewards through `Garage.Reward`.
+
+`src/server/Services/GarageLedger.luau` holds the save rules as pure functions; `luau tests/garage-ledger.luau` checks them.
+
+## What changed in the host scripts
+
+- `ServerScriptService.RoadRage`: buying a collection car with cash (`Garage.priceFor` / `Garage.purchased`), the plate (`Garage.decorate` after `CarRig.attach`), paying collection rewards and showing its notices (`Garage.Reward`, `Garage.Notice`), and the set bonus on driving cash (`Garage.drivePay`).
+- `StarterPlayerScripts.RoadRageClient`: GARAGE opens the collection book directly.
+
+## Check in Studio
+
+1. Press Play and open GARAGE: six set sections plus Originals, thumbnails fill in, silhouettes for unseen cars, today's lot on top.
+2. Stay three minutes: the Sand Flea reveal pops up. DRIVE IT respawns you in it with a plate over the car.
+3. Buy the Beige Bean ($1,500): two taps, cash goes down, the card turns owned.
+4. With two players (Test → Start, 2 players): park side by side for 4 seconds and check the "Spotted" toast and the card revealing.
+5. Look at an Epic or Legendary (temporarily give a car `minutes = 0`): underglow, sparkles, the gold and chrome finishes.
+6. Daily streak and saving need API access: Game Settings → Security → Enable Studio Access to API Services. Rejoin and check the car, counters and streak are still there.
+7. Game passes need a published test place with a real pass id.
