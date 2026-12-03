@@ -345,8 +345,8 @@ local function build()
 	UI.padding(if isTouch then 6 else 8).Parent = card
 	refs.card = card
 
-	-- The 👥 button (top right): who's around at a glance (count, looking, chatting) and the toggle
-	-- for the panel above. "▼" means tap to open, "▲" tap to close.
+	-- The 👥 button (right edge on computers, top right on phones): who's around at a glance (count,
+	-- looking, chatting) and the toggle for the panel above. The arrow points where the panel opens.
 	local people = UI.Hud.people
 	refs.people = UI.button({
 		Name = "People",
@@ -666,7 +666,7 @@ function Jam.refresh()
 		if matched then "💬 " .. tostring(m.name)
 			elseif m and m.state == "searching" then "🔍 " .. formatSeconds(m.waited or 0)
 			else "👥 " .. #neighbors,
-		if panelOpen then "▲" else "▼"
+		if UI.Hud.people.side then (if panelOpen then "▶" else "◀") elseif panelOpen then "▲" else "▼"
 	)
 	refs.people.BackgroundColor3 = if matched
 		then UI.darken(C.Cash, 0.35)
