@@ -293,8 +293,8 @@ local function build()
 		Parent = root,
 	}, C.Cash)
 	wallet:FindFirstChildOfClass("UICorner").CornerRadius = UDim.new(1, 0)
-	refs.cash = UI.label({ Text = "$0", Position = UDim2.fromOffset(12, 0), Size = UDim2.new(0.55, -12, 1, 0), TextScaled = false, TextSize = 17, TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = C.Cash, Parent = wallet })
-	refs.inventory = UI.label({ Text = "", AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -12, 0, 0), Size = UDim2.new(0.45, -12, 1, 0), TextScaled = false, TextSize = 15, TextXAlignment = Enum.TextXAlignment.Right, Font = UI.BodyFont, Parent = wallet })
+	refs.cash = UI.label({ Text = "$0", Position = UDim2.fromOffset(12, 0), Size = UDim2.new(0.55, -12, 1, 0), TextScaled = false, TextSize = 19, TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = C.Cash, Parent = wallet })
+	refs.inventory = UI.label({ Text = "", AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -12, 0, 0), Size = UDim2.new(0.45, -12, 1, 0), TextScaled = false, TextSize = 17, TextXAlignment = Enum.TextXAlignment.Right, Font = UI.BodyFont, Parent = wallet })
 
 	-- Kill feed (right, under the wallet).
 	refs.feed = UI.new("Frame", { Name = "Feed", AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -18, 0, 130), Size = UDim2.fromOffset(400, 170), BackgroundTransparency = 1, Parent = root }, {

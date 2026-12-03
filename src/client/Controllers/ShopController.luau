@@ -153,7 +153,7 @@ local function makeRow(item, parent: Instance, order: number)
 		Position = UDim2.fromOffset(76, 12),
 		Size = UDim2.new(1, -88, 0, 22),
 		TextScaled = false,
-		TextSize = 18,
+		TextSize = 19,
 		TextTruncate = Enum.TextTruncate.AtEnd,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		Parent = row,
@@ -167,7 +167,7 @@ local function makeRow(item, parent: Instance, order: number)
 		TextXAlignment = Enum.TextXAlignment.Left,
 		TextYAlignment = Enum.TextYAlignment.Top,
 		TextScaled = false,
-		TextSize = 13,
+		TextSize = 14,
 		TextWrapped = true,
 		TextTruncate = Enum.TextTruncate.AtEnd,
 		TextColor3 = C.Muted,
@@ -187,7 +187,7 @@ local function makeRow(item, parent: Instance, order: number)
 			Size = UDim2.new(width, 0, 1, 0),
 			BackgroundColor3 = color,
 			TextScaled = false,
-			TextSize = 17,
+			TextSize = 19,
 			LayoutOrder = layoutOrder,
 			Visible = visible ~= false,
 			Parent = buttons,
@@ -244,7 +244,7 @@ local function segment(bar: Frame, text: string, share: number, order: number): 
 		Size = UDim2.new(share, -4, 1, 0),
 		BackgroundColor3 = UNSELECTED,
 		TextScaled = false,
-		TextSize = 15,
+		TextSize = 16,
 		TextTruncate = Enum.TextTruncate.AtEnd,
 		LayoutOrder = order,
 		Parent = bar,
@@ -256,7 +256,8 @@ local function segment(bar: Frame, text: string, share: number, order: number): 
 end
 
 local function build()
-	local gui = UI.new("ScreenGui", { Name = "RoadRageShop", ResetOnSpawn = false, ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 10, Parent = player:WaitForChild("PlayerGui") })
+	-- IgnoreGuiInset: the dimmed backdrop also covers the strip under Roblox's top bar.
+	local gui = UI.new("ScreenGui", { Name = "RoadRageShop", ResetOnSpawn = false, IgnoreGuiInset = true, ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 10, Parent = player:WaitForChild("PlayerGui") })
 	local root = UI.canvas(gui)
 	backdrop = UI.backdrop(root, function()
 		Shop.close()
