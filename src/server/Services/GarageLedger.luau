@@ -49,7 +49,8 @@ function Ledger.read(raw)
 	data.spotted = flags(old.spotted)
 	data.setsPaid = flags(old.setsPaid)
 	local streak = if type(old.streak) == "table" then old.streak else {}
-	data.streak = { day = count(streak.day), count = count(streak.count), best = count(streak.best) }
+	-- paid = the last day whose streak cash was handed over (it can trail `day` if the player left mid-load).
+	data.streak = { day = count(streak.day), count = count(streak.count), best = count(streak.best), paid = count(streak.paid) }
 	return data
 end
 
@@ -161,6 +162,7 @@ function Ledger.checkpoint(old, visitId, snap, cars)
 	for id in snap.owned do result.owned[id] = true end
 	for id in snap.spotted or {} do result.spotted[id] = true end
 	for id in snap.setsPaid or {} do result.setsPaid[id] = true end
+	result.streak.paid = math.max(result.streak.paid, count(snap.streakPaid)) -- only moves forward, like streak.day
 	Ledger.unlock({
 		seconds = result.seconds, owned = result.owned, stats = result.stats,
 		spotted = result.spotted, streakBest = result.streak.best,

@@ -24,6 +24,7 @@ local W, H = 680, 430
 local LEFT_W = 396
 local RIGHT_X, RIGHT_W = 422, 244
 local MYSTERY = Color3.fromRGB(10, 14, 26) -- ViewportFrame tint that turns a car into a silhouette
+local MYSTERY_BACK = Color3.fromRGB(70, 100, 170) -- backdrop behind a silhouette: the tint can only darken, so contrast comes from behind
 local LOCKED = Color3.fromRGB(170, 176, 190)
 local ORIGINAL_COLOR = Color3.fromRGB(204, 220, 255)
 local STAT_TEXT = {
@@ -100,7 +101,9 @@ function GarageView.new(gui, legacy, request, onClose)
 		return model
 	end
 	local function aim(camera, entry, angle, lift)
-		local distance = math.max(Body.lengthOf(entry.id, entry.spec), 8) * 1.75
+		-- Tall bodies (the ice-cream scoops) need more room than their length gives: at this field of
+		-- view the frame tops out about 0.47 studs up per stud of "length".
+		local distance = math.max(Body.lengthOf(entry.id, entry.spec), 8, ((entry.spec.height or 0) - 1.4) * 2.2) * 1.75
 		local focus = Vector3.new(0, 0.5, 0)
 		camera.CFrame = CFrame.lookAt(focus + Vector3.new(math.sin(angle) * distance, distance * (lift or 0.3), -math.cos(angle) * distance), focus)
 	end
@@ -141,9 +144,16 @@ function GarageView.new(gui, legacy, request, onClose)
 	local confirming, confirmAt = nil, 0
 	local primary, pass
 
-	local function owned(entry)
+	-- A car on a game-pass free trial can be driven but isn't kept: it doesn't count for sets or size.
+	local function onTrial(entry)
+		return entry.collection and state ~= nil and state.trial ~= nil and state.trial[entry.id] == true
+	end
+	local function kept(entry)
 		if entry.collection then return state ~= nil and state.owned[entry.id] == true end
 		return oldOwned[entry.id] == true
+	end
+	local function owned(entry)
+		return kept(entry) or onTrial(entry)
 	end
 	-- The cash price right now, or nil when this car can't be bought with cash today.
 	local function priceNow(entry)
@@ -161,7 +171,7 @@ function GarageView.new(gui, legacy, request, onClose)
 	local function ownedCount()
 		local total = 0
 		for _, entry in entries do
-			if entry.collection and owned(entry) then total += 1 end
+			if entry.collection and kept(entry) then total += 1 end
 		end
 		return total
 	end
@@ -170,7 +180,7 @@ function GarageView.new(gui, legacy, request, onClose)
 		for _, set in Catalog.sets do
 			local complete = true
 			for _, entry in entries do
-				if entry.collection and entry.spec.set == set.id and not owned(entry) then complete = false end
+				if entry.collection and entry.spec.set == set.id and not kept(entry) then complete = false end
 			end
 			if complete then total += 1 end
 		end
@@ -243,6 +253,7 @@ function GarageView.new(gui, legacy, request, onClose)
 
 	local function cardStatus(entry)
 		if selected == entry.id and owned(entry) then return "EQUIPPED", C.Cash end
+		if onTrial(entry) and not kept(entry) then return "Free trial", C.Text end
 		if owned(entry) then return "Owned", C.Text end
 		local _, short = requirement(entry)
 		return short, C.Muted
@@ -260,6 +271,7 @@ function GarageView.new(gui, legacy, request, onClose)
 		card.stroke.Color = if has then rarityColor(entry) elseif entries[index] == entry then C.Good else C.PanelLight
 		card.stroke.Thickness = if entries[index] == entry then 3 else 2
 		card.thumb.ImageColor3 = if not shown then MYSTERY elseif has then Color3.new(1, 1, 1) else LOCKED
+		card.thumb.BackgroundTransparency = if shown then 1 else 0
 	end
 
 	local function update()
@@ -271,6 +283,7 @@ function GarageView.new(gui, legacy, request, onClose)
 		name.Text = if shown then car.label else "???"
 		name.TextColor3 = if shown then rarityColor(e) else C.Muted
 		viewport.ImageColor3 = if shown then Color3.new(1, 1, 1) else MYSTERY
+		viewport.BackgroundColor3 = if shown then C.Panel else MYSTERY_BACK
 		if e.collection then
 			local set = Catalog.setById[car.set]
 			rarityLine.Text = string.upper(car.rarity) .. (if set and CC.Enabled then "   ·   " .. set.label else "")
@@ -295,11 +308,14 @@ function GarageView.new(gui, legacy, request, onClose)
 			primary.Text = if active then "EQUIPPED" else "DRIVE"
 			primary.BackgroundColor3 = if active then C.PanelLight else C.Blue
 		elseif price then
-			local asking = confirming == e.id and os.clock() < confirmAt
-			primary.Text = if asking then "TAP AGAIN: " .. money(price) else "BUY  " .. money(price)
-			primary.BackgroundColor3 = if asking then C.Rage elseif cash >= price then C.Robux else C.PanelLight
+			local short = cash < price
+			local asking = not short and confirming == e.id and os.clock() < confirmAt
+			-- The host's "Not enough cash" toast is drawn under this book on small screens, so say it here.
+			primary.Text = if short then "NEED " .. money(math.ceil(price - cash)) .. " MORE"
+				elseif asking then "TAP AGAIN: " .. money(price) else "BUY  " .. money(price)
+			primary.BackgroundColor3 = if short then C.PanelLight elseif asking then C.Rage else C.Robux
 		end
-		pass.Visible = state ~= nil and not has and e.collection and car.passId ~= nil and car.passId > 0
+		pass.Visible = state ~= nil and not kept(e) and e.collection and car.passId ~= nil and car.passId > 0
 	end
 
 	local function display()
@@ -324,7 +340,13 @@ function GarageView.new(gui, legacy, request, onClose)
 			if selected ~= e.id then request("buyCar", e.id) end
 			return
 		end
-		if not priceNow(e) then return end
+		local price = priceNow(e)
+		if not price then return end
+		if cash < price then -- the button already says how much is missing
+			confirming = nil
+			update()
+			return
+		end
 		-- Spending cash takes two taps, so a slip of the thumb can't buy a $20,000 car.
 		if confirming == e.id and os.clock() < confirmAt then
 			confirming = nil
@@ -336,7 +358,7 @@ function GarageView.new(gui, legacy, request, onClose)
 	end)
 	pass = button(panel, "Pass", "VIEW ROBUX PASS", RIGHT_X, 364, RIGHT_W, 34, C.Purple, function()
 		local e = entries[index]
-		if state and not owned(e) then request("carPass", e.id) end
+		if state and not kept(e) then request("carPass", e.id) end
 	end)
 
 	-- Cards, grouped by set. Thumbnails are built a few per frame the first time the book opens.
@@ -348,7 +370,8 @@ function GarageView.new(gui, legacy, request, onClose)
 		header.Text = title
 		local bonus = label(frame, 2, 0, LEFT_W - 12, 20, 10, C.Muted, UI.BodyFont)
 		bonus.TextXAlignment = Enum.TextXAlignment.Right
-		local grid = UI.new("Frame", { Position = UDim2.fromOffset(0, 22), Size = UDim2.new(1, 0, 0, 0),
+		-- Inset by the widest card outline (3 px when selected): the ScrollingFrame clips at its left edge.
+		local grid = UI.new("Frame", { Position = UDim2.fromOffset(3, 22), Size = UDim2.new(1, -3, 0, 0),
 			AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, Parent = frame })
 		UI.new("UIGridLayout", { CellSize = UDim2.fromOffset(122, 96), CellPadding = UDim2.fromOffset(6, 6),
 			SortOrder = Enum.SortOrder.LayoutOrder, Parent = grid })
@@ -363,6 +386,7 @@ function GarageView.new(gui, legacy, request, onClose)
 		stroke.Parent = b
 		local thumb, thumbCamera = viewportIn(b, 0, 0, 122, 60)
 		thumb.BackgroundTransparency = 1
+		thumb.BackgroundColor3 = MYSTERY_BACK
 		local nameLabel = label(b, 6, 60, 110, 18, 11, C.Text)
 		nameLabel.TextTruncate = Enum.TextTruncate.AtEnd
 		local status = label(b, 6, 77, 110, 15, 10, C.Muted, UI.BodyFont)
@@ -377,6 +401,8 @@ function GarageView.new(gui, legacy, request, onClose)
 	end
 	local loose = if #Catalog.sets == 0 then section("COLLECTION", 1) else nil
 	local originals = section("ORIGINALS", 100)
+	-- Without this the canvas ends exactly at the last card's edge and clips its bottom outline.
+	UI.new("Frame", { Name = "End", Size = UDim2.new(1, 0, 0, 4), BackgroundTransparency = 1, LayoutOrder = 101, Parent = scroll })
 	for position, entry in entries do
 		local s = if not entry.collection then originals else sectionBySet[entry.spec.set] or loose
 		if s then card(s, entry, position) end
@@ -402,7 +428,7 @@ function GarageView.new(gui, legacy, request, onClose)
 		for _, s in sections do
 			local have = 0
 			for _, entry in s.entries do
-				if owned(entry) then have += 1 end
+				if kept(entry) then have += 1 end
 			end
 			s.header.Text = string.format("%s   %d/%d", s.title, have, #s.entries)
 			if s == originals or s == loose or not CC.Enabled then

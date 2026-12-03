@@ -10,7 +10,8 @@
 	role its colour and material. ]]
 
 export type Row = { any }
-export type Blueprint = { width: number, length: number, height: number, parts: { Row } }
+-- glowWidth / glowLength / glowZ: the underglow plate, for bodies much smaller than their footprint.
+export type Blueprint = { width: number, length: number, height: number, glowWidth: number?, glowLength: number?, glowZ: number?, parts: { Row } }
 
 local blueprints: { [string]: Blueprint } = {
 	-- 91 parts
@@ -72,7 +73,7 @@ local blueprints: { [string]: Blueprint } = {
 		{ "Checker", "Box", "white", 2.512, 0.36, 3.015, 0.05, 0.28, 0.67, 0, 0, 0, true },
 	} },
 	-- 70 parts
-	Hatch = { width = 4.6, length = 6.7, height = 3.075, parts = {
+	Hatch = { width = 4.6, length = 6.7, height = 3.04, parts = {
 		{ "Lower body", "Box", "paint", 0, 0.06, 0, 4.6, 1.12, 5.58 },
 		{ "Nose", "Cyl", "paint", 0, 0.06, -2.79, 4.6, 1.12, 1.12 },
 		{ "Tail", "Cyl", "paint", 0, 0.06, 2.79, 4.6, 1.12, 1.12 },
@@ -118,7 +119,7 @@ local blueprints: { [string]: Blueprint } = {
 		{ "Side stripe", "Box", "accent", 2.312, -0.08, 0, 0.05, 0.16, 4.9, 0, 0, 0, true },
 	} },
 	-- 85 parts
-	Wagon = { width = 5.1, length = 9.3, height = 3.825, parts = {
+	Wagon = { width = 5.1, length = 9.3, height = 3.72, parts = {
 		{ "Lower body", "Box", "paint", 0, 0.05, 0, 5.1, 1.1, 8.2 },
 		{ "Nose", "Cyl", "paint", 0, 0.05, -4.1, 5.1, 1.1, 1.1 },
 		{ "Tail", "Cyl", "paint", 0, 0.05, 4.1, 5.1, 1.1, 1.1 },
@@ -176,7 +177,7 @@ local blueprints: { [string]: Blueprint } = {
 		{ "Second board tail", "Cyl", "accent", 0.8, 2.26, 3.8, 0.14, 0.9, 0.9, 0, 0, 90 },
 	} },
 	-- 80 parts
-	Muscle = { width = 5.5, length = 9.1, height = 3.102, parts = {
+	Muscle = { width = 5.5, length = 9.1, height = 2.658, parts = {
 		{ "Lower body", "Box", "paint", 0, 0.04, 0, 5.5, 1.08, 8.86 },
 		{ "Bonnet front", "Wedge", "paint", 0, 0.69, -4.475, 5.3, 0.22, 0.45 },
 		{ "Bonnet", "Box", "paint", 0, 0.69, -2.25, 5.3, 0.22, 4 },
@@ -228,7 +229,7 @@ local blueprints: { [string]: Blueprint } = {
 		{ "Tail panel", "Box", "dark", 0, 0.18, 4.555, 5, 0.44, 0.05 },
 	} },
 	-- 90 parts
-	Blown = { width = 5.5, length = 9.1, height = 3.102, parts = {
+	Blown = { width = 5.5, length = 9.1, height = 2.83, parts = {
 		{ "Lower body", "Box", "paint", 0, 0.04, 0, 5.5, 1.08, 8.86 },
 		{ "Bonnet front", "Wedge", "paint", 0, 0.69, -4.475, 5.3, 0.22, 0.45 },
 		{ "Bonnet", "Box", "paint", 0, 0.69, -2.25, 5.3, 0.22, 4 },
@@ -286,7 +287,7 @@ local blueprints: { [string]: Blueprint } = {
 		{ "Tail panel", "Box", "dark", 0, 0.18, 4.555, 5, 0.44, 0.05 },
 	} },
 	-- 82 parts
-	Coupe = { width = 5.4, length = 8.8, height = 2.83, parts = {
+	Coupe = { width = 5.4, length = 8.8, height = 2.498, parts = {
 		{ "Lower body", "Box", "paint", 0, -0.03, 0.175, 5.4, 1.06, 7.25 },
 		{ "Nose top", "Wedge", "paint", 0, 0.21, -3.925, 5.4, 0.58, 0.95 },
 		{ "Nose", "Box", "paint", 0, -0.26, -3.875, 5.4, 0.36, 0.85 },
@@ -340,7 +341,7 @@ local blueprints: { [string]: Blueprint } = {
 		{ "Exhaust", "Cyl", "chrome", 0.3, -0.48, 4.4, 0.4, 0.26, 0.26, 0, 90, 0, true },
 	} },
 	-- 79 parts
-	Limo = { width = 5.2, length = 11.4, height = 3.268, parts = {
+	Limo = { width = 5.2, length = 11.4, height = 3.221, parts = {
 		{ "Lower body", "Box", "paint", 0, 0.05, 0, 5.2, 1.1, 11.16 },
 		{ "Bonnet front", "Wedge", "paint", 0, 0.7, -5.625, 5, 0.2, 0.45 },
 		{ "Bonnet", "Box", "paint", 0, 0.7, -3.75, 5, 0.2, 3.3 },
@@ -611,7 +612,7 @@ local blueprints: { [string]: Blueprint } = {
 		{ "Bonnet slope", "Wedge", "paint", 0, 1.07, -5.075, 5.1, 0.36, 0.35 },
 	} },
 	-- 83 parts
-	Rig = { width = 5.8, length = 10.2, height = 4.855, parts = {
+	Rig = { width = 5.8, length = 10.2, height = 4.49, parts = {
 		{ "Frame", "Box", "dark", 0, -0.275, 0.25, 4.2, 0.45, 9.5 },
 		{ "Bonnet", "Box", "paint", 0, 0.625, -3.275, 4.1, 1.85, 2.75 },
 		{ "Bonnet crown", "Box", "paint", 0, 1.625, -3.2, 3.2, 0.15, 2.6 },
@@ -836,7 +837,7 @@ local blueprints: { [string]: Blueprint } = {
 		{ "Bonnet scoop", "Box", "dark", 0, 2.42, -2.55, 1.4, 0.3, 1.1 },
 	} },
 	-- 91 parts
-	Tow = { width = 5.7, length = 9.6, height = 5.483, parts = {
+	Tow = { width = 5.7, length = 9.6, height = 4.65, parts = {
 		{ "Lower body", "Box", "paint", 0, 0.135, 0.015, 5.7, 1.17, 9.33 },
 		{ "Nose under", "Wedge", "dark", 0, -0.385, -4.275, 5.7, 0.37, 0.75, 0, 0, 180 },
 		{ "Bonnet", "Box", "paint", 0, 0.87, -2.775, 5.54, 0.3, 3.05 },
@@ -908,9 +909,9 @@ local blueprints: { [string]: Blueprint } = {
 		{ "Side pod", "Box", "accent", 1.55, -0.045, 0.25, 0.5, 0.75, 3.4, 0, 0, 0, true },
 		{ "Number panel", "Box", "white", 1.81, -0.045, 0.05, 0.05, 0.45, 0.9, 0, 0, 0, true },
 		{ "Seat", "Box", "seat", 0.75, 0.205, 0.5, 1, 0.25, 1, 0, 0, 0, true },
-		{ "Seat back", "Box", "seat", 0.75, 0.755, 1.15, 1, 1.15, 0.3, -10, 0, 0, true },
+		{ "Seat back", "Box", "seat", 0.75, 0.755, 1.15, 1, 1.15, 0.3, 10, 0, 0, true },
 		{ "Head rest", "Box", "seat", 0.75, 1.505, 1.24, 0.6, 0.35, 0.24, 0, 0, 0, true },
-		{ "Steering wheel", "Cyl", "dark", -0.75, 0.78, -0.45, 0.1, 0.7, 0.7, 0, 90, 20 },
+		{ "Steering wheel", "Cyl", "dark", -0.75, 0.78, -0.45, 0.1, 0.7, 0.7, 0, 90, -29 },
 		{ "Steering column", "Box", "dark", -0.75, 0.63, -0.725, 0.1, 0.626, 0.1, 61.39, 0, 0 },
 		{ "Cage front", "Cyl", "chrome", 1.55, 1.405, -0.65, 2.105, 0.2, 0.2, 0, -95.711, 61.488, true },
 		{ "Cage rear", "Cyl", "chrome", 1.55, 1.205, 1.75, 2.287, 0.2, 0.2, 0, 104.036, 79.616, true },
@@ -941,7 +942,7 @@ local blueprints: { [string]: Blueprint } = {
 		{ "Headlamp", "Cyl", "light", 0.75, 0.33, -2.71, 0.1, 0.42, 0.42, 0, 90, 0, true },
 	} },
 	-- 70 parts
-	Hotrod = { width = 5.6, length = 8.9, height = 2.98, parts = {
+	Hotrod = { width = 5.6, length = 8.9, height = 2.98, glowWidth = 3, glowLength = 3.7, glowZ = 1.45, parts = {
 		{ "Frame rail", "Box", "dark", 1.4, -0.495, 0.2, 0.3, 0.25, 7.5, 0, 0, 0, true },
 		{ "Grille shell", "Box", "paint", 0, 0.34, -2.925, 1.9, 1.52, 0.45 },
 		{ "Grille", "Box", "chrome", 0, 0.34, -3.16, 1.5, 1.22, 0.1 },
@@ -993,7 +994,7 @@ local blueprints: { [string]: Blueprint } = {
 		{ "Number plate", "Box", "white", 0, -0.17, 3.92, 0.9, 0.3, 0.06 },
 	} },
 	-- 73 parts
-	Rocket = { width = 5.6, length = 8.9, height = 4.53, parts = {
+	Rocket = { width = 5.6, length = 8.9, height = 4.08, glowWidth = 3, glowLength = 3.7, glowZ = 1.45, parts = {
 		{ "Frame rail", "Box", "dark", 1.4, -0.495, 0.2, 0.3, 0.25, 7.5, 0, 0, 0, true },
 		{ "Grille shell", "Box", "paint", 0, 0.34, -2.925, 1.9, 1.52, 0.45 },
 		{ "Grille", "Box", "chrome", 0, 0.34, -3.16, 1.5, 1.22, 0.1 },
@@ -1048,7 +1049,7 @@ local blueprints: { [string]: Blueprint } = {
 		{ "Number plate", "Box", "white", 0, -0.17, 3.92, 0.9, 0.3, 0.06 },
 	} },
 	-- 72 parts
-	Super = { width = 5.9, length = 9.2, height = 3.495, parts = {
+	Super = { width = 5.9, length = 9.2, height = 2.26, parts = {
 		{ "Tub", "Box", "paint", 0, -0.08, 0.9, 5.9, 0.88, 6.4 },
 		{ "Nose", "Wedge", "paint", 0, 0.03, -3.425, 5.9, 0.66, 2.25 },
 		{ "Nose base", "Box", "paint", 0, -0.41, -3.375, 5.9, 0.22, 2.15 },

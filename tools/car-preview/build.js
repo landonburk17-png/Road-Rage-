@@ -6,6 +6,20 @@ const path = require('path')
 const { buildAll, GROUND } = require('./designs')
 
 const num = (v) => String(Math.round(v * 1000) / 1000)
+
+// How far a part reaches above its centre once turned (rotation is CFrame.Angles order: Rx * Ry * Rz).
+function reach(r) {
+	const [rx, ry, rz] = r.rot.map((d) => (d * Math.PI) / 180)
+	const up = [
+		Math.cos(rx) * Math.sin(rz) + Math.sin(rx) * Math.sin(ry) * Math.cos(rz),
+		Math.cos(rx) * Math.cos(rz) - Math.sin(rx) * Math.sin(ry) * Math.sin(rz),
+		-Math.sin(rx) * Math.cos(ry),
+	]
+	const [sx, sy, sz] = r.size
+	if (r.shape === 'Ball') return Math.min(sx, sy, sz) / 2
+	if (r.shape === 'Cyl') return (Math.abs(up[0]) * sx) / 2 + (Math.sqrt(Math.max(0, 1 - up[0] * up[0])) * Math.min(sy, sz)) / 2
+	return (Math.abs(up[0]) * sx + Math.abs(up[1]) * sy + Math.abs(up[2]) * sz) / 2
+}
 const bodies = buildAll()
 const lines = [
 	'--!strict',
@@ -20,7 +34,8 @@ const lines = [
 	'\trole its colour and material. ]]',
 	'',
 	'export type Row = { any }',
-	'export type Blueprint = { width: number, length: number, height: number, parts: { Row } }',
+	'-- glowWidth / glowLength / glowZ: the underglow plate, for bodies much smaller than their footprint.',
+	'export type Blueprint = { width: number, length: number, height: number, glowWidth: number?, glowLength: number?, glowZ: number?, parts: { Row } }',
 	'',
 	'local blueprints: { [string]: Blueprint } = {',
 ]
@@ -28,7 +43,7 @@ let total = 0
 for (const [name, body] of Object.entries(bodies)) {
 	let top = 0, count = 0
 	const rows = body.rows.map((r) => {
-		top = Math.max(top, r.pos[1] + Math.max(r.size[1], r.shape === 'Box' ? 0 : r.size[2]) / 2)
+		top = Math.max(top, r.pos[1] + reach(r))
 		count += r.mirror ? 2 : 1
 		const cells = [JSON.stringify(r.name), JSON.stringify(r.shape), JSON.stringify(r.role), ...r.pos.map(num), ...r.size.map(num)]
 		const turned = r.rot.some((v) => v !== 0)
@@ -37,8 +52,9 @@ for (const [name, body] of Object.entries(bodies)) {
 		return `\t\t{ ${cells.join(', ')} },`
 	})
 	total += count
+	const glow = body.glow ? ` glowWidth = ${num(body.glow.width)}, glowLength = ${num(body.glow.length)}, glowZ = ${num(body.glow.z)},` : ''
 	lines.push(`\t-- ${count} parts`)
-	lines.push(`\t${name} = { width = ${num(body.width)}, length = ${num(body.length)}, height = ${num(top - GROUND)}, parts = {`)
+	lines.push(`\t${name} = { width = ${num(body.width)}, length = ${num(body.length)}, height = ${num(top - GROUND)},${glow} parts = {`)
 	lines.push(...rows)
 	lines.push('\t} },')
 }

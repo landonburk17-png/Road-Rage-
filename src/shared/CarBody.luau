@@ -71,7 +71,14 @@ function CarBody.build(model, spec, root)
 		if role == "paint" then
 			piece.Color, piece.Material, piece.Reflectance = spec.color, finish[1], finish[2]
 		else
-			piece.Color = if role == "accent" or role == "glow" then spec.accent else ROLE_COLORS[role] or ROLE_COLORS.dark
+			if role == "glow" then
+				-- Neon is only as bright as its colour: a dark trim accent (Gold Rush's checkers) would
+				-- make a black plate, so those cars glow in their paint colour instead.
+				local accent = spec.accent
+				piece.Color = if math.max(accent.R, accent.G, accent.B) < 0.5 then spec.color else accent
+			else
+				piece.Color = if role == "accent" then spec.accent else ROLE_COLORS[role] or ROLE_COLORS.dark
+			end
 			piece.Material = if NEON[role] then Enum.Material.Neon else Enum.Material.SmoothPlastic
 			piece.Reflectance = ROLE_REFLECTANCE[role] or 0
 		end
@@ -97,7 +104,11 @@ function CarBody.build(model, spec, root)
 		end
 	end
 	if spec.rarity == "Epic" or spec.rarity == "Legendary" then
-		local glow = make({ "Underglow", "Box", "glow", 0, GROUND + 0.22, 0, blueprint.width * 0.78, 0.06, blueprint.length * 0.7 }, 1)
+		-- Open bodies (the hot rods) name a smaller footprint, so the slab stays hidden under the tub.
+		local glow = make({
+			"Underglow", "Box", "glow", 0, GROUND + 0.22, blueprint.glowZ or 0,
+			blueprint.glowWidth or blueprint.width * 0.78, 0.06, blueprint.glowLength or blueprint.length * 0.7,
+		}, 1)
 		glow.CastShadow = false
 		if root and spec.rarity == "Legendary" then
 			local light = Instance.new("PointLight")
@@ -115,6 +126,13 @@ function CarBody.build(model, spec, root)
 			sparkles.Parent = glow
 		end
 	end
+end
+
+-- Height over the chassis centre for the labels above a car: clear of the tallest part of the body
+-- (Sweet Tooth's ice cream stands 6 studs up). The host's original cars keep their 3.8.
+function CarBody.tagHeight(spec)
+	local blueprint = spec and spec.body and Blueprints[spec.body]
+	return math.max(3.8, if blueprint then blueprint.height + GROUND + 0.6 else 0)
 end
 
 -- Body length for a catalog row or one of the host's original car ids.

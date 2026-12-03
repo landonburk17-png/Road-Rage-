@@ -11,13 +11,14 @@
 	the cash. Clients send a car id and nothing else.
 
 	The host script requires this module before the add-on boots, so it must not require services
-	that need the road or traffic (Config, CarCatalog and GarageLedger only). ]]
+	that need the road or traffic (Config, CarCatalog, CarBody and GarageLedger only). ]]
 local DataStoreService = game:GetService("DataStoreService")
 local HttpService = game:GetService("HttpService")
 local Marketplace = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local CarBody = require(RS.RoadRage.CarBody)
 local Catalog = require(RS.RoadRage.CarCatalog)
 local Config = require(RS.RoadRage.Config)
 local Ledger = require(script.Parent.GarageLedger)
@@ -105,22 +106,41 @@ local function dealerLot()
 	return lot
 end
 
+-- Game-pass cars are never written to the save: Roblox says pass benefits must come from a live
+-- ownership check (a pass can be on a free trial, or refunded). s.pass[id] is "owned" for a bought
+-- pass and "trial" during a free trial, rebuilt on every visit.
+local function has(s, id)
+	return s.owned[id] == true or s.pass[id] ~= nil
+end
+
+-- The cars that count for sets, score and "own N cars": earned cars plus bought passes (not trials).
+local function counted(s)
+	if next(s.pass) == nil then return s.owned end
+	local owned = table.clone(s.owned)
+	for id, kind in s.pass do
+		if kind == "owned" then owned[id] = true end
+	end
+	return owned
+end
+
 -- Re-runs every unlock rule for a session, announces what was earned and pays finished sets.
 local function evaluate(player, s, quiet)
 	local seconds = s.base + elapsed(s)
-	local fresh = Ledger.unlock({
-		seconds = seconds, owned = s.owned, stats = totals(s), spotted = s.spotted, streakBest = s.streak.best,
-	}, Catalog.order)
+	local view = {
+		seconds = seconds, owned = counted(s), stats = totals(s), spotted = s.spotted, streakBest = s.streak.best,
+	}
+	local fresh = Ledger.unlock(view, Catalog.order)
+	for _, id in fresh do s.owned[id] = true end
 	local nextGoal = nil
 	for _, car in Catalog.order do
-		if not s.owned[car.id] and car.minutes then
+		if not view.owned[car.id] and car.minutes then
 			nextGoal = math.min(nextGoal or math.huge, car.minutes * 60)
 		end
 	end
 	s.nextGoal, s.recheck = nextGoal, false
 	-- Sets only exist with the collection on: with it off the catalog is six cars, and a "set" of one
 	-- would count as complete.
-	local setsDone = if CC.Enabled then Ledger.completedSets(s.owned, Catalog.order) else {}
+	local setsDone = if CC.Enabled then Ledger.completedSets(view.owned, Catalog.order) else {}
 	local paidSet = false
 	for setId in setsDone do
 		if not s.setsPaid[setId] then
@@ -155,6 +175,7 @@ local function save(player, s)
 		seconds = elapsed(s), owned = table.clone(s.owned), selected = s.selected,
 		selectionTime = s.selectionTime, now = os.time(),
 		stats = table.clone(s.visitStats), spotted = table.clone(s.spotted), setsPaid = table.clone(s.setsPaid),
+		streakPaid = s.streak.paid,
 	}
 	s.dirty = false
 	local saved, record = retry(function()
@@ -171,6 +192,7 @@ local function save(player, s)
 		for id in record.owned do s.owned[id] = true end
 		for id in record.spotted do s.spotted[id] = true end
 		for id in record.setsPaid do s.setsPaid[id] = true end
+		s.streak.paid = math.max(s.streak.paid, record.streak.paid)
 	else
 		s.dirty = true
 		warn("[RoadRage] Garage checkpoint failed for " .. player.UserId)
@@ -189,32 +211,45 @@ local function grant(player, s, id)
 	end
 end
 
-local function restorePass(player, s, car)
-	local owns, hasPass = retry(function()
-		return Marketplace:UserOwnsGamePassAsync(player.UserId, car.passId)
+-- Asks Roblox whether the player has this car's pass. GetPassOwnershipAsync tells a purchase (Owned)
+-- from a free trial (Active only); UserOwnsGamePassAsync and the purchase signal are true for both.
+-- Returns (the check worked, the player has access).
+-- quiet: the check made on joining, which must not replay the "new car" reveal every visit.
+local function restorePass(player, s, car, quiet)
+	local checked, ownership = retry(function()
+		return Marketplace:GetPassOwnershipAsync(player, car.passId)
 	end)
-	if owns and hasPass then grant(player, s, car.id) end
-	return owns, hasPass
+	local kind = nil
+	if checked and type(ownership) == "table" then
+		kind = if ownership.Owned == true then "owned" elseif ownership.Active == true then "trial" else nil
+	end
+	-- A check that worked and found nothing also lands here, so a trial that ran out is taken back.
+	if checked and sessions[player] == s and s.ready and not s.leftAt and s.pass[car.id] ~= kind then
+		if kind and not quiet and not has(s, car.id) then table.insert(s.fresh, car.id) end
+		s.pass[car.id] = kind
+		evaluate(player, s) -- a bought pass can finish a set
+		changed:Fire(player)
+	end
+	return checked, kind ~= nil
 end
 
-function Garage.load(player, joinedAt)
+-- walletOk = false: the host's wallet didn't load, so cash paid this visit would be thrown away.
+-- The garage then loads read-only: nothing is counted, paid or saved, and the player keeps their cars.
+function Garage.load(player, joinedAt, walletOk)
 	local s = {
-		joined = joinedAt, visit = HttpService:GenerateGUID(false), owned = {}, base = 0,
-		stats = {}, visitStats = {}, spotted = {}, setsPaid = {}, streak = { day = 0, count = 0, best = 0 },
+		joined = joinedAt, visit = HttpService:GenerateGUID(false), owned = {}, base = 0, pass = {},
+		stats = {}, visitStats = {}, spotted = {}, setsPaid = {}, streak = { day = 0, count = 0, best = 0, paid = 0 },
 		fresh = {}, near = {}, setCount = 0,
 	}
 	sessions[player] = s
-	local success, data, checkedIn = false, nil, false
+	local success, data, day = false, nil, today()
 	if store then
-		if CC.Enabled then
+		if CC.Enabled and walletOk ~= false then
 			-- The load is also the daily check-in, done inside one UpdateAsync so two servers can't
 			-- both count the same day.
-			local day = today()
 			success, data = retry(function()
 				return store:UpdateAsync(tostring(player.UserId), function(old)
-					local record, counted = Ledger.daily(old, day, CC.Streak.GraceDays)
-					checkedIn = counted
-					return record
+					return (Ledger.daily(old, day, CC.Streak.GraceDays))
 				end)
 			end)
 		else
@@ -228,16 +263,32 @@ function Garage.load(player, joinedAt)
 	local record = Ledger.read(data)
 	s.base, s.owned, s.selected = record.seconds, record.owned, record.selected
 	s.stats, s.spotted, s.setsPaid, s.streak = record.stats, record.spotted, record.setsPaid, record.streak
-	s.ready, s.real = true, success
-	if success and checkedIn then
+	s.ready, s.real = true, success and walletOk ~= false
+	-- Today's streak cash is paid when today is counted and not yet marked paid. The mark is stored
+	-- separately (and saved straight away), so leaving while the check-in was being written, or a
+	-- write that succeeded but reported an error, doesn't lose the day's cash.
+	-- Paying before the mark is stored favours the player: a rejoin on another server inside that
+	-- save's fraction of a second could be paid twice, where claiming first would lose the cash of
+	-- anyone who left during the claim.
+	if s.real and CC.Enabled and s.streak.count > 0 and s.streak.day >= day and s.streak.paid < s.streak.day then
+		s.streak.paid = s.streak.day
+		s.dirty = true
 		local cash = CC.Streak.Cash[(s.streak.count - 1) % #CC.Streak.Cash + 1]
 		pay(player, cash, string.format("🔥 Day %d streak! +%s", s.streak.count, money(cash)))
+		s.lastSave = os.clock()
+		task.spawn(save, player, s)
 	end
 	evaluate(player, s, true)
-	-- Restore passes bought outside the game, or during a failed checkpoint.
+	-- Passes are checked live on every visit. The equipped car's pass is checked before returning,
+	-- so the host can spawn the player straight back into it.
 	for _, car in Catalog.order do
 		if car.passId and car.passId > 0 and not s.owned[car.id] then
-			task.spawn(restorePass, player, s, car)
+			if car.id == s.selected then
+				restorePass(player, s, car, true)
+				if sessions[player] ~= s or player.Parent ~= Players then return nil end
+			else
+				task.spawn(restorePass, player, s, car, true)
+			end
 		end
 	end
 	return s.selected
@@ -245,13 +296,13 @@ end
 
 function Garage.owns(player, id)
 	local s = sessions[player]
-	return s ~= nil and s.ready and s.owned[id] == true
+	return s ~= nil and s.ready and has(s, id)
 end
 
 function Garage.equip(player, id)
 	local s = sessions[player]
 	if not s or not s.ready or s.leftAt then return false end
-	if Catalog.byId[id] and not s.owned[id] then return false end
+	if Catalog.byId[id] and not has(s, id) then return false end
 	s.selected = id
 	s.selectionTime = DateTime.now().UnixTimestampMillis
 	s.dirty = true
@@ -262,7 +313,7 @@ end
 -- dealer car that isn't in today's lot). The host takes the cash, then calls Garage.purchased.
 function Garage.priceFor(player, id)
 	local s, car = sessions[player], Catalog.byId[id]
-	if not s or not s.ready or s.leftAt or not car or s.owned[id] or not car.price then return nil end
+	if not s or not s.ready or s.leftAt or not car or s.owned[id] or s.pass[id] == "owned" or not car.price then return nil end
 	-- A garage that didn't load can't keep the car, so it doesn't sell one (Studio may, for testing).
 	if not s.real and not studio then return nil end
 	if car.dealer then return dealerLot()[id] end
@@ -292,7 +343,15 @@ end
 function Garage.snapshot(player)
 	local s = sessions[player]
 	if not s or not s.ready then return nil end
-	local snapshot = { seconds = s.base + elapsed(s), owned = s.owned, temporary = not s.real }
+	-- `owned` is what counts (earned cars and bought passes); `trial` lists pass cars on a free trial,
+	-- which can be driven but aren't part of the collection.
+	local snapshot = { seconds = s.base + elapsed(s), owned = counted(s), temporary = not s.real }
+	for id, kind in s.pass do
+		if kind == "trial" and not s.owned[id] then
+			snapshot.trial = snapshot.trial or {}
+			snapshot.trial[id] = true
+		end
+	end
 	if CC.Enabled then
 		snapshot.stats = totals(s)
 		snapshot.spotted = s.spotted
@@ -314,17 +373,19 @@ function Garage.decorate(player, model, root)
 	if not s or not s.ready then return end
 	local plate = Instance.new("BillboardGui")
 	plate.Name = "CollectionPlate"
-	plate.Size = UDim2.fromOffset(190, 18)
-	plate.StudsOffset = Vector3.new(0, 4.7, 0)
+	-- Same anchor as the host's name tag, with the text a fixed 26 px above it: a gap in studs would
+	-- shrink with distance while the text doesn't, and the two lines would run into each other.
+	plate.Size = UDim2.fromOffset(190, 70)
+	plate.StudsOffset = Vector3.new(0, CarBody.tagHeight(car), 0)
 	plate.MaxDistance = CC.PlateDistance
 	plate.AlwaysOnTop = false
 	local label = Instance.new("TextLabel")
-	label.Size = UDim2.fromScale(1, 1)
+	label.Size = UDim2.new(1, 0, 0, 18)
 	label.BackgroundTransparency = 1
 	label.Font = Enum.Font.GothamBold
 	label.TextSize = 12
 	label.TextStrokeTransparency = 0.4
-	local points = Catalog.score(s.owned)
+	local points = Catalog.score(counted(s))
 	if car then
 		label.Text = string.format("%s  ·  ★ %d", string.upper(car.label), points)
 		label.TextColor3 = Catalog.rarities[car.rarity].color
@@ -343,11 +404,12 @@ function Garage.checkPass(player, id)
 	if not s or not s.ready or s.leftAt or not car or not car.passId or car.passId <= 0 then return end
 	if s.checking or (s.checkAfter or 0) > os.clock() then return end
 	s.checking, s.checkAfter = true, os.clock() + 2
-	local checked, owned = restorePass(player, s, car)
+	local checked = restorePass(player, s, car)
 	s.checking = nil
 	if sessions[player] ~= s or s.leftAt then return end
 	if not checked then return "Roblox could not verify this pass. Try again." end
-	if not owned and not s.owned[id] then
+	-- Someone on a free trial can still buy the pass.
+	if not s.owned[id] and s.pass[id] ~= "owned" then
 		local prompted = pcall(function() Marketplace:PromptGamePassPurchase(player, car.passId) end)
 		if not prompted then return "Roblox could not open this pass. Try again." end
 	end
@@ -399,7 +461,8 @@ function Garage.start()
 		local s = sessions[player]
 		if not purchased or not s or s.leftAt then return end
 		for _, car in Catalog.order do
-			if car.passId == passId then grant(player, s, car.id) end
+			-- This also fires when a free trial starts, so ask Roblox what the player really has.
+			if car.passId == passId then task.spawn(restorePass, player, s, car) end
 		end
 	end)
 	Players.PlayerRemoving:Connect(function(player)

@@ -80,7 +80,7 @@ local function spawnCar(p,char)
 	CarBody.buildLegacy(m, s.selected, spec, root)
  end
  local seat=Instance.new('VehicleSeat');seat.Size=Vector3.new(2,.5,2);seat.CFrame=origin*CFrame.new(0,.3,0);seat.Transparency=1;seat.CanCollide=false;seat.Parent=m;weld(seat)
- local tag=Instance.new('BillboardGui');tag.Size=UDim2.fromOffset(130,30);tag.StudsOffset=Vector3.new(0,3.8,0);tag.MaxDistance=65;tag.AlwaysOnTop=false;tag.Parent=root
+ local tag=Instance.new('BillboardGui');tag.Size=UDim2.fromOffset(130,30);tag.StudsOffset=Vector3.new(0,CarBody.tagHeight(spec),0);tag.MaxDistance=65;tag.AlwaysOnTop=false;tag.Parent=root
  local label=Instance.new('TextLabel');label.Size=UDim2.fromScale(1,1);label.BackgroundTransparency=1;label.Text=p.DisplayName;label.TextColor3=Color3.new(1,1,1);label.TextStrokeTransparency=.35;label.Font=Enum.Font.GothamBold;label.TextSize=14;label.Parent=tag
  local smoke=Instance.new('Smoke');smoke.Enabled=false;smoke.Color=Color3.fromRGB(65,65,68);smoke.Opacity=.28;smoke.Size=2;smoke.RiseVelocity=6;smoke.Parent=root;s.smoke=smoke
  -- Driving physics (ground rays, rounded nose and tail colliders, drive, steering, boosts): ServerScriptService.RoadRageServer.Services.CarRig
@@ -114,7 +114,9 @@ local function join(p)
  end
  s.owned.Starter = true
  s.legacySelected = s.selected
- local equipped = Garage.load(p, joinedAt)
+ -- A wallet that didn't load can't keep one-time rewards, so the garage neither pays nor counts them this visit.
+ local walletOk = Run:IsStudio() or (s.loaded and (not unified or HostBridge.canSave(p)))
+ local equipped = Garage.load(p, joinedAt, walletOk)
  if states[p] ~= s or p.Parent ~= Players then return end
  if equipped and ((Catalog.byId[equipped] and Garage.owns(p, equipped)) or (Config.Cars[equipped] and ownsLegacy(p, s, equipped))) then
 	s.selected = equipped

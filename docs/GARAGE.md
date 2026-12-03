@@ -21,7 +21,7 @@ Switch: `Config.Collection.Enabled` (on by default). Off leaves the six playtime
 | | Trailbreaker | Uncommon | 45 minutes |
 | | Mud King | Rare | Daily lot, $9,000 |
 | Working Stiffs | Haul Boss | Uncommon | $3,500 cash |
-| | Sweet Tooth | Rare | Meet 15 chat partners (🔍 Looking to chat) |
+| | Sweet Tooth | Rare | Meet 15 chat partners (🔍 Looking to chat; a partner counts once per visit) |
 | | Tow Rage | Rare | Daily lot, $9,500 |
 | | Long Story | Epic | Daily lot, $20,000 |
 | Street Legends | Slipstream GT | Rare | 60 minutes |
@@ -54,7 +54,7 @@ Cars are seen window to window in the jam, so the collection is visible there: a
 ## Fairness
 
 - Every car has a free path. Nothing is random: the lot is fixed per day and shown with its price, and there are no crates.
-- `passId` on a catalog row sells that one named car as a game pass (no pass is configured yet). A pass never replaces the free path.
+- `passId` on a catalog row sells that one named car as a game pass (no pass is configured yet). A pass never replaces the free path. Pass cars are never written to the save: ownership is asked from Roblox on every visit (`GetPassOwnershipAsync`), so a free trial or a refunded pass gives the car only while Roblox says the pass is active. A trial car does not count toward sets or collection size.
 - Cars differ in speed and HP the way the originals already do; the jam itself is not a race, and no Legendary is the best at everything.
 - Only the server grants cars: by its own clock and counters, by MarketplaceService for passes, and for cash after the host script has taken the money. The client sends a car id and nothing else.
 
@@ -74,13 +74,13 @@ Each body is built from Roblox parts (boxes, wedges, cylinders, balls): 20 body 
 
 ## Saving
 
-One record per player in DataStore `RoadRage_Garage_v1` (a separate store in Studio): playtime, owned cars, equipped car, stat counters, spotted cars, paid set rewards and the streak. It is written with `UpdateAsync` and retries, every 60 seconds (10 seconds after a change) and on leave and shutdown. Playtime and counters are credited per server visit, and the owned and spotted lists only grow, so two servers holding the same player for a moment cannot lose or double anything. The daily check-in happens inside the load's `UpdateAsync`, so it counts once per day. A save that fails to load gives a session-only garage that is never written back. Cash stays in the host's wallet (or the merged one): the garage asks the host to pay rewards through `Garage.Reward`.
+One record per player in DataStore `RoadRage_Garage_v1` (a separate store in Studio): playtime, owned cars, equipped car, stat counters, spotted cars, paid set rewards and the streak. It is written with `UpdateAsync` and retries, every 60 seconds (10 seconds after a change) and on leave and shutdown. Playtime and counters are credited per server visit, and the owned and spotted lists only grow, so two servers holding the same player for a moment cannot lose or double anything. The daily check-in happens inside the load's `UpdateAsync`, so it counts once per day. The streak cash has its own marker (`streak.paid`), saved right after the cash is handed over, so a player who leaves mid-load is paid on the next join instead of losing the day. If the host's wallet did not load, the garage loads read-only for that visit: no streak day is spent and no reward goes to a wallet that won't be saved. A save that fails to load gives a session-only garage that is never written back. Cash stays in the host's wallet (or the merged one): the garage asks the host to pay rewards through `Garage.Reward`.
 
 `src/server/Services/GarageLedger.luau` holds the save rules as pure functions; `luau tests/garage-ledger.luau` checks them.
 
 ## What changed in the host scripts
 
-- `ServerScriptService.RoadRage`: buying a collection car with cash (`Garage.priceFor` / `Garage.purchased`), the plate (`Garage.decorate` after `CarRig.attach`), paying collection rewards and showing its notices (`Garage.Reward`, `Garage.Notice`), and the set bonus on driving cash (`Garage.drivePay`).
+- `ServerScriptService.RoadRage`: buying a collection car with cash (`Garage.priceFor` / `Garage.purchased`), the plate (`Garage.decorate` after `CarRig.attach`), paying collection rewards and showing its notices (`Garage.Reward`, `Garage.Notice`), the set bonus on driving cash (`Garage.drivePay`), the name tag's height over tall bodies (`CarBody.tagHeight`), and telling the garage whether the wallet loaded (`Garage.load(p, joinedAt, walletOk)`).
 - `StarterPlayerScripts.RoadRageClient`: GARAGE opens the collection book directly.
 
 ## Check in Studio

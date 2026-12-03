@@ -11,10 +11,10 @@
 		sets = N                    complete N sets
 		cars = N                    own N collection cars
 	passId (a game pass of this experience) is an optional extra way in. It always sells one named
-	car: there are no crates or paid random items.
+	car: there are no crates or paid random items. Pass cars are checked live and never saved.
 
-	`body` names a blueprint in CarBlueprints.luau (designed in tools/car-preview); width and length
-	come from it. Use permanent ids: players keep their collection when labels or tuning change.
+	`body` names a blueprint in CarBlueprints.luau (designed in tools/car-preview); width, length and
+	height come from it. Use permanent ids: players keep their collection when labels or tuning change.
 	`launch` marks the six cars that existed before the collection (the only ones offered when
 	Config.Collection.Enabled is false). ]]
 local Blueprints = require(script.Parent.CarBlueprints)
@@ -22,7 +22,7 @@ local Config = require(script.Parent.Config)
 
 export type Spec = {
 	id: string, label: string, body: string, set: string, rarity: string, finish: string?,
-	speed: number, hp: number, width: number, length: number, color: Color3, accent: Color3,
+	speed: number, hp: number, width: number, length: number, height: number, color: Color3, accent: Color3,
 	minutes: number?, price: number?, dealer: boolean?, streak: number?,
 	stat: { key: string, goal: number }?, spots: number?, sets: number?, cars: number?,
 	passId: number?, launch: boolean?,
@@ -49,7 +49,7 @@ local sets: { Set } = {
 	{ id = "Golden", label = "Golden Hour" },
 }
 
--- width and length are filled in from the blueprint below.
+-- width, length and height are filled in from the blueprint below.
 local rows: { any } = {
 	-- Rush Hour Regulars: the cars the jam is made of
 	{ id = "NightCab", label = "Night Cab", body = "Taxi", set = "Regulars", rarity = "Common", speed = 76, hp = 115,
@@ -120,7 +120,7 @@ for _, row in rows do
 	assert(blueprint, "No blueprint for garage car body: " .. tostring(row.body))
 	assert(not byId[row.id], "Duplicate garage car ID: " .. row.id)
 	assert(rarities[row.rarity], "Unknown rarity on garage car: " .. row.id)
-	row.width, row.length = blueprint.width, blueprint.length
+	row.width, row.length, row.height = blueprint.width, blueprint.length, blueprint.height
 	if enabled or row.launch then
 		table.insert(cars, row)
 		byId[row.id] = row

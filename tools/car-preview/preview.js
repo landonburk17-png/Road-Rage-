@@ -40,7 +40,12 @@ async function main() {
 		if (!listed.has(name)) cars.push({ id: name, label: '(no catalog car)', body: name, rarity: '', finish: 'Gloss', color: [200, 60, 50], accent: [245, 245, 240] })
 	}
 	if (want.length) cars = cars.filter((c) => want.includes(c.id) || want.includes(c.body))
-	const payload = cars.map((c) => ({ ...c, rows: bodies[c.body].rows, length: bodies[c.body].length }))
+	const payload = cars.map((c) => {
+		const body = bodies[c.body]
+		let top = 0
+		for (const r of body.rows) top = Math.max(top, r.pos[1] + Math.max(...r.size) / 2) // rough: only to back the camera off tall bodies
+		return { ...c, rows: body.rows, length: body.length, width: body.width, glow: body.glow, height: top - GROUND }
+	})
 
 	const browser = await chromium.launch({ args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] })
 	const page = await browser.newPage({ viewport: { width: 1640, height: 900 }, deviceScaleFactor: 1 })
@@ -131,11 +136,20 @@ async function draw({ cars, ground }) {
 				scene.add(mesh)
 			}
 		}
+		// Epic and Legendary underglow, the same plate CarBody.luau adds (dark accents glow in the paint colour).
+		if (car.rarity === 'Epic' || car.rarity === 'Legendary') {
+			const g = car.glow || { width: car.width * 0.78, length: car.length * 0.7, z: 0 }
+			const dim = Math.max(...car.accent) < 128
+			const plate = new THREE.Mesh(box, new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(...(dim ? car.color : car.accent).map((c) => c / 255), THREE.SRGBColorSpace) }))
+			plate.scale.set(g.width, 0.06, g.length)
+			plate.position.set(0, ground + 0.22, g.z)
+			scene.add(plate)
+		}
 		for (const view of [0, 1]) {
 			const tile = index * 2 + view
 			const x = (tile % COLS) * TW, y = Math.floor(tile / COLS) * TH
 			const cam = new THREE.PerspectiveCamera(30, TW / TH, 0.1, 200)
-			const dist = Math.max(car.length, 8) * 1.75
+			const dist = Math.max(car.length, 8, (car.height - 1.4) * 2.2) * 1.75 // same as GarageView
 			const a = view === 0 ? -0.62 : Math.PI - 0.75
 			const focus = new THREE.Vector3(0, 0.5, 0)
 			cam.position.set(Math.sin(a) * dist, dist * (view === 0 ? 0.3 : 0.42), -Math.cos(a) * dist)

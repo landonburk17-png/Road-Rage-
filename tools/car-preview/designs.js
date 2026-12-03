@@ -688,9 +688,9 @@ function buggy() {
 	b.slab('Number panel', 'white', 0.04, floor + 0.15, floor + 0.6, -0.4, 0.5, { x: side - 0.64, m: true })
 	// Seats, wheel and dash
 	b.slab('Seat', 'seat', 1.0, floor + 0.5, floor + 0.75, 0.0, 1.0, { x: 0.75, m: true })
-	b.slab('Seat back', 'seat', 1.0, floor + 0.6, floor + 1.75, 1.0, 1.3, { x: 0.75, m: true, rot: [-10, 0, 0] })
+	b.slab('Seat back', 'seat', 1.0, floor + 0.6, floor + 1.75, 1.0, 1.3, { x: 0.75, m: true, rot: [10, 0, 0] })
 	b.slab('Head rest', 'seat', 0.6, floor + 1.75, floor + 2.1, 1.12, 1.36, { x: 0.75, m: true })
-	b.tube('Steering wheel', 'dark', 0.1, 0.7, [-0.75, floor + 1.2, -0.45], 'z', { rot: [0, 90, 20] })
+	b.tube('Steering wheel', 'dark', 0.1, 0.7, [-0.75, floor + 1.2, -0.45], 'z', { rot: [0, 90, -29] })
 	b.bar('Steering column', 'dark', [-0.75, floor + 0.9, -1.0], [-0.75, floor + 1.2, -0.45], 0.1)
 	// Roll cage
 	const cx = side - 0.85, cy = floor + 2.75, f0 = zf + 2.3, r0 = 1.55
@@ -723,6 +723,8 @@ function buggy() {
 function hotrod(o = {}) {
 	const w = 5.6, l = 8.9
 	const b = new Body(w, l)
+	// The body is much narrower than the wheels and sits at the back, so the underglow follows the cab, not the footprint.
+	b.glow = { width: 3.0, length: 3.7, z: 1.45 }
 	const zf = -l / 2, zr = l / 2, side = w / 2, bw = 3.3, sill = -0.42, belt = 0.55
 	const rF = 0.72, rR = 1.12
 	b.slab('Frame rail', 'dark', 0.3, sill - 0.2, sill + 0.05, zf + 0.9, zr - 0.5, { x: bw / 2 - 0.25, m: true })
