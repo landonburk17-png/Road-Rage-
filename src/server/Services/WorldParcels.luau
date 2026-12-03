@@ -1225,7 +1225,14 @@ local function landmarkSpot(def): (Vector3?, Vector3?)
 		centre += turn(def.offset)
 	end
 	if def.localOffset then
-		centre += flat(pivot:VectorToWorldSpace(def.localOffset))
+		-- In the landmark's own frame, taken from the way it faces: a landmark's pivot can be tipped
+		-- (the stadium's X axis points up), so its own axes can't be trusted to be level.
+		local look = flat(pivot.LookVector)
+		if look.Magnitude > 1e-3 then
+			look = look.Unit
+			local right = look:Cross(Vector3.yAxis)
+			centre += right * def.localOffset.X - look * def.localOffset.Z
+		end
 	end
 	local face = if def.face then turn(def.face) else flat(pivot.LookVector)
 	if face.Magnitude < 1e-3 then
