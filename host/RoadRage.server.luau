@@ -56,6 +56,7 @@ local function destroyCar(p)
 end
 local function spawnCar(p,char)
  local s=states[p];if not s then return end
+ if p:GetAttribute('RideIn') then return end -- riding along in a friend's car (add-on RideService): no car of their own until they hop out
  if s.car then s.car:Destroy() end
  local hum=char:WaitForChild('Humanoid',10);local hrp=char:WaitForChild('HumanoidRootPart',10);if not hum or not hrp or p.Character~=char then return end
  -- Keep an invisible Roblox character for proximity voice, but never show it.

@@ -321,7 +321,11 @@ local function watchHost()
 			local target = Players:GetPlayerByUserId(b)
 			local d = target and target ~= player and drivers[target]
 			local _, fromRoot = VehicleService.getVehicle(player)
-			local _, toRoot = if target then VehicleService.getVehicle(target) else nil
+			local toRoot = nil -- (an if-expression keeps only the first return value, so not `local _, toRoot = if ...`)
+			if target then
+				local _, root = VehicleService.getVehicle(target)
+				toRoot = root
+			end
 			local inRange = fromRoot and toRoot and (fromRoot.Position - toRoot.Position).Magnitude <= AC.HostAbilityRange
 			if pause and d and inRange then
 				-- We can't see whether the host accepted it (cash, protection), so a spammer with no cash

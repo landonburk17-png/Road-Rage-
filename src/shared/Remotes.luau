@@ -20,7 +20,7 @@ local EVENTS = { "State", "Standings", "Announce", "Effect", "Honk", "VoiceRage"
 local FUNCTIONS = { "BuyItem" }
 
 -- Ride along (RideService): RideAction carries every passenger intent as (action, arg): invite,
--- accept, decline, leave, drop, emote, here. RideEvent carries invites, reactions and ride notices.
+-- accept, decline, leave, drop, emote. RideEvent carries invites, reactions and ride notices.
 table.insert(EVENTS, "RideAction")
 table.insert(EVENTS, "RideEvent")
 

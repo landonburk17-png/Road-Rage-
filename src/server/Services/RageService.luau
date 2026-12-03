@@ -25,6 +25,9 @@ local RageService = {}
 -- Fires with (player) after every accepted honk. JamService uses it: honking at the player next
 -- to you annoys them (a little rage for them).
 RageService.Honked = Instance.new("BindableEvent")
+-- Fires with (passenger) when a ride-along passenger honks or yells: RideService counts it as
+-- playing (passenger pay needs activity the server saw, not a client "still here" ping).
+RageService.PassengerActive = Instance.new("BindableEvent")
 
 local rage = {} -- [Player] = 0..Max
 local ready = {} -- [Player] = true when Rage Mode can be triggered
@@ -151,6 +154,7 @@ end
 -- A passenger honking: the car's own horn, and the car honks as one (the passengers share one
 -- limit per car, and the jam's honk chorus counts the car once, as its driver).
 local function onPassengerHonk(player: Player, driver: Player)
+	RageService.PassengerActive:Fire(player)
 	if not passengerHonkLimit:allow(driver) then
 		return
 	end
@@ -199,6 +203,9 @@ local function onVoice(player: Player, level: any)
 		local driver = VehicleService.getRideDriver(player)
 		if driver then
 			shareRage(player, driver, amount) -- yelling from the back seat
+			if level >= 0.2 then
+				RageService.PassengerActive:Fire(player)
+			end
 		end
 		return
 	end

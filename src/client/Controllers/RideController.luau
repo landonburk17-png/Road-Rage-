@@ -23,7 +23,6 @@ local Debris = game:GetService("Debris")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
-local UserInputService = game:GetService("UserInputService")
 
 local Shared = ReplicatedStorage:WaitForChild("RoadRage")
 local Config = require(Shared:WaitForChild("Config"))
@@ -42,7 +41,6 @@ local refs = {} :: { [string]: any }
 local state = nil -- state.ride
 local shownKey = "" -- what the card shows now, so it's only rebuilt when that changes
 local pickerOpen = false
-local lastHere = 0
 local lastSent = 0
 
 local function send(action: string, arg: any?)
@@ -386,17 +384,6 @@ function Ride.start(ctx)
 		end
 	end)
 
-	-- Passengers earn while they're actually playing: any input now and then says "still here".
-	UserInputService.InputBegan:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseMovement then
-			return
-		end
-		local now = os.clock()
-		if state and state.role == "passenger" and now - lastHere > 20 then
-			lastHere = now
-			Remotes.event("RideAction"):FireServer("here")
-		end
-	end)
 end
 
 return Ride

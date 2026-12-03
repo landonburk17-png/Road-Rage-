@@ -25,9 +25,14 @@
 	Getting in: the party lobby's DRIVE TOGETHER (LobbyService.setRideHandler: members who picked
 	"Ride in <leader>'s car"), or a driver's invite to a friend / party member in the server.
 
-	Rewards: passengers earn Config.Ride.PayPerTick every PayEvery seconds while the car moves and
-	they're active (Config.Ride.IdleSeconds), and the driver gets a small carpool bonus per active
-	passenger. Playtime crates count session time, so riding counts there with no extra code.
+	Rewards: a small carpool drip (Config.Ride.PayPerTick, capped like jam buddy cash) while the car
+	moves in the jam with its driver at the wheel, for passengers the server saw playing lately
+	(honks, yelling, reactions), plus a small bonus for the driver. Playtime crates count session
+	time, so riding counts there with no extra code.
+
+	Not a way out: someone already in the jam can only hop into a car close by along the road
+	(Config.Ride.InviteMaxGap, no paid obstacle between), never right after being sabotaged or while
+	someone holds revenge on them, and never mid-commute.
 
 	Pillars: 2 (your frenemies are in your back seat), 3 (the whole car fills one rage meter),
 	4 (four friends screaming as one car hits RAGE MODE), 5 (honks, reactions and quick chat
@@ -45,7 +50,9 @@ local Remotes = require(Shared:WaitForChild("Remotes"))
 local RateLimiter = require(script.Parent.Parent:WaitForChild("Util"):WaitForChild("RateLimiter"))
 local DataService = require(script.Parent:WaitForChild("DataService"))
 local JamService = require(script.Parent:WaitForChild("JamService"))
+local AutoDriveService = require(script.Parent:WaitForChild("AutoDriveService"))
 local RageService = require(script.Parent:WaitForChild("RageService"))
+local SabotageService = require(script.Parent:WaitForChild("SabotageService"))
 local TrafficService = require(script.Parent:WaitForChild("TrafficService"))
 local VehicleService = require(script.Parent:WaitForChild("VehicleService"))
 
@@ -60,7 +67,12 @@ local rides = {} -- [Player driver] = { car = Model, root = BasePart, seats = { 
 local rideOf = {} -- [Player passenger] = Player driver
 local starting = {} -- [Player passenger] = Player driver while their own car is being put away
 local invites = {} -- [Player invitee] = { from = Player, untilTime = number }
-local lastActive = {} -- [Player] = os.clock() of their last input (RideAction "here" or any other)
+local lastActive = {} -- [Player] = os.clock() the server last saw them play (honk, yell, react, ride intent)
+local earned = {} -- [Player] = { start, amount } ride cash this minute (Config.Ride.MaxCashPerMinute)
+local inviteLists = {} -- [Player driver] = { at = os.clock(), list } cached + PASSENGER list
+local friendChecks = 0 -- IsFriendsWith calls running right now (capped: MAX_FRIEND_CHECKS)
+local MAX_FRIEND_CHECKS = 4
+local INVITE_LIST_SECONDS = 3
 local rehopAt = {} -- [Player] = os.clock() when they may ride again
 local emoteReadyAt = {} -- [Player] = os.clock()
 local friends = {} -- ["lowId:highId"] = { ok = boolean, untilTime = number } cached IsFriendsWith
@@ -72,6 +84,7 @@ local actionLimit = RateLimiter.new(4, 1)
 
 local RideEvent = Remotes.event("RideEvent")
 local Lobby = nil -- LobbyService (the party lobby), if this place has it
+local Commute = nil -- CommuteService, if this place still has the commute race
 local warnedUnsupported = false
 
 local function toast(player: Player, text: string)
@@ -84,7 +97,7 @@ end
 
 -- The host script put RideIn support in (it sets RideSupport on RoadRageEvent when it loads).
 local function hostSupportsRides(): boolean
-	local remote = ReplicatedStorage:FindFirstChild(Config.Integration.HornRemoteName)
+	local remote = ReplicatedStorage:FindFirstChild("RoadRageEvent")
 	local ok = remote ~= nil and remote:GetAttribute("RideSupport") == true
 	if not ok and not warnedUnsupported then
 		warnedUnsupported = true
@@ -127,8 +140,9 @@ local function areFriends(a: Player, b: Player): boolean?
 	if known and os.clock() < known.untilTime then
 		return known.ok
 	end
-	if not friendChecking[key] then
+	if not friendChecking[key] and friendChecks < MAX_FRIEND_CHECKS then
 		friendChecking[key] = true
+		friendChecks += 1
 		task.spawn(function()
 			local ok, result = false, false
 			for attempt = 1, 2 do
@@ -140,6 +154,7 @@ local function areFriends(a: Player, b: Player): boolean?
 			end
 			friends[key] = { ok = ok and result == true, untilTime = os.clock() + (if ok then 300 else 30) }
 			friendChecking[key] = nil
+			friendChecks -= 1
 		end)
 	end
 	return if known then known.ok else nil
@@ -320,7 +335,9 @@ local function endRide(passenger: Player, reason: string)
 	if not passenger.Parent then
 		return
 	end
-	rehopAt[passenger] = os.clock() + RC.RehopCooldown
+	if reason ~= "failed" then
+		rehopAt[passenger] = os.clock() + RC.RehopCooldown
+	end
 	-- The host gives them their own car back (if a garage swap hasn't already).
 	passenger:SetAttribute(ATTRIBUTE, nil)
 	if reason == "hop" and driver then
@@ -372,6 +389,31 @@ local function whyNot(driver: Player, passenger: Player): string?
 	if os.clock() < (rehopAt[passenger] or 0) then
 		return "🚗 " .. passenger.DisplayName .. " just hopped out. Try again in a moment"
 	end
+	if not VehicleService.getVehicle(passenger) then
+		return "🚗 " .. passenger.DisplayName .. " needs to be in their own car first"
+	end
+	if Commute and Commute.getRunInfo then
+		local ok, info = pcall(Commute.getRunInfo, passenger)
+		if ok and typeof(info) == "table" and info.state ~= nil and info.state ~= "none" then
+			return "🚗 Finish the commute first"
+		end
+	end
+	if SabotageService.isInTheLine(passenger, RC.SabotageLockSeconds) then
+		return "🚗 " .. passenger.DisplayName .. " can't hop in with sabotage flying at them"
+	end
+	-- Already in the jam? Only into a car close by, with nothing paid for in between: riding is
+	-- for travelling together, not a free way past your traffic wall or a roadblock.
+	local mine = TrafficService.getTrack(passenger)
+	if mine then
+		local road, s = TrafficService.jamSpot(mine)
+		local driverRoad, driverS = TrafficService.jamSpot(TrafficService.getTrack(driver))
+		if road and (road ~= driverRoad or not s or not driverS or math.abs(driverS - s) > RC.InviteMaxGap) then
+			return "🚗 " .. driver.DisplayName .. " is too far away. Pull up beside each other first"
+		end
+		if road and s and driverS and TrafficService.paidObstacleBetween(road, math.min(s, driverS), math.max(s, driverS)) then
+			return "🚗 There's a roadblock between you"
+		end
+	end
 	local own = rides[passenger]
 	if own and #own.order > 0 then
 		return passenger.DisplayName .. " has passengers of their own"
@@ -409,6 +451,10 @@ local function startRide(driver: Player, passenger: Player): boolean
 	end
 	local index = freeSeatIndex(ride)
 	if not index then
+		if #ride.order == 0 then
+			rides[driver] = nil
+		end
+		toast(passenger, "🚗 No free seats in " .. driver.DisplayName .. "'s car")
 		return false
 	end
 	invites[passenger] = nil
@@ -437,6 +483,21 @@ local function startRide(driver: Player, passenger: Player): boolean
 	rideOf[passenger] = driver
 	seat:Sit(humanoid)
 	keepServerOwned(root)
+	-- Straight back into the seat if they get out (the passenger's client owns its humanoid, so a
+	-- jump would otherwise leave a loose invisible character, and its voice, wandering off).
+	local seatWatch
+	seatWatch = humanoid:GetPropertyChangedSignal("SeatPart"):Connect(function()
+		if rideOf[passenger] ~= driver or not seat.Parent or humanoid.Parent ~= passenger.Character then
+			seatWatch:Disconnect()
+		elseif humanoid.SeatPart ~= seat then
+			task.defer(function()
+				if rideOf[passenger] == driver and seat.Parent and humanoid.SeatPart ~= seat then
+					seat:Sit(humanoid)
+					keepServerOwned(root)
+				end
+			end)
+		end
+	end)
 	lastActive[passenger] = os.clock()
 	refreshTag(ride)
 	toast(passenger, "🚗 You're riding with " .. driver.DisplayName .. ". Honk, react and yell to fill their rage!")
@@ -521,7 +582,11 @@ local function emote(player: Player, index: any)
 	end
 	-- Reactions are for a shared car: its passengers and its driver.
 	local driver = rideOf[player] or (if rides[player] then player else nil)
-	local _, root = if driver then VehicleService.getVehicle(driver) else nil
+	local root = nil -- (an if-expression keeps only the first return value of getVehicle)
+	if driver then
+		local _, carRoot = VehicleService.getVehicle(driver)
+		root = carRoot
+	end
 	if not root then
 		return
 	end
@@ -542,9 +607,7 @@ local function onAction(player: Player, action: any, arg: any)
 		return
 	end
 	lastActive[player] = os.clock()
-	if action == "here" then
-		return -- just activity (they're still playing): see Config.Ride.IdleSeconds
-	elseif action == "invite" then
+	if action == "invite" then
 		invite(player, arg)
 	elseif action == "accept" then
 		accept(player, arg)
@@ -599,6 +662,20 @@ end
 -- Upkeep: seats, lost cars, pay
 --------------------------------------------------------------------------------------------------
 
+-- Ride cash, capped per player per minute (Config.Ride.MaxCashPerMinute).
+local function pay(player: Player, amount: number, now: number)
+	local window = earned[player]
+	if not window or now - window.start >= 60 then
+		window = { start = now, amount = 0 }
+		earned[player] = window
+	end
+	local give = math.min(amount, RC.MaxCashPerMinute - window.amount)
+	if give > 0 then
+		window.amount += give
+		DataService.addCash(player, give)
+	end
+end
+
 local function tick(now: number)
 	for driver, ride in rides do
 		local model = VehicleService.getVehicle(driver)
@@ -610,6 +687,10 @@ local function tick(now: number)
 			end
 		else
 			ride.lostAt = nil
+			local ok, owner = pcall(ride.root.GetNetworkOwner, ride.root)
+			if ok and owner ~= nil then
+				keepServerOwned(ride.root) -- the server must keep simulating the host car
+			end
 			for passenger, seat in ride.seats do
 				if rideOf[passenger] == driver then
 					local humanoid = passenger.Character and passenger.Character:FindFirstChildOfClass("Humanoid")
@@ -631,17 +712,23 @@ local function tick(now: number)
 	if now >= payAt then
 		payAt = now + RC.PayEvery
 		for driver, ride in rides do
+			local track = TrafficService.getTrack(driver)
 			local speed = ride.root.AssemblyLinearVelocity * Vector3.new(1, 0, 1)
-			if speed.Magnitude > RC.PayMinSpeed then
+			local driving = not ride.lostAt
+				and track ~= nil
+				and TrafficService.isJamRoad(track.road)
+				and not AutoDriveService.isOn(driver)
+				and speed.Magnitude > RC.PayMinSpeed
+			if driving then
 				local active = 0
 				for _, passenger in ride.order do
 					if rideOf[passenger] == driver and now - (lastActive[passenger] or 0) <= RC.IdleSeconds then
 						active += 1
-						DataService.addCash(passenger, RC.PayPerTick)
+						pay(passenger, RC.PayPerTick, now)
 					end
 				end
 				if active > 0 then
-					DataService.addCash(driver, RC.DriverBonusPerRider * active)
+					pay(driver, RC.DriverBonusPerRider * active, now)
 				end
 			end
 		end
@@ -652,7 +739,7 @@ end
 -- HUD state (StateService adds it to the State packet as `ride`)
 --------------------------------------------------------------------------------------------------
 
-local function inviteList(driver: Player): { { userId: number, name: string } }
+local function buildInviteList(driver: Player): { { userId: number, name: string } }
 	local list = {}
 	if not VehicleService.getVehicle(driver) or rideOf[driver] then
 		return list
@@ -668,6 +755,17 @@ local function inviteList(driver: Player): { { userId: number, name: string } }
 		end
 	end
 	return list
+end
+
+-- Rebuilt every few seconds, not on every State packet (friend checks are web calls).
+local function inviteList(driver: Player)
+	local now = os.clock()
+	local cached = inviteLists[driver]
+	if not cached or now - cached.at >= INVITE_LIST_SECONDS then
+		cached = { at = now, list = buildInviteList(driver) }
+		inviteLists[driver] = cached
+	end
+	return cached.list
 end
 
 local function carList(ride, exclude: Player?)
@@ -737,6 +835,17 @@ function RideService.start()
 	end
 	Remotes.event("RideAction").OnServerEvent:Connect(onAction)
 
+	local commuteModule = script.Parent:FindFirstChild("CommuteService")
+	if commuteModule then
+		local ok, module = pcall(require, commuteModule)
+		if ok and typeof(module) == "table" then
+			Commute = module
+		end
+	end
+	RageService.PassengerActive.Event:Connect(function(passenger: Player)
+		lastActive[passenger] = os.clock()
+	end)
+
 	-- The party lobby (if this place has it): DRIVE TOGETHER seats the members who chose to ride.
 	local lobbyModule = script.Parent:FindFirstChild("LobbyService")
 	if lobbyModule then
@@ -778,6 +887,14 @@ function RideService.start()
 			end
 		end
 		invites[player], lastActive[player], rehopAt[player], emoteReadyAt[player], inviteAt[player] = nil, nil, nil, nil, nil
+		earned[player], inviteLists[player] = nil, nil
+		local id = tostring(player.UserId)
+		for key in friends do
+			local low, high = string.match(key, "^(%d+):(%d+)$")
+			if low == id or high == id then
+				friends[key] = nil
+			end
+		end
 	end)
 
 	while true do

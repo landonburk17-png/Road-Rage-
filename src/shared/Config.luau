@@ -530,17 +530,22 @@ Config.Ride = {
 	FriendsOnly = true, -- invites only between Roblox friends or members of the same party
 	InviteSeconds = 20, -- an invite expires after this
 	InviteCooldown = 3, -- seconds between invites from one driver
-	RehopCooldown = 20, -- seconds after hopping out before you can ride again (no hop-in/hop-out teleports)
+	RehopCooldown = 20, -- seconds after hopping out before you can ride again
+	-- No hop-in / hop-out teleports: someone already in the jam can only hop into a car this close
+	-- along the road (lane distance), with no paid obstacle between, and not while sabotage is on them.
+	InviteMaxGap = 120,
+	SabotageLockSeconds = 30, -- can't hop in within this long of being sabotaged, or while someone holds revenge on you
 	MaxInviteList = 8, -- friends listed under "+ PASSENGER"
 	-- Car loss: the driver's car gone (exploded, swapped, left) for this long ends every ride in it.
 	CarLostGrace = 1.5,
-	-- Rewards. Driving pays the host's $12 per 5 s; a passenger earns the same while the car moves,
-	-- as long as they're actually playing (any input in the last IdleSeconds). The driver gets a
-	-- small carpool bonus per active passenger. Paid in the add-on wallet (the same wallet once
-	-- Config.Economy.Unified is on). Playtime crates count session time, so riding counts there too.
+	-- Rewards: a small carpool drip in the add-on wallet (the same wallet once Config.Economy.Unified
+	-- is on), the same size as jam buddy cash. Only while the car moves in the jam with its driver at
+	-- the wheel (not Auto Drive), and only for passengers the server saw playing lately (honks,
+	-- reactions, yelling). Playtime crates count session time, so riding counts there with no code.
 	PayEvery = 5,
-	PayPerTick = 12,
-	DriverBonusPerRider = 2,
+	PayPerTick = 2,
+	DriverBonusPerRider = 1,
+	MaxCashPerMinute = 20, -- per player, passenger pay and driver bonus together (Config.Jam.BuddyMaxCashPerMinute)
 	PayMinSpeed = 10, -- studs/s: same "the car is moving" bar as the host's driving pay
 	IdleSeconds = 120,
 	-- Passenger honks and yelling go into the driver's rage meter at this share, capped per passenger.
