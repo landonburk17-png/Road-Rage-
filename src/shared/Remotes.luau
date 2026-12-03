@@ -9,7 +9,7 @@
 	JamAction carries every jam intent as (action, arg): chat, escape, join, window, snack, balloon,
 	tune, and MatchService's seek / pass. JamEvent carries the jam's and the matchmaker's one-off events.
 	LobbyAction carries every party-lobby intent as (action, arg): invite, accept, decline, ready, kick,
-	leave, emote, drive, solo. LobbyEvent carries invites, emotes and lobby notices.
+	leave, emote, ride, prompted, drive, solo. LobbyEvent carries invites, emotes and lobby notices.
 
 	Every client -> server message is type-checked and rate-limited on the server.
 ]]

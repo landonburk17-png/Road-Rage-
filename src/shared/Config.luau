@@ -309,6 +309,7 @@ Config.Lobby = {
 	DeclineCooldown = 60, -- after "No", that inviter can't invite you again for this long
 	AutoGroupRobloxParty = true, -- players in the same Roblox Party (Player.PartyId) start in one party
 	FollowGameInvites = true, -- a friend who joins through your 📨 game invite lands in your party
+	GameInviteWindow = 600, -- seconds after you open the 📨 prompt that a friend's invite join still counts
 	-- Driving out
 	TrackWait = 4, -- seconds to wait for the first car to be tracked before the rest pull in beside it
 	DriveStagger = 0.35, -- seconds between each party member pulling in

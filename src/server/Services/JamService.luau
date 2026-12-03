@@ -422,7 +422,8 @@ end
 -- too far apart to drive to each other). Same landing as joining the jam: the spot is cleared, traffic
 -- is packed around it, and the car is teleported by the server.
 function JamService.placeBeside(player: Player, buddy: Player): boolean
-	if not JC.Enabled or not VehicleService.getVehicle(player) then
+	-- Never someone parked in the party lobby: the lobby places its own drivers.
+	if not JC.Enabled or held(player) or not VehicleService.getVehicle(player) then
 		return false
 	end
 	local track = TrafficService.getTrack(buddy)
@@ -1422,6 +1423,11 @@ local function autoJoin(player: Player, model: Model?, now: number)
 		offRoadSince[player] = nil
 		return
 	end
+	if held(player) then
+		-- Parked in the party lobby: the lobby drives them in when they're ready.
+		joinAt[player], offRoadSince[player] = nil, nil
+		return
+	end
 	if joinAt[player] and now >= joinAt[player] then
 		joinAt[player] = nil
 		if not JamService.join(player, true) and TrafficService.recentJamSpot(player, JC.LastSpotMemory) then
@@ -1642,6 +1648,11 @@ end
 -- leave them alone until it returns false (the lobby releases them, then places them itself).
 function JamService.setJoinHold(hold: (Player) -> boolean)
 	joinHold = hold
+end
+
+-- In the party lobby right now (MatchService leaves them out of matching).
+function JamService.isHeld(player: Player): boolean
+	return held(player)
 end
 
 -- Another rule for who can't hear whom: `filter(speaker, listener)` true = listener can't hear the

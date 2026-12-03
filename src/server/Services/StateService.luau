@@ -20,6 +20,16 @@ local HostBridge = require(script.Parent.Parent:WaitForChild("HostBridge"))
 
 local PUSH_INTERVAL = 0.25
 
+-- The lobby is the newest piece: if it ever errors, the rest of everyone's HUD keeps updating.
+local function lobbyState(player: Player)
+	local ok, result = pcall(LobbyService.getState, player)
+	if not ok then
+		warn("[RoadRage] LobbyService.getState failed: " .. tostring(result))
+		return nil
+	end
+	return result
+end
+
 local StateService = {}
 
 function StateService.start()
@@ -43,7 +53,7 @@ function StateService.start()
 					jam = JamService.getState(player), -- neighbours, Drive Away charge, join button
 					match = MatchService.getState(player), -- looking to chat: queue, match, where they are
 					autoDrive = AutoDriveService.getState(player), -- 🚗 Auto Drive on / off, seconds left
-					lobby = LobbyService.getState(player), -- party lobby: in the garage?, party, invites
+					lobby = lobbyState(player), -- party lobby: in the garage?, party, invites
 				})
 			end
 		end

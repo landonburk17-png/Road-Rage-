@@ -76,7 +76,7 @@ end
 
 -- In a car: can be matched and moved.
 local function eligible(player: Player): boolean
-	return VehicleService.getVehicle(player) ~= nil
+	return VehicleService.getVehicle(player) ~= nil and not JamService.isHeld(player) -- not in the party lobby
 end
 
 local function partnerOf(match, player: Player): Player
@@ -544,6 +544,10 @@ local function setSeeking(player: Player, on: any)
 		return
 	end
 	local now = os.clock()
+	if on and JamService.isHeld(player) then
+		toast(player, "🔍 Matching starts once you're in traffic")
+		return
+	end
 	if (seeking[player] ~= nil) == on or now - (toggledAt[player] or -math.huge) < MC.SeekToggleCooldown then
 		return
 	end
