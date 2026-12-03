@@ -1,0 +1,12 @@
+{
+  "name": "road-rage-car-preview",
+  "private": true,
+  "description": "Car body designs (designs.js) -> src/shared/CarBlueprints.luau, plus a PNG preview without Roblox Studio. Install with: npm install --ignore-scripts",
+  "scripts": {
+    "build": "node build.js",
+    "preview": "node preview.js"
+  },
+  "devDependencies": {
+    "three": "0.170.0"
+  }
+}

@@ -1,29 +1,152 @@
 # Car collection
 
-Open **GARAGE** on the driving dock. The scrolling list shows collection cars first, followed by the originals. Choose **VIEW** for a 3D preview. **BACK** returns to the list. The preview uses the same body geometry as the drivable car. Time unlocks happen automatically while a player is in the experience, including solo or parked. **DRIVE** equips the car and respawns it through the original driving controller.
+Collecting cars is the reason to come back. The jam, chat matching, rage and sabotage stay as they are; the collection sits on top and gives every session a goal. Open **GARAGE** on the driving dock to see the collection book.
 
-| Car | Body | Default total playtime |
-|---|---|---|
-| Sand Flea | Open roll-cage buggy | 3 minutes |
-| Night Cab | Checker taxi | 10 minutes |
-| Parcel Rocket | Delivery van | 20 minutes |
-| Coastliner | Surf wagon | 30 minutes |
-| Trailbreaker | Off-roader | 45 minutes |
-| Slipstream GT | Winged coupe | 60 minutes |
+Cars come from two places: **crates** (fast, random) and the **dealership** (the exact car you want, for cash, much slower). **Challenges**, playtime and the daily streak hand out free crates. Better crates are sold for Robux.
 
-## Configure a car
+**Pillars:** *Every rival is a frenemy* (the rare car beside you is one you want) and *Clip-able in 10 seconds*. **The clip:** someone opens a crate in the jam, "📦 SUN KING · LEGENDARY" pops up over their car, the server gets the announcement, and every neighbour honks.
 
-Edit `src/shared/CarCatalog.luau`. Each row defines the permanent ID, display name, body style, width, length, paint, trim, speed, HP and unlock options. Add a row and reuse a body style for a new variant. New silhouettes go in `src/shared/CarBody.luau`.
+Switch: `Config.Collection.Enabled` (on by default). Off leaves the six playtime cars and nothing else.
 
-- Set `minutes` for a playtime unlock.
-- Set `passId` to a game pass from this experience for permanent Robux access. Its price and sale status are set in Creator Hub. **VIEW ROBUX PASS** opens Roblox's purchase prompt.
-- Set both to offer either route. Omit `minutes` for a pass-exclusive car. All six launch entries use example times and have no pass assigned.
-- Keep IDs stable after release. Existing owners retain an unlocked car when requirements change.
+## The cars
 
-## Install and verify
+24 cars in 6 sets of 4 (`src/shared/CarCatalog.luau`). Rarity sets the crate odds, the dealership price, the plate colour, the collection score and the road effects: Epic cars have a neon underglow, Legendary cars add a light and sparkles.
 
-For the V2 place, run `rojo serve` from the repository root, or use the README’s Option D. After updating an older checkout, stop Play and restart Rojo, reconnect the plugin in Edit mode, then press Play and open GARAGE. The first entry is Sand Flea. `rojo serve garage.project.json` also works. The garage project maps both host scripts and the add-on, and keeps the place's existing `ReplicatedStorage.RoadRageConfig` with its original car and product settings. For hand installation, insert the three add-on folders, then copy the complete source from `host/RoadRage.server.luau` into **ServerScriptService.RoadRage** and `host/RoadRageClient.client.luau` into **StarterPlayer.StarterPlayerScripts.RoadRageClient**. If your host contains custom edits, merge the garage changes into those scripts first.
+| Set | Cars |
+|---|---|
+| Rush Hour Regulars | Night Cab (Common), Parcel Rocket (Common), Beige Bean (Common), Short Bus (Uncommon) |
+| Weekend Warriors | Sand Flea (Common), Coastliner (Uncommon), Trailbreaker (Uncommon), Mud King (Rare) |
+| Working Stiffs | Haul Boss (Uncommon), Sweet Tooth (Rare), Tow Rage (Rare), Long Story (Epic) |
+| Street Legends | Slipstream GT (Rare), Brawler (Rare), Flatline (Epic), Apex R (Legendary) |
+| Road Ragers | Demo Derby (Uncommon), Air Horn (Rare), Grudge (Epic), Rage Rocket (Epic) |
+| Golden Hour | Gold Rush (Epic), Chrome Bean (Epic), Sun King (Legendary), Gridlock King (Legendary) |
 
-In Studio, open GARAGE, cycle through all models and equip an original you own. Stay three minutes, equip Sand Flea, drive, reset, and rejoin. Test rejoining with Studio API Services enabled on a published test place. The garage uses a separate Studio store. A failed load displays a session-only notice and prevents writes to the affected save. For game passes, test an existing owner, purchase completion, and cancel on a published test experience with a real pass configured.
+That is 4 Common, 5 Uncommon, 6 Rare, 6 Epic and 3 Legendary. The host's five original cars (Rust Bucket, Toddler, Road Bully, Menace, Tank) stay in the book under **Originals** and are bought with cash as before.
 
-New garage records track played seconds, owned collection IDs and the equipped ID. Existing car purchases, wallet and receipts still use their original paths. The server periodically checkpoints time and saves on exit. The ledger regression test runs with `luau tests/garage-ledger.luau`.
+## Crates
+
+`Config.Collection.Crates`. A tier is either earned by playing or sold for Robux, never both.
+
+| Crate | How you get it | Common | Uncommon | Rare | Epic | Legendary |
+|---|---|---|---|---|---|---|
+| Commuter | Playtime, daily challenges, day 3 of the streak | 60% | 28% | 9% | 2.4% | 0.6% |
+| Rush Hour | Weekly challenges, day 7 of the streak | | 46% | 39% | 12% | 3% |
+| Turbo | Robux | | 35% | 42% | 18% | 5% |
+| Gold | Robux | | | 48% | 39% | 13% |
+
+- Every car of a rarity is equally likely, so with today's catalog a Commuter crate gives each Common 15%, each Uncommon 5.6%, each Rare 1.5%, each Epic 0.4% and each Legendary 0.2%. `CarCatalog.cratePool` works these out; the book shows them and the server rolls on the same list.
+- **Playtime crates:** the first Commuter crate after 3 minutes of total playtime, then one every 15 minutes, at most 8 a day.
+- **Duplicates** pay cash instead (a tenth of the car's dealership price: $400 Common to $10,000 Legendary), so no crate is wasted and it feeds the dealership.
+- **Opening** happens in the book, one crate or up to ten at once. The best pull shows over your car for the players around you, and an Epic or Legendary is announced to the server.
+
+### Roblox's paid random items rules (they apply to Turbo and Gold)
+
+Read on 2026-12-03 at create.roblox.com/docs/production/monetization/paid-random-items. Check it again before changing crates.
+
+- **Odds before purchase.** A Robux crate can only be bought from its DETAILS sheet, which lists every car with its percent, the total per rarity and the duplicate cash table. The free tiers show the same sheet.
+- **Exact odds that add up to 100%.** `CarCatalog.cratePool` works the chances out in whole units of 0.0001% (a rarity's share is split between its cars, and the few units an uneven split leaves over go to the first cars by id). The sheet prints them with up to four decimals, so what a player reads is what is rolled and nothing is rounded. Keep a tier's rarity odds to four decimals at most.
+- **Each player's own odds.** A car can only be owned once: pulling it again pays its duplicate cash. The rules ask for the remaining odds to be shown per player, so the sheet marks the cars you own as "cash" and its top line gives your chance of a car you don't own and of cash right now.
+- **Restricted players.** `PolicyService:GetPolicyInfoForPlayerAsync(player).ArePaidRandomItemsRestricted` is checked on the server. Those players can neither buy nor open Robux crates (the book says so instead of showing a buy button). They keep free crates, challenges and the dealership, so every car stays reachable.
+- **Never sell a crate for cash.** Cash can be bought with Robux, and anything random bought with a currency that Robux can buy counts as a paid random item too.
+- **If you add a pity timer or a luck boost,** the rules ask for its numbers on screen and odds that update while it is active. Neither exists today.
+- In Creator Hub, the experience's Maturity & Compliance questionnaire asks whether the game has paid random items. Answer yes once a Robux crate is on sale.
+
+### Selling the Robux crates
+
+1. Creator Hub → the experience → Monetization → Developer Products: create "Turbo Crate" and "Gold Crate". Suggested prices: 99 and 349 Robux. In the description, say that it contains one random car and that the odds are shown in the game before buying.
+2. Put the two product ids in `Config.Collection.Crates.Tiers.Turbo.productId` and `.Gold.productId`.
+3. Until then the book shows "COMING SOON" (and "TEST BUY" in Studio, `StudioTestPurchases`).
+
+Receipts go through the game's one `ProcessReceipt`: `SabotageService.processReceipt` hands crate products to `GarageService.processReceipt`, which records the purchase id and adds the crate in a single `UpdateAsync`, and only then answers `PurchaseGranted`.
+
+## The dealership
+
+Every crate car also has a cash price (`Config.Collection.Dealership.Price`, or `price` on its catalog row): $4,000 Common, $9,000 Uncommon, $20,000 Rare, $45,000 Epic, $100,000 Legendary. Driving pays about $140 a minute while the car is moving, so that is roughly an hour in the jam for a Common and twenty for a Legendary. Two cars are 25% off each UTC day, the same two for everyone ("is the Flatline on sale today?").
+
+## Challenges
+
+`Config.Collection.Challenges`. Three of each pool are active per UTC day and per week (Monday to Sunday), the same for everyone. Rewards are paid the moment the goal is reached.
+
+| Daily | Reward | Weekly | Reward |
+|---|---|---|---|
+| Honk 25 times | $300 | Honk 300 times | Rush Hour crate |
+| Meet 2 chat partners | Commuter crate | Meet 10 chat partners | Rush Hour crate |
+| Go into Rage Mode | $400 | Go into Rage Mode 8 times | $3,000 |
+| Land 2 sabotages | $400 | Land 15 sabotages | $3,000 |
+| Park next to 2 players' cars | Commuter crate | Park next to 10 players' cars | Rush Hour crate |
+| Play for 20 minutes | Commuter crate | Play for 2 hours | Rush Hour crate |
+| Open 2 crates | $300 | Open 15 crates | $2,500 |
+
+The counters come from the add-on's services through `GarageService.addStat(player, key)` (`honks`, `chats`, `rages`, `sabotages`). A chat partner counts once per visit. To add a challenge, add a row with a new `id`.
+
+## Other reasons to come back
+
+- **Daily streak.** The first join of each UTC day pays cash ($150 rising to $1,000 on day 7, then repeating), with a Commuter crate on day 3 and a Rush Hour crate on day 7. Missing one day keeps the streak (`Streak.GraceDays`).
+- **Car spotting.** Stay within 45 studs of another player's collection car for 4 seconds: the first time you see a car it pays cash once ($25 Common to $600 Legendary), and every sighting counts for the "park next to" challenges.
+- **Sets.** Finishing a set pays $2,500 once and adds 5% to driving cash for good (30% at most).
+
+## Showing off
+
+Cars are seen window to window in the jam, so the collection is visible there: a plate over every car shows its name in the rarity colour and the driver's collection score (★), Epic and Legendary cars glow, crate pulls show over the car, and an Epic or Legendary pull is announced to the server.
+
+## Fairness
+
+- Every crate car can be earned without Robux: free crates from playing, and the dealership for the exact car.
+- Robux crates only change how fast a collection grows. Their odds are on screen before the purchase.
+- **Game-pass exclusives (planned, not built):** Landon wants some cars sold only as game passes, faster and better looking than the rest. A catalog row with `passOnly = true` and a `passId` is in no crate and has no price. Pass cars are never written to the save: ownership is asked from Roblox on every visit (`GetPassOwnershipAsync`), so a free trial or a refunded pass gives the car only while Roblox says the pass is active, and a trial car does not count toward sets or collection size.
+- Only the server grants cars: it rolls the crate, checks the price and takes the cash through the host script. The client sends a tier or a car id and nothing else.
+
+## How the cars look, and what code can and cannot do
+
+Each body is built from Roblox parts (boxes, wedges, cylinders, balls): 20 body styles of 60 to 90 parts each, shared by the 24 cars through paint, accent and finish. They read as chunky, toy-like low-poly cars.
+
+- **Designing without Studio.** `tools/car-preview/designs.js` is the source for every body. `node tools/car-preview/build.js` writes `src/shared/CarBlueprints.luau`; `node tools/car-preview/preview.js` renders every catalog car to `tools/car-preview/out/sheet-N.png` (setup once: `cd tools/car-preview && npm install --ignore-scripts`). The preview shows shape and colour. It does not show Roblox lighting, reflections or neon glow.
+- **What parts cannot do:** curved panels, real wheel arches, decals and smooth reflections. Finishes (Gloss, Metallic, Pearl, Chrome, Gold) are `Reflectance` values on SmoothPlastic in `CarBody.luau` and need a look in Studio.
+
+### Real car models
+
+A body can be a real mesh model instead of parts. `src/shared/CarModels.luau` lists which model dresses which body style (or one car), and the part-built body stays as the fallback, the collision box and the preview.
+
+- **How it works.** At server start `Services/CarModelLoader` takes each source model, copies only its visible parts and textures (scripts, seats, sounds, constraints and GUIs are never copied and the source is never put into the game), turns it nose-forward, scales it to the car's footprint, puts the wheels on the road and marks the bodywork. The result goes to `ReplicatedStorage.RoadRageCarModels`, and `CarBody.build` clones it for cars on the road and for the book's thumbnails, painting the marked panels in the car's own colour and finish. A model that fails to load or has more than `Config.Collection.Models.MaxParts` visible parts is skipped with a warning.
+- **Roblox's own vehicles load by id, with nothing to do in Studio.** `InsertService:LoadAsset` only loads models made by Roblox or owned by the game's owner (someone else's free model fails with "not authorized"; checked in Studio on 2026-12-03). Roblox's 2021 drivable set is used for eight body styles: Sports Car (Coupe), Supercar (Super), Sedan (Taxi), SUV (Wagon), Light Utility Vehicle (Offroad), Pickup Truck, Van and Dune Buggy. They are 23 to 46 mesh parts each with plain-coloured panels, so every car keeps its own paint. They are Roblox-made library assets, which this project's rules allow.
+- **A Creator Store model by someone else** has to be in the place: insert it in Studio, put it in `ServerStorage.RoadRageCarModelSources`, name it like the body style or the car id, and save the place. The loader treats it like any other source. Add an entry in `CarModels.luau` only if it needs help (`yaw` when it faces the wrong way, `paint` to name its panels, `drop` to leave parts out, `keepColors` for a model that is one textured mesh). Before using one, check that it names no real car brand and that its listing allows use in a game.
+- **Switch:** `Config.Collection.Models.Enabled = false` puts every car back on its part-built body.
+- **What stays part-built** until a model is chosen: the hatchback, bus, limo, muscle cars, hot rods, rocket car, monster truck, tow truck, semi, ice-cream truck and derby car.
+
+## Add or change a car
+
+- **A new car on an existing body:** add a row to `src/shared/CarCatalog.luau` (id, label, body, set, rarity, colours, finish, speed, hp). Its rarity puts it in the crates and prices it. Adding a car changes the per-car odds of its rarity, which the book recalculates. Keep ids stable after release.
+- **A new body:** write it in `tools/car-preview/designs.js`, add it to `designs`, run the build and the preview.
+- **Numbers** (crate odds, playtime crates, prices, deals, challenges, streak, spotting, set bonus, rarity points) are in `Config.Collection`.
+
+## Saving
+
+One record per player in DataStore `RoadRage_Garage_v1` (a separate store in Studio): playtime, owned cars, equipped car, counters, unopened crates, crate purchase ids, challenge progress, spotted cars, paid set rewards and the streak. It is written with `UpdateAsync` and retries, every 60 seconds (10 seconds after a change) and on leave and shutdown.
+
+- Playtime, counters and earned crates are credited per server visit, and the owned and spotted lists only grow, so two servers holding the same player for a moment cannot lose or double anything.
+- Opening a crate and recording a crate purchase each happen inside one `UpdateAsync` on the stored record, so a crate cannot be opened twice from two servers and a receipt is granted once.
+- The daily check-in happens inside the load's `UpdateAsync`, so it counts once per day. The streak cash has its own marker (`streak.paid`), saved right after the cash is handed over.
+- If the host's wallet did not load, the garage loads read-only for that visit: nothing is counted, paid, sold or opened. A save that fails to load gives a session-only garage that is never written back.
+- In Studio without API access the record lives in memory, so crates and challenges can be play-tested; nothing is saved.
+- Cash stays in the host's wallet (or the merged one): the garage asks the host to pay rewards through `Garage.Reward`. If the server dies between a crate being opened and its duplicate cash being paid, that cash is lost.
+
+`src/server/Services/GarageLedger.luau` holds the save rules as pure functions; `luau tests/garage-ledger.luau` checks them.
+
+## What changed in the host scripts
+
+- `ServerScriptService.RoadRage`: buying a collection car with cash (`Garage.priceFor` / `Garage.purchased`), one `garage` action that forwards the book's requests (`Garage.request`: open a crate, buy a crate, check a pass), the plate (`Garage.decorate` after `CarRig.attach`), paying collection rewards and showing its notices (`Garage.Reward`, `Garage.Notice`), the set bonus on driving cash (`Garage.drivePay`), the name tag's height over tall bodies (`CarBody.tagHeight`), and telling the garage whether the wallet loaded (`Garage.load(p, joinedAt, walletOk)`).
+- `StarterPlayerScripts.RoadRageClient`: GARAGE opens the collection book directly, the book's requests are passed to the server, and a notice is also handed to the book (`garage.notice`), which shows it over its own pages (the normal toast is drawn underneath the open book). Notices that arrive while the party lobby has the HUD switched off (the streak message at join) wait and show when the HUD is back.
+
+## Check in Studio
+
+1. Press Play and open GARAGE: tabs CARS, CRATES and CHALLENGES. CARS shows six set sections plus Originals, with today's deals on top.
+2. On a new save, stay three minutes: "Commuter Crate earned" appears (after the first one, a crate comes every 15 minutes of playtime, so a save that already has its first crate waits longer; the CRATES tab shows the countdown). Open it on the CRATES tab and watch the reveal; DRIVE IT respawns you in the car with a plate over it.
+3. On CRATES, tap DETAILS on each tier: every car is listed with its percent and each sheet adds up to 100%. Cars you own say "cash", and the top line gives your own odds.
+4. Tap GET on the Turbo crate, then TEST BUY (Studio only) and open it. Open several at once and check a duplicate pays cash.
+5. On CHALLENGES, honk until a honk challenge finishes (if one is active today) and check the reward arrives.
+6. Give yourself cash and buy a car on CARS: two taps, cash goes down, the card turns owned.
+7. With two players (Test → Start, 2 players): one of them must drive a collection car (the five original cars are never spotted), so open a crate and DRIVE IT first. Park side by side for 4 seconds for the "Spotted" toast on the other player's screen, and open a crate so the other player sees the pull over your car.
+8. Tap GET then BUY on a crate that isn't on sale, or buy a car you can't afford: the message shows inside the book, over the page.
+9. Look at an Epic or Legendary: underglow, sparkles, the gold and chrome finishes.
+10. Saving needs API access: Game Settings → Security → Enable Studio Access to API Services. Rejoin and check cars, crates, challenge progress and the streak are still there.
+11. Real Robux crates and game passes need a published place with real product and pass ids.

@@ -48,6 +48,7 @@ local Shared = ReplicatedStorage:WaitForChild("RoadRage")
 local Config = require(Shared:WaitForChild("Config"))
 local Remotes = require(Shared:WaitForChild("Remotes"))
 local JamService = require(script.Parent:WaitForChild("JamService"))
+local GarageService = require(script.Parent:WaitForChild("GarageService")) -- collection stats (car unlocks)
 local TrafficService = require(script.Parent:WaitForChild("TrafficService"))
 local VehicleService = require(script.Parent:WaitForChild("VehicleService"))
 
@@ -66,6 +67,7 @@ local toggledAt = {} -- [Player] = os.clock() of their last toggle
 local skipReadyAt = {} -- [Player] = os.clock() when their next free skip is allowed
 local shuffleReadyAt = {} -- [Player] = os.clock() when the traffic may shuffle them again
 local noCarSince = {} -- [Player] = os.clock() a matched player lost their car
+local met = {} -- [Player] = { [UserId] = true }: partners already counted toward the "chats" collection stat this session
 
 local Effect = Remotes.event("Effect")
 local JamEvent = Remotes.event("JamEvent")
@@ -337,6 +339,17 @@ end
 local function setTogether(match, now: number)
 	match.state = "together"
 	match.togetherAt = now
+	-- Counts toward the "meet N chat partners" cars. Each partner counts once per session: the same
+	-- pair comes together again after a drift, a skip or a respawn, and that must not be farmable.
+	for _, pair in { { match.a, match.b }, { match.b, match.a } } do
+		local who, other = pair[1], pair[2]
+		local seen = met[who] or {}
+		met[who] = seen
+		if not seen[other.UserId] then
+			seen[other.UserId] = true
+			GarageService.addStat(who, "chats", 1)
+		end
+	end
 	local quietBy = if match.pendingEnd then match.pendingEnd.by else nil
 	for _, player in { match.a, match.b } do
 		local other = partnerOf(match, player)
@@ -702,7 +715,7 @@ function MatchService.start()
 		if match then
 			endMatch(match, "gone", player)
 		end
-		matchOf[player], avoid[player], toggledAt[player] = nil, nil, nil
+		matchOf[player], avoid[player], toggledAt[player], met[player] = nil, nil, nil, nil
 		skipReadyAt[player], shuffleReadyAt[player], noCarSince[player] = nil, nil, nil
 	end)
 	while true do

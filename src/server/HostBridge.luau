@@ -8,6 +8,7 @@
 
 		local HostBridge = require(game.ServerScriptService.RoadRageServer.HostBridge)
 		HostBridge.waitForProfile(player)             -- yields until the save is loaded (or timeout)
+		HostBridge.canSave(player)                    -- false for a temporary (never saved) profile
 		HostBridge.getCash(player) / addCash / spendCash
 		HostBridge.ownsCar / unlockCar / getOwnedCars / getSelectedCar / setSelectedCar
 		HostBridge.CashChanged:Connect(function(player, cash) ... end)  -- resync the host HUD
@@ -42,6 +43,12 @@ end
 -- Yields until the player's save is loaded. Returns false on timeout or if they left.
 function HostBridge.waitForProfile(player: Player, timeout: number?): boolean
 	return DataService.waitFor(player, timeout or 15) ~= nil
+end
+
+-- True when the player's wallet came from the store and will be saved (false for the temporary
+-- profile DataService hands out after a failed load).
+function HostBridge.canSave(player: Player): boolean
+	return DataService.isSaveable(player)
 end
 
 function HostBridge.getCash(player: Player): number

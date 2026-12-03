@@ -25,6 +25,7 @@ local LaneMath = require(Shared:WaitForChild("LaneMath"))
 local Remotes = require(Shared:WaitForChild("Remotes"))
 local RateLimiter = require(script.Parent.Parent:WaitForChild("Util"):WaitForChild("RateLimiter"))
 local DataService = require(script.Parent:WaitForChild("DataService"))
+local GarageService = require(script.Parent:WaitForChild("GarageService")) -- collection stats (car unlocks)
 local RageService = require(script.Parent:WaitForChild("RageService"))
 local TrafficService = require(script.Parent:WaitForChild("TrafficService"))
 local VehicleService = require(script.Parent:WaitForChild("VehicleService"))
@@ -503,6 +504,7 @@ local function execute(buyer: Player, item, target: Player?): (boolean, string)
 		RageService.add(target, Config.Rage.FromSabotaged, "sabotaged")
 		revenge[target] = { attackerUserId = buyer.UserId, attackerName = buyer.DisplayName, untilTime = now + SC.RevengeWindow }
 		DataService.bump(buyer, "sabotagesLanded")
+		GarageService.addStat(buyer, "sabotages", 1)
 		DataService.bump(target, "timesSabotaged")
 		Effect:FireClient(target, "Sabotaged", { from = buyer.DisplayName, item = item.name, emoji = item.emoji })
 		announce("sabotage", string.format("%s %s hit %s with %s!", item.emoji, buyer.DisplayName, target.DisplayName, item.name), {
@@ -723,6 +725,12 @@ end
 -- ProcessReceipt themselves can forward to it instead. Returns NotProcessedYet for unknown products.
 -- (There must be only ONE definition of this function: a second one would silently replace it.)
 function SabotageService.processReceipt(receiptInfo)
+	-- Crates (the Robux tiers of Config.Collection.Crates) live in the garage's save, which grants
+	-- them itself. Both ways into this function pass here: the host's handler forwards everything
+	-- that isn't one of its cash packs, and when the add-on owns ProcessReceipt this IS the handler.
+	if GarageService.crateProduct(receiptInfo.ProductId) then
+		return GarageService.processReceipt(receiptInfo)
+	end
 	local packAmount = if EC.Unified then EC.CashPacks[receiptInfo.ProductId] else nil
 	if typeof(packAmount) == "number" and packAmount > 0 then
 		return grantCashPack(receiptInfo, math.floor(packAmount))

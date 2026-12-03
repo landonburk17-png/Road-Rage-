@@ -81,11 +81,12 @@ local function spawnCar(p,char)
 	CarBody.buildLegacy(m, s.selected, spec, root)
  end
  local seat=Instance.new('VehicleSeat');seat.Size=Vector3.new(2,.5,2);seat.CFrame=origin*CFrame.new(0,.3,0);seat.Transparency=1;seat.CanCollide=false;seat.Parent=m;weld(seat)
- local tag=Instance.new('BillboardGui');tag.Size=UDim2.fromOffset(130,30);tag.StudsOffset=Vector3.new(0,3.8,0);tag.MaxDistance=65;tag.AlwaysOnTop=false;tag.Parent=root
+ local tag=Instance.new('BillboardGui');tag.Size=UDim2.fromOffset(130,30);tag.StudsOffset=Vector3.new(0,CarBody.tagHeight(spec),0);tag.MaxDistance=65;tag.AlwaysOnTop=false;tag.Parent=root
  local label=Instance.new('TextLabel');label.Size=UDim2.fromScale(1,1);label.BackgroundTransparency=1;label.Text=p.DisplayName;label.TextColor3=Color3.new(1,1,1);label.TextStrokeTransparency=.35;label.Font=Enum.Font.GothamBold;label.TextSize=14;label.Parent=tag
  local smoke=Instance.new('Smoke');smoke.Enabled=false;smoke.Color=Color3.fromRGB(65,65,68);smoke.Opacity=.28;smoke.Size=2;smoke.RiseVelocity=6;smoke.Parent=root;s.smoke=smoke
  -- Driving physics (ground rays, rounded nose and tail colliders, drive, steering, boosts): ServerScriptService.RoadRageServer.Services.CarRig
  CarRig.attach(m,root)
+ Garage.decorate(p,m,root) -- collection plate: car name in its rarity colour and the driver's collection score
  s.car=m;s.seat=seat;s.hp=spec.hp;s.spawned=os.clock();s.lastHit=0;s.lastReward=os.clock();s.input={0,0};s.lastInput=0
  root:SetNetworkOwner(nil);hum.JumpPower=0;hum.JumpHeight=0;hum:SetStateEnabled(Enum.HumanoidStateType.Jumping,false);char:PivotTo(origin*CFrame.new(0,2,0));seat:Sit(hum);task.defer(function() if s.car==m and root.Parent then root:SetNetworkOwner(nil) end end)
  local function onHit(hit)
@@ -114,7 +115,9 @@ local function join(p)
  end
  s.owned.Starter = true
  s.legacySelected = s.selected
- local equipped = Garage.load(p, joinedAt)
+ -- A wallet that didn't load can't keep one-time rewards, so the garage neither pays nor counts them this visit.
+ local walletOk = Run:IsStudio() or (s.loaded and (not unified or HostBridge.canSave(p)))
+ local equipped = Garage.load(p, joinedAt, walletOk)
  if states[p] ~= s or p.Parent ~= Players then return end
  if equipped and ((Catalog.byId[equipped] and Garage.owns(p, equipped)) or (Config.Cars[equipped] and ownsLegacy(p, s, equipped))) then
 	s.selected = equipped
@@ -123,6 +126,9 @@ local function join(p)
  p.CharacterAdded:Connect(function(c) spawnCar(p,c) end);if p.Character then task.spawn(spawnCar,p,p.Character) else task.spawn(loadCharacter,p) end
 end
 Garage.Changed:Connect(function(p) if states[p] and p.Parent==Players then sync(p) end end)
+-- Collection rewards (daily streak, spotted cars, finished sets) are paid into whichever wallet is live.
+Garage.Reward:Connect(function(p,amount,msg) local s=states[p];if s and p.Parent==Players then addCash(p,s,amount);if msg then send(p,msg) end end end)
+Garage.Notice:Connect(function(p,msg) if p then if p.Parent==Players then send(p,msg) end else remote:FireAllClients('notice',msg) end end)
 Players.PlayerAdded:Connect(join);for _,p in ipairs(Players:GetPlayers()) do task.spawn(join,p) end
 Players.PlayerRemoving:Connect(function(p) save(p);local s=states[p];if s and s.car then s.car:Destroy() end;states[p]=nil end)
 game:BindToClose(function() for p in pairs(states) do save(p) end end)
@@ -159,7 +165,7 @@ local function ability(p,name,target)
  elseif name=='EMP' then t.braked=now+5 end
  send(target,p.DisplayName..' used '..name..'!');return true
 end
-remote.OnServerEvent:Connect(function(p,action,a,b)
+remote.OnServerEvent:Connect(function(p,action,a,b,c)
  local s=states[p];if not s then return end
  if action=='input' then if (s.nextInput or 0)>os.clock() then return end;s.nextInput=os.clock()+.025;if type(a)=='number' and type(b)=='number' and a==a and b==b then s.input={math.clamp(a,-1,1),math.clamp(b,-1,1)};s.lastInput=os.clock() end;return end
  if action=='sync' then if (s.syncAt or 0)<=os.clock() then s.syncAt=os.clock()+1;sync(p) end;return end
@@ -168,7 +174,14 @@ remote.OnServerEvent:Connect(function(p,action,a,b)
 	local car = specFor(a)
 	if not car then return end
 	if Catalog.byId[a] then
-		if not Garage.owns(p, a) then send(p, "This car is still locked"); return end
+		if not Garage.owns(p, a) then
+			-- Cash cars and today's dealer lot: the garage names the price, this script takes the cash.
+			local price = Garage.priceFor(p, a)
+			if not price then send(p, "This car is still locked"); return end
+			if not spendCash(p, s, price) then send(p, "Not enough cash"); return end
+			Garage.purchased(p, a)
+			if not Garage.owns(p, a) then return end
+		end
 	elseif not ownsLegacy(p, s, a) then
 		if not spendCash(p, s, car.price) then send(p, "Not enough cash"); return end
 		unlockLegacy(p, s, a)
@@ -181,6 +194,10 @@ remote.OnServerEvent:Connect(function(p,action,a,b)
 	end
  elseif action == "carPass" and type(a) == "string" and s.garageReady then
 	local message = Garage.checkPass(p, a)
+	if message and p.Parent == Players then send(p, message) end
+ elseif action == "garage" and type(a) == "string" and s.garageReady then
+	-- Crates (open / buy) and passes: the garage checks and rate-limits every argument itself.
+	local message = Garage.request(p, a, b, c)
 	if message and p.Parent == Players then send(p, message) end
  elseif action=='ability' and unified then send(p,'Chaos abilities moved to the SHOP')
  elseif action=='ability' and type(a)=='string' then local spec=Config.Abilities[a];if spec and s.cash>=spec.price then local target=type(b)=='number' and Players:GetPlayerByUserId(b) or nil;local ok,msg=ability(p,a,target);if ok then s.cash-=spec.price else send(p,msg) end else send(p,'Not enough cash') end
@@ -209,7 +226,7 @@ Run.Heartbeat:Connect(function(dt)
  CarRig.step(r,throttle,steer,spec.speed,(s.braked or 0)>now)
  if s.smoke then s.smoke.Enabled=s.hp<spec.hp*.35 end
  if r.Position.Y< -15 or r.CFrame.UpVector.Y<.15 and math.abs(v.Y)<3 then destroyCar(p)
- elseif now-s.lastReward>=5 then s.lastReward=now;if planar.Magnitude>10 then addCash(p,s,12) end end
+ elseif now-s.lastReward>=5 then s.lastReward=now;if planar.Magnitude>10 then addCash(p,s,Garage.drivePay(p,12)) end end
  end end
  if autosave>60 then autosave=0;for p in pairs(states) do task.spawn(save,p) end end
 end)
