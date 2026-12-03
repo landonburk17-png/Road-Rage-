@@ -90,6 +90,52 @@ local function heading(source: Instance, entry): CFrame
 	return CFrame.lookAt(Vector3.zero, flat.Unit) * CFrame.Angles(0, math.rad(entry.yaw or 0), 0)
 end
 
+-- One asset often holds several cars side by side (Roblox's own vehicles ship three to five colour
+-- variants in one model). A car is the largest branch of the source that holds exactly one
+-- VehicleSeat; `pick` chooses one by name, otherwise the first is taken. A source with one seat or
+-- none is used whole.
+local function chooseCar(source: Instance, entry): Instance
+	local seats = {}
+	for _, item in source:GetDescendants() do
+		if item:IsA("VehicleSeat") then
+			table.insert(seats, item)
+		end
+	end
+	if #seats < 2 then
+		return source
+	end
+	local function seatsIn(branch: Instance): number
+		local count = 0
+		for _, seat in seats do
+			if seat:IsDescendantOf(branch) then
+				count += 1
+			end
+		end
+		return count
+	end
+	local cars = {}
+	for _, seat in seats do
+		local branch: Instance = seat
+		while branch.Parent and branch.Parent ~= source and seatsIn(branch.Parent) == 1 do
+			branch = branch.Parent
+		end
+		if branch.Parent and seatsIn(branch.Parent) == 1 then
+			branch = branch.Parent -- (only when the parent is the source itself and holds one car)
+		end
+		if not table.find(cars, branch) then
+			table.insert(cars, branch)
+		end
+	end
+	if entry.pick then
+		for _, car in cars do
+			if matches(car.Name, { entry.pick }) then
+				return car
+			end
+		end
+	end
+	return cars[1]
+end
+
 local function showsUp(part: BasePart): boolean
 	if part:IsA("Terrain") or part:IsA("Seat") or part:IsA("VehicleSeat") or part:IsA("SpawnLocation") then
 		return false
@@ -197,7 +243,8 @@ end
 
 -- Builds the template for `key` from `source` (the loaded asset or the hand-placed model), or returns
 -- nil and the reason.
-local function prepare(key: string, source: Instance, entry, fitLength: number, fitWidth: number): (Model?, string?)
+local function prepare(key: string, whole: Instance, entry, fitLength: number, fitWidth: number): (Model?, string?)
+	local source = chooseCar(whole, entry)
 	local turn = heading(source, entry)
 	local back = turn:Inverse()
 	local parts = {}
@@ -224,8 +271,14 @@ local function prepare(key: string, source: Instance, entry, fitLength: number, 
 	if size.X < 0.5 or size.Z < 0.5 then
 		return nil, "it is too small to be a car"
 	end
-	-- One scale for all three axes: as long as the collision box, and not much wider than it.
-	local scale = math.min(fitLength / size.Z, fitWidth * MC.WidthSlack / size.X)
+	-- One scale for all three axes. The game's cars are short and wide next to a real car's shape, so
+	-- a model can't match the collision box both ways: it gets the same footprint area (a little
+	-- longer and a little narrower than the box), within the two slacks.
+	local scale = math.sqrt((fitLength * fitWidth) / (size.Z * size.X))
+	scale = math.min(scale, fitLength * MC.LengthSlack / size.Z, fitWidth * MC.WidthSlack / size.X)
+	if entry.fit then
+		scale = entry.fit / size.Z
+	end
 	local centre = Vector3.new((low.X + high.X) / 2, low.Y, (low.Z + high.Z) / 2)
 	local lift = CarBody.GROUND + (entry.lift or 0)
 
@@ -336,7 +389,7 @@ function Loader.start()
 					return
 				end
 				local length, width = boxFor(key)
-				local template, reason = prepare(key, source, entry, entry.fit or length, width)
+				local template, reason = prepare(key, source, entry, length, width)
 				if loaded then
 					loaded:Destroy()
 				end
