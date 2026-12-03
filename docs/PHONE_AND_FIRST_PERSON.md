@@ -65,7 +65,7 @@ and never covers the road ahead. One button or key (for example P / up on the d-
 | App | What it does | Pillar |
 |---|---|---|
 | 📷 Camera / selfie | Take a photo of the jam, flip to selfie. Ends in a post. | 4, 2 |
-| 📰 Feed | Posts from drivers near you (same server, nearby first), ❤️ likes, one **trending** post per server. | 2, 4 |
+| 📰 Feed | The phone's social media and its most important app: auto-drafted moments, NPC accounts, reactions, followers, trending. See "The Feed" below. | 2, 4, 1, 3 |
 | 🗺️ Map | Where you are on the main road, nearby players, the open exits. Read only. | 1 |
 | 📻 Radio | Pick a station. Local only. Roblox-made or our own audio only. | 4 |
 | 🏆 Garage | Your collection at a glance; opens the existing GarageView. | return loop |
@@ -76,6 +76,54 @@ and never covers the road ahead. One button or key (for example P / up on the d-
 
 Texts and Calls come last because they are the only apps that are chat under Roblox's rules, so
 they carry age checks and per-pair permission checks. Everything above them works for every player.
+
+### The Feed (the most important app)
+
+The Feed is what keeps players opening the phone. Put the most work here: it must work well, be
+funny, and bring players back. Working name: *HonkGram* (Landon picks the final one).
+
+**The principle: posts write themselves.** Most players will never compose a post, so the game
+notices the funny moments and hands them over ready to post.
+
+Where posts come from:
+
+- **Auto-drafts (the main source).** When something happens to you (water-ballooned, launched by
+  Rage Mode, brake-checked, sabotaged, a cyclist knocked over, stuck behind the UFO or the parade),
+  the phone buzzes: "📸 Post this?" One tap posts it. Ignored drafts expire.
+- **Your own snaps** from the Camera app.
+- **NPC accounts.** The `DriverPersonalities` cast posts too, in character: the Sunday Driver posts
+  "lovely day for a drive 🌞" while blocking your lane, the Brake Checker brags about you. The feed is
+  never empty on a quiet server, and traffic stays the villain on social media too (pillar 1).
+
+What a post is:
+
+- A **moment rebuilt from game data**: who, which cars, where, what happened. Version 1 shows a
+  staged still of the cars in a ViewportFrame; later, a 3-5 second replay of their recorded positions.
+- A **caption the game writes** from catalog templates, with many variations per kind of moment so
+  the jokes don't repeat, plus game hashtags (#LaneChangeCrimes). The captions are where the comedy
+  lives: write lots of them.
+
+What keeps players coming back:
+
+- **Reactions:** ❤️ 😂 💢 🤡, taps only, so they work for every player (no typed comments).
+- **Followers** that persist between sessions, shown on your profile and as a small badge over your
+  car. The rival beside you has 400 followers and you have 12 (pillar 2).
+- **Going viral:** the top post of the hour goes up on the roadside billboards for everyone. That's
+  the 10-second clip (pillar 4). The billboards are built by WorldBuilder, which is off limits during
+  the world rebuild: draw it from phone code or ask Landon.
+- **Notifications:** "Jake 😂'd your post", "You're trending 🔥".
+- **Rewards:** feed challenges count toward free crates ("get 10 likes", "post a sabotage") through
+  `GarageService.addStat`.
+- **Revenge:** a post of someone sabotaging you carries a "😤 Revenge" button that uses the free
+  revenge SabotageService already gives (pillar 3).
+
+Safety: every caption is game-written and there are no typed comments, so the Feed needs no chat
+permission. Anyone can untag themselves from a post about them, reactions and posts are rate-limited,
+and nothing ranks a named player in a mean way. Persisted followers need a DataStore decision with
+Landon.
+
+Build it in steps: (1) phone shell, Feed with auto-drafts, NPC accounts, reactions and notifications
+in one server; (2) replays; (3) followers and rewards; (4) trending billboards and revenge.
 
 ### Platform rules (non-negotiable)
 
