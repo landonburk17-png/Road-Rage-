@@ -852,11 +852,11 @@ end
 -- Which way a car in an opening leans instead of pulling aside: another box's side column toward its
 -- box (squeezable), or a car still leaning for someone else's opening its own way. 0 = it doesn't.
 local function leanOf(car, ownBox, now: number): number
+	if car.squeezeDir ~= 0 and now < car.squeezeUntil then
+		return car.squeezeDir -- already leaning (simStep keeps it there): it can't lean the other way now
+	end
 	if squeezable(car, ownBox, now) then
 		return car.escort.squeeze
-	end
-	if not car.escort and car.squeezeDir ~= 0 and now < car.squeezeUntil then
-		return car.squeezeDir
 	end
 	return 0
 end
@@ -1014,6 +1014,10 @@ local function openingLean(list, ownBox, line: number, owner: Player?, now: numb
 		if leanOf(car, ownBox, now) == 0 then
 			if car.partSide ~= 0 then
 				ok = car.partSide == lean
+			elseif now < car.sirenSlowUntil and car.sirenSide ~= 0 then
+				ok = car.sirenSide == lean -- pulled over for a siren: it would cross the lane to lean
+			elseif now < car.yieldUntil and car.yieldSide ~= 0 then
+				ok = car.yieldSide == lean
 			else
 				ok = not sideBusy(car, lean, owner, now)
 			end
@@ -1050,17 +1054,16 @@ local function applySirens(now: number)
 					end
 				end
 			end
+			table.sort(reached, function(a, b)
+				return a.s < b.s
+			end)
 			-- A side column in the way leans toward its box: the rest pull over that same way, so the
-			-- siren gets one straight way past on the far side (openingLean).
-			local pullSide = 1
-			for _, car in reached do
-				local dir = leanOf(car, ownBox, now)
-				if dir ~= 0 then
-					pullSide = if dir == line then 1 else dir
-					break
-				end
-			end
-			for _, car in reached do
+			-- siren gets one straight way past on the far side, or the siren's reach ends at the column
+			-- (openingLean).
+			local lean, take = openingLean(reached, ownBox, line, player, now)
+			local pullSide = if lean ~= 0 then lean else 1
+			for i = 1, take do
+				local car = reached[i]
 				local dir = leanOf(car, ownBox, now)
 				if dir ~= 0 then
 					squeezeIn(car, player, now + 0.5, dir) -- a side column leans in instead of pulling over
@@ -1336,7 +1339,14 @@ end
 -- never steers into them and never moves out of their way either.
 local function escortLateral(car, escort, now: number): number
 	if car.squeezeDir ~= 0 and squeezing(car, now) then
-		return car.squeezeDir * squeezeOffset(car)
+		if escort.squeeze == car.squeezeDir then
+			return car.squeezeDir * squeezeOffset(car)
+		end
+		-- Its box gave it another job (a front car now, or the column on the other side): that job
+		-- wins, or it would lean out of a player's way or into the opener's.
+		car.squeezeUntil = 0
+		car.squeezeDir = 0
+		car.squeezeFor = nil
 	end
 	local steer = escort.steer
 	if steer then
@@ -2024,7 +2034,13 @@ local function assignEscort(car, box, offset: number, steer: Player?, lean: numb
 		car.baseForce = car.baseForce or car.alignPos.MaxForce
 		car.alignPos.MaxForce = car.baseForce * WC.ForceFactor
 	end
-	-- squeeze: which way it leans to let someone else's opening by (squeezable), 0 = never.
+	-- squeeze: which way it leans to let someone else's opening by (squeezable), 0 = never. A lean
+	-- the new job doesn't allow ends here (escortLateral).
+	if car.squeezeDir ~= 0 and car.squeezeDir ~= squeeze then
+		car.squeezeUntil = 0
+		car.squeezeDir = 0
+		car.squeezeFor = nil
+	end
 	car.escort = { box = box, offset = offset, steer = steer, lean = lean, squeeze = squeeze, front = role == "front" }
 	car.escortKey = box.key
 	car.escortRole = role
