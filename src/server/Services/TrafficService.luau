@@ -3341,7 +3341,7 @@ local function unstick(model: Model)
 		local s = track.s - back
 		if s > 10 and TrafficService.canPlaceAt(lane, s, pocket) then
 			TrafficService.clearSpot(lane, s, pocket)
-			VehicleService.placeOnLane(player, LaneMath.cframeAt(lane.path, s))
+			VehicleService.placeOnLane(player, LaneMath.cframeAt(lane.path, s), back == 0)
 			return
 		end
 	end

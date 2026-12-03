@@ -438,20 +438,22 @@ end
 
 -- Is this driver free to pass the jam right now: racing a commute or with their traffic wall open
 -- (DRIVE AWAY, Rage Mode, a Siren, a Nitro, a match), or moved by the server since the run was last
--- checked (a match shuffle, a Helicopter, a send-back)? Then their allowance just moves up to them.
+-- checked (a match shuffle, a Helicopter, a send-back; not an unstick, which leaves them where they
+-- were)? Then their allowance just moves up to them.
 local function freeToPass(player: Player, run, now: number): boolean
-	return TrafficService.isWallOpen(player) or VehicleService.secondsSinceTeleport(player) <= now - run.at
+	return TrafficService.isWallOpen(player) or VehicleService.secondsSinceRelocation(player) <= now - run.at
 end
 
 -- Moves the run on to now and enforces it for a driver at (road, s) along the jam. `lenient`: only
--- keep counting (an exit's gate is up, so they may be heading through it).
-local function checkRun(player: Player, run, road, s: number, now: number, lenient: boolean, track)
+-- keep counting (an exit's gate is up, so they may be heading through it). `paceLane`: the lane whose
+-- traffic sets the pace (default the right lane; back in the jam, their own lane).
+local function checkRun(player: Player, run, road, s: number, now: number, lenient: boolean, track, paceLane)
 	if freeToPass(player, run, now) then
 		run.s, run.at = math.max(run.s, s), now
 		return
 	end
 	local lane = road.lanes[#road.lanes] -- the right lane: the one the ramps run beside
-	run.s += TrafficService.trafficSpeedAt(lane, s, SIDE_SPEED_RADIUS) * (now - run.at)
+	run.s += TrafficService.trafficSpeedAt(paceLane or lane, s, SIDE_SPEED_RADIUS) * (now - run.at)
 	run.at = now
 	if not lenient and s > run.s + CITY.SideLaneSlack then
 		-- Back level with the jam beside them: no gain, and no more than that as a penalty.
@@ -497,20 +499,29 @@ local function patrol()
 			local road = track.road
 			if road == main then
 				if run then
-					-- Back in the jam from a side run: let go only once level with it, so a dash along the
-					-- ramp lane and a swerve back in (or onto the shoulder and back) keeps no gain.
+					-- Back in the jam from a side run: let go only once level with it (SideLaneRelease), so a
+					-- dash along the ramp lane and a swerve back in (or onto the shoulder and back), or a run
+					-- of them, keeps no gain. Meanwhile it moves at the pace of their own lane.
 					if freeToPass(player, run, now) then
 						sideRuns[player] = nil
 					else
-						checkRun(player, run, road, track.s, now, false, track)
+						checkRun(player, run, road, track.s, now, false, track, track.lane)
 						if track.s > run.s + CITY.SideLaneSlack then
 							continue -- (sent back, or will be once the send-back throttle allows)
 						end
-						sideRuns[player] = nil
+						if track.s <= run.s + CITY.SideLaneRelease then
+							sideRuns[player] = nil
+						end
 					end
 				end
 				passes[player] = nil
 				lastMain[player] = { lane = track.lane, s = track.s, at = now }
+			elseif run and passes[player] and road.kind ~= "highway" then
+				-- Through an open gate, but their run stays until the ramp leaves the jam's side: swerving
+				-- back into the jam from the pass zone is still held to it.
+				if not TrafficService.jamSpot(track) then
+					sideRuns[player] = nil
+				end
 			elseif road.kind ~= "highway" and not passes[player] then
 				local gate = gates[road.name]
 				if gate then
@@ -518,7 +529,6 @@ local function patrol()
 					local passable = gate.open or now - gate.closedAt < ARM_TIME + PATROL_EVERY
 					if passable and track.s > gate.s - PASS_ZONE then
 						passes[player] = true
-						sideRuns[player] = nil
 					elseif track.s > gate.s + 2 then
 						sendBack(player, track, now) -- past a shut gate
 					else
@@ -528,7 +538,6 @@ local function patrol()
 					end
 				elseif exits[road.name] then
 					passes[player] = true -- an exit without a gate is always open
-					sideRuns[player] = nil
 				elseif onRamps[road] then
 					if track.s < onRamps[road] - 5 then
 						sendBack(player, track, now) -- up an on-ramp the wrong way

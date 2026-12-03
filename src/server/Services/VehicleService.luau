@@ -16,6 +16,7 @@ local CarRig = require(script.Parent:WaitForChild("CarRig"))
 local VehicleService = {}
 
 local lastTeleport = setmetatable({}, { __mode = "k" }) -- [Player] = os.clock() of our last placeOnLane
+local lastRelocation = setmetatable({}, { __mode = "k" }) -- [Player] = os.clock() of our last one that moved them somewhere else
 
 -- The outermost Model containing `inst`, stopping below Workspace and folders.
 local function carModelFor(inst: Instance): Model?
@@ -76,7 +77,8 @@ end
 
 -- Teleports the player's car onto a lane CFrame (from LaneMath.cframeAt), facing down the road.
 -- Works for any car rig: turns around the bounding-box centre and keeps the car upright.
-function VehicleService.placeOnLane(player: Player, laneCFrame: CFrame): boolean
+-- `inPlace`: only putting the car back on its lane where it already is (an unstick), not moving it on.
+function VehicleService.placeOnLane(player: Player, laneCFrame: CFrame, inPlace: boolean?): boolean
 	local model, _, seat = VehicleService.getVehicle(player)
 	if not model or not seat then
 		return false
@@ -94,6 +96,9 @@ function VehicleService.placeOnLane(player: Player, laneCFrame: CFrame): boolean
 		end
 	end
 	lastTeleport[player] = os.clock()
+	if not inPlace then
+		lastRelocation[player] = lastTeleport[player]
+	end
 	-- If the driver's client owns the car's physics, it zeroes momentum on its side too.
 	Remotes.event("Effect"):FireClient(player, "Teleported", {})
 	return true
@@ -103,6 +108,13 @@ end
 -- CommuteService uses it to tell our own teleports apart from an exploiter's.
 function VehicleService.secondsSinceTeleport(player: Player): number
 	local at = lastTeleport[player]
+	return if at then os.clock() - at else math.huge
+end
+
+-- The same, counting only teleports that moved the car somewhere else (a shuffle, a Helicopter, a
+-- send-back), not an unstick that put it back where it was. CityService: those reset a side run.
+function VehicleService.secondsSinceRelocation(player: Player): number
+	local at = lastRelocation[player]
 	return if at then os.clock() - at else math.huge
 end
 

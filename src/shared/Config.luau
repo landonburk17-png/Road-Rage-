@@ -60,6 +60,9 @@ Config.City = {
 	-- stretch, or the shoulder past it) you may roll along with the jam, not drive past it: this many
 	-- studs ahead of how far the jam beside you moved since you left it, and you go back level with it.
 	SideLaneSlack = 25,
+	-- Back in the jam, that allowance holds them until they're within this many studs of it, so a run of
+	-- swerves between the ramp lane and the jam is measured against one allowance and gains nothing.
+	SideLaneRelease = 4,
 
 	-- Traffic lights: the NS and EW streets take turns.
 	GreenSeconds = 16,
