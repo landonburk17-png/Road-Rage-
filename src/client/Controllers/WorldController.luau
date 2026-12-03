@@ -51,7 +51,10 @@ local TAGS = {
 local data: Instance? = nil
 local isNight = false
 local lowEnd = false
-local dayLook = setmetatable({}, { __mode = "k" }) -- part -> { color, material }
+-- part -> { color, material }. Strong on purpose: Roblox can collect the Lua wrapper of an Instance
+-- that nothing else in Lua holds, so a weak Instance key could vanish while the part still exists.
+-- Entries are dropped when the part loses its tag or leaves (see start()).
+local dayLook = {}
 local spinning = {} -- model -> { pivot, axis, speed, gondolas }
 local blinkers = {}
 local billboards = {}
@@ -455,7 +458,7 @@ local grade: ColorCorrectionEffect? = nil
 local bloom: BloomEffect? = nil
 local rays: SunRaysEffect? = nil
 local wet = false
-local wetLook = setmetatable({}, { __mode = "k" }) -- asphalt part -> { color, reflectance }
+local wetLook = {} -- asphalt part -> { color, reflectance } (strong, see dayLook)
 local exhausts = {} -- tail light part -> exhaust emitter we added
 
 -- Adds a post effect of this class to Lighting unless the place already has one (then theirs wins).
@@ -493,9 +496,10 @@ local function setupGraphics()
 	if W.DepthOfField and not lowEnd then
 		local dof = ownEffect("DepthOfFieldEffect", "RoadRageDepth") :: DepthOfFieldEffect?
 		if dof then
-			dof.FarIntensity = 0.18
-			dof.FocusDistance = 120
-			dof.InFocusRadius = 260
+			-- Roblox caps FocusDistance at 200 and InFocusRadius at 50: sharp out to about 250 studs.
+			dof.FarIntensity = 0.12
+			dof.FocusDistance = 200
+			dof.InFocusRadius = 50
 			dof.NearIntensity = 0
 		end
 	end
@@ -573,6 +577,9 @@ local function watchWetRoads()
 					applyWet(p)
 				end
 			end)
+			scenery.ChildRemoved:Connect(function(p)
+				wetLook[p] = nil
+			end)
 		end
 	end)
 end
@@ -646,6 +653,8 @@ function WorldController.start()
 			if isNight then
 				applyGlow(p)
 			end
+		end, function(p)
+			dayLook[p] = nil
 		end)
 		watchTag(TAGS.Lamp, function(p)
 			if p:IsA("BasePart") then
@@ -700,9 +709,15 @@ function WorldController.start()
 					lastFlip = os.clock()
 					flipBillboards()
 				end
-				-- Rain stops under a roof (tunnels, bridges, the garage).
+				-- Rain stops under a roof (tunnels, bridges) and in the party lobby (its bays have no
+				-- roof, but nobody wants a storm in the garage).
 				local hit = workspace:Raycast(origin, Vector3.new(0, 60, 0))
-				underRoof = hit ~= nil
+				local lobby = Config.Lobby
+				local inLobby = lobby.Enabled
+					and origin.X > lobby.Origin.X - 300
+					and origin.X < lobby.Origin.X + lobby.BayColumns * lobby.BaySpacing + 300
+					and origin.Z > lobby.Origin.Z - 300
+				underRoof = hit ~= nil or inLobby
 			end
 		end)
 

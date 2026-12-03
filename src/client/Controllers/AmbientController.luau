@@ -178,6 +178,8 @@ local function flyPlane()
 	local from = Vector3.new(origin.X, altitude, origin.Z) - dir * 2000 + side * rng:NextNumber(-500, 500)
 	local m, lights = buildPlane()
 	local offsetModel = m:GetPivot()
+	-- Move it to its start before it's parented, or its trails would draw a streak from (0, 0, 0).
+	m:PivotTo(CFrame.lookAt(from, from + dir) * offsetModel.Rotation)
 	m.Parent = folder
 	local speed = rng:NextNumber(130, 170)
 	local started = os.clock()
@@ -232,22 +234,26 @@ local function buildHelicopter()
 	local rotor = newPart(m, "Rotor", Vector3.new(30, 0.25, 1.4), CFrame.new(0, 3.6, 0), DARK)
 	local rotor2 = newPart(m, "Rotor2", Vector3.new(1.4, 0.25, 30), CFrame.new(0, 3.6, 0), DARK)
 	local tailRotor = newPart(m, "TailRotor", Vector3.new(0.25, 5, 0.8), CFrame.new(1, 2.6, 19), DARK)
+	-- Roblox lights reach at most 120 studs and the chopper flies higher than that, so its spotlight
+	-- rides on an invisible carrier 50 studs over the road under it (moved with it each frame).
+	local carrier = newPart(m, "SpotCarrier", Vector3.new(0.2, 0.2, 0.2), CFrame.new(), DARK)
+	carrier.Transparency = 1
 	local spot = Instance.new("SpotLight")
 	spot.Face = Enum.NormalId.Bottom
-	spot.Angle = 28
-	spot.Range = 240
-	spot.Brightness = 5
+	spot.Angle = 50
+	spot.Range = 70
+	spot.Brightness = 4
 	spot.Color = Color3.fromRGB(240, 245, 255)
 	spot.Shadows = false
 	spot.Enabled = false
-	spot.Parent = cabin
+	spot.Parent = carrier
 	local beacon = blinkLight(m, "Beacon", CFrame.new(0, -2.9, 0), Color3.fromRGB(255, 40, 40))
 	m.PrimaryPart = cabin
-	return m, rotor, rotor2, tailRotor, spot, beacon
+	return m, rotor, rotor2, tailRotor, spot, beacon, carrier
 end
 
 local function runHelicopter()
-	local m, rotor, rotor2, tailRotor, spot, beacon = buildHelicopter()
+	local m, rotor, rotor2, tailRotor, spot, beacon, carrier = buildHelicopter()
 	m.Parent = folder
 	local centre = camera.CFrame.Position
 	local angle = 0
@@ -286,6 +292,7 @@ local function runHelicopter()
 		tailRotor.CFrame = body * CFrame.new(1, 2.6, 19) * CFrame.Angles(rotorAngle * 1.5, 0, 0)
 		local isNight = night()
 		spot.Enabled = isNight
+		carrier.CFrame = CFrame.new(position.X, groundY() + 50, position.Z)
 		beacon.Transparency = if math.floor(os.clock() * 1.4) % 2 == 0 then 0 else 0.85
 	end)
 end
@@ -476,7 +483,9 @@ local function runBoats(count: number)
 	local across = along:Cross(Vector3.yAxis)
 	local boats = {}
 	for _ = 1, count do
-		local m = newModel("Boat", folder)
+		-- Built unparented: it is placed on the river on the first frame, then parented, so the
+		-- wake trail does not streak from the world origin to the river.
+		local m = newModel("Boat")
 		local hullColor = if rng:NextNumber() < 0.5 then WHITE else Color3.fromRGB(190, 60, 50)
 		local hull = newPart(m, "Hull", Vector3.new(6, 2.4, 16), CFrame.new(), hullColor)
 		newPart(m, "Bow", Vector3.new(4.2, 2.4, 4.2), CFrame.new(0, 0, -8) * CFrame.Angles(0, math.rad(45), 0), hullColor)
@@ -498,6 +507,7 @@ local function runBoats(count: number)
 		m.PrimaryPart = hull
 		table.insert(boats, {
 			model = m,
+			wake = wake,
 			s = rng:NextNumber(0, length),
 			dir = if rng:NextNumber() < 0.5 then 1 else -1,
 			lane = rng:NextNumber(-0.25, 0.25) * width,
@@ -529,6 +539,10 @@ local function runBoats(count: number)
 			position = Vector3.new(position.X, y + 0.9 + math.sin(now * 1.6 + boat.phase) * 0.25, position.Z)
 			local forward = along * boat.dir
 			boat.model:PivotTo(CFrame.lookAt(position, position + forward) * CFrame.Angles(math.sin(now * 1.3 + boat.phase) * 0.03, 0, math.sin(now + boat.phase) * 0.04))
+			if boat.model.Parent ~= folder then
+				boat.model.Parent = folder
+				boat.wake:Clear()
+			end
 		end
 	end)
 end

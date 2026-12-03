@@ -121,7 +121,8 @@ end
 
 -- A gable roof from one block turned 45 degrees: the top half pokes out of the body as a ridge
 -- running along the body's X axis, the bottom half hides inside it. `top` is the centre of the
--- body's top face, `width` the roof's length along X, `depth` the body depth it spans.
+-- body's top face, `width` the roof's length along X, `depth` the body depth it spans. Keep
+-- `width` a hair inside the body: the hidden lower half would poke out of the end walls otherwise.
 local function gable(parent: Instance, top: CFrame, width: number, depth: number, color: Color3): Part
 	local side = depth / math.sqrt(2)
 	return newPart(parent, "Roof", Vector3.new(width, side, side), top * CFrame.Angles(math.rad(45), 0, 0), color, Enum.Material.Slate)
@@ -424,7 +425,7 @@ PROPS.House = {
 		local w, d, h = rng:NextNumber(16, 21), rng:NextNumber(14, 17), rng:NextNumber(9, 11)
 		local wall = pick(PALETTES.House)
 		newPart(m, "House", Vector3.new(w, h, d), base * CFrame.new(0, h / 2, 0), wall, Enum.Material.Plastic)
-		gable(m, base * CFrame.new(0, h, 0), w + 1.2, d + 1.2, pick(PALETTES.Roof))
+		gable(m, base * CFrame.new(0, h, 0), w - 0.1, d + 1.2, pick(PALETTES.Roof))
 		detail(newPart(m, "Door", Vector3.new(3, 6, 0.3), base * CFrame.new(-w * 0.2, 3, -d / 2 - 0.1), Color3.fromRGB(110, 70, 50), Enum.Material.Wood))
 		window(m, base * CFrame.new(w * 0.22, h * 0.55, -d / 2 - 0.1), Vector3.new(4, 3, 0.3))
 		window(m, base * CFrame.new(-w * 0.2, h * 0.8, -d / 2 - 0.1), Vector3.new(3, 1.6, 0.3))
@@ -551,7 +552,7 @@ PROPS.Barn = {
 		local w, d, h = 16, 22, 12
 		newPart(m, "Barn", Vector3.new(w, h, d), base * CFrame.new(0, h / 2, 0) * CFrame.Angles(0, math.rad(90), 0), Color3.fromRGB(170, 45, 40), Enum.Material.WoodPlanks)
 		-- The body is turned 90 degrees, so it spans d along the base's X and w along its Z.
-		gable(m, base * CFrame.new(0, h, 0), d + 1, w + 1.2, Color3.fromRGB(70, 60, 55))
+		gable(m, base * CFrame.new(0, h, 0), d - 0.1, w + 1.2, Color3.fromRGB(70, 60, 55))
 		detail(newPart(m, "BarnDoor", Vector3.new(7, 8, 0.3), base * CFrame.new(0, 4, -w / 2 - 0.1), WHITE, Enum.Material.WoodPlanks))
 	end,
 }
@@ -616,7 +617,8 @@ LANDMARKS.WaterTower = {
 		local tankBase = base * CFrame.new(0, 45, 0)
 		cylinder(m, "Tank", 16, 24, tankBase, Color3.fromRGB(120, 175, 215), Enum.Material.Metal)
 		cylinder(m, "TankTop", 4, 18, tankBase * CFrame.new(0, 16, 0), Color3.fromRGB(100, 150, 190), Enum.Material.Metal)
-		local band = detail(newPart(m, "Name", Vector3.new(22, 6, 0.4), tankBase * CFrame.new(0, 8, -11.6), Color3.fromRGB(120, 175, 215), Enum.Material.Metal)) :: BasePart
+		-- Clear of the round tank (radius 12), so its curve doesn't cover the middle letters.
+		local band = detail(newPart(m, "Name", Vector3.new(16, 6, 0.4), tankBase * CFrame.new(0, 8, -12.4), Color3.fromRGB(120, 175, 215), Enum.Material.Metal)) :: BasePart
 		signText(band, Enum.NormalId.Front, WorldCatalog.Text.WaterTower, WHITE, nil, 0)
 		local light = detail(ball(m, "AirLight", 1.4, tankBase * CFrame.new(0, 21, 0), Color3.fromRGB(120, 20, 20))) :: BasePart
 		CollectionService:AddTag(light, TAGS.Blink)
@@ -631,7 +633,7 @@ LANDMARKS.Factory = {
 		newPart(m, "Hall", Vector3.new(w, h, d), base * CFrame.new(0, h / 2, 0), Color3.fromRGB(150, 85, 70), Enum.Material.Brick)
 		for k = -1, 1 do
 			-- Sawtooth roof: three ridges across the hall.
-			gable(m, base * CFrame.new(k * w / 3, h, 0) * CFrame.Angles(0, math.rad(90), 0), d + 1, w / 3, Color3.fromRGB(85, 90, 95))
+			gable(m, base * CFrame.new(k * w / 3, h, 0) * CFrame.Angles(0, math.rad(90), 0), d - 0.1, w / 3, Color3.fromRGB(85, 90, 95))
 		end
 		for k = 0, 2 do
 			window(m, base * CFrame.new(-w / 2 + w * (k + 0.5) / 3, h * 0.6, -d / 2 - 0.1), Vector3.new(w / 4, 5, 0.3))
@@ -644,7 +646,8 @@ LANDMARKS.Factory = {
 			local light = detail(ball(m, "AirLight", 1.4, stackBase * CFrame.new(0, 83, 0), Color3.fromRGB(120, 20, 20))) :: BasePart
 			CollectionService:AddTag(light, TAGS.Blink)
 		end
-		local board = detail(newPart(m, "Sign", Vector3.new(36, 7, 0.6), base * CFrame.new(0, h + 4.5, -d / 2 + 1), Color3.fromRGB(40, 40, 45))) :: BasePart
+		-- Just in front of the gable ends, so the sawtooth roof doesn't hide it.
+		local board = detail(newPart(m, "Sign", Vector3.new(36, 7, 0.6), base * CFrame.new(0, h + 4.5, -d / 2 - 0.3), Color3.fromRGB(40, 40, 45))) :: BasePart
 		signText(board, Enum.NormalId.Front, WorldCatalog.Text.Factory, Color3.fromRGB(255, 200, 60), nil, 0)
 	end,
 }
@@ -657,7 +660,10 @@ LANDMARKS.Stadium = {
 		local field = newPart(m, "Field", Vector3.new(0.6, R * 2 - 6, R * 2 - 6), base * CFrame.new(0, 0.3, 0) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(70, 150, 60), Enum.Material.Grass, Enum.PartType.Cylinder)
 		field.CastShadow = false
 		detail(newPart(m, "Line", Vector3.new(1, 0.1, R * 1.6), base * CFrame.new(0, 0.65, 0), WHITE))
-		local segLength = 2 * math.pi * (R + 9) / segments + 1.5
+		-- Each ring is sized from its own outer edge, so the 18-sided ring has no gaps at the corners.
+		local tanStep = math.tan(math.pi / segments)
+		local standLength = 2 * (R + 18) * tanStep + 0.4
+		local wallLength = 2 * (R + 20) * tanStep + 0.4
 		for k = 0, segments - 1 do
 			local angle = k * math.pi * 2 / segments
 			local dir = Vector3.new(math.sin(angle), 0, math.cos(angle))
@@ -668,13 +674,13 @@ LANDMARKS.Stadium = {
 			stand.Name = "Stand"
 			stand.Anchored = true
 			stand.CanTouch = false
-			stand.Size = Vector3.new(segLength, 22, 18)
+			stand.Size = Vector3.new(standLength, 22, 18)
 			-- A WedgePart's slope rises from its front (-Z) to its back (+Z): low by the field, high outside.
 			stand.CFrame = standCF * CFrame.new(0, 11, 0)
 			stand.Color = color
 			stand.Material = Enum.Material.Concrete
 			stand.Parent = m
-			detail(newPart(m, "Wall", Vector3.new(segLength, 30, 2), standCF * CFrame.new(0, 15, 10), Color3.fromRGB(200, 200, 205), Enum.Material.Concrete))
+			detail(newPart(m, "Wall", Vector3.new(wallLength, 30, 2), standCF * CFrame.new(0, 15, 10), Color3.fromRGB(200, 200, 205), Enum.Material.Concrete))
 		end
 		for k = 0, 3 do
 			local angle = math.pi / 4 + k * math.pi / 2
@@ -682,8 +688,7 @@ LANDMARKS.Stadium = {
 			local foot = CFrame.lookAt(base.Position + dir * (R + 26), base.Position) -- outside the stands (R..R+19)
 			newPart(m, "LightTower", Vector3.new(2, 60, 2), foot * CFrame.new(0, 30, 0), STEEL, Enum.Material.Metal)
 			local head = detail(newPart(m, "Floodlight", Vector3.new(10, 5, 1.5), foot * CFrame.new(0, 61, -1) * CFrame.Angles(math.rad(-20), 0, 0), Color3.fromRGB(210, 210, 200))) :: BasePart
-			glow(head, Color3.fromRGB(255, 252, 235))
-			CollectionService:AddTag(head, TAGS.Lamp)
+			glow(head, Color3.fromRGB(255, 252, 235)) -- glows only: too high up for a lamp light to reach the field
 		end
 		-- The big screen faces the road (the base's LookVector points at it).
 		local screenCF = base * CFrame.new(0, 0, -(R + 22))
@@ -761,7 +766,8 @@ LANDMARKS.FerrisWheel = {
 		local cars = 8
 		for k = 0, cars - 1 do
 			local a = k * math.pi * 2 / cars
-			local spot = hubCF * CFrame.Angles(0, 0, a) * CFrame.new(0, R, 0)
+			-- 2.8 studs towards the road, out of the plane of the rim and spokes.
+			local spot = hubCF * CFrame.Angles(0, 0, a) * CFrame.new(0, R, -2.8)
 			local gondola = newPart(wheel, "Gondola", Vector3.new(4, 4, 4), CFrame.new(spot.Position - Vector3.new(0, 2.6, 0)) * base.Rotation, rimColors[k % 3 + 1])
 			gondola:SetAttribute("Hang", 2.6) -- studs below its rim point; the client keeps it hanging there
 			detail(gondola)
@@ -1018,8 +1024,8 @@ local function buildTrain(samples: { Sample }, half: number)
 	if not W.Train then
 		return
 	end
-	local spacing = 20
-	local stride = math.max(1, math.floor(spacing / (samples[2].s - samples[1].s) + 0.5))
+	local stride = math.max(1, math.floor(20 / (samples[2].s - samples[1].s) + 0.5))
+	local spacing = stride * (samples[2].s - samples[1].s) -- studs along the road between track points
 	local best = nil
 	for _, side in { -1, 1 } do
 		local run = {}
@@ -1034,6 +1040,12 @@ local function buildTrain(samples: { Sample }, half: number)
 			local point = sample.position + sample.right * side * (half + W.TrainOffset)
 			local ground = sample.feature == nil and fits(point.X, point.Z, 7, 16, sample.position.Y, 1)
 			if ground then
+				-- On the inside of a bend tighter than the track's offset, the offset line folds back
+				-- on itself: end the run where it stops moving forward.
+				local last = run[#run]
+				if last and (ground - last):Dot(sample.forward) < 1 then
+					finish()
+				end
 				table.insert(run, ground)
 				if #run * spacing >= W.TrainLength then
 					finish()
@@ -1054,7 +1066,16 @@ local function buildTrain(samples: { Sample }, half: number)
 	local railTop = {}
 	for i, point in points do
 		railTop[i] = point + Vector3.new(0, 2.1, 0) -- the rails' top face (ballast 1.6 + rail 0.5)
+		-- The track is all detail parts (fits() can't see it), so reserve it densely, gaps included.
 		remember(point.X, point.Z, 8)
+		local nextPoint = points[i + 1]
+		if nextPoint then
+			local gap = (nextPoint - point).Magnitude
+			for k = 1, math.floor(gap / 8) do
+				local between = point:Lerp(nextPoint, k * 8 / gap)
+				remember(between.X, between.Z, 8)
+			end
+		end
 	end
 	-- Merge straight runs into long parts (fewer parts), like the road builder does.
 	local i = 1
@@ -1227,7 +1248,7 @@ local function extendRiver()
 end
 
 local function buildTerrain(samples: { Sample })
-	if not W.TerrainHills then
+	if not (W.TerrainHills or W.TerrainGround) then
 		return
 	end
 	local terrain = workspace.Terrain
@@ -1286,15 +1307,33 @@ local function buildTerrain(samples: { Sample })
 	-- Level with the old Ground top, 0.3 under the asphalt's top, so props and buildings stand on it
 	-- and the road never shows terrain through it.
 	local topY = groundY
+	local function fillRect(x0: number, x1: number, z0: number, z1: number)
+		if x1 - x0 >= 4 and z1 - z0 >= 4 then
+			terrain:FillBlock(CFrame.new((x0 + x1) / 2, topY - 4, (z0 + z1) / 2), Vector3.new(x1 - x0, 8, z1 - z0), Enum.Material.Grass)
+		end
+	end
 	local apron = 1200
 	local tile = 400
-	for x = minX - apron, maxX + apron - 1, tile do
-		for z = minZ - apron, maxZ + apron - 1, tile do
-			local inside = x >= minX and x + tile <= maxX and z >= minZ and z + tile <= maxZ
-			if terrainGround or not inside then
-				local tileCentre = Vector3.new(x + tile / 2, topY - 4, z + tile / 2)
-				if clear(Vector3.new(tileCentre.X, groundY, tileCentre.Z), tile * 0.71) then
-					terrain:FillBlock(CFrame.new(tileCentre), Vector3.new(tile, 8, tile), Enum.Material.Grass)
+	if terrainGround or W.TerrainHills then
+		for x = minX - apron, maxX + apron - 1, tile do
+			for z = minZ - apron, maxZ + apron - 1, tile do
+				local x1, z1 = x + tile, z + tile
+				local overlapsGround = x < maxX and x1 > minX and z < maxZ and z1 > minZ
+				local centre = Vector3.new(x + tile / 2, groundY, z + tile / 2)
+				if terrainGround and overlapsGround then
+					-- Under our own (soon hidden) Ground: always fill, or it would leave a hole.
+					fillRect(x, x1, z, z1)
+				elseif W.TerrainHills and clear(centre, tile * 0.71) then
+					-- The apron out to the mountains: only the part of the tile outside the ground box,
+					-- so a map that keeps its own ground isn't covered.
+					if overlapsGround then
+						fillRect(x, math.min(x1, minX), z, z1)
+						fillRect(math.max(x, maxX), x1, z, z1)
+						fillRect(math.max(x, minX), math.min(x1, maxX), z, math.min(z1, minZ))
+						fillRect(math.max(x, minX), math.min(x1, maxX), math.max(z, maxZ), z1)
+					else
+						fillRect(x, x1, z, z1)
+					end
 				end
 				task.wait()
 			end
@@ -1320,12 +1359,40 @@ local function buildTerrain(samples: { Sample })
 			dataFolder:SetAttribute("RiverY", topY - 2)
 		end
 	end
-	-- Rolling hills just past the edge of the ground.
-	-- (Balls sit mostly above ground: a buried half would cost voxels nobody sees.)
+	if not W.TerrainHills then
+		return
+	end
+	-- Hills and mountains stay off the river (boats sail all the way to its ends) and off our own
+	-- props and landmarks: a hill is pushed further out until its ground circle misses them.
+	local riverA = dataFolder and dataFolder:GetAttribute("RiverA")
+	local riverB = dataFolder and dataFolder:GetAttribute("RiverB")
+	local riverHalf = ((dataFolder and dataFolder:GetAttribute("RiverWidth")) or 0) / 2
+	local function nearRiver(point: Vector3, radius: number): boolean
+		if typeof(riverA) ~= "Vector3" or typeof(riverB) ~= "Vector3" then
+			return false
+		end
+		local a, b = Vector3.new(riverA.X, 0, riverA.Z), Vector3.new(riverB.X, 0, riverB.Z)
+		local p = Vector3.new(point.X, 0, point.Z)
+		local ab = b - a
+		local t = math.clamp((p - a):Dot(ab) / math.max(ab:Dot(ab), 1), 0, 1)
+		return (p - (a + ab * t)).Magnitude < radius + riverHalf + 20
+	end
+	local function placeBall(t: number, r: number, sink: number, shares: { number }): (Vector3?, Vector3?)
+		local footprint = r * math.sqrt(1 - sink * sink)
+		for _, share in shares do
+			local point, out = perimeterPoint(t, share)
+			if clear(point, footprint) and not nearRiver(point, footprint) and not ownClash(point.X, point.Z, footprint) then
+				return point, out
+			end
+		end
+		return nil, nil
+	end
+	-- Rolling hills just past the edge of the ground. (Balls sit mostly above ground: a buried half
+	-- would cost voxels nobody sees.)
 	for k = 1, W.HillCount do
 		local r = rng:NextNumber(80, 160)
-		local point, out = perimeterPoint((k + rng:NextNumber(-0.3, 0.3)) / W.HillCount, r * 0.35)
-		if clear(point, r * 0.9) then
+		local point, out = placeBall((k + rng:NextNumber(-0.3, 0.3)) / W.HillCount, r, 0.45, { r * 0.35, r * 0.6, r * 0.9 })
+		if point and out then
 			terrain:FillBall(point - Vector3.new(0, r * 0.45, 0), r, Enum.Material.Grass)
 			if r > 130 and rng:NextNumber() < 0.5 then
 				terrain:FillBall(point + out * r * 0.2 + Vector3.new(0, r * 0.2, 0), r * 0.4, Enum.Material.Rock)
@@ -1336,8 +1403,8 @@ local function buildTerrain(samples: { Sample })
 	-- Far mountains with snowy tops, for the skyline.
 	for k = 1, W.MountainCount do
 		local r = rng:NextNumber(180, 270)
-		local point = perimeterPoint((k + rng:NextNumber(-0.35, 0.35)) / W.MountainCount, apron - r * 0.9)
-		if clear(point, r) then
+		local point = placeBall((k + rng:NextNumber(-0.35, 0.35)) / W.MountainCount, r, 0.25, { apron - r * 0.9 })
+		if point then
 			local c = point - Vector3.new(0, r * 0.25, 0)
 			terrain:FillBall(c, r, Enum.Material.Rock)
 			terrain:FillBall(c + Vector3.new(0, r * 0.75, 0), r * 0.3, Enum.Material.Snow)
@@ -1409,29 +1476,34 @@ function WorldBuilder.hideInBox(cframe: CFrame, size: Vector3, seconds: number)
 	if not worldFolder or not worldFolder.Parent then
 		return
 	end
-	local params = OverlapParams.new()
-	params.FilterType = Enum.RaycastFilterType.Include
-	params.FilterDescendantsInstances = { worldFolder }
+	-- A pivot and extents test over our own props, not a spatial query: most of their parts are
+	-- details with CanQuery off, which queries never return. Landmarks and the rail line are too big
+	-- to hide, so only props and roadside furniture (Scenery / Roadside) are.
+	local inverse = cframe:Inverse()
 	local models = {}
-	for _, p in workspace:GetPartBoundsInBox(cframe, size, params) do
-		-- The whole prop goes, not just the part in the way. Landmarks and the rail line are too big
-		-- to hide, so only props and roadside furniture (Scenery / Roadside folders) are.
-		local m = p:FindFirstAncestorWhichIsA("Model")
-		while m and m.Parent and m.Parent:IsA("Model") do
-			m = m.Parent
-		end
-		if m and m.Parent and (m.Parent.Name == "Scenery" or m.Parent.Name == "Roadside") then
-			models[m] = true
+	for _, name in { "Scenery", "Roadside" } do
+		local f = worldFolder:FindFirstChild(name)
+		if f then
+			for _, m in f:GetChildren() do
+				if m:IsA("Model") then
+					local box, extents = m:GetBoundingBox()
+					local reach = math.max(extents.X, extents.Z) / 2
+					local rel = inverse * box.Position
+					if math.abs(rel.X) < size.X / 2 + reach and math.abs(rel.Z) < size.Z / 2 + reach and math.abs(rel.Y) < size.Y / 2 + extents.Y then
+						table.insert(models, m)
+					end
+				end
+			end
 		end
 	end
 	local hidden = {}
-	for m in models do
+	for _, m in models do
 		for _, d in m:GetDescendants() do
 			if d:IsA("BasePart") and d.Transparency < 1 then
 				table.insert(hidden, { d, d.Transparency })
 				d.Transparency = 1
-			elseif d:IsA("SurfaceGui") and d.Enabled then
-				table.insert(hidden, { d, "gui" })
+			elseif (d:IsA("SurfaceGui") or d:IsA("ParticleEmitter")) and d.Enabled then
+				table.insert(hidden, { d, "enabled" })
 				d.Enabled = false
 			end
 		end
@@ -1440,7 +1512,7 @@ function WorldBuilder.hideInBox(cframe: CFrame, size: Vector3, seconds: number)
 		for _, entry in hidden do
 			local inst = entry[1]
 			if inst.Parent then
-				if entry[2] == "gui" then
+				if entry[2] == "enabled" then
 					inst.Enabled = true
 				else
 					inst.Transparency = entry[2]
