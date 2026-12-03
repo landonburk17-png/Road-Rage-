@@ -253,8 +253,9 @@ local function buildHelicopter()
 end
 
 local function runHelicopter()
+	-- Built at the origin and left unparented: the Heartbeat below parents it in the same step that
+	-- moves it, so it's never drawn at (0, 0, 0).
 	local m, rotor, rotor2, tailRotor, spot, beacon, carrier = buildHelicopter()
-	m.Parent = folder
 	local centre = camera.CFrame.Position
 	local angle = 0
 	local rotorAngle = 0
@@ -303,7 +304,8 @@ end
 
 local function runBirds(count: number)
 	for _ = 1, count do
-		local m = newModel("Birds", folder)
+		-- Unparented until the Heartbeat places it (see runHelicopter).
+		local m = newModel("Birds")
 		local birds = {}
 		for k = 1, rng:NextInteger(5, 9) do
 			local left = newPart(m, "Wing", Vector3.new(1.4, 0.15, 0.6), CFrame.new(), DARK)
@@ -375,6 +377,7 @@ local function buildTrain(cars: number): { Model }
 			light.Angle = 50
 			light.Brightness = 3
 			light.Name = "Beam"
+			light.Enabled = false -- the Heartbeat turns it on at night
 			light.Parent = lamp
 		end
 		m.PrimaryPart = body
@@ -405,8 +408,9 @@ local function runTrains()
 			if near and overMap() then
 				local cars = buildTrain(rng:NextInteger(4, 6))
 				local trainFolder = newModel("Train", folder)
+				-- Cars stay unparented until the Heartbeat places them on the track (they're built at
+				-- the origin, which is in view of the jam).
 				for _, car in cars do
-					car.Parent = trainFolder
 					if night() then
 						local windows = car:FindFirstChild("Windows")
 						if windows and windows:IsA("BasePart") then

@@ -696,7 +696,10 @@ function WorldController.start()
 				if isNight then
 					local list = {}
 					for p in lamps do
-						table.insert(list, p)
+						-- A lamp hidden for a passing Freight Train (WorldBuilder.hideInBox) gives no light.
+						if p.Transparency < 1 then
+							table.insert(list, p)
+						end
 					end
 					lightClosest(list, lampLights, math.floor(W.NightLights * quality()), makeLampLight)
 					lightClosest(headlightParts(), carLights, math.floor(W.NightCarLights * quality()), makeHeadlight)

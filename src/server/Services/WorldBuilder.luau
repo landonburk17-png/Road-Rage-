@@ -134,11 +134,13 @@ local function glow(p: BasePart, nightColor: Color3?)
 end
 
 -- Text on one face of a part. LightInfluence 0 keeps it readable at night, like a lit sign.
-local function signText(target: BasePart, face: Enum.NormalId, text: string, color: Color3?, font: Enum.Font?, maxDistance: number?): TextLabel
+local function signText(target: BasePart, face: Enum.NormalId, text: string, color: Color3?, font: Enum.Font?, maxDistance: number?, pixelsPerStud: number?): TextLabel
 	local gui = Instance.new("SurfaceGui")
 	gui.Face = face
 	gui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
-	gui.PixelsPerStud = 16
+	-- TextScaled stops at font size 100, so a big board needs fewer pixels per stud for its
+	-- letters to fill it (100 px at 16 per stud is only 6 studs tall).
+	gui.PixelsPerStud = pixelsPerStud or 16
 	gui.LightInfluence = 0
 	gui.MaxDistance = maxDistance or 700 -- 0 = always drawn (landmarks on the skyline)
 	local label = Instance.new("TextLabel")
@@ -430,7 +432,8 @@ PROPS.House = {
 		window(m, base * CFrame.new(w * 0.22, h * 0.55, -d / 2 - 0.1), Vector3.new(4, 3, 0.3))
 		window(m, base * CFrame.new(-w * 0.2, h * 0.8, -d / 2 - 0.1), Vector3.new(3, 1.6, 0.3))
 		if rng:NextNumber() < 0.5 then
-			detail(newPart(m, "Chimney", Vector3.new(2, 6, 2), base * CFrame.new(w * 0.3, h + 3, d * 0.15), Color3.fromRGB(150, 80, 65), Enum.Material.Brick))
+			-- Tall enough to clear the roof's slope (the ridge is up to h + 9.1).
+			detail(newPart(m, "Chimney", Vector3.new(2, 10, 2), base * CFrame.new(w * 0.3, h + 5, d * 0.15), Color3.fromRGB(150, 80, 65), Enum.Material.Brick))
 		end
 	end,
 }
@@ -785,8 +788,9 @@ LANDMARKS.WindFarm = {
 	radius = 60,
 	height = 140,
 	build = function(m: Model, base: CFrame)
+		-- The outer two share a rotor plane, so they're 88 apart: each blade reaches 39.6 at scale 1.8.
 		for k = -1, 1 do
-			local spot = base * CFrame.new(k * 38, 0, k * k * 14)
+			local spot = base * CFrame.new(k * 44, 0, k * k * 14)
 			local ground = groundAt(spot.Position.X, spot.Position.Z, base.Position.Y)
 			if ground then
 				turbine(m, CFrame.new(ground) * base.Rotation, 1.8)
@@ -806,7 +810,7 @@ LANDMARKS.HillSign = {
 		local board = newPart(m, "Letters", Vector3.new(120, 22, 0.6), base * CFrame.new(0, 18, 0), WHITE)
 		board.Transparency = 1
 		board.CanCollide = false
-		signText(board, Enum.NormalId.Front, WorldCatalog.Text.HillSign, WHITE, Enum.Font.LuckiestGuy, 0)
+		signText(board, Enum.NormalId.Front, WorldCatalog.Text.HillSign, WHITE, Enum.Font.LuckiestGuy, 0, 4)
 		-- A radio mast behind it, with a blinking light on top.
 		local mastBase = base * CFrame.new(42, 0, 34)
 		newPart(m, "Mast", Vector3.new(2, 120, 2), mastBase * CFrame.new(0, 60, 0), Color3.fromRGB(200, 60, 50), Enum.Material.Metal)
@@ -1523,6 +1527,9 @@ end
 
 -- Hides our scenery inside a box for a while (the paid Freight Train sweeps a corridor across the
 -- land beside the road; it would otherwise drive through houses). Server-side, so everyone sees it.
+local hideCount: { [Instance]: number } = {}
+local hideOriginal: { [Instance]: any } = {}
+
 function WorldBuilder.hideInBox(cframe: CFrame, size: Vector3, seconds: number)
 	if not worldFolder or not worldFolder.Parent then
 		return
@@ -1547,26 +1554,43 @@ function WorldBuilder.hideInBox(cframe: CFrame, size: Vector3, seconds: number)
 			end
 		end
 	end
+	-- Overlapping calls (two Freight Trains through the same corridor) share a count per thing,
+	-- so the first train's timer doesn't bring a house back in front of the second train.
 	local hidden = {}
 	for _, m in models do
 		for _, d in m:GetDescendants() do
-			if d:IsA("BasePart") and d.Transparency < 1 then
-				table.insert(hidden, { d, d.Transparency })
+			local count = hideCount[d]
+			if count then
+				hideCount[d] = count + 1
+				table.insert(hidden, d)
+			elseif d:IsA("BasePart") and d.Transparency < 1 then
+				hideOriginal[d] = d.Transparency
+				hideCount[d] = 1
 				d.Transparency = 1
+				table.insert(hidden, d)
 			elseif (d:IsA("SurfaceGui") or d:IsA("ParticleEmitter")) and d.Enabled then
-				table.insert(hidden, { d, "enabled" })
+				hideOriginal[d] = "enabled"
+				hideCount[d] = 1
 				d.Enabled = false
+				table.insert(hidden, d)
 			end
 		end
 	end
 	task.delay(seconds, function()
-		for _, entry in hidden do
-			local inst = entry[1]
-			if inst.Parent then
-				if entry[2] == "enabled" then
-					inst.Enabled = true
-				else
-					inst.Transparency = entry[2]
+		for _, inst in hidden do
+			local count = (hideCount[inst] or 1) - 1
+			if count > 0 then
+				hideCount[inst] = count
+			else
+				local original = hideOriginal[inst]
+				hideCount[inst] = nil
+				hideOriginal[inst] = nil
+				if inst.Parent then
+					if original == "enabled" then
+						(inst :: any).Enabled = true
+					elseif typeof(original) == "number" then
+						(inst :: BasePart).Transparency = original
+					end
 				end
 			end
 		end
