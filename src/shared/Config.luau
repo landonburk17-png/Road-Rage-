@@ -291,7 +291,7 @@ Config.Match = {
 
 -- The party lobby (LobbyService, LobbyController): the start menu. You join into a private garage
 -- bay with your car parked on show, gather a party (invites, Roblox Party, game invites), get READY,
--- and the party drives into the jam together, side by side. Off = straight into the jam as before.
+-- and the party drives into the jam together. Off = straight into the jam as before.
 Config.Lobby = {
 	Enabled = true,
 	MaxParty = 4, -- players per party (and parking spots per bay)
@@ -311,6 +311,10 @@ Config.Lobby = {
 	FollowGameInvites = true, -- a friend who joins through your 📨 game invite lands in your party
 	GameInviteWindow = 600, -- seconds after you open the 📨 prompt that a friend's invite join still counts
 	-- Driving out
+	-- Landon (2026-12-03): to be together you ride in your friend's car; drive your own and you have
+	-- to find them in the server. false = own cars join the jam wherever there's room, like anyone.
+	-- true = own cars are placed right beside the party.
+	OwnCarsTogether = false,
 	TrackWait = 4, -- seconds to wait for the first car to be tracked before the rest pull in beside it
 	DriveStagger = 0.35, -- seconds between each party member pulling in
 	-- Emotes (the non-voice way to talk in the lobby). Emoji 12.0 or older only.

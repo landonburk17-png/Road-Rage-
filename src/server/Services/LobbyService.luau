@@ -2,7 +2,7 @@
 	LobbyService: the party lobby, the game's start menu.
 
 	You join into a private garage bay with your car parked on show. You gather a party there,
-	get READY, and the whole party drives into the jam together, side by side. Like a hangout
+	get READY, and the whole party drives into the jam together. Like a hangout
 	game's lobby: a little privacy before the traffic swallows you.
 
 	How it works
@@ -434,6 +434,11 @@ end
 -- are still being tracked; joins the jam on its own if nobody is there to pull up beside.
 local function placeDriver(driver: Player, placed: { Player }): boolean
 	leaveLobby(driver) -- released only now: until here they stay parked, held and on the lobby screen
+	if not LC.OwnCarsTogether then
+		-- Your own car goes wherever the jam has room: to be with your friends, ride in their car,
+		-- or find them out there.
+		return driver.Parent == Players and JamService.join(driver)
+	end
 	local deadline = os.clock() + LC.TrackWait
 	repeat
 		for _, buddy in placed do
@@ -623,7 +628,7 @@ local function answer(player: Player, fromId: any, accepted: boolean)
 	if inLobby[player] then
 		notice(player, "🎉 You joined " .. party.leader.DisplayName .. "'s party")
 	elseif party.bay then
-		notice(player, "🎉 You joined the party. They'll pull in beside you when they drive")
+		notice(player, if LC.OwnCarsTogether then "🎉 You joined the party. They'll pull in beside you when they drive" else "🎉 You joined the party")
 	end
 end
 
