@@ -76,7 +76,7 @@ end
 
 -- In a car: can be matched and moved.
 local function eligible(player: Player): boolean
-	return VehicleService.getVehicle(player) ~= nil
+	return VehicleService.getVehicle(player) ~= nil and not JamService.isHeld(player) -- not in the party lobby
 end
 
 local function partnerOf(match, player: Player): Player
@@ -557,6 +557,9 @@ local function setSeeking(player: Player, on: any)
 			toast(player, "🔍 Stopped looking. The jam is still full of people, though.")
 		end
 		return
+	end
+	if JamService.isHeld(player) then
+		return -- in the party lobby: matching starts once they're in traffic
 	end
 	if JamService.canSocialise(player) == false then
 		-- No voice and Roblox chat is off for this account: a match would have nobody to talk to.

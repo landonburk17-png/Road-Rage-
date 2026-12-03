@@ -37,9 +37,6 @@ local CarCatalog = require(Shared:WaitForChild("CarCatalog"))
 local Remotes = require(Shared:WaitForChild("Remotes"))
 local RateLimiter = require(script.Parent.Parent:WaitForChild("Util"):WaitForChild("RateLimiter"))
 local CarRig = require(script.Parent:WaitForChild("CarRig"))
--- Optional: the commute race may be switched off or removed.
-local commuteModule = script.Parent:FindFirstChild("CommuteService")
-local CommuteService = if commuteModule then require(commuteModule) :: any else nil
 local JamService = require(script.Parent:WaitForChild("JamService"))
 local TrafficService = require(script.Parent:WaitForChild("TrafficService"))
 local VehicleService = require(script.Parent:WaitForChild("VehicleService"))
@@ -65,6 +62,7 @@ local invites: { [Player]: { [number]: { party: Party, expires: number } } } = {
 local declinedUntil: { [Player]: { [number]: number } } = {} -- [target][inviter UserId] = os.clock()
 local lastInvite: { [Player]: { [number]: number } } = {} -- [inviter][target UserId] = os.clock()
 local lastPark: { [Player]: number } = {}
+local invitePrompted: { [Player]: number } = {} -- os.clock() they last opened the 📨 game-invite prompt
 local driving: { [Party]: boolean } = {} -- a party pulling into the jam right now
 local usedBays: { [number]: Party } = {}
 local builtBays: { [number]: Model } = {}
@@ -414,77 +412,120 @@ local function waitForTrack(player: Player, seconds: number): boolean
 	return TrafficService.getTrack(player) ~= nil
 end
 
--- Pull `drivers` (all in the lobby) into the jam: beside `anchor` if a member is already driving,
--- otherwise the first driver joins the jam and the rest pull in beside them.
+-- Back into the garage (a placement that didn't work out): parked again, with a word on why.
+local function backToLobby(player: Player, message: string?)
+	if player.Parent ~= Players or inLobby[player] then
+		return
+	end
+	inLobby[player] = true
+	local party = partyOf[player]
+	if party then
+		party.ready[player] = false
+		claimBay(party)
+	end
+	markVoiceDirty()
+	if message then
+		notice(player, message)
+	end
+end
+
+-- Puts one driver into the jam beside a party car that's already there, retrying while those cars
+-- are still being tracked; joins the jam on its own if nobody is there to pull up beside.
+local function placeDriver(driver: Player, placed: { Player }): boolean
+	leaveLobby(driver) -- released only now: until here they stay parked, held and on the lobby screen
+	local deadline = os.clock() + LC.TrackWait
+	repeat
+		for _, buddy in placed do
+			if buddy.Parent == Players and TrafficService.getTrack(buddy) and JamService.placeBeside(driver, buddy) then
+				return true
+			end
+		end
+		if #placed == 0 then
+			break
+		end
+		task.wait(0.25)
+	until os.clock() >= deadline or driver.Parent ~= Players
+	return driver.Parent == Players and JamService.join(driver)
+end
+
+-- Pull `drivers` (all in the lobby, all with a car) into the jam: beside a party member who's already
+-- driving, otherwise the first driver joins the jam and the rest pull in beside them. Each driver
+-- stays parked in the garage until their own turn, and anyone it couldn't place goes back there.
 local function driveOut(party: Party, drivers: { Player })
 	driving[party] = true
-	for _, driver in drivers do
-		leaveLobby(driver)
-	end
 	task.spawn(function()
-		local placed = {}
-		local anchor = jamAnchor(party)
-		local queue = table.clone(drivers)
-		if not anchor then
-			local first = table.remove(queue, 1)
-			if first and JamService.join(first) and waitForTrack(first, LC.TrackWait) then
+		local seated: { [Player]: boolean } = {}
+		local ok, err = pcall(function()
+			local placed = {}
+			local anchor = jamAnchor(party)
+			local queue = table.clone(drivers)
+			if anchor then
+				table.insert(placed, anchor)
+			else
+				local first = table.remove(queue, 1)
+				if not first then
+					return
+				end
+				leaveLobby(first)
+				if not JamService.join(first) then
+					-- The road couldn't take them (it happens while the traffic is still loading):
+					-- everyone back to the garage, together, to try again.
+					backToLobby(first, "🚧 The road is packed! Try DRIVE again in a moment")
+					for _, driver in queue do
+						if driver.Parent == Players then
+							notice(driver, "🚧 The road is packed! Try DRIVE again in a moment")
+						end
+					end
+					return
+				end
 				anchor = first
 				table.insert(placed, first)
-			elseif first and first.Parent == Players and not TrafficService.getTrack(first) then
-				-- The road couldn't take them (it happens while the traffic is still loading): back
-				-- to the garage, everyone together, to try again.
-				for _, driver in drivers do
-					if driver.Parent == Players and not TrafficService.getTrack(driver) then
-						inLobby[driver] = true
-						local p = partyOf[driver]
-						if p then
-							claimBay(p)
-						end
-						notice(driver, "🚧 The road is packed! Try DRIVE again in a moment")
-					end
+				waitForTrack(first, LC.TrackWait)
+			end
+			-- Members who chose to ride along go to the seating service, in the anchor's car.
+			local riders, own = {}, {}
+			for _, driver in queue do
+				if rideHandler and party.ride[driver] and anchor and driver.Parent == Players then
+					table.insert(riders, driver)
+				else
+					table.insert(own, driver)
 				end
-				markVoiceDirty()
-				driving[party] = nil
-				return
 			end
-		else
-			table.insert(placed, anchor)
-		end
-		-- Members who chose to ride along go to the seating service, in the anchor's car.
-		local riders, own = {}, {}
-		for _, driver in queue do
-			if rideHandler and party.ride[driver] and anchor then
-				table.insert(riders, driver)
-			else
-				table.insert(own, driver)
-			end
-		end
-		if #riders > 0 and anchor then
-			local ok, seated = pcall(rideHandler :: any, anchor, riders)
-			if not ok or seated ~= true then
+			if #riders > 0 and anchor then
 				for _, rider in riders do
-					table.insert(own, rider) -- couldn't seat them: their own cars pull in beside
+					leaveLobby(rider)
 				end
-			end
-		end
-		queue = own
-		for _, driver in queue do
-			if driver.Parent == Players then
-				task.wait(LC.DriveStagger)
-				local done = false
-				for _, buddy in placed do
-					if buddy.Parent == Players and TrafficService.getTrack(buddy) and JamService.placeBeside(driver, buddy) then
-						done = true
-						break
+				local okRide, result = pcall(rideHandler :: any, anchor, riders)
+				if okRide and result == true then
+					for _, rider in riders do
+						seated[rider] = true
+					end
+				else
+					if not okRide then
+						warn("[RoadRage] Ride handler failed: " .. tostring(result))
+					end
+					for _, rider in riders do
+						table.insert(own, rider) -- couldn't seat them: their own cars pull in beside
 					end
 				end
-				if not done then
-					done = JamService.join(driver)
+			end
+			for _, driver in own do
+				if driver.Parent == Players then
+					task.wait(LC.DriveStagger)
+					if placeDriver(driver, placed) then
+						table.insert(placed, driver)
+					end
 				end
-				if done then
-					waitForTrack(driver, 1.5)
-					table.insert(placed, driver)
-				end
+			end
+		end)
+		if not ok then
+			warn("[RoadRage] Party drive failed: " .. tostring(err))
+		end
+		-- Nobody is left between the garage and the road: anyone not in traffic (and not riding
+		-- along in a party car) goes back to the garage.
+		for _, driver in drivers do
+			if not seated[driver] and not inLobby[driver] and not waitForTrack(driver, 1.5) then
+				backToLobby(driver, "🚧 Couldn't find you a gap. Try DRIVE again")
 			end
 		end
 		driving[party] = nil
@@ -519,6 +560,10 @@ local function invite(player: Player, targetId: any)
 	if talk == nil then
 		notice(player, "Checking... try that invite again in a second")
 		return
+	end
+	local waitingFor = invites[target] and invites[target][player.UserId]
+	if waitingFor and waitingFor.expires > now then
+		return -- one invite at a time: the card is still up
 	end
 	mine[target.UserId] = now
 	local declined = declinedUntil[target]
@@ -560,12 +605,14 @@ local function answer(player: Player, fromId: any, accepted: boolean)
 		return
 	end
 	local party = entry.party
-	if os.clock() > entry.expires or parties[party.id] ~= party then
+	-- Still the inviter's party (they may have left it since), and nobody mid-drive switches.
+	if os.clock() > entry.expires or parties[party.id] ~= party or not inviter or partyOf[inviter] ~= party then
 		notice(player, "That invite ran out")
 		return
 	end
-	if CommuteService and CommuteService.getRunInfo and CommuteService.getRunInfo(player).state ~= "none" then
-		notice(player, "Finish your commute first ⏱️")
+	local current = partyOf[player]
+	if current and driving[current] then
+		notice(player, "You're pulling into traffic. Try again in a moment")
 		return
 	end
 	if not joinParty(player, party) then
@@ -614,6 +661,12 @@ local function drive(player: Player, solo: boolean)
 			return
 		end
 	end
+	for _, member in drivers do
+		if not VehicleService.getVehicle(member) then
+			notice(player, "Waiting for " .. member.DisplayName .. "'s car 🚗")
+			return
+		end
+	end
 	driveOut(party, drivers)
 end
 
@@ -655,6 +708,8 @@ local function onAction(player: Player, action: any, arg: any)
 				end
 			end
 		end
+	elseif action == "prompted" then
+		invitePrompted[player] = os.clock() -- they opened the 📨 game-invite prompt (see followInvite)
 	elseif action == "drive" or action == "solo" then
 		drive(player, action == "solo")
 	end
@@ -663,6 +718,21 @@ end
 --------------------------------------------------------------------------------------------------
 -- Joining the server
 --------------------------------------------------------------------------------------------------
+
+-- JamService.canTalk, waiting a few seconds for Roblox's answer instead of guessing.
+local function waitForTalk(a: Player, b: Player): boolean
+	for _ = 1, 20 do
+		local answer = JamService.canTalk(a, b)
+		if answer ~= nil then
+			return answer
+		end
+		if a.Parent ~= Players or b.Parent ~= Players then
+			return false
+		end
+		task.wait(0.5)
+	end
+	return false
+end
 
 -- Same Roblox Party (Player.PartyId, readable on the server only) -> same lobby party.
 local function groupRobloxParty(player: Player)
@@ -676,14 +746,18 @@ local function groupRobloxParty(player: Player)
 	for _, other in Players:GetPlayers() do
 		local party = partyOf[other]
 		if other ~= player and robloxParty[other] == partyId and party and #party.members < LC.MaxParty then
-			joinParty(player, party)
+			-- Same rule as an invite: only people Roblox lets chat with each other share a party.
+			if waitForTalk(player, other) and player.Parent == Players and partyOf[other] == party then
+				joinParty(player, party)
+			end
 			return
 		end
 	end
 end
 
 -- A friend who joined through a game invite ("party:<userId>" launch data) lands in that party.
--- Launch data comes from the joining client, so it only ever puts someone in a FRIEND's party.
+-- Launch data comes from the joining client (anyone can write a link with it), so it only counts
+-- when the inviter opened the game-invite prompt in the last few minutes, and only for a FRIEND.
 local function followInvite(player: Player)
 	local ok, joinData = pcall(function()
 		return player:GetJoinData()
@@ -698,6 +772,9 @@ local function followInvite(player: Player)
 	if not inviter or not party or partyOf[player] == party then
 		return
 	end
+	if os.clock() - (invitePrompted[inviter] or -math.huge) > LC.GameInviteWindow then
+		return
+	end
 	local isFriend = false
 	for _ = 1, 3 do
 		local okFriend, result = pcall(function()
@@ -709,7 +786,7 @@ local function followInvite(player: Player)
 		end
 		task.wait(1)
 	end
-	if isFriend and player.Parent == Players and joinParty(player, party) then
+	if isFriend and waitForTalk(player, inviter) and player.Parent == Players and partyOf[inviter] == party and joinParty(player, party) then
 		notice(player, "🎉 You joined " .. party.leader.DisplayName .. "'s party")
 	end
 end
@@ -719,7 +796,7 @@ local function onPlayerAdded(player: Player)
 	newParty(player)
 	markVoiceDirty()
 	if LC.AutoGroupRobloxParty then
-		groupRobloxParty(player)
+		task.spawn(groupRobloxParty, player)
 	end
 	if LC.FollowGameInvites then
 		task.spawn(followInvite, player)
@@ -729,7 +806,7 @@ end
 local function onPlayerRemoving(player: Player)
 	removeFromParty(player)
 	inLobby[player], robloxParty[player], invites[player] = nil, nil, nil
-	declinedUntil[player], lastInvite[player], lastPark[player] = nil, nil, nil
+	declinedUntil[player], lastInvite[player], lastPark[player], invitePrompted[player] = nil, nil, nil, nil
 	for _, pending in invites do
 		pending[player.UserId] = nil
 	end
@@ -856,18 +933,19 @@ function LobbyService.start()
 			if player.Parent ~= Players then
 				continue
 			end
-			if TrafficService.getTrack(player) then
-				-- Something put them on a road (a commute start, a respawn on the road): they've left.
-				leaveLobby(player)
-			else
-				park(player, now)
-			end
+			-- Only a drive leaves the lobby. A car that turns up anywhere else (a fresh spawn or a
+			-- respawn on the host's spawn slots, even one on a lane) is put back on its spot.
+			park(player, now)
 		end
 		-- Expired invites
 		for target, pending in invites do
 			for fromId, entry in pending do
 				if now > entry.expires then
+					-- Ignored is a quiet "no": that inviter waits as long as after a decline.
 					pending[fromId] = nil
+					local declined = declinedUntil[target] or {}
+					declinedUntil[target] = declined
+					declined[fromId] = now + LC.DeclineCooldown
 				end
 			end
 			if next(pending) == nil then

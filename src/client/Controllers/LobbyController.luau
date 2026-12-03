@@ -566,8 +566,13 @@ local function drawInvites(state)
 		end
 	end
 	local full = #state.members >= state.max
+	-- Friend answers first, then sort on that snapshot (the cache can change while a lookup runs).
+	local friendOf = {}
+	for _, o in others do
+		friendOf[o.userId] = isFriend(o.userId)
+	end
 	table.sort(others, function(a, b)
-		local fa, fb = isFriend(a.userId), isFriend(b.userId)
+		local fa, fb = friendOf[a.userId], friendOf[b.userId]
 		if fa ~= fb then
 			return fa
 		end
@@ -604,7 +609,7 @@ local function drawInvites(state)
 		face.AnchorPoint = Vector2.new(0, 0.5)
 		face.Position = UDim2.new(0, 0, 0.5, 0)
 		face.Parent = r
-		local friend = isFriend(o.userId)
+		local friend = friendOf[o.userId]
 		rowText(r, o.name, (if friend then "Friend · " else "") .. (if o.lobby then "In a garage" else "In traffic"), 74)
 		if o.invited then
 			local sent = chip("SENT", STEEL, C.Muted)
@@ -814,6 +819,7 @@ local function build()
 	})
 	UI.new("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder, Parent = inviteList })
 	inviteFriends = button("📨 Invite Roblox friends", STEEL, UDim2.new(1, 0, 0, math.floor(S.row * 0.85)), function()
+		send("prompted") -- the server only honours "party:<you>" invite joins for a few minutes after this
 		local ok = pcall(function()
 			local options = Instance.new("ExperienceInviteOptions")
 			options.PromptMessage = "Join my party in Road Rage!"
