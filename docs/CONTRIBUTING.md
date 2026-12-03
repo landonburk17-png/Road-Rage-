@@ -51,11 +51,11 @@ HUD won't be there, so test anything camera or HUD related in the real place.
 4. Press **Play** (F5). Fix every error and every warning that starts with `[RoadRage]`.
 5. Before pushing: `node tools/luau-check/check.js src host` must pass.
 6. Push the branch and open a pull request into `main`. Landon reviews and merges it. Landon's PC
-   pulls `main` automatically, so a merged PR shows up in his Studio within a minute.
+   pulls `main` automatically, so a merged PR shows up in Landon's Studio within a minute.
 
 ## 4. Collaboration rules
 
-Landon and his own Claude sessions change this repo every day. These rules keep both sides from
+Landon and Landon's own Claude sessions change this repo every day. These rules keep both sides from
 breaking each other.
 
 - **Always a branch and a pull request.** Never push to `main`. Keep PRs small: one feature, or one
