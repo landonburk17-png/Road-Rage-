@@ -289,6 +289,37 @@ Config.Match = {
 	MarkerDistance = 700, -- studs from which you can see the 💬 marker over your match's car
 }
 
+-- The party lobby (LobbyService, LobbyController): the start menu. You join into a private garage
+-- bay with your car parked on show, gather a party (invites, Roblox Party, game invites), get READY,
+-- and the party drives into the jam together, side by side. Off = straight into the jam as before.
+Config.Lobby = {
+	Enabled = true,
+	MaxParty = 4, -- players per party (and parking spots per bay)
+	-- Where the garage bays are built: far from the roads and RageCity, so nothing in the world reaches
+	-- them. Bays sit on a grid; the voice filter (not distance) is what keeps a bay private.
+	Origin = Vector3.new(-3000, 1, 3000),
+	BaySpacing = 320, -- studs between bays
+	BayColumns = 6,
+	SlotGap = 15, -- studs between parked cars
+	ParkTolerance = 8, -- studs off its spot before a parked car is put back
+	Repark = 1, -- seconds between put-backs (a car that keeps slipping isn't teleported every tick)
+	-- Invites
+	InviteSeconds = 30, -- an invite expires after this
+	InviteCooldown = 5, -- seconds before you can invite the same player again
+	DeclineCooldown = 60, -- after "No", that inviter can't invite you again for this long
+	AutoGroupRobloxParty = true, -- players in the same Roblox Party (Player.PartyId) start in one party
+	FollowGameInvites = true, -- a friend who joins through your 📨 game invite lands in your party
+	-- Driving out
+	TrackWait = 4, -- seconds to wait for the first car to be tracked before the rest pull in beside it
+	DriveStagger = 0.35, -- seconds between each party member pulling in
+	-- Emotes (the non-voice way to talk in the lobby). Emoji 12.0 or older only.
+	Emotes = { "👋", "😂", "🔥", "⏰", "😡", "🚗" },
+	EmoteSeconds = 2.5,
+	-- Camera on the bay (client): offset from the bay centre, and how far it sways
+	CameraOffset = Vector3.new(0, 11, 44),
+	CameraSway = 4,
+}
+
 Config.Wall = {
 	-- The traffic wall (TrafficService, "Traffic wall" section). On the main road the jam boxes every
 	-- player in: the car in front rolls with the jam (stalls, brake checks and all) and only lets you

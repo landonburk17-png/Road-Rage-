@@ -12,6 +12,7 @@ local AutoDriveService = require(script.Parent:WaitForChild("AutoDriveService"))
 local CommuteService = require(script.Parent:WaitForChild("CommuteService"))
 local DataService = require(script.Parent:WaitForChild("DataService"))
 local JamService = require(script.Parent:WaitForChild("JamService"))
+local LobbyService = require(script.Parent:WaitForChild("LobbyService"))
 local MatchService = require(script.Parent:WaitForChild("MatchService"))
 local RageService = require(script.Parent:WaitForChild("RageService"))
 local SabotageService = require(script.Parent:WaitForChild("SabotageService"))
@@ -44,6 +45,7 @@ function StateService.start()
 					jam = JamService.getState(player), -- neighbours, Drive Away charge, join button
 					match = MatchService.getState(player), -- looking to chat: queue, match, where they are
 					autoDrive = AutoDriveService.getState(player), -- 🚗 Auto Drive on / off, seconds left
+					lobby = LobbyService.getState(player), -- party lobby: in the garage?, party, invites
 				})
 			end
 		end
