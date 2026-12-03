@@ -17,7 +17,7 @@ exactly as before.**
 | | GARAGE buys original cars with `s.cash` | GARAGE buys them with `HostBridge.spendCash` and `unlockCar` (collection cars are unchanged) |
 | | `ability` runs CHAOS | `ability` replies "Chaos abilities moved to the SHOP" |
 | | Its `ProcessReceipt` grants cash packs and **forwards every other product to `SabotageService.processReceipt`** | No handler; the add-on's `SabotageService` owns `ProcessReceipt` and grants cash packs from `Config.Economy.CashPacks` |
-| | | `HostBridge.CashChanged` refreshes its wallet when a commute pays or the shop charges |
+| | | `HostBridge.CashChanged` refreshes its wallet when jam pay lands or the shop charges |
 | `StarterPlayerScripts.RoadRageClient` | Dock: GARAGE · CHAOS · CASH · RESET | Dock: GARAGE · SHOP · CASH · RESET; SHOP opens the add-on shop |
 | | CASH lists `RoadRageConfig.Products` | CASH lists `Config.Economy.CashPacks` |
 
@@ -47,7 +47,7 @@ as `docs/GARAGE.md` describes.
 
 - Join with an account that has an old save: cash = old cash + add-on cash, owned cars are kept. Rejoin: the cash doesn't double.
 - Buy a car in GARAGE: the top-right wallet drops and the car stays owned after a rejoin.
-- Finish a commute: the payout shows in the top-right wallet.
+- Play a minute in the jam: the jam pay shows in the top-right wallet.
 - The dock's SHOP button opens the sabotage shop, and EMP, Launch, Explode and Server Nuke are listed.
 - Explode a second test player within 180 studs: their car blows up and respawns. Try again with them insured: it's blocked and reflected.
 - Server Nuke: 5-second countdown, insured and newly joined players survive.

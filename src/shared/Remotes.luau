@@ -3,11 +3,16 @@
 	Remotes: every network message, named in one place.
 	The server creates them when this module is first required; clients wait for them.
 
-	Server -> client:  State, Standings, Announce, Effect, JamEvent
-	Client -> server:  Honk, VoiceRage, ActivateRage, StartCommute, JamAction, BuyItem (RemoteFunction)
+	Server -> client:  State, Standings (retired), Announce, Effect, JamEvent
+	Client -> server:  Honk, VoiceRage, ActivateRage, StartCommute (retired), JamAction, BuyItem (RemoteFunction)
+	Retired: Standings and StartCommute belonged to the removed commute race. Nothing on the server
+	fires or listens to them; they stay declared until the HUD rewrite (PR #21) stops referencing
+	them, then delete them from EVENTS.
 
 	JamAction carries every jam intent as (action, arg): chat, escape, join, window, snack, balloon,
 	tune, and MatchService's seek / pass. JamEvent carries the jam's and the matchmaker's one-off events.
+	LobbyAction carries every party-lobby intent as (action, arg): invite, accept, decline, ready, kick,
+	leave, emote, drive, solo. LobbyEvent carries invites, emotes and lobby notices.
 
 	Every client -> server message is type-checked and rate-limited on the server.
 ]]
@@ -16,7 +21,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
 local FOLDER_NAME = "RoadRageRemotes"
-local EVENTS = { "State", "Standings", "Announce", "Effect", "Honk", "VoiceRage", "ActivateRage", "StartCommute", "JamAction", "JamEvent" }
+local EVENTS = { "State", "Standings", "Announce", "Effect", "Honk", "VoiceRage", "ActivateRage", "StartCommute", "JamAction", "JamEvent", "LobbyAction", "LobbyEvent" }
 local FUNCTIONS = { "BuyItem" }
 
 local folder: Instance

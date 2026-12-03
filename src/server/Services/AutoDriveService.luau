@@ -23,7 +23,6 @@
 	  really stops.
 
 	Fair play (Config.AutoDrive)
-	  - Never during a commute race: a car that finishes the commute by itself is an AFK payout.
 	  - Turns itself off after MaxMinutes, and can't come back on until the player has driven
 	    themselves again, so nobody idles all night earning the host's driving cash.
 	  - Speed never above MaxSpeed (the jam's crawl) and never above the jam's own speed there.
@@ -50,7 +49,6 @@ local Remotes = require(Shared:WaitForChild("Remotes"))
 
 local Services = script.Parent
 local CarRig = require(Services:WaitForChild("CarRig"))
-local CommuteService = require(Services:WaitForChild("CommuteService"))
 local JamService = require(Services:WaitForChild("JamService"))
 local TrafficService = require(Services:WaitForChild("TrafficService"))
 local VehicleService = require(Services:WaitForChild("VehicleService"))
@@ -117,9 +115,6 @@ local function blocker(player: Player): string?
 	end
 	if not TrafficService.getTrack(player) then
 		return "offroad"
-	end
-	if CommuteService.getRunInfo(player).state == "driving" then
-		return "commute"
 	end
 	if mustDrive[player] then
 		return "drivefirst"

@@ -12,7 +12,7 @@ Config.Debug = false -- prints traffic counts and purchase diagnostics to the Ou
 Config.Map = {
 	RootFolderName = "RoadRage", -- Workspace.RoadRage
 	RoadsFolderName = "Roads", -- Workspace.RoadRage.Roads.<RoadName>.Lane1..LaneN.<waypoint parts 1..N>
-	MainRoadName = "", -- the jam road (commutes, joining, standstills). "" = the road with Main = true, else the first one
+	MainRoadName = "", -- the jam road (joining, matches, standstills). "" = the road with Main = true, else the first one
 	DefaultSpeedLimit = 60, -- used when a lane/road has no SpeedLimit attribute
 	LaneWidth = 14, -- distance between lane centres; a car within 0.75x this of a lane is "in" it
 	-- Where roads join (road attribute Next, or a street ending at another street), NPCs turn along a
@@ -232,7 +232,7 @@ Config.Jam = {
 	StuckRageMultiplier = 0.5, -- everyone crawls in a jam, so crawling fills rage slower
 
 	-- Courtesy: the traffic makes space for you. Drift toward the next lane and the NPC beside you
-	-- there slides over and holds back so you can move around. Racers and paid convoys are excluded.
+	-- there slides over and holds back so you can move around. Paid convoys are excluded.
 	-- With the traffic wall on (Config.Wall), courtesy only helps players it isn't boxing in: off the
 	-- main road, or while their wall is open (a match coming together, Drive Away, a Siren, a Nitro).
 	YieldEnabled = true,
@@ -289,6 +289,37 @@ Config.Match = {
 	MarkerDistance = 700, -- studs from which you can see the 💬 marker over your match's car
 }
 
+-- The party lobby (LobbyService, LobbyController): the start menu. You join into a private garage
+-- bay with your car parked on show, gather a party (invites, Roblox Party, game invites), get READY,
+-- and the party drives into the jam together, side by side. Off = straight into the jam as before.
+Config.Lobby = {
+	Enabled = true,
+	MaxParty = 4, -- players per party (and parking spots per bay)
+	-- Where the garage bays are built: far from the roads and RageCity, so nothing in the world reaches
+	-- them. Bays sit on a grid; the voice filter (not distance) is what keeps a bay private.
+	Origin = Vector3.new(-3000, 1, 3000),
+	BaySpacing = 320, -- studs between bays
+	BayColumns = 6,
+	SlotGap = 15, -- studs between parked cars
+	ParkTolerance = 8, -- studs off its spot before a parked car is put back
+	Repark = 1, -- seconds between put-backs (a car that keeps slipping isn't teleported every tick)
+	-- Invites
+	InviteSeconds = 30, -- an invite expires after this
+	InviteCooldown = 5, -- seconds before you can invite the same player again
+	DeclineCooldown = 60, -- after "No", that inviter can't invite you again for this long
+	AutoGroupRobloxParty = true, -- players in the same Roblox Party (Player.PartyId) start in one party
+	FollowGameInvites = true, -- a friend who joins through your 📨 game invite lands in your party
+	-- Driving out
+	TrackWait = 4, -- seconds to wait for the first car to be tracked before the rest pull in beside it
+	DriveStagger = 0.35, -- seconds between each party member pulling in
+	-- Emotes (the non-voice way to talk in the lobby). Emoji 12.0 or older only.
+	Emotes = { "👋", "😂", "🔥", "⏰", "😡", "🚗" },
+	EmoteSeconds = 2.5,
+	-- Camera on the bay (client): offset from the bay centre, and how far it sways
+	CameraOffset = Vector3.new(0, 11, 44),
+	CameraSway = 4,
+}
+
 Config.Wall = {
 	-- The traffic wall (TrafficService, "Traffic wall" section). On the main road the jam boxes every
 	-- player in: the car in front rolls with the jam (stalls, brake checks and all) and only lets you
@@ -299,8 +330,7 @@ Config.Wall = {
 	--   * DRIVE AWAY / skip, Rage Mode (it flings the wall away too), a Siren, a Nitro
 	-- Two or more players side by side share a POCKET: the lanes open up a bit around them (a few
 	-- lanes wide, PocketLength long), so they can show off their cars, pass snacks and sabotage.
-	-- Racers in a commute are never boxed (the race has to be winnable), and a lane closed ahead
-	-- (single-lane roadwork, a convoy) opens the wall so you can merge round it. Needs Config.Jam.Enabled.
+	-- A lane closed ahead (single-lane roadwork, a convoy) opens the wall so you can merge round it. Needs Config.Jam.Enabled.
 	-- Enabled = false brings back PR 7's courtesy lane-yielding (Config.Jam.Yield*).
 	Enabled = true,
 	MainRoadOnly = true, -- only box players on the main road (not on ramps or downtown streets)
@@ -324,8 +354,8 @@ Config.Wall = {
 	-- bounding boxes, and a car you push on lags its line): the car you lean on stays in the wall
 	ShoulderReach = 8, -- ...or out onto the shoulder after you in an edge lane (Config.Demo.Shoulder)
 	ShoulderMargin = 0.5, -- studs kept between a wall car and the side barrier
-	ShoulderTrackSeconds = 0.5, -- a player who drives onto the shoulder stays tracked in the edge lane (not commute
-	-- racers), whatever their wall is doing, so it closes again round them there
+	ShoulderTrackSeconds = 0.5, -- a player who drives onto the shoulder stays tracked in the edge lane,
+	-- whatever their wall is doing, so it closes again round them there
 
 	-- How wall cars hold their spot. Each one has a slot relative to you and drives to stay in it.
 	Band = 1.5, -- studs of slack around a slot before the car corrects
@@ -341,7 +371,6 @@ Config.Wall = {
 	CaptureRange = 160, -- studs: how far away a car can be picked for a slot
 	ColumnKeepBonus = 12, -- studs: a column keeps its cars unless a car this much closer turns up
 	ColumnClearance = 6, -- no column where another player, a convoy or roadwork is this close to it
-	RacerLookback = 80, -- no column where a commute racer is this close behind it (racers meet normal traffic)
 	BlockedLookahead = 150, -- a lane closed this close ahead opens your wall so you can merge out of it
 	RoadworkFenceSpacing = 5, -- studs between the cones down both edges of a roadwork lane (gaps narrower
 	-- than any car, so nobody slips into the closed lane from the side and drives past the jam in it)...
@@ -453,6 +482,9 @@ Config.Rage = {
 	VoiceLoud = 0.5, -- RmsLevel that counts as full-volume screaming
 }
 
+-- RETIRED (2026-12-03): the commute race was removed; nothing on the server reads this any more.
+-- It stays only because main's HudController still reads it at load. Delete it once the HUD rewrite
+-- (PR #21) has merged and no client script mentions Config.Commute.
 Config.Commute = {
 	StartOffset = 60, -- where the timer starts if there's no Workspace.RoadRage.StartLine part
 	FinishOffset = 60, -- distance before the road's end if there's no FinishLine part
@@ -469,6 +501,22 @@ Config.Commute = {
 	-- combo (Menace 105 + Nitro + Rage Mode boost) stays well under it.
 	MaxPlausibleSpeed = 400,
 	TeleportGraceSeconds = 1.5, -- after a server teleport, the next jump in progress is allowed
+}
+
+Config.JamPay = {
+	-- 💵 Playtime pay (JamPayService), which replaced the commute race's payout: every Interval
+	-- seconds in a car you get Cash 💢, plus NeighbourBonus if you spent that time next to another
+	-- player (Config.Jam.ChatRadius). Only if you actually played in the last ActiveWindow seconds
+	-- (drove, honked, yelled, Rage Mode, quick chat...). Auto Drive moving your car doesn't count.
+	-- The old commute paid roughly 15-35 💢 a minute; this pays 20-30.
+	Enabled = true,
+	Interval = 60,
+	Cash = 20,
+	NeighbourBonus = 10,
+	ActiveWindow = 150, -- seconds since your last input that still count as playing
+	MoveStuds = 6, -- your car moving this far along the road (by you, not Auto Drive) counts as input
+	InputDeadzone = 0.05, -- host drive input smaller than this is a resting stick, not input
+	ToastEvery = 5, -- after the first payout, one toast per this many payouts (not every minute)
 }
 
 Config.Sabotage = {
