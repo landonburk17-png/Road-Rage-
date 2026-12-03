@@ -1296,14 +1296,23 @@ function GarageView.new(gui, legacy, request, onClose)
 	local function refreshAll()
 		for _, entry in entries do refreshCard(entry) end
 		for _, s in sections do
-			local have = 0
+			local have, crateCars, crateHave = 0, 0, 0
 			for _, entry in s.entries do
-				if kept(entry) then have += 1 end
+				local held = kept(entry)
+				if held then have += 1 end
+				-- Game-pass cars don't count toward set rewards (GarageLedger.completedSets).
+				if not (entry.spec and entry.spec.passOnly) then
+					crateCars += 1
+					if held then crateHave += 1 end
+				end
 			end
 			s.header.Text = string.format("%s   %d/%d", s.title, have, #s.entries)
 			if s == originals or s == loose or not enabled then
 				s.bonus.Text = ""
-			elseif have == #s.entries then
+			elseif crateCars == 0 then
+				s.bonus.Text = "Game-pass cars: no set reward"
+				s.bonus.TextColor3 = C.Muted
+			elseif crateHave == crateCars then
 				s.bonus.Text = string.format("COMPLETE  +%d%% driving cash", math.floor(CC.SetDriveBonus * 100 + 0.5))
 				s.bonus.TextColor3 = C.Cash
 			else

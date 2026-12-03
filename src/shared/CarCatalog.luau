@@ -158,7 +158,7 @@ local rows: { any } = {
 
 	-- Heavy Hitters: slow, huge, nearly unbreakable
 	{ id = "HayFever", label = "Hay Fever", body = "Tractor", set = "Heavy", rarity = "Common", speed = 52, hp = 240,
-		color = rgb(60, 150, 60), accent = rgb(250, 210, 40) },
+		color = rgb(70, 160, 120), accent = rgb(245, 235, 210) },
 	{ id = "DumpsterFire", label = "Dumpster Fire", body = "Dump", set = "Heavy", rarity = "Uncommon", speed = 64, hp = 280,
 		color = rgb(250, 190, 30), accent = rgb(70, 72, 80) },
 	{ id = "PiggyBank", label = "Piggy Bank", body = "Armored", set = "Heavy", rarity = "Rare", speed = 66, hp = 340,

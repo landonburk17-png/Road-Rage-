@@ -556,7 +556,8 @@ Config.Collection = {
 	-- Sets: finishing one pays cash once and raises the cash you earn for driving, for good.
 	SetCashReward = 2500,
 	SetDriveBonus = 0.05, -- +5% driving cash per completed set
-	MaxDriveBonus = 0.5, -- up to 10 sets count (11 reach the book since the 2026-12-03 car expansion)
+	MaxDriveBonus = 0.55, -- every crate set counts: 11 x 5% since the 2026-12-03 car expansion. Raise it with each new set,
+	-- or the book and the set notice promise a bonus the cap swallows.
 	-- Daily streak: the first join of each UTC day counts. Missing GraceDays days keeps the streak.
 	Streak = {
 		GraceDays = 1,

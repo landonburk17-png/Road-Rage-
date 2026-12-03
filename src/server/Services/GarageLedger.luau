@@ -124,7 +124,9 @@ end
 function Ledger.completedSets(owned, cars)
 	local missing, seen = {}, {}
 	for _, car in cars do
-		if car.set then
+		-- Game-pass cars never count toward a set: a set made of them would be a set reward sold for
+		-- Robux, and a pass car inside a crate set would put that set behind a purchase.
+		if car.set and not car.passOnly then
 			seen[car.set] = true
 			if not owned[car.id] then
 				missing[car.set] = true

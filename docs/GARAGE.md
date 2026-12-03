@@ -89,7 +89,7 @@ The counters come from the add-on's services through `GarageService.addStat(play
 
 - **Daily streak.** The first join of each UTC day pays cash ($150 rising to $1,000 on day 7, then repeating), with a Commuter crate on day 3 and a Rush Hour crate on day 7. Missing one day keeps the streak (`Streak.GraceDays`).
 - **Car spotting.** Stay within 45 studs of another player's collection car for 4 seconds: the first time you see a car it pays cash once ($25 Common to $600 Legendary), and every sighting counts for the "park next to" challenges.
-- **Sets.** Finishing a set pays $2,500 once and adds 5% to driving cash for good (50% at most, so 10 of the 11 sets count).
+- **Sets.** Finishing a set pays $2,500 once and adds 5% to driving cash for good (55% at most: all 11 sets count; raise `MaxDriveBonus` with each new set). Game-pass cars never count toward a set, so a pass never buys set rewards.
 
 ## Showing off
 
@@ -104,9 +104,9 @@ Cars are seen window to window in the jam, so the collection is visible there: a
 
 ## How the cars look, and what code can and cannot do
 
-Each body is built from Roblox parts (boxes, wedges, cylinders, balls): 44 body styles, shared by the cars through paint, accent and finish. The first 20 (`designs.js`, 60 to 90 parts each) read as chunky, toy-like low-poly cars. The 24 added on 2026-12-03 (`designs-expansion.js`, 70 to 150 parts) add spoked wheels with brake calipers, lamp clusters with housings and indicators, rounded edges and open interiors.
+Each body is built from Roblox parts (boxes, wedges, cylinders, balls): 44 body styles, shared by the cars through paint, accent and finish. The first 20 (`designs.js`, 60 to 90 parts each) read as chunky, toy-like low-poly cars. The 24 added on 2026-12-03 (`designs-expansion.js`, 38 to 178 parts, most 110 to 155; spokes and small trim count as parts) add spoked wheels with brake calipers, lamp clusters with housings and indicators, rounded edges and open interiors.
 
-- **Designing without Studio.** `tools/car-preview/designs.js` is the source for every body. `node tools/car-preview/build.js` writes `src/shared/CarBlueprints.luau`; `node tools/car-preview/preview.js` renders every catalog car to `tools/car-preview/out/sheet-N.png` (setup once: `cd tools/car-preview && npm install --ignore-scripts`). The preview shows shape and colour. It does not show Roblox lighting, reflections or neon glow.
+- **Designing without Studio.** `tools/car-preview/designs.js` and `designs-expansion.js` are the source for every body. `node tools/car-preview/build.js` writes `src/shared/CarBlueprints.luau`; `node tools/car-preview/preview.js` renders every catalog car to `tools/car-preview/out/sheet-N.png` (setup once: `cd tools/car-preview && npm install --ignore-scripts`). The preview shows shape and colour. It does not show Roblox lighting, reflections or neon glow.
 - **What parts cannot do:** curved panels, real wheel arches, decals and smooth reflections. Finishes (Gloss, Metallic, Pearl, Chrome, Gold) are `Reflectance` values on SmoothPlastic in `CarBody.luau` and need a look in Studio.
 
 ### Real car models
@@ -117,7 +117,7 @@ A body can be a real mesh model instead of parts. `src/shared/CarModels.luau` li
 - **Roblox's own vehicles load by id, with nothing to do in Studio.** `InsertService:LoadAsset` only loads models made by Roblox or owned by the game's owner (someone else's free model fails with "not authorized"; checked in Studio on 2026-12-03). Roblox's 2021 drivable set is used for eight body styles: Sports Car (Coupe), Supercar (Super), Sedan (Taxi), SUV (Wagon), Light Utility Vehicle (Offroad), Pickup Truck, Van and Dune Buggy. They are 23 to 46 mesh parts each with plain-coloured panels, so every car keeps its own paint. They are Roblox-made library assets, which this project's rules allow.
 - **A Creator Store model by someone else** has to be in the place: insert it in Studio, put it in `ServerStorage.RoadRageCarModelSources`, name it like the body style or the car id, and save the place. The loader treats it like any other source. Add an entry in `CarModels.luau` only if it needs help (`yaw` when it faces the wrong way, `paint` to name its panels, `drop` to leave parts out, `keepColors` for a model that is one textured mesh). Before using one, check that it names no real car brand and that its listing allows use in a game.
 - **Switch:** `Config.Collection.Models.Enabled = false` puts every car back on its part-built body.
-- **What stays part-built** until a model is chosen: the hatchback, bus, limo, muscle cars, hot rods, rocket car, monster truck, tow truck, semi, ice-cream truck and derby car.
+- **What stays part-built** until a model is chosen: the hatchback, bus, limo, muscle cars, hot rods, rocket car, monster truck, tow truck, semi, ice-cream truck and derby car, and all 24 expansion bodies (Cruiser, FireTruck, Hyper and the rest).
 
 ## Add or change a car
 
@@ -145,7 +145,7 @@ One record per player in DataStore `RoadRage_Garage_v1` (a separate store in Stu
 
 ## Check in Studio
 
-1. Press Play and open GARAGE: tabs CARS, CRATES and CHALLENGES. CARS shows six set sections plus Originals, with today's deals on top.
+1. Press Play and open GARAGE: tabs CARS, CRATES and CHALLENGES. CARS shows eleven set sections plus Originals (no Showroom Exclusives until one of its cars has a pass id), with today's deals on top.
 2. On a new save, stay three minutes: "Commuter Crate earned" appears (after the first one, a crate comes every 15 minutes of playtime, so a save that already has its first crate waits longer; the CRATES tab shows the countdown). Open it on the CRATES tab and watch the reveal; DRIVE IT respawns you in the car with a plate over it.
 3. On CRATES, tap DETAILS on each tier: every car is listed with its percent and each sheet adds up to 100%. Cars you own say "cash", and the top line gives your own odds.
 4. Tap GET on the Turbo crate, then TEST BUY (Studio only) and open it. Open several at once and check a duplicate pays cash.

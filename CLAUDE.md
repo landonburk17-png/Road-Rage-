@@ -20,7 +20,7 @@ When proposing a feature, name the pillar it serves and the 10-second clip it cr
 | `src/server` | `ServerScriptService.RoadRageServer` | `Main.server`, `Services/*`, `Util/RateLimiter`, `HostBridge` (the host script's door to our wallet) |
 | `src/client` | `StarterPlayer.StarterPlayerScripts.RoadRage` | `Main.client`, `Controllers/*` |
 | `host` | `ServerScriptService.RoadRage`, `StarterPlayerScripts.RoadRageClient` | The host game's two scripts (see below) |
-| `tools/car-preview` | not in Studio | `designs.js` (source of every car body), `build.js` (writes CarBlueprints), `preview.js` (renders the cars to PNG) |
+| `tools/car-preview` | not in Studio | `designs.js` and `designs-expansion.js` (source of every car body), `build.js` (writes CarBlueprints), `preview.js` (renders the cars to PNG) |
 | `default.project.json` | Rojo mapping | `src/` is the source of truth, not the place file |
 
 Server boot order (`Main.server.luau`): DataService → TrafficService → CityService → RageService → SabotageService → JamService → MatchService → AutoDriveService → LobbyService → JamPayService → StateService. VehicleService, CarRig (driving physics for the host's cars), RoadNetwork (loads the roads and their links; use its API for lane positions, `project`, `featureAt`) and DemoMapBuilder (builds the demo map from `RoadLayout.Maps`) are helpers.
