@@ -671,7 +671,7 @@ local function buildLayout()
 		wallet = { height = if touch then 34 else 40, position = UDim2.fromOffset(margin, if touch then 8 else 12) },
 		-- Top centre: the 🚨 fender bender banner or JOIN THE JAM, and the host game's notices under it.
 		top = UDim2.new(0.5, 0, 0, margin),
-		notice = if touch then 56 else 66,
+		notice = if touch then 48 else 66,
 		feed = { position = UDim2.new(1, -margin, 0, if touch then 8 else 12), entries = if touch then 3 else 5, width = if touch then 280 else 400 },
 		menu = {
 			tile = if touch then 44 else 56,
@@ -681,18 +681,20 @@ local function buildLayout()
 		},
 		-- Host game pieces: the speed pill (bottom centre), and on phones its pedals and steering.
 		speed = { size = if touch then Vector2.new(210, 48) else Vector2.new(250, 56), anchor = Vector2.new(0.5, 1), position = UDim2.new(0.5, 0, 1, -margin) },
+		-- Phones: AUTO sits just above the steering buttons, so the neighbours panel and quick chat have
+		-- the right side down to the speed pill to themselves.
 		auto = if touch
-			then { size = Vector2.new(130, 34), anchor = Vector2.new(0.5, 1), position = UDim2.new(0.5, 0, 1, -(margin + 48 + 8)) }
+			then { size = Vector2.new(130, 34), anchor = Vector2.new(0, 1), position = UDim2.new(0, margin, 1, -(margin + 80 + 10)) }
 			else { size = Vector2.new(124, 44), anchor = Vector2.new(0, 1), position = UDim2.new(0.5, 125 + 10, 1, -(margin + 6)) },
 		gas = { size = Vector2.new(76, pedalHeight), anchor = Vector2.new(1, 1), position = UDim2.new(1, -margin, 1, -margin) },
 		brake = { size = Vector2.new(72, 72), anchor = Vector2.new(1, 1), position = UDim2.new(1, -(margin + 76 + 10), 1, -margin) },
 		left = { size = Vector2.new(80, 80), anchor = Vector2.new(0, 1), position = UDim2.new(0, margin, 1, -margin) },
 		right = { size = Vector2.new(80, 80), anchor = Vector2.new(0, 1), position = UDim2.new(0, margin + 80 + 12, 1, -margin) },
-		-- Toasts above the speed pill. The revenge pill above the toasts on computers, and on phones in
-		-- the free space between the menu and the steering buttons.
-		toast = UDim2.new(0.5, 0, 1, if touch then -(margin + 48 + 8 + 34 + 10) else -(margin + 56 + 14)),
+		-- Toasts above the speed pill. The revenge pill above the toasts on computers, and on phones
+		-- under the menu (its two columns end at y 206), clear of the toasts.
+		toast = UDim2.new(0.5, 0, 1, if touch then -(margin + 48 + 10) else -(margin + 56 + 14)),
 		revenge = if touch
-			then { anchor = Vector2.new(0, 1), position = UDim2.new(0, margin, 1, -(margin + 80 + 14)) }
+			then { anchor = Vector2.new(0, 0), position = UDim2.fromOffset(margin, 214) }
 			else { anchor = Vector2.new(0.5, 1), position = UDim2.new(0.5, 0, 1, -(margin + 56 + 14 + 44 + 10)) },
 	}
 end

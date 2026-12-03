@@ -136,16 +136,10 @@ end
 local L = UI.Hud
 local RAGE_IDLE = UI.darken(C.Rage, 0.62)
 
--- The host game's wallet balance arrives on its own remote ("state", cash, ...). We only read it,
--- so the one money pill can show both balances and the host hides its separate wallet.
-local function hostRemote(): RemoteEvent?
-	local name = Config.Integration.HornRemoteName -- the host's one RemoteEvent
-	if name == "" then
-		return nil
-	end
-	local remote = ReplicatedStorage:WaitForChild(name, 10)
-	return if remote and remote:IsA("RemoteEvent") then remote else nil
-end
+-- The host game's script copies its cash balance into this attribute on the local player (it
+-- never leaves this client), so the one money pill can show both balances and the host can hide
+-- its separate wallet. Reading an attribute has no timing race: it is there whenever we look.
+local HOST_CASH = "RoadRageHostCash"
 
 local function walletLabel(order: number, color: Color3, parent: Instance): TextLabel
 	return UI.label({
@@ -419,18 +413,23 @@ function Hud.start(ctx)
 		refresh()
 	end)
 
-	-- Host cash for the money pill (read only).
-	task.spawn(function()
-		local remote = hostRemote()
-		if remote then
-			remote.OnClientEvent:Connect(function(action, cash)
-				if action == "state" and typeof(cash) == "number" and refs.hostCash then
-					refs.hostCash.Text = formatCash(cash)
-					refs.hostCash.Visible = true
-				end
-			end)
+	-- Host cash for the money pill.
+	local function showHostCash()
+		local cash = player:GetAttribute(HOST_CASH)
+		refs.hostCash.Visible = typeof(cash) == "number"
+		if typeof(cash) == "number" then
+			refs.hostCash.Text = formatCash(cash)
 		end
-	end)
+	end
+	player:GetAttributeChangedSignal(HOST_CASH):Connect(showHostCash)
+	showHostCash()
+
+	-- The commute race's server side still broadcasts Standings until its removal lands. A listener
+	-- keeps Roblox from queueing (and warning about) packets nobody reads; harmless once it's gone.
+	local standings = ReplicatedStorage:WaitForChild("RoadRageRemotes"):FindFirstChild("Standings")
+	if standings and standings:IsA("RemoteEvent") then
+		standings.OnClientEvent:Connect(function() end)
+	end
 
 	Remotes.event("Announce").OnClientEvent:Connect(function(message)
 		Hud.feed(message.text, FEED_COLORS[message.kind])

@@ -118,8 +118,8 @@ end)
 local keys={};local function drive(action,state) keys[action]=state==Enum.UserInputState.Begin or state==Enum.UserInputState.Change;return Enum.ContextActionResult.Sink end
 for _,entry in ipairs({{'Forward',Enum.KeyCode.W,Enum.KeyCode.Up},{'Back',Enum.KeyCode.S,Enum.KeyCode.Down},{'Left',Enum.KeyCode.A,Enum.KeyCode.Left},{'Right',Enum.KeyCode.D,Enum.KeyCode.Right}}) do CAS:BindActionAtPriority(entry[1],drive,not UI.isTouch,3000,entry[2],entry[3]);CAS:SetTitle(entry[1],entry[1]) end
 CAS:SetPosition('Forward',UDim2.new(0,70,1,-170));CAS:SetPosition('Back',UDim2.new(0,70,1,-90));CAS:SetPosition('Left',UDim2.new(0,0,1,-90));CAS:SetPosition('Right',UDim2.new(0,140,1,-90))
-CAS:BindAction('RageHorn',function(_,state) if state==Enum.UserInputState.Begin then remote:FireServer('horn');flash('HONK!') end;return Enum.ContextActionResult.Sink end,not UI.isTouch,Enum.KeyCode.H);CAS:SetTitle('RageHorn','HONK')
-CAS:BindAction('RageCamera',function(_,state) if state==Enum.UserInputState.Begin then cameraMode=3-cameraMode end;return Enum.ContextActionResult.Sink end,not UI.isTouch,Enum.KeyCode.C);CAS:SetTitle('RageCamera','CAM')
+CAS:BindAction('RageHorn',function(_,state) if state==Enum.UserInputState.Begin then remote:FireServer('horn');flash('HONK!') end;return Enum.ContextActionResult.Sink end,false,Enum.KeyCode.H);CAS:SetTitle('RageHorn','HONK')
+CAS:BindAction('RageCamera',function(_,state) if state==Enum.UserInputState.Begin then cameraMode=3-cameraMode end;return Enum.ContextActionResult.Sink end,false,Enum.KeyCode.C);CAS:SetTitle('RageCamera','CAM')
 CAS:SetPosition('RageHorn',UDim2.new(1,-95,1,-185));CAS:SetPosition('RageCamera',UDim2.new(1,-160,1,-185))
 CAS:BindActionAtPriority('NoJump',function() return Enum.ContextActionResult.Sink end,false,3000,Enum.PlayerActions.CharacterJump)
 UIS.WindowFocusReleased:Connect(function() table.clear(keys) end)
@@ -144,9 +144,13 @@ end)
 -- Simple layout (UI.Hud, shared with the RoadRage add-on's HUD): the dock becomes the menu bar on
 -- the left, the dashboard a speed pill at the bottom, and the add-on's money pill shows this cash,
 -- so the brand, the wallet and the controls hint step aside. Phones get big gas, brake and steering
--- buttons instead of ContextActionService's small ones (the add-on's round HONK blows this horn).
+-- buttons instead of ContextActionService's small ones. HONK and CAM never get CAS touch buttons: the
+-- add-on's round HONK blows this horn and CAM is a menu tile on any touch screen.
 local L=UI.Hud;local tile=L.menu.tile;local addon=require(RS.RoadRage:WaitForChild("Config"))
 header.Visible=false;wallet.Visible=false;hint.Visible=false
+-- The add-on's money pill shows this balance: a local attribute, it never leaves this client.
+local function shareCash() p:SetAttribute('RoadRageHostCash',cash) end
+cashText:GetPropertyChangedSignal('Text'):Connect(shareCash);shareCash()
 -- Phones: two columns, so the menu stays clear of the steering buttons in the bottom-left corner.
 local columns=L.menu.columns
 dock.AnchorPoint=L.menu.anchor;dock.Position=L.menu.position;dock.Size=UDim2.fromOffset(columns*tile+(columns-1)*6+12,0);dock.AutomaticSize=Enum.AutomaticSize.Y
@@ -154,7 +158,7 @@ dock:FindFirstChildOfClass('UICorner').CornerRadius=UDim.new(0,UI.Radius.L);UI.p
 UI.new('UIGridLayout',{CellSize=UDim2.fromOffset(tile,tile),CellPadding=UDim2.fromOffset(6,6),SortOrder=Enum.SortOrder.LayoutOrder,Parent=dock})
 local function openShop() mode=nil;refresh();local open=p:FindFirstChild('RoadRageOpenShop');if open then open:Fire() else flash('Shop is still loading...') end end
 if not unified then button(dock,'SHOP','SHOP',UDim2.fromOffset(tile,tile),UDim2.new(),T.Purple,openShop) end
-if UI.isTouch then button(dock,'CAM','CAM',UDim2.fromOffset(tile,tile),UDim2.new(),steel,function() cameraMode=3-cameraMode end) end
+if UIS.TouchEnabled then button(dock,'CAM','CAM',UDim2.fromOffset(tile,tile),UDim2.new(),steel,function() cameraMode=3-cameraMode end) end
 local menu={{'GARAGE','🚗',steel},{'SHOP','💢',T.Purple,addon.Controls.Shop.Name},{'CHAOS','💥',T.Orange},{'CASH','💵',UI.darken(green,.4)},{'RESET','🔄',steel},{'CAM','📷',steel}}
 for order,item in ipairs(menu) do local b=dock:FindFirstChild(item[1]);if b then UI.dressTile(b,tile,item[2],item[1],item[4]);b.LayoutOrder=order;b.BackgroundColor3=item[3] end end
 panel.Position=UDim2.new(0,L.margin+dock.Size.X.Offset+12,.5,-187)
