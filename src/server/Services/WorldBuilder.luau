@@ -1277,6 +1277,7 @@ end
 -- Studio on 2026-12-03: FillBlock tops of -2, -1, 0, 0.3, 0.7 and 1 all showed grass 2.0 studs higher,
 -- so a fill topped at the Ground's 0.7 drew grass at 2.7 and buried the 1-stud asphalt.
 local TERRAIN_LIFT = 2
+local VOXEL = 4 -- Terrain's voxel size in studs
 
 local function buildTerrain(samples: { Sample })
 	if not (W.TerrainHills or W.TerrainGround) then
@@ -1377,23 +1378,30 @@ local function buildTerrain(samples: { Sample })
 		for _, p in demoGround do
 			p.Transparency = 1
 		end
-		-- The river becomes Terrain water in a channel a little below the banks.
+		-- The river becomes Terrain water in a channel 2 studs below the banks. Measured in Studio
+		-- (2026-12-03): FillBlock never turns solid grass into water, so the channel is emptied first,
+		-- in whole voxels; water is drawn at its fill's top (no lift, unlike grass); the bed is one
+		-- voxel of mud under at least one voxel of water.
 		terrain.WaterColor = Color3.fromRGB(40, 105, 135)
+		local waterTop = surfaceY - 2
+		local bedTop = math.floor((waterTop - VOXEL) / VOXEL) * VOXEL
+		local bedBottom = bedTop - VOXEL
+		local carveTo = math.ceil((topY + 0.01) / VOXEL) * VOXEL
 		local firstRiver: BasePart? = nil
 		for _, p in (scenery :: Instance):GetChildren() do
 			if p.Name == "River" and p:IsA("BasePart") then
 				local flat = CFrame.fromMatrix(Vector3.new(p.Position.X, 0, p.Position.Z), p.CFrame.RightVector, Vector3.yAxis)
-				terrain:FillBlock(flat + Vector3.new(0, topY - 1, 0), Vector3.new(p.Size.X + 4, 2.2, p.Size.Z), Enum.Material.Air)
-				terrain:FillBlock(flat + Vector3.new(0, topY - 5.4, 0), Vector3.new(p.Size.X + 4, 6.8, p.Size.Z - 4), Enum.Material.Water)
-				terrain:FillBlock(flat + Vector3.new(0, topY - 9.6, 0), Vector3.new(p.Size.X + 4, 2.4, p.Size.Z), Enum.Material.Mud)
+				local length, width = p.Size.X + 4, p.Size.Z
+				terrain:FillBlock(flat + Vector3.new(0, (bedBottom + carveTo) / 2, 0), Vector3.new(length, carveTo - bedBottom, width), Enum.Material.Air)
+				terrain:FillBlock(flat + Vector3.new(0, bedBottom + VOXEL / 2, 0), Vector3.new(length, VOXEL, width), Enum.Material.Mud)
+				terrain:FillBlock(flat + Vector3.new(0, (bedTop + waterTop) / 2, 0), Vector3.new(length, waterTop - bedTop, width), Enum.Material.Water)
 				p.Transparency = 1
 				firstRiver = firstRiver or p
 				task.wait()
 			end
 		end
-		-- Boats float on RiverY, so it's the water surface as drawn: measured with a ray when there's
-		-- a river, else the fill's top plus the lift.
-		local riverY = topY - 2 + TERRAIN_LIFT
+		-- Boats float on RiverY, so it's the water surface as drawn, measured with a ray.
+		local riverY = waterTop
 		local params = RaycastParams.new()
 		params.FilterType = Enum.RaycastFilterType.Include
 		params.FilterDescendantsInstances = { terrain }
@@ -1403,6 +1411,8 @@ local function buildTerrain(samples: { Sample })
 			local hit = workspace:Raycast(Vector3.new(at.X, surfaceY + 20, at.Z), Vector3.new(0, -40, 0), params)
 			if hit and hit.Material == Enum.Material.Water then
 				riverY = hit.Position.Y
+			else
+				warn("[RoadRage] World: the river channel has no water at its middle (found " .. (if hit then hit.Material.Name else "nothing") .. ").")
 			end
 		end
 		if dataFolder then
