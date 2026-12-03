@@ -442,13 +442,6 @@ function Hud.start(ctx)
 	player:GetAttributeChangedSignal(HOST_CASH):Connect(showHostCash)
 	showHostCash()
 
-	-- The commute race's server side still broadcasts Standings until its removal lands. A listener
-	-- keeps Roblox from queueing (and warning about) packets nobody reads; harmless once it's gone.
-	local standings = ReplicatedStorage:WaitForChild("RoadRageRemotes"):FindFirstChild("Standings")
-	if standings and standings:IsA("RemoteEvent") then
-		standings.OnClientEvent:Connect(function() end)
-	end
-
 	Remotes.event("Announce").OnClientEvent:Connect(function(message)
 		Hud.feed(message.text, FEED_COLORS[message.kind])
 		if message.kind == "reflected" and message.targetId == player.UserId then
