@@ -7,7 +7,9 @@
 	attribute Event1, Event2... on ReplicatedStorage.RoadRageWorld:
 	  { id, name, start (server time), seconds, seed, side (+1 right / -1 left of the traffic),
 	    half (studs from the road's centre to its outer edge), shoulder (studs), step, centre
-	    (studs along the path), points = { x, y, z, x, y, z, ... } (the road's centreline) }
+	    (studs along the path), points = { x, y, z, x, y, z, ... } (the road's centreline),
+	    spots = { x, y, z, ... } (Balloons only: where each balloon stands, picked here because the
+	    server has every part and all the Terrain loaded) }
 	and clears it when the event ends. RoadsideEventController builds and animates it on every
 	device from that alone, timed by the server clock, so everyone nearby sees the same cow at the
 	same moment and can point at it. Nothing collides and traffic isn't touched.
@@ -47,8 +49,8 @@ local rng = Random.new()
 
 local data: Instance? = nil
 local nextId = 0
-local active = {} -- [slot] = { road, s, position, name, id } while an event runs in that slot
--- [slot] = { road, s, position, quietUntil }: where a slot's last event was. The timed slots keep
+local active = {} -- [slot] = { road, s, points (its stretch), name, id } while an event runs in that slot
+-- [slot] = { road, s, points, quietUntil }: where a slot's last event was. The timed slots keep
 -- that area quiet for EventEvery[1] after it ends, so one cluster doesn't get events back to back.
 local recent = {}
 local lastName: string? = nil
@@ -113,28 +115,55 @@ local function centreAt(road, s: number): (Vector3, Vector3)
 	return (a.Position + b.Position) / 2, a.RightVector
 end
 
--- Is this spot far enough from every other running event (other than ignoreSlot's), both along
--- the road and in the world (the City highway runs back beside itself and over its own start)?
--- With `quiet`, the areas of recently ended events count too.
-local function apart(road, s: number, ignoreSlot: number?, quiet: boolean?): boolean
-	-- Two events' stretches (s +/- EventReach) must never share road, whatever the Config says.
-	local gap = math.max(W.EventApart, 2 * W.EventReach + 40)
-	local here = centreAt(road, s)
-	local function clash(other): boolean
-		if other.road == road and math.abs(other.s - s) < gap then
-			return true
-		end
-		return other.position ~= nil and (other.position - here).Magnitude < W.EventApart
+-- Centreline points every 40 studs over the stretch an event may use (s +/- EventReach).
+local function stretchPoints(road, s: number): { Vector3 }
+	local list = {}
+	local at, to = math.max(0, s - W.EventReach), math.min(road.length, s + W.EventReach)
+	while at <= to do
+		table.insert(list, (centreAt(road, at)))
+		at += 40
 	end
+	return list
+end
+
+-- Does any part of one stretch come within `margin` studs of the other? (The City highway runs
+-- back beside itself and over its own start, so two stretches far apart along the road can still
+-- be side by side.)
+local function stretchesNear(a: { Vector3 }, b: { Vector3 }, margin: number): boolean
+	for _, p in a do
+		for _, q in b do
+			if (p - q).Magnitude < margin then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+-- Two events' stretches never share road (along it: at least 2 x EventReach apart, whatever the
+-- Config says) and never run side by side (in the world: both roads plus a gap).
+local function clashes(road, s: number, mine: { Vector3 }, other): boolean
+	local gap = math.max(W.EventApart, 2 * W.EventReach + 40)
+	if other.road == road and math.abs(other.s - s) < gap then
+		return true
+	end
+	local margin = 2 * (roadHalf(road)) + 60
+	return other.points ~= nil and stretchesNear(other.points, mine, margin)
+end
+
+-- Is this spot clear of every other running event (other than ignoreSlot's)? With `quiet`, the
+-- stretches of recently ended events count too.
+local function apart(road, s: number, ignoreSlot: number?, quiet: boolean?): boolean
+	local mine = stretchPoints(road, s)
 	for slot, other in active do
-		if slot ~= ignoreSlot and clash(other) then
+		if slot ~= ignoreSlot and clashes(road, s, mine, other) then
 			return false
 		end
 	end
 	if quiet then
 		local now = os.clock()
 		for slot, other in recent do
-			if slot ~= ignoreSlot and now < other.quietUntil and clash(other) then
+			if slot ~= ignoreSlot and now < other.quietUntil and clashes(road, s, mine, other) then
 				return false
 			end
 		end
@@ -290,6 +319,55 @@ local function pathAround(road, s: number)
 	return points, s - from
 end
 
+-- Where the hot-air balloons stand: picked here, where every part and all the Terrain is loaded
+-- (devices may not have streamed it in), and published so every device puts them in the same
+-- place. Open ground only (Terrain that isn't water, or the demo map's Ground tiles), well away
+-- from the road and the rail line, with room for the whole balloon above it.
+local function balloonSpots(road, s: number): { number }
+	local half = roadHalf(road)
+	local stretch = stretchPoints(road, s)
+	local rayParams = RaycastParams.new()
+	rayParams.IgnoreWater = false
+	local roomParams = OverlapParams.new()
+	roomParams.FilterType = Enum.RaycastFilterType.Exclude
+	roomParams.FilterDescendantsInstances = { workspace.Terrain }
+	local spots = {}
+	for i = 1, 4 do
+		for k = 1, 10 do
+			local side = if (i + k) % 2 == 0 then 1 else -1
+			local offset = rng:NextNumber(55, 190)
+			if math.abs(offset - W.TrainOffset) < 25 then
+				offset += 50
+			end
+			local d = math.clamp(s + (i - 2.5) * 90 + rng:NextNumber(-30, 30), 0, road.length)
+			local centre, right = centreAt(road, d)
+			local point = centre + right * side * (half + offset)
+			local clear = true
+			for _, p in stretch do
+				if Vector2.new(point.X - p.X, point.Z - p.Z).Magnitude < half + 35 then
+					clear = false
+					break
+				end
+			end
+			if clear then
+				local hit = workspace:Raycast(point + Vector3.new(0, 400, 0), Vector3.new(0, -800, 0), rayParams)
+				local inst = hit and hit.Instance
+				local open = hit ~= nil and ((inst == workspace.Terrain and hit.Material ~= Enum.Material.Water) or (inst:IsA("BasePart") and inst.Name == "Ground"))
+				if open and hit then
+					local room = CFrame.new(hit.Position + Vector3.new(0, 24, 0)) -- 2 to 46 studs up
+					if #workspace:GetPartBoundsInBox(room, Vector3.new(30, 44, 30), roomParams) == 0 then
+						table.insert(spots, round(hit.Position.X))
+						table.insert(spots, round(hit.Position.Y))
+						table.insert(spots, round(hit.Position.Z))
+						break
+					end
+				end
+			end
+		end
+	end
+	return spots
+end
+
 local function startEvent(slot: number, event, road, s: number, side: number)
 	local folder = data :: Instance
 	local points, centre = pathAround(road, s)
@@ -297,6 +375,13 @@ local function startEvent(slot: number, event, road, s: number, side: number)
 		return false
 	end
 	local half, shoulder = roadHalf(road)
+	local spots = nil
+	if event.name == "Balloons" then
+		spots = balloonSpots(road, s)
+		if #spots == 0 then
+			return false
+		end
+	end
 	nextId += 1
 	local id = nextId
 	local packet = {
@@ -311,15 +396,16 @@ local function startEvent(slot: number, event, road, s: number, side: number)
 		step = STEP,
 		centre = round(centre),
 		points = points,
+		spots = spots, -- Balloons only: x, y, z of each balloon's ground
 	}
 	local ok, text = pcall(HttpService.JSONEncode, HttpService, packet)
 	if not ok then
 		warn("[RoadRage] Roadside event couldn't be encoded: " .. tostring(text))
 		return false
 	end
-	local position = (centreAt(road, s))
-	active[slot] = { road = road, s = s, position = position, name = event.name, id = id }
-	recent[slot] = { road = road, s = s, position = position, quietUntil = os.clock() + event.seconds + W.EventEvery[1] }
+	local stretch = stretchPoints(road, s)
+	active[slot] = { road = road, s = s, points = stretch, name = event.name, id = id }
+	recent[slot] = { road = road, s = s, points = stretch, quietUntil = os.clock() + event.seconds + W.EventEvery[1] }
 	lastName = event.name
 	folder:SetAttribute("Event" .. slot, text)
 	task.delay(event.seconds, function()
@@ -346,16 +432,19 @@ function RoadsideEventService.trigger(name: string): boolean
 		warn("[RoadRage] EventNow: no spot for " .. name .. " (no player driving in the jam, or no clear shoulder / open sky near them)")
 		return false
 	end
-	local here = centreAt(road, s)
+	local mine = stretchPoints(road, s)
 	for slot, other in active do
-		local near = (other.road == road and math.abs(other.s - s) < 2 * W.EventReach + 40) or (other.position - here).Magnitude < W.EventApart
-		if slot ~= 1 and near then
+		if slot ~= 1 and clashes(road, s, mine, other) then
 			-- Its own delayed clear checks the id, so it won't clear anything later.
 			active[slot] = nil
 			folder:SetAttribute("Event" .. slot, "")
 		end
 	end
-	return startEvent(1, event, road, s, side)
+	if not startEvent(1, event, road, s, side) then
+		warn("[RoadRage] EventNow: couldn't start " .. name .. " there (for balloons: no open ground beside the road)")
+		return false
+	end
+	return true
 end
 
 function RoadsideEventService.init()

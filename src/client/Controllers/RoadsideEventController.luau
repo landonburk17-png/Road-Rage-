@@ -391,6 +391,7 @@ type Ctx = {
 	at: (d: number, lateral: number, height: number?) -> CFrame,
 	show: (thing: Instance, visible: boolean) -> (),
 	edge: (thing: Instance, d: number) -> (), -- fades a moving thing at `d` near the stretch's ends
+	spots: { Vector3 }, -- Balloons: each balloon's ground, picked by the server
 }
 
 --------------------------------------------------------------------------------------------------
@@ -547,7 +548,7 @@ EVENTS.PoliceChase = function(ctx: Ctx)
 				setLit(cop.red, on, RED, LIGHT_OFF)
 				setLit(cop.blue, not on, BLUE, LIGHT_OFF)
 				cop.glow.Color = if on then RED else BLUE
-				cop.glow.Enabled = night()
+				cop.glow.Enabled = night() and math.min(cd, roadEnd - cd) > 32 -- not while it's faded out
 			end
 			if not siren and t >= 1 and Config.Sounds.Siren ~= "" then
 				local body = cops[1].model:FindFirstChild("Body")
@@ -849,15 +850,9 @@ EVENTS.UFO = function(ctx: Ctx)
 end
 
 -- Hot-air balloons lifting off from the fields beside the road, burners flickering, drifting with
--- the wind, and climbing away into the haze before the event ends.
+-- the wind, and climbing away into the haze before the event ends. The server picks where they
+-- stand (open ground with room above it), so every device has them in the same place.
 EVENTS.Balloons = function(ctx: Ctx)
-	local params = RaycastParams.new()
-	params.FilterType = Enum.RaycastFilterType.Exclude
-	params.FilterDescendantsInstances = { ctx.model }
-	params.IgnoreWater = false
-	local overlap = OverlapParams.new()
-	overlap.FilterType = Enum.RaycastFilterType.Exclude
-	overlap.FilterDescendantsInstances = { ctx.model, workspace.Terrain }
 	local colours = {
 		{ Color3.fromRGB(230, 60, 60), Color3.fromRGB(255, 210, 60) },
 		{ Color3.fromRGB(60, 120, 230), WHITE },
@@ -869,21 +864,12 @@ EVENTS.Balloons = function(ctx: Ctx)
 	local wind = Vector3.new(windAt.LookVector.X, 0, windAt.LookVector.Z).Unit * 0.7 + windAt.RightVector * 0.25
 
 	local balloons = {}
-	for i = 1, 4 do
-		-- Candidate spots, tried in order the first time a balloon is near enough to see (the same
-		-- order on every device): both sides, away from the road and the rail line.
-		local candidates = {}
-		for k = 1, 8 do
-			local side = if (i + k) % 2 == 0 then ctx.side else -ctx.side
-			local offset = ctx.rng:NextNumber(55, 190)
-			if math.abs(offset - W.TrainOffset) < 25 then
-				offset += 50
-			end
-			local d = ctx.centre + (i - 2.5) * 90 + ctx.rng:NextNumber(-30, 30)
-			table.insert(candidates, { d = d, lateral = side * (ctx.half + offset) })
+	for i, ground in ctx.spots do
+		if i > 4 then
+			break
 		end
 		local pair = colours[((i - 1) % #colours) + 1]
-		local m = newModel("Balloon", ctx.hidden)
+		local m = newModel("Balloon", ctx.model)
 		newPart(m, "Envelope", Vector3.new(26, 26, 26), CFrame.new(0, 30, 0), pair[1], nil, Enum.PartType.Ball).CastShadow = true
 		-- Two upright discs a little wider than the envelope show as stripes round it.
 		for _, turn in { 0, 90 } do
@@ -902,10 +888,7 @@ EVENTS.Balloons = function(ctx: Ctx)
 		finish(m)
 		table.insert(balloons, {
 			model = m,
-			candidates = candidates,
-			ground = nil :: Vector3?,
-			failed = false,
-			retryAt = 0,
+			ground = ground,
 			delay = 4 + (i - 1) * 7 + ctx.rng:NextNumber(0, 4),
 			climb = ctx.rng:NextNumber(1.3, 1.9),
 			top = ctx.rng:NextNumber(150, 230),
@@ -915,81 +898,31 @@ EVENTS.Balloons = function(ctx: Ctx)
 		})
 	end
 
-	-- Open ground for a balloon: Terrain (not water) or the demo map's Ground tiles (invisible but
-	-- still there under the Terrain grass), well away from the road, with room for the whole balloon
-	-- above it (no tree, house, wall or other road in the way). Anything else and the next candidate
-	-- is tried. Nothing under a candidate at all means its ground hasn't streamed in on this device
-	-- yet: wait for it rather than skip it, so every device settles on the same candidate.
-	local function farFromRoad(point: Vector3): boolean
-		for _, p in ctx.path.points do
-			if Vector2.new(point.X - p.X, point.Z - p.Z).Magnitude < ctx.half + 35 then
-				return false
-			end
-		end
-		return true
-	end
-	local function resolve(b)
-		for _, candidate in b.candidates do
-			local point = ctx.at(candidate.d, candidate.lateral, 0).Position
-			if farFromRoad(point) then
-				local hit = workspace:Raycast(point + Vector3.new(0, 400, 0), Vector3.new(0, -800, 0), params)
-				if not hit then
-					b.retryAt = os.clock() + 1
-					return
-				end
-				local inst = hit.Instance
-				local open = (inst == workspace.Terrain and hit.Material ~= Enum.Material.Water) or (inst:IsA("BasePart") and inst.Name == "Ground")
-				if open then
-					local room = CFrame.new(hit.Position + Vector3.new(0, 24, 0)) -- 2 to 46 studs up
-					if #workspace:GetPartBoundsInBox(room, Vector3.new(30, 44, 30), overlap) == 0 then
-						b.ground = hit.Position
-						return
-					end
-				end
-			end
-		end
-		b.failed = true
-	end
-
 	local seconds = ctx.seconds
 	return {
 		update = function(t: number)
-			local from = camera.CFrame.Position
 			for _, b in balloons do
-				if not b.ground and not b.failed and os.clock() >= b.retryAt then
-					-- Only look once the spot is near this device (its ground may not be loaded before).
-					local first = ctx.at(b.candidates[1].d, b.candidates[1].lateral, 0).Position
-					if (first - from).Magnitude < ANIMATE_RANGE then
-						resolve(b)
-					end
+				local flying = math.max(0, t - b.delay)
+				local up = math.min(flying * b.climb, b.top)
+				if t > seconds - 25 then
+					up += (t - (seconds - 25)) ^ 2 * 0.6 -- off into the haze
 				end
-				local ground = b.ground
-				ctx.show(b.model, ground ~= nil)
-				if ground then
-					local flying = math.max(0, t - b.delay)
-					local up = math.min(flying * b.climb, b.top)
-					if t > seconds - 25 then
-						up += (t - (seconds - 25)) ^ 2 * 0.6 -- off into the haze
-					end
-					local position = ground + Vector3.new(0, up, 0) + wind * flying
-					local sway = math.sin(t * 0.6 + b.phase) * math.rad(2) * math.min(1, up / 20)
-					b.model:PivotTo(CFrame.new(position) * CFrame.Angles(sway, b.phase + t * 0.03, sway * 0.7))
-					local burning = (t + b.phase) % 5 < 1.6
-					b.burner.Transparency = if burning then 0 else 0.7
-					b.flame.Brightness = if burning then 2 + math.sin(t * 30) * 0.5 else 0
-				end
+				local position = b.ground + Vector3.new(0, up, 0) + wind * flying
+				local sway = math.sin(t * 0.6 + b.phase) * math.rad(2) * math.min(1, up / 20)
+				b.model:PivotTo(CFrame.new(position) * CFrame.Angles(sway, b.phase + t * 0.03, sway * 0.7))
+				local burning = (t + b.phase) % 5 < 1.6
+				b.burner.Transparency = if burning then 0 else 0.7
+				b.flame.Brightness = if burning then 2 + math.sin(t * 30) * 0.5 else 0
 			end
 		end,
 		anchor = function(): Vector3?
 			local best, bestDistance = nil, math.huge
 			local from = camera.CFrame.Position
 			for _, b in balloons do
-				if b.model.Parent == ctx.model then
-					local p = b.model:GetPivot().Position
-					local distance = (p - from).Magnitude
-					if distance < bestDistance then
-						best, bestDistance = p, distance
-					end
+				local p = b.model:GetPivot().Position
+				local distance = (p - from).Magnitude
+				if distance < bestDistance then
+					best, bestDistance = p, distance
 				end
 			end
 			return best
@@ -1102,7 +1035,8 @@ end
 
 -- Fades the whole event in over its first FADE_IN seconds and out over its last FADE_OUT, and
 -- each moving thing near the ends of its stretch (ctx.edge), so nothing pops in or vanishes in
--- plain view. Only parts fade; emitters and GUIs switch off as the event fades out.
+-- plain view. Parts fade; smoke, confetti and sign text can't, so they switch off while their
+-- thing is mostly faded out at a stretch end, and everywhere as the event fades out.
 local function applyFade(run, t: number)
 	local fadeIn = 1 - math.clamp(t / FADE_IN, 0, 1)
 	local fadeOut = math.clamp((t - (run.seconds - FADE_OUT)) / FADE_OUT, 0, 1)
@@ -1118,6 +1052,21 @@ local function applyFade(run, t: number)
 		end
 	end
 	local edges, unitOf, written = run.edges, run.unitOf, run.written
+	if fadeOut == 0 then
+		-- Only things ctx.edge tracks; builder-driven GUIs (the MOO! bubble) are left alone.
+		for _, emitter in run.emitters do
+			local e = edges[unitOf[emitter]]
+			if e then
+				emitter.Enabled = e < 0.5
+			end
+		end
+		for _, gui in run.guis do
+			local e = edges[unitOf[gui]]
+			if e and gui:IsA("SurfaceGui") then
+				gui.Enabled = e < 0.5
+			end
+		end
+	end
 	for _, part in run.parts do
 		local value = math.max(fade, edges[unitOf[part]] or 0)
 		if written[part] ~= value then
@@ -1165,6 +1114,15 @@ local function begin(slot: number, text: any)
 	local hidden = Instance.new("Folder")
 	hidden.Name = "Hidden"
 	local side = if ev.side == -1 then -1 else 1
+	local spots = {}
+	if typeof(ev.spots) == "table" then
+		for i = 1, #ev.spots - 2, 3 do
+			local x, y, z = ev.spots[i], ev.spots[i + 1], ev.spots[i + 2]
+			if typeof(x) == "number" and typeof(y) == "number" and typeof(z) == "number" then
+				table.insert(spots, Vector3.new(x, y, z))
+			end
+		end
+	end
 	local edges = {} -- [top-level thing] = how faded it is near the stretch's ends (0..1)
 	local ctx: Ctx = {
 		path = path,
@@ -1189,6 +1147,7 @@ local function begin(slot: number, text: any)
 		edge = function(thing: Instance, d: number)
 			edges[thing] = 1 - math.clamp((math.min(d, path.length - d) - 2) / EDGE_FADE, 0, 1)
 		end,
+		spots = spots,
 	}
 	local built, handle = pcall(build, ctx)
 	if not built then
@@ -1224,13 +1183,13 @@ local function begin(slot: number, text: any)
 	}
 	for _, root in { model, hidden } do
 		for _, item in root:GetDescendants() do
+			local top = item
+			while top.Parent ~= model and top.Parent ~= hidden and top.Parent ~= nil do
+				top = top.Parent :: Instance
+			end
+			run.unitOf[item] = top
 			if item:IsA("BasePart") then
 				table.insert(run.parts, item)
-				local top = item
-				while top.Parent ~= model and top.Parent ~= hidden and top.Parent ~= nil do
-					top = top.Parent
-				end
-				run.unitOf[item] = top
 			elseif item:IsA("ParticleEmitter") then
 				table.insert(run.emitters, item)
 			elseif item:IsA("LayerCollector") then
