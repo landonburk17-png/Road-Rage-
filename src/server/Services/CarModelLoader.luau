@@ -126,6 +126,11 @@ local function chooseCar(source: Instance, entry): Instance
 			table.insert(cars, branch)
 		end
 	end
+	for _, car in cars do
+		if car:IsA("VehicleSeat") then
+			return source -- seats that share a parent are one car with several seats: use it whole
+		end
+	end
 	if entry.pick then
 		for _, car in cars do
 			if matches(car.Name, { entry.pick }) then
@@ -165,6 +170,7 @@ local function copyOf(part: BasePart): BasePart?
 	copy.Anchored = true
 	copy.CanCollide, copy.CanTouch, copy.CanQuery = false, false, false
 	copy.Massless = true
+	copy:SetAttribute("Role", nil) -- ours to set: CarBody paints by it
 	for _, tag in copy:GetTags() do
 		copy:RemoveTag(tag) -- a tag could switch on some other script's behaviour for this part
 	end
@@ -192,8 +198,13 @@ local function markPaint(parts: { { source: BasePart, copy: BasePart } }, entry)
 			found = true
 		end
 	end
-	if found or entry.paint then
+	if found then
 		return
+	end
+	if entry.paint then
+		-- Listed names that match nothing (a model placed by hand under a body whose list was written
+		-- for another model) fall back to the guess instead of leaving the car in its stock colours.
+		warn("[RoadRage] Car model: no part matched its paint names, guessing the bodywork")
 	end
 	local function paintable(copy: BasePart): boolean
 		-- A texture replaces the part's colour, glass and lamps keep theirs.
@@ -249,6 +260,9 @@ local function prepare(key: string, whole: Instance, entry, fitLength: number, f
 	local turn = heading(source, entry)
 	local back = turn:Inverse()
 	local parts = {}
+	if source:IsA("BasePart") and showsUp(source) then
+		table.insert(parts, source) -- a car that is one textured mesh arrives as a bare MeshPart
+	end
 	for _, item in source:GetDescendants() do
 		if item:IsA("BasePart") and showsUp(item) and not (entry.drop and named(item, source, entry.drop)) then
 			table.insert(parts, item)
@@ -294,11 +308,16 @@ local function prepare(key: string, whole: Instance, entry, fitLength: number, f
 			copy.Size = part.Size * scale
 			copy.CFrame = CFrame.new(offset) * cf.Rotation
 			for _, child in copy:GetChildren() do
-				if child:IsA("SpecialMesh") and child.MeshType == Enum.MeshType.FileMesh then
-					child.Scale *= scale -- a file mesh has its own size, apart from the part's
+				if child:IsA("DataModelMesh") then
+					child.Offset *= scale -- in studs, so it shrinks with the car
+					if child:IsA("SpecialMesh") and child.MeshType == Enum.MeshType.FileMesh then
+						child.Scale *= scale -- a file mesh has its own size, apart from the part's
+					end
 				elseif child:IsA("Texture") then
 					child.StudsPerTileU *= scale
 					child.StudsPerTileV *= scale
+					child.OffsetStudsU *= scale
+					child.OffsetStudsV *= scale
 				end
 			end
 			copy.CastShadow = math.max(copy.Size.X, copy.Size.Y, copy.Size.Z) > MC.ShadowMinSize
@@ -307,6 +326,12 @@ local function prepare(key: string, whole: Instance, entry, fitLength: number, f
 		end
 	end
 	markPaint(pairsMade, entry)
+	for _, pair in pairsMade do
+		-- A union shows its own colours until told to use the part's.
+		if pair.copy:IsA("PartOperation") and pair.copy:GetAttribute("Role") then
+			pair.copy.UsePartColor = true
+		end
+	end
 	template:SetAttribute("Length", size.Z * scale)
 	template:SetAttribute("Width", size.X * scale)
 	template:SetAttribute("Height", size.Y * scale + lift) -- the roof, over the chassis centre
@@ -369,6 +394,12 @@ function Loader.start()
 				jobs[child.Name] = job
 			end
 			job.source = child -- a model saved in the place wins over an asset id
+			if job.entry.asset then
+				-- `pick` and `drop` were written for the asset's own part names, not for this model.
+				local own = table.clone(job.entry)
+				own.pick, own.drop = nil, nil
+				job.entry = own
+			end
 		end
 	end
 	for key, job in jobs do
