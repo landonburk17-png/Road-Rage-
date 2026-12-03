@@ -7,12 +7,21 @@
 	previewed in tools/car-preview (no Studio needed) and never written here by hand.
 
 	Rarity shows on the road: Epic cars get a neon underglow, Legendary cars add a light and sparkles,
-	so a rare car is recognisable from the next lane. ]]
+	so a rare car is recognisable from the next lane.
+
+	A body can also be a real mesh model (CarModels.luau). The server prepares those once
+	(Services/CarModelLoader) and puts them in ReplicatedStorage; when a car has one, `build` clones it
+	instead of the blueprint and paints the parts the loader marked as bodywork. The blueprint stays
+	as the fallback and still sets the car's collision box, underglow and seats. ]]
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
 local Blueprints = require(script.Parent.CarBlueprints)
+local CarModels = require(script.Parent.CarModels)
 
 local CarBody = {}
 
 local GROUND = -0.93 -- the road, relative to the chassis centre (the same number as tools/car-preview)
+CarBody.GROUND = GROUND
 
 -- Fixed colours for the roles that don't follow the car's paint.
 local ROLE_COLORS = {
@@ -43,6 +52,15 @@ local FINISHES = {
 }
 local SMALL = 1.1 -- parts with no side longer than this cast no shadow (door handles, lamps)
 
+-- The prepared mesh model for a car, if the server has one ready: the car's own, else its body's.
+function CarBody.template(spec)
+	local folder = ReplicatedStorage:FindFirstChild(CarModels.Folder)
+	if not folder or not spec then
+		return nil
+	end
+	return (spec.id and folder:FindFirstChild(spec.id)) or (spec.body and folder:FindFirstChild(spec.body)) or nil
+end
+
 -- Builds the body for `spec` (a CarCatalog row) into `model`. With `root` (the host chassis) every
 -- part is welded to it and the rarity effects are added; without it the parts are anchored at the
 -- origin for a ViewportFrame.
@@ -54,6 +72,31 @@ function CarBody.build(model, spec, root)
 	end
 	local origin = if root then root.CFrame else CFrame.identity
 	local finish = FINISHES[spec.finish or "Gloss"] or FINISHES.Gloss
+	local function fasten(piece)
+		piece.Anchored = root == nil
+		if root then
+			local weld = Instance.new("WeldConstraint")
+			weld.Part0, weld.Part1, weld.Parent = root, piece, piece
+		end
+		piece.Parent = model
+	end
+	local template = CarBody.template(spec)
+	if template then
+		-- The template's parts already sit in the chassis frame, stripped and non-colliding.
+		for _, part in template:GetChildren() do
+			if part:IsA("BasePart") then
+				local piece = part:Clone()
+				piece.CFrame = origin * part.CFrame
+				local role = part:GetAttribute("Role")
+				if role == "paint" then
+					piece.Color, piece.Material, piece.Reflectance = spec.color, finish[1], finish[2]
+				elseif role == "accent" then
+					piece.Color = spec.accent
+				end
+				fasten(piece)
+			end
+		end
+	end
 	local function make(row, flip)
 		local shape, role = row[2], row[3]
 		local piece = Instance.new(if shape == "Wedge" then "WedgePart" else "Part")
@@ -84,23 +127,20 @@ function CarBody.build(model, spec, root)
 		end
 		piece.TopSurface = Enum.SurfaceType.Smooth
 		piece.BottomSurface = Enum.SurfaceType.Smooth
-		piece.Anchored = root == nil
 		piece.Massless = true
 		piece.CanCollide = false
 		piece.CanTouch = false
 		piece.CanQuery = false
 		piece.CastShadow = math.max(row[7], row[8], row[9]) > SMALL
-		if root then
-			local weld = Instance.new("WeldConstraint")
-			weld.Part0, weld.Part1, weld.Parent = root, piece, piece
-		end
-		piece.Parent = model
+		fasten(piece)
 		return piece
 	end
-	for _, row in blueprint.parts do
-		make(row, 1)
-		if row[13] then
-			make(row, -1)
+	if not template then
+		for _, row in blueprint.parts do
+			make(row, 1)
+			if row[13] then
+				make(row, -1)
+			end
 		end
 	end
 	if spec.rarity == "Epic" or spec.rarity == "Legendary" then
@@ -131,6 +171,11 @@ end
 -- Height over the chassis centre for the labels above a car: clear of the tallest part of the body
 -- (Sweet Tooth's ice cream stands 6 studs up). The host's original cars keep their 3.8.
 function CarBody.tagHeight(spec)
+	local template = CarBody.template(spec)
+	local roof = template and template:GetAttribute("Height")
+	if type(roof) == "number" then
+		return math.max(3.8, roof + 0.6)
+	end
 	local blueprint = spec and spec.body and Blueprints[spec.body]
 	return math.max(3.8, if blueprint then blueprint.height + GROUND + 0.6 else 0)
 end

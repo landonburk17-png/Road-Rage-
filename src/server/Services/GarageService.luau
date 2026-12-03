@@ -39,6 +39,7 @@ local CarBody = require(RS.RoadRage.CarBody)
 local Catalog = require(RS.RoadRage.CarCatalog)
 local Config = require(RS.RoadRage.Config)
 local Ledger = require(script.Parent.GarageLedger)
+local CarModelLoader = require(script.Parent.CarModelLoader) -- real car models, prepared once at start
 local RateLimiter = require(script.Parent.Parent:WaitForChild("Util"):WaitForChild("RateLimiter"))
 
 local CC = Config.Collection
@@ -522,6 +523,10 @@ function Garage.load(player, joinedAt, walletOk)
 		task.spawn(save, player, s)
 	end
 	evaluate(player, s)
+	-- The first join of a new server can beat the car models: give them a moment, so the car the
+	-- host spawns next gets its real body.
+	CarModelLoader.wait(CC.Models.WaitSeconds)
+	if sessions[player] ~= s or player.Parent ~= Players then return nil end
 	-- Passes are checked live on every visit. The equipped car's pass is checked before returning,
 	-- so the host can spawn the player straight back into it.
 	for _, car in Catalog.order do
@@ -983,6 +988,7 @@ end
 function Garage.start()
 	if started then return end
 	started = true
+	task.spawn(CarModelLoader.start)
 	Marketplace.PromptGamePassPurchaseFinished:Connect(function(player, passId, purchased)
 		local s = sessions[player]
 		if not purchased or not s or s.leftAt then return end

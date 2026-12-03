@@ -642,6 +642,19 @@ Config.Collection = {
 		Cash = { Common = 25, Uncommon = 50, Rare = 100, Epic = 250, Legendary = 600 }, -- once per car
 	},
 	PlateDistance = 70, -- studs from which the plate over a car can be read
+	-- Real (mesh) car models (CarModels.luau lists them, Services/CarModelLoader prepares them).
+	-- Enabled = false: every car uses its part-built body.
+	Models = {
+		Enabled = true,
+		WaitSeconds = 4, -- a joining player's first car waits at most this long for the models to be ready
+		MaxParts = 220, -- a model with more visible parts than this is not used (performance with many cars)
+		MaxPartSize = 64, -- studs: bigger parts in a source are stands or baseplates, not car
+		WidthSlack = 1.15, -- a model may be this much wider than the car's collision box before it is scaled down further
+		MinPaintShare = 0.12, -- the guessed bodywork must cover at least this share of the car to be repainted
+		ShadowMinSize = 1.1, -- studs: smaller parts cast no shadow
+		DefaultLength = 16, -- collision box for a key with no blueprint (not used by today's catalog)
+		DefaultWidth = 6.2,
+	},
 }
 
 -- 🚗 RIDE ALONG (RideService, RideController): ride as a passenger in a friend's car instead of
