@@ -128,7 +128,8 @@ local elapsed=0;Run.Heartbeat:Connect(function(dt) elapsed+=dt;if elapsed>=.08 t
 local lastCar=nil;local cameraCF=nil
 Run:BindToRenderStep('RageChaseCamera',Enum.RenderPriority.Camera.Value+1,function(dt)
  local cam=workspace.CurrentCamera;if not cam then return end;cam.CameraType=Enum.CameraType.Scriptable
- local car=getCar(p);respawn.Visible=not car;if not car then speedText.Text='000';lastCar=nil;return end
+ -- Riding along in a friend's car (add-on RideService sets RideIn): the camera follows their car.
+ local ride=p:GetAttribute('RideIn');local host=type(ride)=='number' and Players:GetPlayerByUserId(ride) or nil;local car=getCar(p) or (host and getCar(host));respawn.Visible=not car;if not car then speedText.Text='000';lastCar=nil;return end
  local root=car.PrimaryPart;local v=root.AssemblyLinearVelocity;local speed=Vector3.new(v.X,0,v.Z).Magnitude;speedText.Text=string.format('%03d',math.floor(speed+.5))
  local dir=root.CFrame.LookVector;dir=Vector3.new(dir.X,0,dir.Z);dir=dir.Magnitude>.01 and dir.Unit or Vector3.new(0,0,-1)
  local focus=root.Position+Vector3.new(0,2.4,0)+dir*3

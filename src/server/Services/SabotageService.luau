@@ -768,6 +768,23 @@ function SabotageService.isProtected(target: Player): string?
 	return nil
 end
 
+-- Ride along (RideService): can't hop into a friend's car to dodge sabotage. True while a sabotage
+-- landed on this player in the last `seconds`, or someone still holds a revenge window on them.
+function SabotageService.isInTheLine(player: Player, seconds: number): boolean
+	local now = os.clock()
+	for _, at in incoming[player] or {} do
+		if now - at < seconds then
+			return true
+		end
+	end
+	for _, r in revenge do
+		if r.attackerUserId == player.UserId and r.untilTime > now then
+			return true
+		end
+	end
+	return false
+end
+
 function SabotageService.getRevenge(player: Player)
 	local r = revenge[player]
 	if not r then
