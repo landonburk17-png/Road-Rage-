@@ -898,6 +898,54 @@ Config.Controls = {
 	GamepadSeek = Enum.KeyCode.ButtonL3,
 }
 
+Config.Cyclists = {
+	-- NPC bicyclists in the jam (CyclistService). Smug lycra villains who ride the right-hand edge of
+	-- a lane, past your mirror, faster than the jam, ringing their bell at you. Swerve into one and
+	-- they ragdoll into the street (a comic tumble, no injuries), then get up, shake a fist and ride
+	-- on. Hitting one gives nothing: no score, no cash, no rage, by design (keeps the game's maturity
+	-- rating low and it's not a reason to hunt them). The bell is what fills your rage meter.
+	-- They never take a lane slot, so the traffic wall and jam don't see them.
+	Enabled = true,
+	MaxCyclists = 8, -- in the whole server at once
+	NearRange = 150, -- studs along the jam: a player with no cyclist this close may get one...
+	SpawnEvery = { 25, 50 }, -- ...this many seconds (random) after their last one
+	SpawnBehind = { 70, 110 }, -- studs behind the player it starts, so it rides up and past them
+	OwnLaneChance = 0.6, -- how often it rides the player's own lane (else a lane beside it)
+	DespawnRange = 260, -- studs from the nearest player in the jam before it's removed
+	MaxLife = 150, -- seconds, then it's removed once it's out of everyone's way
+	Speed = { 11, 16 }, -- studs/s riding (the jam crawls slower; open traffic overtakes them)
+	Accel = 6, -- studs/s²
+	Lateral = 5.3, -- studs right of the lane centre (cars are 6 to 8 wide, so it just clears them)
+	Sway = 0.4, -- studs of wobble
+	-- It rides round a parked player car instead of into it (so a hit means you swerved into it):
+	-- looking LookAhead studs ahead, it moves out onto the lane line, or waits behind ringing its
+	-- bell, and only after WaitSeconds crosses to the lane's other edge.
+	LookAhead = 12,
+	WaitSeconds = 5, -- (after twice this with no way past at all, it rides on through as a ghost)
+	AvoidMargin = 1.2, -- studs kept from a player car's bounding box when picking a way past
+	SteerSpeed = 4, -- studs/s sideways...
+	CrossSpeed = 3, -- ...and its top speed while more than 2 studs off its new line (so it doesn't clip a car's corner)
+	StopAhead = 25, -- studs: stops behind roadwork, a train crossing or a paid convoy this close ahead
+
+	-- Bell: rings at each player it rides past (or waits behind), at most once per BellCooldown each.
+	BellRange = 16, -- studs (it waits about 14 behind a car it can't get past)
+	BellCooldown = 20,
+	RageFromBell = 4,
+	BellBubbleSeconds = 1.6,
+
+	-- Getting hit.
+	HitMargin = 0.5, -- studs added round the car's bounding box
+	MinHitSpeed = 4, -- studs/s the car itself must be moving toward the rider; slower and the rider just ghosts past
+	CarCarry = 0.7, -- share of the car's velocity the rider takes
+	Push = 28, -- studs/s thrown away from the car...
+	Up = 26, -- ...and upward
+	Spin = 9, -- rad/s of random tumble
+	RagdollDensity = 0.35, -- light, so a limb never lifts a car
+	DownSeconds = 3.5, -- lying in the street...
+	FistSeconds = 1.8, -- ...then standing, shaking a fist ("HEY!")...
+	GraceSeconds = 3, -- ...and this long riding again before it can be hit again
+}
+
 Config.Sounds = {
 	-- Use audio you own or Roblox-made library sounds (Creator Store -> Audio).
 	-- "" = silent. The game still shows visual feedback for every sound.
@@ -908,6 +956,7 @@ Config.Sounds = {
 	Thunder = "", -- storms (WorldController)
 	Rain = "", -- a loop while it rains
 	Moo = "", -- the cow roadside event (it also says MOO! in a speech bubble)
+	Bell = "", -- a cyclist's bell (it also shows a 🔔 speech bubble)
 }
 
 -- Screen scaling for every HUD layer (UI.canvas in src/client/Controllers/UI.luau). Screens are

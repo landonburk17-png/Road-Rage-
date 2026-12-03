@@ -28,6 +28,7 @@ local ORDER = {
 	"LobbyService",
 	"JamPayService",
 	"RoadsideEventService",
+	"CyclistService",
 	"StateService",
 }
 
