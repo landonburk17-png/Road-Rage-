@@ -15,6 +15,7 @@ local ORDER = {
 	"TrafficVisualsController",
 	"WorldController",
 	"AmbientController",
+	"RoadsideEventController",
 	"RideController",
 	"JamController",
 	"AutoDriveController",

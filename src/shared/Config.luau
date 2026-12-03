@@ -188,6 +188,20 @@ Config.World = {
 	Boats = 4,
 	Pedestrians = 18, -- people walking on downtown sidewalks while you're close
 	AnimateRadius = 1400, -- studs: windmills, the Ferris wheel and signs only move while this close
+
+	-- Roadside events (content in WorldCatalog.Events): RoadsideEventService picks one now and then
+	-- beside a random player in the jam, and every device near it shows the same thing at the same
+	-- moment (RoadsideEventController). Scenery only: nothing in them collides or changes traffic.
+	-- Test in Play: set the attribute EventNow (an event name, e.g. "UFO") on
+	-- ReplicatedStorage.RoadRageWorld on the server. It starts next to a player, ignoring the clock.
+	Events = true,
+	EventSlots = 2, -- events that can run at once (each near different players)
+	EventFirstDelay = 45, -- seconds after the server starts before the first one
+	EventEvery = { 50, 120 }, -- seconds between events, per slot
+	EventAhead = { 50, 170 }, -- studs ahead of the chosen player along the jam
+	EventReach = 420, -- studs of road on each side of an event's centre that it may use
+	EventApart = 700, -- studs of jam between two events running at once
+	EventHintRadius = 480, -- players this close get a note saying where to look
 }
 
 Config.Vehicle = {
@@ -888,6 +902,7 @@ Config.Sounds = {
 	TrainHorn = "",
 	Thunder = "", -- storms (WorldController)
 	Rain = "", -- a loop while it rains
+	Moo = "", -- the cow roadside event (it also says MOO! in a speech bubble)
 }
 
 -- Screen scaling for every HUD layer (UI.canvas in src/client/Controllers/UI.luau). Screens are

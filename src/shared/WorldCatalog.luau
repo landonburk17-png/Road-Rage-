@@ -23,6 +23,17 @@ export type Zone = {
 	props: { PropWeight },
 }
 
+export type RoadsideEvent = {
+	name: string, -- its builder in RoadsideEventController (EVENTS table)
+	title: string, -- the note players near it get
+	weight: number, -- relative odds
+	seconds: number, -- how long it lasts (the builder's timeline fits inside this)
+	phases: { string }?, -- DayCycle names it can happen in (nil = any time)
+	noWeather: { string }?, -- weathers it never happens in
+	onShoulder: boolean?, -- uses the shoulder on one side: the server picks a side clear of other roads
+	openSky: boolean?, -- needs open sky above the road (not under an overpass)
+}
+
 local WorldCatalog = {}
 
 WorldCatalog.Zones = {
@@ -197,6 +208,52 @@ WorldCatalog.Palettes = {
 		Color3.fromRGB(170, 170, 175),
 		Color3.fromRGB(240, 200, 50),
 	},
+}
+
+-- Roadside events: something happening beside the jam near a player, the same for everyone who's
+-- there (RoadsideEventService picks them, RoadsideEventController builds and animates them on each
+-- device). Each one is a thing to point at and talk about while you're stuck.
+WorldCatalog.Events = {
+	{ name = "Breakdown", title = "🔧 BREAKDOWN ON THE SHOULDER", weight = 4, seconds = 62, onShoulder = true },
+	{ name = "PoliceChase", title = "🚨 POLICE CHASE!", weight = 3, seconds = 22, onShoulder = true },
+	{ name = "Cow", title = "🐄 COW ON THE LOOSE!", weight = 3, seconds = 60, onShoulder = true },
+	{
+		name = "Parade",
+		title = "🎉 PARADE ON THE SHOULDER",
+		weight = 2,
+		seconds = 130,
+		phases = { "MORNING RUSH", "MIDDAY", "EVENING RUSH" },
+		noWeather = { "Rain", "Storm" },
+		onShoulder = true,
+	},
+	{
+		name = "UFO",
+		title = "🛸 UFO OVER THE ROAD!",
+		weight = 3,
+		seconds = 42,
+		phases = { "NIGHT JAM" },
+		onShoulder = true,
+		openSky = true,
+	},
+	{
+		name = "Balloons",
+		title = "🎈 HOT-AIR BALLOONS",
+		weight = 3,
+		seconds = 150,
+		phases = { "MORNING RUSH" },
+		noWeather = { "Rain", "Storm", "Fog" },
+		openSky = true,
+	},
+} :: { RoadsideEvent }
+
+-- The parade's banner (one per parade).
+WorldCatalog.ParadeBanners = {
+	"HAPPY HONK DAY",
+	"NATIONAL MERGE WEEK",
+	"LANE 3 APPRECIATION DAY",
+	"SLOW AND STEADY PARADE",
+	"FESTIVAL OF BRAKE LIGHTS",
+	"CONE DAY 🚧",
 }
 
 function WorldCatalog.zoneAt(fraction: number): Zone
