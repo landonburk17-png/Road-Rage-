@@ -69,7 +69,7 @@ local WINDOW_DAY = Color3.fromRGB(60, 80, 105)
 local WINDOW_NIGHT = Color3.fromRGB(255, 214, 140)
 local SMOKE_TEXTURE = "rbxasset://textures/particles/smoke_main.dds"
 local PLACE_CELL = 48 -- studs, grid for our own footprints
-local BATCH = 20 -- props between yields
+local FRAME_BUDGET = 0.008 -- seconds of building per server frame before it yields
 
 local rng: Random = Random.new(1)
 local worldFolder: Folder? = nil
@@ -133,13 +133,13 @@ local function glow(p: BasePart, nightColor: Color3?)
 end
 
 -- Text on one face of a part. LightInfluence 0 keeps it readable at night, like a lit sign.
-local function signText(target: BasePart, face: Enum.NormalId, text: string, color: Color3?, font: Enum.Font?): TextLabel
+local function signText(target: BasePart, face: Enum.NormalId, text: string, color: Color3?, font: Enum.Font?, maxDistance: number?): TextLabel
 	local gui = Instance.new("SurfaceGui")
 	gui.Face = face
 	gui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
 	gui.PixelsPerStud = 16
 	gui.LightInfluence = 0
-	gui.MaxDistance = 900
+	gui.MaxDistance = maxDistance or 700 -- 0 = always drawn (landmarks on the skyline)
 	local label = Instance.new("TextLabel")
 	label.Size = UDim2.fromScale(1, 1)
 	label.BackgroundTransparency = 1
@@ -168,6 +168,7 @@ local function smokeAt(parent: BasePart, offset: Vector3, size: number)
 	attachment.Parent = parent
 	local smoke = Instance.new("ParticleEmitter")
 	smoke.Texture = SMOKE_TEXTURE
+	smoke.EmissionDirection = Enum.NormalId.Right -- the stacks are cylinders, whose +X axis points up
 	smoke.Rate = 3
 	smoke.Lifetime = NumberRange.new(6, 9)
 	smoke.Speed = NumberRange.new(4, 6)
@@ -192,6 +193,10 @@ local function isGround(inst: Instance, material: Enum.Material?): boolean
 		return material ~= Enum.Material.Water
 	end
 	if inst:IsA("BasePart") then
+		-- Water is never ground: the demo river is one big flat part too.
+		if inst.Name == "River" or inst.Material == Enum.Material.Glass or inst.Material == Enum.Material.Water then
+			return false
+		end
 		local size = inst.Size
 		return size.X >= 150 and size.Z >= 150 and size.Y <= 40 and math.abs(inst.CFrame.UpVector.Y) > 0.99
 	end
@@ -206,6 +211,15 @@ local function groundAt(x: number, z: number, nearY: number): Vector3?
 		return hit.Position
 	end
 	return nil
+end
+
+-- Yields once this frame's share of build time is used up, counting failed attempts too, so a long
+-- run of spots that don't fit can't hold the server up.
+local function yieldSometimes()
+	if os.clock() - sinceYield > FRAME_BUDGET then
+		task.wait()
+		sinceYield = os.clock()
+	end
 end
 
 local function cellKey(x: number, z: number): string
@@ -242,13 +256,68 @@ local function remember(x: number, z: number, r: number)
 	table.insert(list, { x, z, r })
 end
 
--- Is anything that isn't ground inside this box? `foreignOnly` ignores everything under
--- Workspace.RoadRage (roads, demo scenery, our props): used for KeepClear, which is about other
--- people's builds (RageCity, the lobby).
-local function boxBlocked(cframe: CFrame, size: Vector3, foreignOnly: boolean?): boolean
-	local root = worldFolder and worldFolder.Parent
+-- Is anything that isn't ground inside this box?
+local function boxBlocked(cframe: CFrame, size: Vector3): boolean
 	for _, p in workspace:GetPartBoundsInBox(cframe, size, overlapParams) do
-		if not isGround(p) and not (foreignOnly and root and p:IsDescendantOf(root)) then
+		if not isGround(p) then
+			return true
+		end
+	end
+	return false
+end
+
+-- Other people's builds: one box per top-level Workspace child that isn't ours (RageCity, the party
+-- lobby, a baseplate...). Terrain and landmarks keep Config.World.KeepClear studs away from them.
+local foreign: { { min: Vector3, max: Vector3, name: string } } = {}
+
+local function measureForeign(root: Instance)
+	foreign = {}
+	local skip = { [root] = true, [workspace.Terrain] = true }
+	local rageCars = workspace:FindFirstChild("RageCars")
+	if rageCars then
+		skip[rageCars] = true
+	end
+	for _, player in Players:GetPlayers() do
+		if player.Character then
+			skip[player.Character] = true
+		end
+	end
+	for _, child in workspace:GetChildren() do
+		if not skip[child] and not child:IsA("Camera") then
+			local minV, maxV = nil, nil
+			local list = child:GetDescendants()
+			table.insert(list, child)
+			for i, p in list do
+				if p:IsA("BasePart") then
+					-- Axis-aligned extents of the (possibly turned) part.
+					local cf, size = p.CFrame, p.Size / 2
+					local half = Vector3.new(
+						math.abs(cf.XVector.X) * size.X + math.abs(cf.YVector.X) * size.Y + math.abs(cf.ZVector.X) * size.Z,
+						math.abs(cf.XVector.Y) * size.X + math.abs(cf.YVector.Y) * size.Y + math.abs(cf.ZVector.Y) * size.Z,
+						math.abs(cf.XVector.Z) * size.X + math.abs(cf.YVector.Z) * size.Y + math.abs(cf.ZVector.Z) * size.Z
+					)
+					local lo, hi = cf.Position - half, cf.Position + half
+					minV = if minV then minV:Min(lo) else lo
+					maxV = if maxV then maxV:Max(hi) else hi
+				end
+				if i % 2000 == 0 then
+					task.wait()
+				end
+			end
+			if minV and maxV then
+				table.insert(foreign, { min = minV, max = maxV, name = child.Name })
+			end
+		end
+	end
+end
+
+-- Would a circle of this radius round `point` come within KeepClear of someone else's build?
+local function nearForeign(point: Vector3, radius: number): boolean
+	local reach = radius + W.KeepClear
+	for _, box in foreign do
+		local dx = math.max(box.min.X - point.X, 0, point.X - box.max.X)
+		local dz = math.max(box.min.Z - point.Z, 0, point.Z - box.max.Z)
+		if dx * dx + dz * dz < reach * reach then
 			return true
 		end
 	end
@@ -257,6 +326,7 @@ end
 
 -- Can a footprint of radius r and this height stand at (x, z)? Returns the ground point if so.
 local function fits(x: number, z: number, r: number, height: number, nearY: number, pad: number?): Vector3?
+	yieldSometimes()
 	if ownClash(x, z, r) then
 		return nil
 	end
@@ -278,13 +348,6 @@ local function fits(x: number, z: number, r: number, height: number, nearY: numb
 	return ground
 end
 
-local function yieldSometimes()
-	sinceYield += 1
-	if sinceYield >= BATCH then
-		sinceYield = 0
-		task.wait()
-	end
-end
 
 --------------------------------------------------------------------------------------------------
 -- Props. Each builder gets a model and a base CFrame on the ground whose LookVector faces the road.
@@ -487,7 +550,8 @@ PROPS.Barn = {
 	build = function(m: Model, base: CFrame)
 		local w, d, h = 16, 22, 12
 		newPart(m, "Barn", Vector3.new(w, h, d), base * CFrame.new(0, h / 2, 0) * CFrame.Angles(0, math.rad(90), 0), Color3.fromRGB(170, 45, 40), Enum.Material.WoodPlanks)
-		gable(m, base * CFrame.new(0, h, 0) * CFrame.Angles(0, math.rad(90), 0), d + 1, w + 1.2, Color3.fromRGB(70, 60, 55))
+		-- The body is turned 90 degrees, so it spans d along the base's X and w along its Z.
+		gable(m, base * CFrame.new(0, h, 0), d + 1, w + 1.2, Color3.fromRGB(70, 60, 55))
 		detail(newPart(m, "BarnDoor", Vector3.new(7, 8, 0.3), base * CFrame.new(0, 4, -w / 2 - 0.1), WHITE, Enum.Material.WoodPlanks))
 	end,
 }
@@ -553,7 +617,7 @@ LANDMARKS.WaterTower = {
 		cylinder(m, "Tank", 16, 24, tankBase, Color3.fromRGB(120, 175, 215), Enum.Material.Metal)
 		cylinder(m, "TankTop", 4, 18, tankBase * CFrame.new(0, 16, 0), Color3.fromRGB(100, 150, 190), Enum.Material.Metal)
 		local band = detail(newPart(m, "Name", Vector3.new(22, 6, 0.4), tankBase * CFrame.new(0, 8, -11.6), Color3.fromRGB(120, 175, 215), Enum.Material.Metal)) :: BasePart
-		signText(band, Enum.NormalId.Front, WorldCatalog.Text.WaterTower, WHITE)
+		signText(band, Enum.NormalId.Front, WorldCatalog.Text.WaterTower, WHITE, nil, 0)
 		local light = detail(ball(m, "AirLight", 1.4, tankBase * CFrame.new(0, 21, 0), Color3.fromRGB(120, 20, 20))) :: BasePart
 		CollectionService:AddTag(light, TAGS.Blink)
 	end,
@@ -581,7 +645,7 @@ LANDMARKS.Factory = {
 			CollectionService:AddTag(light, TAGS.Blink)
 		end
 		local board = detail(newPart(m, "Sign", Vector3.new(36, 7, 0.6), base * CFrame.new(0, h + 4.5, -d / 2 + 1), Color3.fromRGB(40, 40, 45))) :: BasePart
-		signText(board, Enum.NormalId.Front, WorldCatalog.Text.Factory, Color3.fromRGB(255, 200, 60))
+		signText(board, Enum.NormalId.Front, WorldCatalog.Text.Factory, Color3.fromRGB(255, 200, 60), nil, 0)
 	end,
 }
 
@@ -615,7 +679,7 @@ LANDMARKS.Stadium = {
 		for k = 0, 3 do
 			local angle = math.pi / 4 + k * math.pi / 2
 			local dir = Vector3.new(math.sin(angle), 0, math.cos(angle))
-			local foot = CFrame.lookAt(base.Position + dir * (R + 16), base.Position)
+			local foot = CFrame.lookAt(base.Position + dir * (R + 26), base.Position) -- outside the stands (R..R+19)
 			newPart(m, "LightTower", Vector3.new(2, 60, 2), foot * CFrame.new(0, 30, 0), STEEL, Enum.Material.Metal)
 			local head = detail(newPart(m, "Floodlight", Vector3.new(10, 5, 1.5), foot * CFrame.new(0, 61, -1) * CFrame.Angles(math.rad(-20), 0, 0), Color3.fromRGB(210, 210, 200))) :: BasePart
 			glow(head, Color3.fromRGB(255, 252, 235))
@@ -627,7 +691,7 @@ LANDMARKS.Stadium = {
 			newPart(m, "ScreenLeg", Vector3.new(2, 34, 2), screenCF * CFrame.new(x, 17, 0), STEEL, Enum.Material.Metal)
 		end
 		local screen = newPart(m, "Screen", Vector3.new(34, 14, 1.2), screenCF * CFrame.new(0, 38, 0), Color3.fromRGB(20, 22, 30))
-		local label = signText(screen, Enum.NormalId.Front, WorldCatalog.Text.StadiumScreen, Color3.fromRGB(255, 220, 80))
+		local label = signText(screen, Enum.NormalId.Front, WorldCatalog.Text.StadiumScreen, Color3.fromRGB(255, 220, 80), nil, 0)
 		label.Parent:SetAttribute("Screen", true)
 		CollectionService:AddTag(label, TAGS.Billboard)
 	end,
@@ -642,7 +706,7 @@ LANDMARKS.DonutShop = {
 		detail(newPart(m, "Stripe", Vector3.new(w + 0.4, 2, d + 0.4), base * CFrame.new(0, h - 1.5, 0), Color3.fromRGB(240, 110, 160)))
 		window(m, base * CFrame.new(0, 4, -d / 2 - 0.1), Vector3.new(w - 8, 4, 0.3))
 		local board = detail(newPart(m, "Sign", Vector3.new(20, 4, 0.6), base * CFrame.new(0, h + 2.4, -d / 2 + 1), Color3.fromRGB(240, 110, 160))) :: BasePart
-		signText(board, Enum.NormalId.Front, WorldCatalog.Text.DonutShop)
+		signText(board, Enum.NormalId.Front, WorldCatalog.Text.DonutShop, nil, nil, 0)
 		-- The giant donut stands on the roof facing the road and slowly turns.
 		local donut = newModel("Donut")
 		local centre = base * CFrame.new(0, h + 18, 0)
@@ -699,6 +763,7 @@ LANDMARKS.FerrisWheel = {
 			local a = k * math.pi * 2 / cars
 			local spot = hubCF * CFrame.Angles(0, 0, a) * CFrame.new(0, R, 0)
 			local gondola = newPart(wheel, "Gondola", Vector3.new(4, 4, 4), CFrame.new(spot.Position - Vector3.new(0, 2.6, 0)) * base.Rotation, rimColors[k % 3 + 1])
+			gondola:SetAttribute("Hang", 2.6) -- studs below its rim point; the client keeps it hanging there
 			detail(gondola)
 		end
 		wheel.PrimaryPart = hub
@@ -735,7 +800,7 @@ LANDMARKS.HillSign = {
 		local board = newPart(m, "Letters", Vector3.new(120, 22, 0.6), base * CFrame.new(0, 18, 0), WHITE)
 		board.Transparency = 1
 		board.CanCollide = false
-		signText(board, Enum.NormalId.Front, WorldCatalog.Text.HillSign, WHITE, Enum.Font.LuckiestGuy)
+		signText(board, Enum.NormalId.Front, WorldCatalog.Text.HillSign, WHITE, Enum.Font.LuckiestGuy, 0)
 		-- A radio mast behind it, with a blinking light on top.
 		local mastBase = base * CFrame.new(42, 0, 34)
 		newPart(m, "Mast", Vector3.new(2, 120, 2), mastBase * CFrame.new(0, 60, 0), Color3.fromRGB(200, 60, 50), Enum.Material.Metal)
@@ -860,7 +925,7 @@ local function buildLandmarks(samples: { Sample }, length: number, half: number,
 					while d < half + W.BandFar + 250 and not done do
 						local point = sample.position + sample.right * side * d
 						local ground = fits(point.X, point.Z, def.radius, def.height, sample.position.Y, 8)
-						if ground and not boxBlocked(CFrame.new(ground + Vector3.new(0, def.height / 2, 0)), Vector3.new(def.radius * 2 + W.KeepClear, def.height, def.radius * 2 + W.KeepClear), true) then
+						if ground and not nearForeign(ground, def.radius) then
 							local m = newModel(zone.landmark)
 							def.build(m, facing(ground, -sample.right * side))
 							m.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
@@ -928,7 +993,8 @@ local function buildRoadside(road, samples: { Sample }, half: number)
 			local ground = sample.feature == nil and fits(point.X, point.Z, 10, 28, sample.position.Y, 2)
 			if ground then
 				local m = newModel("Billboard")
-				local cf = facing(ground, -sample.forward) * CFrame.Angles(0, math.rad(22) * side, 0)
+				-- Facing the oncoming jam, turned a little towards the road (a positive turn would face it away).
+				local cf = facing(ground, -sample.forward) * CFrame.Angles(0, -math.rad(22) * side, 0)
 				for _, x in { -9, 9 } do
 					detail(newPart(m, "Post", Vector3.new(1.2, 16, 1.2), cf * CFrame.new(x, 8, 0.8), STEEL, Enum.Material.Metal))
 				end
@@ -987,7 +1053,7 @@ local function buildTrain(samples: { Sample }, half: number)
 	local points = best.points
 	local railTop = {}
 	for i, point in points do
-		railTop[i] = point + Vector3.new(0, 2.6, 0)
+		railTop[i] = point + Vector3.new(0, 2.1, 0) -- the rails' top face (ballast 1.6 + rail 0.5)
 		remember(point.X, point.Z, 8)
 	end
 	-- Merge straight runs into long parts (fewer parts), like the road builder does.
@@ -1064,8 +1130,9 @@ local function buildScatter(road, samples: { Sample }, half: number, length: num
 		table.insert(coarse, samples[i])
 	end
 	local groundY = samples[1].position.Y
-	for x = minX - 200, maxX + 200, W.FillSpacing do
-		for z = minZ - 200, maxZ + 200, W.FillSpacing do
+	-- Stops 140 studs past the roads: the hills round the edge start further out.
+	for x = minX - 140, maxX + 140, W.FillSpacing do
+		for z = minZ - 140, maxZ + 140, W.FillSpacing do
 			if rng:NextNumber() < W.FillOdds then
 				local point = Vector3.new(x + rng:NextNumber(-25, 25), groundY, z + rng:NextNumber(-25, 25))
 				local nearest, bestD = coarse[1], math.huge
@@ -1173,10 +1240,25 @@ local function buildTerrain(samples: { Sample })
 			end
 		end
 	end
+	local root = worldFolder and worldFolder.Parent
+	local scenery = root and root:FindFirstChild("DemoScenery")
+	local demoGround = {}
+	if scenery then
+		for _, p in scenery:GetChildren() do
+			if p.Name == "Ground" and p:IsA("BasePart") then
+				table.insert(demoGround, p)
+			end
+		end
+	end
+	-- The ground's top: the demo Ground parts if there are any, else a ray past the roads.
 	local groundY = samples[1].position.Y
-	local probe = groundAt((minX + maxX) / 2, maxZ + 200, groundY)
-	if probe then
-		groundY = probe.Y
+	if #demoGround > 0 then
+		groundY = demoGround[1].Position.Y + demoGround[1].Size.Y / 2
+	else
+		local probe = groundAt((minX + maxX) / 2, maxZ + 200, groundY)
+		if probe then
+			groundY = probe.Y
+		end
 	end
 	-- Ground edge: the demo ground reaches 250 studs past the roads.
 	local edge = 250
@@ -1195,33 +1277,24 @@ local function buildTerrain(samples: { Sample })
 		return Vector3.new(minX - out, groundY, maxZ - (p - 2 * w - d)), -Vector3.xAxis
 	end
 	local function clear(point: Vector3, radius: number): boolean
-		local reach = radius + W.KeepClear
-		return not boxBlocked(CFrame.new(point + Vector3.new(0, 60, 0)), Vector3.new(reach * 2, 140, reach * 2), true)
+		return not nearForeign(point, radius)
 	end
 	-- Terrain grass instead of the demo's flat Ground parts (which stay, invisible, for collisions),
 	-- and a grass apron out to the mountains so the land doesn't end at a cliff. Tiles are skipped
 	-- wherever someone else's build is. Only on the demo map: a hand-built map keeps its own ground.
-	local root = worldFolder and worldFolder.Parent
-	local scenery = root and root:FindFirstChild("DemoScenery")
-	local demoGround = {}
-	if scenery then
-		for _, p in scenery:GetChildren() do
-			if p.Name == "Ground" and p:IsA("BasePart") then
-				table.insert(demoGround, p)
-			end
-		end
-	end
 	local terrainGround = W.TerrainGround and #demoGround > 0
-	local topY = groundY - 0.6 -- just under the asphalt, so the road never shows terrain through it
+	-- Level with the old Ground top, 0.3 under the asphalt's top, so props and buildings stand on it
+	-- and the road never shows terrain through it.
+	local topY = groundY
 	local apron = 1200
 	local tile = 400
 	for x = minX - apron, maxX + apron - 1, tile do
 		for z = minZ - apron, maxZ + apron - 1, tile do
 			local inside = x >= minX and x + tile <= maxX and z >= minZ and z + tile <= maxZ
 			if terrainGround or not inside then
-				local tileCentre = Vector3.new(x + tile / 2, topY - 6, z + tile / 2)
-				if inside or clear(Vector3.new(tileCentre.X, groundY, tileCentre.Z), tile / 2 - W.KeepClear) then
-					terrain:FillBlock(CFrame.new(tileCentre), Vector3.new(tile, 12, tile), Enum.Material.Grass)
+				local tileCentre = Vector3.new(x + tile / 2, topY - 4, z + tile / 2)
+				if clear(Vector3.new(tileCentre.X, groundY, tileCentre.Z), tile * 0.71) then
+					terrain:FillBlock(CFrame.new(tileCentre), Vector3.new(tile, 8, tile), Enum.Material.Grass)
 				end
 				task.wait()
 			end
@@ -1238,7 +1311,7 @@ local function buildTerrain(samples: { Sample })
 				local flat = CFrame.fromMatrix(Vector3.new(p.Position.X, 0, p.Position.Z), p.CFrame.RightVector, Vector3.yAxis)
 				terrain:FillBlock(flat + Vector3.new(0, topY - 1, 0), Vector3.new(p.Size.X + 4, 2.2, p.Size.Z), Enum.Material.Air)
 				terrain:FillBlock(flat + Vector3.new(0, topY - 5.4, 0), Vector3.new(p.Size.X + 4, 6.8, p.Size.Z - 4), Enum.Material.Water)
-				terrain:FillBlock(flat + Vector3.new(0, topY - 9.6, 0), Vector3.new(p.Size.X + 4, 2, p.Size.Z), Enum.Material.Mud)
+				terrain:FillBlock(flat + Vector3.new(0, topY - 9.6, 0), Vector3.new(p.Size.X + 4, 2.4, p.Size.Z), Enum.Material.Mud)
 				p.Transparency = 1
 				task.wait()
 			end
@@ -1248,25 +1321,26 @@ local function buildTerrain(samples: { Sample })
 		end
 	end
 	-- Rolling hills just past the edge of the ground.
+	-- (Balls sit mostly above ground: a buried half would cost voxels nobody sees.)
 	for k = 1, W.HillCount do
-		local r = rng:NextNumber(90, 190)
+		local r = rng:NextNumber(80, 160)
 		local point, out = perimeterPoint((k + rng:NextNumber(-0.3, 0.3)) / W.HillCount, r * 0.35)
-		if clear(point, r) then
-			terrain:FillBall(point - Vector3.new(0, r * 0.5, 0), r, Enum.Material.Grass)
-			if r > 150 and rng:NextNumber() < 0.5 then
-				terrain:FillBall(point + out * r * 0.2 + Vector3.new(0, r * 0.15, 0), r * 0.4, Enum.Material.Rock)
+		if clear(point, r * 0.9) then
+			terrain:FillBall(point - Vector3.new(0, r * 0.45, 0), r, Enum.Material.Grass)
+			if r > 130 and rng:NextNumber() < 0.5 then
+				terrain:FillBall(point + out * r * 0.2 + Vector3.new(0, r * 0.2, 0), r * 0.4, Enum.Material.Rock)
 			end
 		end
 		task.wait()
 	end
 	-- Far mountains with snowy tops, for the skyline.
 	for k = 1, W.MountainCount do
-		local r = rng:NextNumber(260, 420)
-		local point = perimeterPoint((k + rng:NextNumber(-0.35, 0.35)) / W.MountainCount, apron - r * 0.4)
-		if clear(point, r * 0.8) then
-			local c = point - Vector3.new(0, r * 0.55, 0)
+		local r = rng:NextNumber(180, 270)
+		local point = perimeterPoint((k + rng:NextNumber(-0.35, 0.35)) / W.MountainCount, apron - r * 0.9)
+		if clear(point, r) then
+			local c = point - Vector3.new(0, r * 0.25, 0)
 			terrain:FillBall(c, r, Enum.Material.Rock)
-			terrain:FillBall(c + Vector3.new(0, r * 0.72, 0), r * 0.34, Enum.Material.Snow)
+			terrain:FillBall(c + Vector3.new(0, r * 0.75, 0), r * 0.3, Enum.Material.Snow)
 		end
 		task.wait()
 	end
@@ -1288,6 +1362,96 @@ end
 
 --------------------------------------------------------------------------------------------------
 
+-- Data the clients need from the roads (the map's box, downtown's box, the sidewalks). Written even
+-- when the scenery is off or was saved in the place, so ambient life still knows where it is.
+-- Returns downtown's box (nil, nil when there are no streets).
+function WorldBuilder.describe(data: Instance): (Vector3?, Vector3?)
+	local downtownMin, downtownMax = nil, nil
+	local mapMin, mapMax = nil, nil
+	local sidewalks = {}
+	local walkOffset = LANE_WIDTH / 2 + Config.City.SidewalkWidth / 2
+	for _, other in RoadNetwork.getRoads() do
+		for _, lane in other.lanes do
+			for _, point in lane.path.points do
+				mapMin = if mapMin then mapMin:Min(point) else point
+				mapMax = if mapMax then mapMax:Max(point) else point
+				if other.kind == "street" then
+					downtownMin = if downtownMin then downtownMin:Min(point) else point
+					downtownMax = if downtownMax then downtownMax:Max(point) else point
+				end
+			end
+		end
+		if other.kind == "street" and #other.lanes == 1 and other.length > 50 then
+			-- The sidewalk on the right of this one-lane street twin (DemoMapBuilder's sidewalk centre).
+			local lane = other.lanes[1]
+			local a = RoadNetwork.cframeAt(lane, 16, walkOffset, 0.4).Position
+			local b = RoadNetwork.cframeAt(lane, other.length - 16, walkOffset, 0.4).Position
+			table.insert(sidewalks, string.format("%.1f,%.1f,%.1f,%.1f,%.1f,%.1f", a.X, a.Y, a.Z, b.X, b.Y, b.Z))
+		end
+	end
+	if mapMin and mapMax then
+		data:SetAttribute("MapMin", mapMin)
+		data:SetAttribute("MapMax", mapMax)
+	end
+	data:SetAttribute("Sidewalks", table.concat(sidewalks, ";"))
+	if downtownMin and downtownMax then
+		downtownMin -= Vector3.new(30, 0, 30)
+		downtownMax += Vector3.new(30, 0, 30)
+		data:SetAttribute("DowntownMin", downtownMin)
+		data:SetAttribute("DowntownMax", downtownMax)
+	end
+	return downtownMin, downtownMax
+end
+
+-- Hides our scenery inside a box for a while (the paid Freight Train sweeps a corridor across the
+-- land beside the road; it would otherwise drive through houses). Server-side, so everyone sees it.
+function WorldBuilder.hideInBox(cframe: CFrame, size: Vector3, seconds: number)
+	if not worldFolder or not worldFolder.Parent then
+		return
+	end
+	local params = OverlapParams.new()
+	params.FilterType = Enum.RaycastFilterType.Include
+	params.FilterDescendantsInstances = { worldFolder }
+	local models = {}
+	for _, p in workspace:GetPartBoundsInBox(cframe, size, params) do
+		-- The whole prop goes, not just the part in the way. Landmarks and the rail line are too big
+		-- to hide, so only props and roadside furniture (Scenery / Roadside folders) are.
+		local m = p:FindFirstAncestorWhichIsA("Model")
+		while m and m.Parent and m.Parent:IsA("Model") do
+			m = m.Parent
+		end
+		if m and m.Parent and (m.Parent.Name == "Scenery" or m.Parent.Name == "Roadside") then
+			models[m] = true
+		end
+	end
+	local hidden = {}
+	for m in models do
+		for _, d in m:GetDescendants() do
+			if d:IsA("BasePart") and d.Transparency < 1 then
+				table.insert(hidden, { d, d.Transparency })
+				d.Transparency = 1
+			elseif d:IsA("SurfaceGui") and d.Enabled then
+				table.insert(hidden, { d, "gui" })
+				d.Enabled = false
+			end
+		end
+	end
+	task.delay(seconds, function()
+		for _, entry in hidden do
+			local inst = entry[1]
+			if inst.Parent then
+				if entry[2] == "gui" then
+					inst.Enabled = true
+				else
+					inst.Transparency = entry[2]
+				end
+			end
+		end
+	end)
+end
+
+local PUBLISHED = { "TrainPath", "RiverA", "RiverB", "RiverWidth", "RiverY" }
+
 function WorldBuilder.build(data: Instance)
 	local road = RoadNetwork.getMainRoad()
 	local root = workspace:FindFirstChild(Config.Map.RootFolderName)
@@ -1295,11 +1459,19 @@ function WorldBuilder.build(data: Instance)
 		warn("[RoadRage] World: no main road, so no scenery was built")
 		return
 	end
-	if root:FindFirstChild("World") then
-		return -- already built (saved in the place)
+	dataFolder = data
+	local downtownMin, downtownMax = WorldBuilder.describe(data)
+	local existing = root:FindFirstChild("World")
+	if existing then
+		-- Already built (saved in the place): hand the clients what the build wrote on it.
+		worldFolder = existing :: Folder
+		for _, name in PUBLISHED do
+			data:SetAttribute(name, existing:GetAttribute(name))
+		end
+		return
 	end
 	local started = os.clock()
-	dataFolder = data
+	sinceYield = os.clock()
 	rng = Random.new(W.Seed)
 	local folder = Instance.new("Folder")
 	folder.Name = "World"
@@ -1327,6 +1499,7 @@ function WorldBuilder.build(data: Instance)
 	rayParams.IgnoreWater = false
 	overlapParams.FilterType = Enum.RaycastFilterType.Exclude
 	overlapParams.FilterDescendantsInstances = exclude
+	measureForeign(root)
 
 	local half = roadHalf(road)
 	local samples = sampleRoad(road, 8)
@@ -1334,51 +1507,7 @@ function WorldBuilder.build(data: Instance)
 		return
 	end
 	local length = road.length
-
-	-- Downtown: the box round every street (its own buildings fill it).
-	local downtownMin, downtownMax = nil, nil
-	for _, other in RoadNetwork.getRoads() do
-		if other.kind == "street" then
-			for _, lane in other.lanes do
-				for _, point in lane.path.points do
-					downtownMin = if downtownMin then downtownMin:Min(point) else point
-					downtownMax = if downtownMax then downtownMax:Max(point) else point
-				end
-			end
-		end
-	end
-	local downtownCentre = nil
-	if downtownMin and downtownMax then
-		downtownMin -= Vector3.new(30, 0, 30)
-		downtownMax += Vector3.new(30, 0, 30)
-		downtownCentre = (downtownMin + downtownMax) / 2
-		data:SetAttribute("DowntownMin", downtownMin)
-		data:SetAttribute("DowntownMax", downtownMax)
-	end
-
-	-- Where the map is, and the downtown sidewalks (pedestrians walk them on each device).
-	local mapMin, mapMax = nil, nil
-	local sidewalks = {}
-	local walkOffset = LANE_WIDTH / 2 + Config.City.SidewalkWidth / 2
-	for _, other in RoadNetwork.getRoads() do
-		for _, lane in other.lanes do
-			for _, point in lane.path.points do
-				mapMin = if mapMin then mapMin:Min(point) else point
-				mapMax = if mapMax then mapMax:Max(point) else point
-			end
-		end
-		if other.kind == "street" and #other.lanes == 1 and other.length > 50 then
-			local lane = other.lanes[1]
-			local a = RoadNetwork.cframeAt(lane, 16, walkOffset, 0.4).Position
-			local b = RoadNetwork.cframeAt(lane, other.length - 16, walkOffset, 0.4).Position
-			table.insert(sidewalks, string.format("%.1f,%.1f,%.1f,%.1f,%.1f,%.1f", a.X, a.Y, a.Z, b.X, b.Y, b.Z))
-		end
-	end
-	if mapMin and mapMax then
-		data:SetAttribute("MapMin", mapMin)
-		data:SetAttribute("MapMax", mapMax)
-	end
-	data:SetAttribute("Sidewalks", table.concat(sidewalks, ";"))
+	local downtownCentre = if downtownMin and downtownMax then (downtownMin + downtownMax) / 2 else nil
 
 	buildLandmarks(samples, length, half, downtownCentre)
 	buildRoadside(road, samples, half)
@@ -1388,6 +1517,10 @@ function WorldBuilder.build(data: Instance)
 	buildTerrain(samples)
 	tagDowntownWindows(root)
 
+	-- Keep what the clients need on the World folder too, in case someone saves the place with it.
+	for _, name in PUBLISHED do
+		folder:SetAttribute(name, data:GetAttribute(name))
+	end
 	print(string.format("[RoadRage] World built: %d props, %d parts in %.1f s", propCount, #folder:GetDescendants(), os.clock() - started))
 end
 

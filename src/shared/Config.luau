@@ -150,7 +150,7 @@ Config.World = {
 	ExtendRiver = true, -- runs the demo map's river all the way across the land (it stops at any road at ground level)
 	TerrainHills = true, -- grassy hills and far mountains around the edge of the map (Terrain)
 	HillCount = 28,
-	MountainCount = 10,
+	MountainCount = 9,
 	KeepClear = 60, -- terrain and landmarks never go within this many studs of a part that isn't ours (RageCity, the lobby...)
 
 	-- Graphics (WorldController, each device). Post effects are added to Lighting only when the place

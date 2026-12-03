@@ -132,11 +132,9 @@ function WorldService.start()
 			end
 		end)
 	end
-	if W.Scenery then
-		local ok, err = pcall(WorldBuilder.build, data)
-		if not ok then
-			warn("[RoadRage] World: building the scenery failed: " .. tostring(err))
-		end
+	local ok, err = pcall(if W.Scenery then WorldBuilder.build else WorldBuilder.describe, data)
+	if not ok then
+		warn("[RoadRage] World: building the scenery failed: " .. tostring(err))
 	end
 	data:SetAttribute("Built", true)
 end

@@ -145,12 +145,13 @@ local function buildPlane(): (Model, { BasePart })
 		blinkLight(m, "NavGreen", CFrame.new(21, -1, 2), Color3.fromRGB(40, 255, 80)),
 	}
 	-- Contrails from both wing engines.
-	for _, x in { -10, 10 } do
+	-- The body is a cylinder, so its own X axis runs nose to tail (+X = nose) and Z along the wings.
+	for _, z in { -10, 10 } do
 		local a0 = Instance.new("Attachment")
-		a0.Position = Vector3.new(x, -1.6, 4)
+		a0.Position = Vector3.new(-3, -1.6, z)
 		a0.Parent = body
 		local a1 = Instance.new("Attachment")
-		a1.Position = Vector3.new(x, -0.6, 4)
+		a1.Position = Vector3.new(-3, -0.6, z)
 		a1.Parent = body
 		local trail = Instance.new("Trail")
 		trail.Attachment0, trail.Attachment1 = a0, a1
@@ -234,7 +235,7 @@ local function buildHelicopter()
 	local spot = Instance.new("SpotLight")
 	spot.Face = Enum.NormalId.Bottom
 	spot.Angle = 28
-	spot.Range = 160
+	spot.Range = 240
 	spot.Brightness = 5
 	spot.Color = Color3.fromRGB(240, 245, 255)
 	spot.Shadows = false
@@ -263,13 +264,18 @@ local function runHelicopter()
 			m.Parent = folder
 		end
 		-- Drift the circle's centre after the camera, a little ahead of it, so the chopper hangs over
-		-- the stretch of jam you're in without chasing every twitch.
+		-- the stretch of jam you're in without chasing every twitch. After a jump (out of the lobby, a
+		-- teleport) it just appears there instead of streaking across the sky.
 		local cf = camera.CFrame
 		local focus = cf.Position + Vector3.new(cf.LookVector.X, 0, cf.LookVector.Z) * 60
+		if (Vector3.new(focus.X, 0, focus.Z) - Vector3.new(centre.X, 0, centre.Z)).Magnitude > 400 then
+			centre = focus
+		end
 		centre = centre:Lerp(focus, math.min(1, dt * 0.15))
 		angle += dt * 0.11
 		local radius = 110
-		local position = Vector3.new(centre.X + math.cos(angle) * radius, groundY() + 95, centre.Z + math.sin(angle) * radius)
+		-- High enough to clear downtown's towers, the wind farm and the radio mast.
+		local position = Vector3.new(centre.X + math.cos(angle) * radius, groundY() + 170, centre.Z + math.sin(angle) * radius)
 		local tangent = Vector3.new(-math.sin(angle), 0, math.cos(angle))
 		local body = CFrame.lookAt(position, position + tangent) * CFrame.Angles(math.rad(-6), 0, math.rad(9))
 		m:PivotTo(body)
@@ -314,6 +320,16 @@ local function runBirds(count: number)
 			frame += 1
 			if frame % 2 == 1 then
 				return
+			end
+			-- Not over the party lobby or anywhere off the map.
+			if not overMap() then
+				if m.Parent then
+					m.Parent = nil
+				end
+				return
+			elseif not m.Parent then
+				m.Parent = folder
+				respawn()
 			end
 			position += dir * speed * dt * 2
 			if (position - camera.CFrame.Position).Magnitude > 650 then
@@ -413,7 +429,7 @@ local function runTrains()
 								dir = -dir
 							end
 							-- The pivot is the body's centre, 4.25 studs above the rail top.
-							car:PivotTo(CFrame.lookAt(position, position + dir) * CFrame.new(0, 4.4, 0))
+							car:PivotTo(CFrame.lookAt(position, position + dir) * CFrame.new(0, 4.25, 0))
 							if car.Parent ~= trainFolder then
 								car.Parent = trainFolder
 							end

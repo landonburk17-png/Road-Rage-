@@ -407,7 +407,16 @@ local function watchSpin(model: Instance)
 	local pivot = model:GetPivot()
 	for _, child in model:GetChildren() do
 		if child.Name == "Gondola" and child:IsA("BasePart") then
-			table.insert(gondolas, { part = child, offset = pivot:ToObjectSpace(child.CFrame).Position, rotation = child.CFrame.Rotation })
+			-- Remember the rim point it hangs from; it's dropped below that point in world space, so it
+			-- always hangs down instead of turning with the wheel.
+			local hang = child:GetAttribute("Hang")
+			hang = if typeof(hang) == "number" then hang else 0
+			table.insert(gondolas, {
+				part = child,
+				rim = pivot:PointToObjectSpace(child.Position + Vector3.new(0, hang, 0)),
+				hang = hang,
+				rotation = child.CFrame.Rotation,
+			})
 		end
 	end
 	local speed = model:GetAttribute("Speed")
@@ -432,7 +441,7 @@ local function stepSpinners()
 			local cf = spin.pivot * turn
 			model:PivotTo(cf)
 			for _, gondola in spin.gondolas do
-				gondola.part.CFrame = CFrame.new(cf:PointToWorldSpace(gondola.offset)) * gondola.rotation
+				gondola.part.CFrame = CFrame.new(cf:PointToWorldSpace(gondola.rim) - Vector3.new(0, gondola.hang, 0)) * gondola.rotation
 			end
 		end
 	end
@@ -722,7 +731,13 @@ function WorldController.start()
 				hours, phaseIndex = WorldClock.at(workspace:GetServerTimeNow(), if typeof(epoch) == "number" then epoch else 0)
 			end
 			if hours then
-				Lighting.ClockTime = hours
+				-- Every write moves the sun and redoes shadows; the clock only moves about 0.02 h a
+				-- second, so write when it has moved enough to see.
+				local current = Lighting.ClockTime
+				local moved = math.abs(hours - current)
+				if math.min(moved, 24 - moved) >= 0.004 then
+					Lighting.ClockTime = hours
+				end
 				if lastPhase and phaseIndex ~= lastPhase then
 					showBanner(W.DayCycle[phaseIndex])
 				end
@@ -741,6 +756,13 @@ function WorldController.start()
 			look = blendLook(fromLook, W.WeatherLooks[targetName], t)
 
 			if frame % 4 == 0 then
+				-- They can replicate after this controller starts (and a place can add them later).
+				if not (atmosphere and atmosphere.Parent) then
+					atmosphere = Lighting:FindFirstChildOfClass("Atmosphere")
+				end
+				if not (clouds and clouds.Parent) then
+					clouds = workspace.Terrain:FindFirstChildOfClass("Clouds")
+				end
 				local dark = if hours then darkness(hours) else 0
 				Lighting.OutdoorAmbient = W.DayAmbient:Lerp(W.NightAmbient, dark)
 				applyGrade(hours or Lighting.ClockTime)
