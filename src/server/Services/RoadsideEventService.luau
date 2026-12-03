@@ -331,6 +331,18 @@ local function balloonSpots(road, s: number): { number }
 	local roomParams = OverlapParams.new()
 	roomParams.FilterType = Enum.RaycastFilterType.Exclude
 	roomParams.FilterDescendantsInstances = { workspace.Terrain }
+	-- The same wind as RoadsideEventController's balloons: along the road, a little to the right.
+	local _, right = centreAt(road, s)
+	local along = Vector3.yAxis:Cross(right)
+	local wind = Vector3.new(along.X, 0, along.Z).Unit * 0.7 + right * 0.25
+	local downwind = Vector3.new(wind.X, 0, wind.Z).Unit
+	-- By the time the slowest balloon (1.3 studs/s) clears the tallest scenery (wind farm rotors,
+	-- about 136 studs) it has drifted about 110 s of wind. Rotor blades can't be queried, only
+	-- their towers, so the column is widened by a blade's reach.
+	local drift = wind.Magnitude * 110
+	local REACH = 54 -- envelope radius + wind farm blade + hub
+	local APART = 46 -- studs between two balloons: the envelope plus their different drift
+	local chosen = {}
 	local spots = {}
 	for i = 1, 4 do
 		for k = 1, 10 do
@@ -349,13 +361,24 @@ local function balloonSpots(road, s: number): { number }
 					break
 				end
 			end
+			for _, other in chosen do
+				if clear and Vector2.new(point.X - other.X, point.Z - other.Z).Magnitude < APART then
+					clear = false
+				end
+			end
 			if clear then
 				local hit = workspace:Raycast(point + Vector3.new(0, 400, 0), Vector3.new(0, -800, 0), rayParams)
 				local inst = hit and hit.Instance
 				local open = hit ~= nil and ((inst == workspace.Terrain and hit.Material ~= Enum.Material.Water) or (inst:IsA("BasePart") and inst.Name == "Ground"))
 				if open and hit then
 					local room = CFrame.new(hit.Position + Vector3.new(0, 24, 0)) -- 2 to 46 studs up
-					if #workspace:GetPartBoundsInBox(room, Vector3.new(30, 44, 30), roomParams) == 0 then
+					local mid = hit.Position + downwind * (drift / 2) + Vector3.new(0, 85, 0) -- 30 to 140 up
+					local column = CFrame.lookAt(mid, mid + downwind)
+					if
+						#workspace:GetPartBoundsInBox(room, Vector3.new(30, 44, 30), roomParams) == 0
+						and #workspace:GetPartBoundsInBox(column, Vector3.new(REACH * 2, 110, drift + REACH * 2), roomParams) == 0
+					then
+						table.insert(chosen, hit.Position)
 						table.insert(spots, round(hit.Position.X))
 						table.insert(spots, round(hit.Position.Y))
 						table.insert(spots, round(hit.Position.Z))
@@ -432,6 +455,11 @@ function RoadsideEventService.trigger(name: string): boolean
 		warn("[RoadRage] EventNow: no spot for " .. name .. " (no player driving in the jam, or no clear shoulder / open sky near them)")
 		return false
 	end
+	if not startEvent(1, event, road, s, side) then
+		warn("[RoadRage] EventNow: couldn't start " .. name .. " there (for balloons: no open ground beside the road)")
+		return false
+	end
+	-- Started: clear anything else running beside it (no yield in between, same frame).
 	local mine = stretchPoints(road, s)
 	for slot, other in active do
 		if slot ~= 1 and clashes(road, s, mine, other) then
@@ -439,10 +467,6 @@ function RoadsideEventService.trigger(name: string): boolean
 			active[slot] = nil
 			folder:SetAttribute("Event" .. slot, "")
 		end
-	end
-	if not startEvent(1, event, road, s, side) then
-		warn("[RoadRage] EventNow: couldn't start " .. name .. " there (for balloons: no open ground beside the road)")
-		return false
 	end
 	return true
 end

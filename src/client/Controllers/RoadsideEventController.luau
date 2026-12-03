@@ -21,8 +21,9 @@
 	To add one: a WorldCatalog.Events entry plus a builder in EVENTS below. A builder gets a ctx
 	(path helpers, side, seeded rng, the event's model) and returns { update(t), anchor() }:
 	update places everything for t seconds after the start (it must work from any t, for late
-	joiners), anchor is where the action is, or nil while nothing is showing (for the note and for
-	skipping far-away events). Hide things with ctx.show(thing, false), never by unparenting them.
+	joiners; add always = true to run it even far away), anchor is where the action is, or nil
+	while nothing is showing (for the note and for skipping far-away events). Hide things with
+	ctx.show(thing, false), never by unparenting them, and fade moving things with ctx.edge.
 ]]
 
 local HttpService = game:GetService("HttpService")
@@ -900,6 +901,9 @@ EVENTS.Balloons = function(ctx: Ctx)
 
 	local seconds = ctx.seconds
 	return {
+		-- Seen from all over the map, so they always move (only four PivotTo calls a frame), or a far
+		-- device would see them frozen on the ground and then jump.
+		always = true,
 		update = function(t: number)
 			for _, b in balloons do
 				local flying = math.max(0, t - b.delay)
@@ -1256,7 +1260,7 @@ function RoadsideEventController.start()
 					anchor = nil
 				end
 				local focus = anchor or run.home
-				if (focus - from).Magnitude < ANIMATE_RANGE then
+				if run.handle.always or (focus - from).Magnitude < ANIMATE_RANGE then
 					local ok, err = pcall(run.handle.update, t)
 					if not ok then
 						warn("[RoadRage] Roadside event failed: " .. tostring(err))
