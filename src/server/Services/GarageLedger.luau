@@ -1,38 +1,462 @@
---[[ Pure save transform for the collection. A checkpoint carries total seconds for this
-	server visit. Retrying one, including after an ambiguous write failure, credits only the delta. ]]
+--[[ Pure save transforms for the car collection: no Roblox services, so `luau tests/garage-ledger.luau`
+	can run it.
+
+	The record is written with UpdateAsync and is built to survive two servers holding the same
+	player for a moment (a teleport, a rejoin racing the old server's last save) without a session lock:
+	  * playtime, stat counters and the crates a visit EARNED (challenges, the streak) are credited per
+	    VISIT. A checkpoint carries this visit's totals; retrying one, including after an ambiguous
+	    write failure, credits only the difference.
+	  * owned cars, spotted cars, paid set rewards and paid challenge rewards are sets that only ever
+	    grow (a union). Challenge flags carry their day or week, so an old one can't pay a new period.
+	  * the daily streak only moves forward inside `daily`, which the load runs once per UTC day, and
+	    the challenge day / week only move forward inside `rollover`.
+	  * playtime crates are counted from the record's own total playtime (`playCrates` remembers how
+	    many that total has already paid for), so no server can grant the same one twice.
+	  * unopened crates are a plain count that only this module changes: `open` takes them and gives
+	    cars (or cash for a duplicate), `purchase` adds one per Robux receipt id, once. Both run on the
+	    record inside the same UpdateAsync as a checkpoint, so the transform may run again safely as
+	    long as the caller rolled its random numbers beforehand. ]]
 local Ledger = {}
 
+local function count(value)
+	return if type(value) == "number" and value == value then math.max(0, math.floor(value)) else 0
+end
+
+local function flags(value)
+	local out = {}
+	if type(value) == "table" then
+		for key, on in value do
+			if type(key) == "string" and on == true then
+				out[key] = true
+			end
+		end
+	end
+	return out
+end
+
+local function counters(value)
+	local out = {}
+	if type(value) == "table" then
+		for key, amount in value do
+			if type(key) == "string" then
+				out[key] = count(amount)
+			end
+		end
+	end
+	return out
+end
+
+-- A clean copy of a saved record, with every field this version uses filled in. Unknown fields
+-- (written by a newer server) are kept.
 function Ledger.read(raw)
 	local old = if type(raw) == "table" then raw else {}
 	local data = table.clone(old)
-	data.seconds = if type(old.seconds) == "number" then math.max(0, math.floor(old.seconds)) else 0
+	data.seconds = count(old.seconds)
 	data.owned = if type(old.owned) == "table" then table.clone(old.owned) else {}
 	data.visits = if type(old.visits) == "table" then table.clone(old.visits) else {}
+	data.stats = counters(old.stats)
+	data.spotted = flags(old.spotted)
+	data.setsPaid = flags(old.setsPaid)
+	local streak = if type(old.streak) == "table" then old.streak else {}
+	-- paid = the last day whose streak cash was handed over (it can trail `day` if the player left mid-load).
+	data.streak = { day = count(streak.day), count = count(streak.count), best = count(streak.best), paid = count(streak.paid) }
+	data.crates = counters(old.crates) -- unopened crates by tier
+	data.playCrates = count(old.playCrates) -- playtime crates the total playtime has paid for so far
+	data.crateDay, data.crateDayCount = count(old.crateDay), count(old.crateDayCount)
+	data.receipts = counters(old.receipts) -- crate purchase id -> when it was granted
+	local challenges = if type(old.challenges) == "table" then old.challenges else {}
+	data.challenges = {
+		day = count(challenges.day), week = count(challenges.week),
+		dayBase = counters(challenges.dayBase), weekBase = counters(challenges.weekBase),
+		paid = flags(challenges.paid),
+	}
 	return data
 end
 
-function Ledger.unlockByTime(owned, seconds, cars)
-	for _, car in cars do
-		if car.minutes and seconds >= car.minutes * 60 then owned[car.id] = true end
+-- Weeks start on Monday (day 0, 1 January 1970, was a Thursday).
+function Ledger.week(day)
+	return (day + 3) // 7
+end
+
+-- Crates earned by `seconds` of total playtime under rule = { First, Every }.
+function Ledger.playCrates(seconds, rule)
+	if seconds < rule.First then
+		return 0
+	end
+	return 1 + (seconds - rule.First) // rule.Every
+end
+
+-- What the challenges count, as lifetime totals: every stat counter plus total playtime. A
+-- challenge's progress is one of these minus its value when the day (or week) started. Taking all
+-- the counters means a new kind of challenge needs no change here.
+local function lifetime(record)
+	local out = table.clone(record.stats)
+	out.seconds = record.seconds
+	return out
+end
+
+local function dropFlags(paid, prefix)
+	for key in paid do
+		if string.sub(key, 1, 1) == prefix then
+			paid[key] = nil
+		end
 	end
 end
 
+-- Starts a new challenge day and / or week on a record made by Ledger.read. Forward only: a server
+-- whose clock is behind can't reopen yesterday's challenges.
+function Ledger.rollover(record, day)
+	local challenges = record.challenges
+	if day > challenges.day then
+		challenges.day = day
+		challenges.dayBase = lifetime(record)
+		dropFlags(challenges.paid, "d")
+	end
+	local week = Ledger.week(day)
+	if week > challenges.week then
+		challenges.week = week
+		challenges.weekBase = lifetime(record)
+		dropFlags(challenges.paid, "w")
+	end
+end
+
+-- Sets whose every car is owned: { [setId] = true }, and how many.
+function Ledger.completedSets(owned, cars)
+	local missing, seen = {}, {}
+	for _, car in cars do
+		if car.set then
+			seen[car.set] = true
+			if not owned[car.id] then
+				missing[car.set] = true
+			end
+		end
+	end
+	local done, total = {}, 0
+	for set in seen do
+		if not missing[set] then
+			done[set] = true
+			total += 1
+		end
+	end
+	return done, total
+end
+
+local function size(map)
+	local total = 0
+	for _ in map do
+		total += 1
+	end
+	return total
+end
+
+-- Applies every rule that needs no purchase (playtime, streak, stats, spotting, sets, collection size)
+-- to `view = { seconds, owned, stats, spotted, streakBest }`. Marks the cars in view.owned and returns
+-- the ids that were newly unlocked. Loops because one unlock can finish a set that unlocks another.
+function Ledger.unlock(view, cars)
+	local fresh = {}
+	for _ = 1, 6 do
+		local _, setCount = Ledger.completedSets(view.owned, cars)
+		local ownedCount = 0
+		for _, car in cars do
+			if view.owned[car.id] then
+				ownedCount += 1
+			end
+		end
+		local spotCount = size(view.spotted or {})
+		local changed = false
+		for _, car in cars do
+			if not view.owned[car.id] then
+				local stat = car.stat
+				local earned = (car.minutes ~= nil and view.seconds >= car.minutes * 60)
+					or (car.streak ~= nil and (view.streakBest or 0) >= car.streak)
+					or (stat ~= nil and ((view.stats or {})[stat.key] or 0) >= stat.goal)
+					or (car.spots ~= nil and spotCount >= car.spots)
+					or (car.sets ~= nil and setCount >= car.sets)
+					or (car.cars ~= nil and ownedCount >= car.cars)
+				if earned then
+					view.owned[car.id] = true
+					table.insert(fresh, car.id)
+					changed = true
+				end
+			end
+		end
+		if not changed then
+			break
+		end
+	end
+	return fresh
+end
+
+-- Kept for older callers: playtime unlocks only.
+function Ledger.unlockByTime(owned, seconds, cars)
+	for _, car in cars do
+		if car.minutes and seconds >= car.minutes * 60 then
+			owned[car.id] = true
+		end
+	end
+end
+
+-- The daily check-in. `today` is the UTC day number (os.time() // 86400). Returns the new record and
+-- whether today was newly counted. A gap of up to 1 + grace days keeps the streak going.
+-- It also starts the challenge day (and week), so a fresh session can judge today's challenges at once.
+function Ledger.daily(old, today, grace)
+	local result = Ledger.read(old)
+	Ledger.rollover(result, today)
+	local streak = result.streak
+	if streak.day >= today then
+		return result, false -- already counted today (or a server with a clock ahead of ours did)
+	end
+	local kept = streak.day > 0 and today - streak.day <= 1 + (grace or 0)
+	streak.count = if kept then streak.count + 1 else 1
+	streak.best = math.max(streak.best, streak.count)
+	streak.day = today
+	return result, true
+end
+
+-- True for a challenge flag ("d<day>:<id>" / "w<week>:<id>") of the record's current day or week.
+local function currentFlag(challenges, key)
+	local kind, period = string.match(key, "^([dw])(%d+):")
+	if not kind then
+		return false
+	end
+	return tonumber(period) == (if kind == "d" then challenges.day else challenges.week)
+end
+
+--[[ One visit's totals folded into the record. `snap` is
+	{ seconds, stats, owned, spotted, setsPaid, streakPaid, selected, selectionTime, now } plus, all optional:
+		gained         crates this visit earned so far, by tier (credited by difference, like stats)
+		marks          reward crates tied to a mark, { [challenge flag or "streak"] = tier }: added only
+		               if the record doesn't hold that mark yet, so two servers can't both grant one
+		challengePaid  flags of challenge rewards this visit handed out
+		day            the UTC day: moves the challenge day / week forward
+		playtime       Config.Collection.Crates.Playtime: grants the playtime crates (needs `day`)
+		rules = false  the collection is on, so there are no rule-unlocked cars to look for ]]
 function Ledger.checkpoint(old, visitId, snap, cars)
 	local result = Ledger.read(old)
-	local previous = result.visits[visitId]
-	local credited = if previous then previous.seconds else 0
+	local previous = if type(result.visits[visitId]) == "table" then result.visits[visitId] else nil
+	local credited = if previous then count(previous.seconds) else 0
 	result.seconds += math.max(0, snap.seconds - credited)
-	result.visits[visitId] = { seconds = math.max(credited, snap.seconds), seen = snap.now }
+	-- Stat counters work like seconds: this visit's totals, credited by difference.
+	local creditedStats = if previous and type(previous.stats) == "table" then previous.stats else {}
+	local visitStats = table.clone(creditedStats)
+	for key, amount in snap.stats or {} do
+		local before = count(creditedStats[key])
+		result.stats[key] = (result.stats[key] or 0) + math.max(0, amount - before)
+		visitStats[key] = math.max(before, amount)
+	end
+	-- So do the crates this visit earned: a retried checkpoint can't hand the same crate over twice.
+	local creditedGained = if previous and type(previous.gained) == "table" then previous.gained else {}
+	local visitGained = table.clone(creditedGained)
+	for tier, amount in snap.gained or {} do
+		local before = count(creditedGained[tier])
+		result.crates[tier] = (result.crates[tier] or 0) + math.max(0, amount - before)
+		visitGained[tier] = math.max(before, amount)
+	end
+	-- Built on the old entry so that what else it holds (`opened`, see openOnce) survives.
+	local visit = if previous then table.clone(previous) else {}
+	visit.seconds, visit.seen = math.max(credited, snap.seconds), snap.now
+	visit.stats, visit.gained = visitStats, visitGained
+	result.visits[visitId] = visit
 	for id in snap.owned do result.owned[id] = true end
-	Ledger.unlockByTime(result.owned, result.seconds, cars)
+	for id in snap.spotted or {} do result.spotted[id] = true end
+	for id in snap.setsPaid or {} do result.setsPaid[id] = true end
+	local marks = if type(snap.marks) == "table" then snap.marks else {}
+	-- The streak's crate goes with the day's paid mark: only the write that moves the mark adds it.
+	if marks.streak and count(snap.streakPaid) > result.streak.paid then
+		result.crates[marks.streak] = (result.crates[marks.streak] or 0) + 1
+	end
+	result.streak.paid = math.max(result.streak.paid, count(snap.streakPaid)) -- only moves forward, like streak.day
+	if snap.rules ~= false then
+		Ledger.unlock({
+			seconds = result.seconds, owned = result.owned, stats = result.stats,
+			spotted = result.spotted, streakBest = result.streak.best,
+		}, cars)
+	end
+	-- Playtime crates come from the record's total, so they are right whichever server writes. The
+	-- day only moves forward, like the streak's. Crates past the daily cap are forfeited.
+	local rule = snap.playtime
+	if rule and snap.day then
+		local earned = Ledger.playCrates(result.seconds, rule)
+		local new = earned - result.playCrates
+		if snap.day > result.crateDay then
+			result.crateDay, result.crateDayCount = snap.day, 0
+		end
+		local granted = math.max(0, math.min(new, rule.DailyCap - result.crateDayCount))
+		if granted > 0 then
+			result.crates[rule.Tier] = (result.crates[rule.Tier] or 0) + granted
+			result.crateDayCount += granted
+		end
+		result.playCrates = earned
+	end
+	-- A challenge crate earned in the last seconds of a day (or week) is often saved after midnight.
+	-- It is credited against the record's own period here, before the rollover drops that period's
+	-- flags, so it isn't lost; a second server sending the same mark finds the flag or a newer day.
+	for key, tier in marks do
+		if key ~= "streak" and (snap.challengePaid or {})[key] == true and currentFlag(result.challenges, key)
+			and not result.challenges.paid[key] then
+			result.crates[tier] = (result.crates[tier] or 0) + 1
+			result.challenges.paid[key] = true
+		end
+	end
+	if snap.day then
+		Ledger.rollover(result, snap.day)
+	end
+	-- After the rollover, so a reward paid for a day that has ended isn't carried into the new one.
+	for key, on in snap.challengePaid or {} do
+		if on == true and type(key) == "string" and currentFlag(result.challenges, key) then
+			-- A challenge's crate goes with its flag, once.
+			if marks[key] and not result.challenges.paid[key] then
+				result.crates[marks[key]] = (result.crates[marks[key]] or 0) + 1
+			end
+			result.challenges.paid[key] = true
+		end
+	end
 	-- A delayed autosave on a departing server cannot revert a newer equip on another.
 	if snap.selectionTime and snap.selectionTime >= (result.selectionTime or 0) then
 		result.selected, result.selectionTime = snap.selected, snap.selectionTime
 	end
-	for id, visit in result.visits do
-		if visit.seen < snap.now - 7 * 86400 then result.visits[id] = nil end
+	for id, entry in result.visits do
+		if type(entry) ~= "table" or count(entry.seen) < snap.now - 7 * 86400 then result.visits[id] = nil end
 	end
 	return result
+end
+
+-- The car a roll in [0, 1) lands on. `pool` is CarCatalog.cratePool(tier): { { car, chance } } with
+-- the chances in percent. The last entry also catches whatever rounding leaves over.
+function Ledger.pick(pool, roll)
+	local target, sum = roll * 100, 0
+	for _, entry in pool do
+		sum += entry.chance
+		if target < sum then
+			return entry.car
+		end
+	end
+	local last = pool[#pool]
+	return last and last.car
+end
+
+-- Opens up to `amount` crates of one tier on a record made by Ledger.read, one roll each. A car the
+-- record already owns (or an earlier roll of this batch gave) is a duplicate and pays cash instead.
+-- Returns { { id, rarity, duplicate, cash } }, empty when there was nothing to open.
+function Ledger.open(record, tierId, amount, rolls, pool, duplicateCash)
+	local have = record.crates[tierId] or 0
+	local opening = if #pool > 0 then math.max(0, math.min(count(amount), have, #rolls)) else 0
+	local results = {}
+	for i = 1, opening do
+		local car = Ledger.pick(pool, rolls[i])
+		local duplicate = record.owned[car.id] == true
+		local cash = 0
+		if duplicate then
+			cash = duplicateCash[car.rarity] or 0
+		else
+			record.owned[car.id] = true
+		end
+		table.insert(results, { id = car.id, rarity = car.rarity, duplicate = duplicate, cash = cash })
+	end
+	if opening > 0 then
+		record.crates[tierId] = have - opening
+		record.stats.crates = (record.stats.crates or 0) + opening
+	end
+	return results
+end
+
+-- Ledger.open that can be asked twice. `seq` numbers this visit's opens; the result is kept in the
+-- visit's entry, so when a write landed but reported a failure, the retry (or the player's next
+-- try, which reuses the number) gets that open back instead of opening more crates.
+-- Call it after Ledger.checkpoint. Returns { seq, tier, results }.
+function Ledger.openOnce(record, visitId, seq, tierId, amount, rolls, pool, duplicateCash)
+	local visit = record.visits[visitId]
+	if type(visit) ~= "table" then
+		visit = { seconds = 0, seen = 0, stats = {}, gained = {} }
+		record.visits[visitId] = visit
+	end
+	local last = visit.opened
+	if type(last) == "table" and last.seq == seq and type(last.results) == "table" then
+		return last
+	end
+	local opened = { seq = seq, tier = tierId, results = Ledger.open(record, tierId, amount, rolls, pool, duplicateCash) }
+	if #opened.results > 0 then
+		visit.opened = opened
+	end
+	return opened
+end
+
+-- One Robux crate purchase. Returns false when this purchase id was already granted. Only the
+-- newest `maxReceipts` ids are kept: Roblox stops resending a receipt once it has been acknowledged.
+function Ledger.purchase(record, purchaseId, tierId, now, maxReceipts)
+	if record.receipts[purchaseId] then
+		return false
+	end
+	record.receipts[purchaseId] = now
+	record.crates[tierId] = (record.crates[tierId] or 0) + 1
+	local others = {}
+	for id in record.receipts do
+		if id ~= purchaseId then
+			table.insert(others, id)
+		end
+	end
+	-- Oldest first; the id breaks ties so every server prunes the same ones.
+	table.sort(others, function(a, b)
+		local ta, tb = record.receipts[a], record.receipts[b]
+		if ta ~= tb then
+			return ta < tb
+		end
+		return a < b
+	end)
+	for i = 1, #others + 1 - math.max(1, maxReceipts) do
+		record.receipts[others[i]] = nil
+	end
+	return true
+end
+
+-- `amount` entries of `pool`, chosen by `seed` alone and returned in pool order: every server picks
+-- the same challenges for the same day. Plain arithmetic instead of Random keeps this pure, and
+-- every product stays below 2^53, so it is exact everywhere.
+function Ledger.challenges(pool, amount, seed)
+	-- Neighbouring seeds (today and tomorrow) must not give neighbouring picks, which a linear
+	-- generator alone would: square the seed a few times first.
+	local MIX = 94906249 -- a prime whose square still fits in a double
+	local mixed = count(math.abs(seed)) % MIX
+	for round = 1, 3 do
+		mixed = (mixed * mixed + round * 7919 + 1) % MIX
+	end
+	local MODULUS = 2147483647
+	local state = mixed % (MODULUS - 1) + 1
+	local function step()
+		state = (state * 48271) % MODULUS -- Lehmer generator
+		return state
+	end
+	local total = #pool
+	local order = table.create(total)
+	for i = 1, total do
+		order[i] = i
+	end
+	local taking = math.min(count(amount), total)
+	local chosen = {}
+	for i = 1, taking do
+		local j = i + step() % (total - i + 1)
+		order[i], order[j] = order[j], order[i]
+		chosen[order[i]] = true
+	end
+	local out = {}
+	for i, entry in pool do
+		if chosen[i] then
+			table.insert(out, entry)
+		end
+	end
+	return out
+end
+
+-- How far a challenge is: its lifetime counter now (`totals`: { honks, ..., seconds }) minus the same
+-- counter when the day or week started (`base`), from 0 to the goal. `stat = "minutes"` counts playtime.
+function Ledger.progress(challenge, totals, base)
+	local value
+	if challenge.stat == "minutes" then
+		value = ((totals.seconds or 0) - (base.seconds or 0)) // 60
+	else
+		value = (totals[challenge.stat] or 0) - (base[challenge.stat] or 0)
+	end
+	return math.max(0, math.min(challenge.goal, value))
 end
 
 return Ledger

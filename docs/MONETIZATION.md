@@ -9,7 +9,7 @@ The pitch is pay-to-get-ahead and pay-to-sabotage. That can turn into a pay-to-b
 3. **No one gets farmed.** Per-target immunity (10 s after a hit), a cap of 4 hits per target per minute, new-player protection (45 s), and per-buyer cooldowns.
    - The jam's 💦 water balloon (`Config.Window`) is a free prank, not a shop item, so it keeps its **own** counters (12 s immunity, 3 per target per minute, new-player protection, 10 s after joining the jam) and never counts toward the sabotage ones. Otherwise a friend could splash you to make you immune to a paid sabotage. Its counterplay is the window, Tune out and a free balloon back that the thrower can't dodge (it ignores the thrower's protection, window and per-minute cap, so being splashed by a friend can't make an attacker immune to it).
 4. **Nobody pays for nothing.** If a Robux sabotage can't land (target left, got protected, road too busy), the buyer gets a token for it, automatically. If their save didn't load (so a token would never be saved), the receipt is left for Roblox to deliver again after a rejoin instead.
-5. **Clear prices, no paid randomness.** No mystery boxes. If you ever add them, follow the paid random items rules below.
+5. **Clear prices, and odds on screen.** Sabotage items have fixed prices and fixed effects. The one random purchase is the car collection's Robux crates (`docs/GARAGE.md`): every car and its odds are shown before buying, restricted players can't buy or open them, and every crate car can also be earned from free crates or bought at the dealership.
 6. **Attribution is the product.** People pay to be *seen* sabotaging someone. Announcements with names are a feature.
 
 ## The catalog (`src/shared/SabotageCatalog.luau`)
@@ -75,7 +75,7 @@ Road_Rage_V2 has its own cash, CHAOS menu and ProcessReceipt. The add-on has the
 | **VIP Commuter** | 2x cash, 1 free Insurance a day, gold plate, VIP chat tag | Grind speed, not power |
 | **Horn Pack** | Air horn, goat scream, train horn, "La Cucaracha" (audio you own) | Pure cosmetic, very clip-able |
 | **Megaphone** | Your voice carries further (range, **not** volume) | Voice users only; cap loudness |
-| **Car packs** | Monster truck, school bus, ice cream truck skins | Keep car stats close so it isn't pay-to-win |
+| **Exclusive cars** | Cars sold only as a game pass, faster and better looking than crate cars (Landon's call, 2026-12-03; `passOnly` rows in `CarCatalog`) | Speed matters little in the jam itself; keep an eye on anything timed that gets added later |
 | **Starter Pack** (once per account) | Bundle: 3 Insurance + 3 Mud + Nitro, cheap | Offer it once. No fake countdowns. |
 
 ## Free-player monetization: rewarded video ads
@@ -93,7 +93,7 @@ Check the current requirements in Creator Hub before you build it.
 - **Impulse tier (10-49 R$)** drives most purchases in sabotage games. Keep the cheap, funny items cheap.
 
 ## Compliance checklist (also run `/ship-check`)
-- [ ] **Paid random items:** if you add mystery boxes, wheels or loot crates, you must show all odds (summing to 100%) before purchase and check `PolicyService:GetPolicyInfoForPlayerAsync(player).ArePaidRandomItemsRestricted`. Restricted players get a non-random alternative.
+- [ ] **Paid random items:** the car crates sold for Robux (`Config.Collection.Crates`) show every car with its odds (summing to 100%) before purchase, and `GarageService` checks `PolicyService:GetPolicyInfoForPlayerAsync(player).ArePaidRandomItemsRestricted`; restricted players keep free crates and the dealership. Never sell a crate for cash (cash can be bought with Robux). Anything new that is random and paid follows the same rules, and the questionnaire below must say the game has paid random items.
 - [ ] **No off-platform payments** for in-game benefits. For example, no "donate on TikTok Live to spawn traffic" features tied to real-money gifts.
 - [ ] Product names and descriptions match what actually happens, including "can be blocked by Insurance."
 - [ ] Any text players write (license plates, chat lines) goes through `TextService:FilterStringAsync` before anyone else sees it.

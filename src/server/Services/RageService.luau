@@ -15,6 +15,7 @@ local Shared = ReplicatedStorage:WaitForChild("RoadRage")
 local Config = require(Shared:WaitForChild("Config"))
 local Remotes = require(Shared:WaitForChild("Remotes"))
 local RateLimiter = require(script.Parent.Parent:WaitForChild("Util"):WaitForChild("RateLimiter"))
+local GarageService = require(script.Parent:WaitForChild("GarageService")) -- collection challenge counters
 local TrafficService = require(script.Parent:WaitForChild("TrafficService"))
 local VehicleService = require(script.Parent:WaitForChild("VehicleService"))
 
@@ -166,6 +167,7 @@ local function onPassengerHonk(player: Player, driver: Player)
 	playSound(root, if clown then Config.Sounds.ClownHorn else Config.Sounds.Horn)
 	showHonk(root, clown)
 	shareRage(player, driver, RC.FromHonk)
+	GarageService.addStat(player, "honks", 1) -- a passenger's honks count for their own challenges
 	TrafficService.onHonk(driver)
 	RageService.Honked:Fire(driver)
 end
@@ -187,6 +189,7 @@ local function onHonk(player: Player)
 	showHonk(root, clown)
 	RageService.add(player, RC.FromHonk, "honk")
 	TrafficService.onHonk(player)
+	GarageService.addStat(player, "honks", 1)
 	RageService.Honked:Fire(player)
 end
 
@@ -222,6 +225,7 @@ local function onActivate(player: Player)
 	end
 	ready[player] = nil
 	rage[player] = 0
+	GarageService.addStat(player, "rages", 1) -- counts for the collection's "Go into Rage Mode" challenges
 	local untilTime = os.clock() + RC.RageModeDuration
 	ragingUntil[player] = untilTime
 	local serverPhysics = VehicleService.applyServerPhysics(player, "push", {

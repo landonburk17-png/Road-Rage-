@@ -640,8 +640,8 @@ end
 -- and the host game's script share one screen, so they all ask here instead of guessing where
 -- the others put things. Computer layout first, phone layout (UI.isTouch) second:
 --
---   wallet + menu bar (left)      banners, then the feed         👥 button, its panel below
---                                 (top centre)                   (top right)
+--   wallet + menu bar (left)      banners, then the feed         quick chat (top right)
+--                                 (top centre)                   👥 button + panel (right edge; phones top right)
 --   steering (phones)             speed pill + AUTO (bottom)      CHAT / AWAY / HONK around RAGE
 --                                                                 gas + brake under them (phones)
 local function buildLayout()
@@ -649,12 +649,12 @@ local function buildLayout()
 	local margin = if touch then 12 else 16
 	local big = if touch then 84 else 96 -- RAGE
 	local small = if touch then 66 else 72 -- HONK, AWAY, CHAT
-	local radius = if touch then 92 else 104 -- centre of RAGE to the centre of the others
+	local radius = if touch then 106 else 124 -- centre of RAGE to the centre of the others (room for captions and key chips)
 	local pedalHeight = 100
 	local cx = -(margin + big / 2)
 	-- Phones: the gas and brake pedals take the bottom-right corner, so the cluster sits above them.
 	local cy = if touch then -(margin + pedalHeight + 14 + big / 2) else -(margin + big / 2)
-	local diagonal = radius * math.sqrt(0.5)
+	local diagonal = radius * 1.1 * math.sqrt(0.5) -- CHAT sits a little further out, so it clears HONK and AWAY
 	local centre = Vector2.new(0.5, 0.5)
 	local clusterLeft = cx - radius - small / 2 -- left edge of HONK
 	return {
@@ -663,17 +663,21 @@ local function buildLayout()
 		honk = { size = small, anchor = centre, position = UDim2.new(1, cx - radius, 1, cy) },
 		away = { size = small, anchor = centre, position = UDim2.new(1, cx, 1, cy - radius) },
 		chat = { size = small, anchor = centre, position = UDim2.new(1, cx - diagonal, 1, cy - diagonal) },
-		-- The 👥 button (top right) opens and closes the neighbours panel. The panel and quick chat share
-		-- one slot under the button: right below it on computers, and on phones just left of the
-		-- driving buttons (the right edge of a phone is theirs). Computers start open, phones closed.
-		people = {
-			size = if touch then Vector2.new(92, 34) else Vector2.new(108, 40),
-			anchor = Vector2.new(1, 0),
-			position = UDim2.new(1, -margin, 0, if touch then 8 else 12),
-		},
+		-- The 👥 button opens and closes the neighbours panel. Computers: halfway down the right edge
+		-- (Landon: mirrors the menu tab on the left), with the panel opening beside it. Phones: top
+		-- right, with the panel just left of the driving buttons (the right edge of a phone is theirs).
+		-- The panel and quick chat share one slot. Computers start open, phones closed.
+		people = if touch
+			then { size = Vector2.new(92, 34), anchor = Vector2.new(1, 0), position = UDim2.new(1, -margin, 0, 8), side = false }
+			else { size = Vector2.new(108, 40), anchor = Vector2.new(1, 0.5), position = UDim2.new(1, -margin, 0.5, 0), side = true },
 		panel = if touch
 			then { width = 270, anchor = Vector2.new(1, 0), position = UDim2.new(1, clusterLeft - 12, 0, 50), startOpen = false }
-			else { width = 330, anchor = Vector2.new(1, 0), position = UDim2.new(1, -margin, 0, 12 + 40 + 8), startOpen = true },
+			else { width = 330, anchor = Vector2.new(1, 0.5), position = UDim2.new(1, -(margin + 108 + 10), 0.5, 0), startOpen = true },
+		-- Quick chat: top right on computers, out of the way of the 👥 panel and the player's HUD
+		-- (Landon). Phones keep it in the panel's slot.
+		quickChat = if touch
+			then { anchor = Vector2.new(1, 0), position = UDim2.new(1, clusterLeft - 12, 0, 50) }
+			else { anchor = Vector2.new(1, 0), position = UDim2.new(1, -margin, 0, margin) },
 		wallet = { height = if touch then 34 else 40, position = UDim2.fromOffset(margin, if touch then 8 else 12) },
 		-- Top centre: the 🚨 fender bender banner or JOIN THE JAM, with the kill feed under it. (The host
 		-- game's own notice box, used only without the add-on, sits at `notice`.)
