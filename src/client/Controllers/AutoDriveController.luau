@@ -31,7 +31,6 @@ local REASONS = {
 	nocar = "🚗 Hop in your car first",
 	unsupported = "🚗 Auto Drive isn't available in this car",
 	offroad = "🚗 Get back on the road to use Auto Drive",
-	commute = "🏁 No Auto Drive during a commute race. Drive it yourself!",
 	timeout = "⏰ Auto Drive switched off. Drive a little to switch it back on",
 	drivefirst = "⏰ Drive a little yourself first, then Auto Drive can take over again",
 	stuck = "🚗 Auto Drive got stuck. You have the wheel",
@@ -46,7 +45,6 @@ local controllers = nil
 local pill: TextButton? = nil
 local state = nil -- state.autoDrive: { on, left } or nil when the feature is off
 local onRoad = false
-local commuting = false
 local sentAt = -math.huge
 
 local function hud()
@@ -73,7 +71,7 @@ local function refresh()
 	if not pill then
 		return
 	end
-	pill.Visible = state ~= nil and onRoad and (state.on or not commuting)
+	pill.Visible = state ~= nil and onRoad
 	if not state then
 		return
 	end
@@ -148,7 +146,6 @@ function AutoDrive.start(ctx)
 	Remotes.event("State").OnClientEvent:Connect(function(packet)
 		state = packet.autoDrive
 		onRoad = packet.onRoad == true
-		commuting = packet.commute ~= nil and packet.commute.state == "driving"
 		refresh()
 	end)
 

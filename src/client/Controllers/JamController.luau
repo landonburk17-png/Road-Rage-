@@ -277,10 +277,8 @@ local function build()
 	refs.away = actionButton(root, L.away, "💨", "AWAY", keys.DriveAway, AWAY, Jam.driveAway)
 	refs.awayButton = refs.away.button
 
-	-- 🚨 Fender bender banner and JOIN THE JAM share one slot under the commute pill (you only see one).
-	local bannerSlot = if isTouch
-		then UDim2.new(0.5, 0, 0, 60)
-		else L.commute.position + UDim2.fromOffset(0, L.commute.size.Y + 66)
+	-- 🚨 Fender bender banner and JOIN THE JAM share the top-centre slot (you only see one).
+	local bannerSlot = L.top
 	refs.standstill = UI.label({
 		Name = "Standstill",
 		AnchorPoint = Vector2.new(0.5, 0),
@@ -568,9 +566,7 @@ local function refreshMatch(): (string?, Color3?)
 		m = { seeking = true, state = "searching", waited = 0, others = 0 }
 	end
 	refreshMarker(m)
-	-- Hidden during a commute unless you're already looking (you can't be matched while racing).
-	local commuteState = hud().state and hud().state.commute and hud().state.commute.state or "none"
-	refs.matchShown = m ~= nil and (m.seeking or commuteState == "none")
+	refs.matchShown = m ~= nil
 	seek.Visible = refs.matchShown
 	if not m or not refs.matchShown then
 		return nil, nil
@@ -590,7 +586,7 @@ local function refreshMatch(): (string?, Color3?)
 	elseif m.state == "paused" then
 		seek.Text = "⏹ Stop looking"
 		seek.BackgroundColor3 = IDLE
-		return "🔍 Looking is paused. Hop in a car (and finish your commute) to be matched", IDLE
+		return "🔍 Looking is paused. Hop in a car to be matched", IDLE
 	elseif m.state == "searching" then
 		seek.Text = "⏹ Stop looking"
 		seek.BackgroundColor3 = IDLE
@@ -697,8 +693,7 @@ function Jam.refresh()
 		end
 	end
 
-	local commuteState = hud().state and hud().state.commute and hud().state.commute.state or "none"
-	refs.join.Visible = s ~= nil and s.canJoin == true and commuteState == "none"
+	refs.join.Visible = s ~= nil and s.canJoin == true
 
 	local jam = s and s.standstill
 	local standstillText = nil

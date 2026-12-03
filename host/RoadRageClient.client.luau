@@ -158,7 +158,7 @@ if UI.isTouch then button(dock,'CAM','CAM',UDim2.fromOffset(tile,tile),UDim2.new
 local menu={{'GARAGE','🚗',steel},{'SHOP','💢',T.Purple,addon.Controls.Shop.Name},{'CHAOS','💥',T.Orange},{'CASH','💵',UI.darken(green,.4)},{'RESET','🔄',steel},{'CAM','📷',steel}}
 for order,item in ipairs(menu) do local b=dock:FindFirstChild(item[1]);if b then UI.dressTile(b,tile,item[2],item[1],item[4]);b.LayoutOrder=order;b.BackgroundColor3=item[3] end end
 panel.Position=UDim2.new(0,L.margin+dock.Size.X.Offset+12,.5,-187)
-toast.Position=UI.isTouch and UDim2.new(.5,-190,0,60) or UDim2.new(.5,-190,0,134)
+toast.Position=UDim2.new(.5,-190,0,L.notice)
 local sp=L.speed.size;local small=UI.isTouch
 dash.AnchorPoint=L.speed.anchor;dash.Position=L.speed.position;dash.Size=UDim2.fromOffset(sp.X,sp.Y);dash:FindFirstChildOfClass('UICorner').CornerRadius=UDim.new(1,0)
 local right=small and 80 or 98;local barWidth=sp.X-right-18

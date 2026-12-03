@@ -204,7 +204,7 @@ local function glassEdge(accent: Color3?, thickness: number?): UIStroke
 end
 
 -- Turns an existing frame into a glass panel. `accent` tints the top edge (the panel's color
--- coding: amber for the commute, red for rage, cyan for chat...).
+-- coding: amber for you, red for rage, cyan for chat...).
 function UI.panel(frame: GuiObject, accent: Color3?)
 	frame.BorderSizePixel = 0
 	if not frame:FindFirstChildOfClass("UICorner") then
@@ -640,7 +640,7 @@ end
 -- and the host game's script share one screen, so they all ask here instead of guessing where
 -- the others put things. Computer layout first, phone layout (UI.isTouch) second:
 --
---   wallet + menu bar (left)      commute pill (top centre)      feed (top right)
+--   wallet + menu bar (left)      banners (top centre)           feed (top right)
 --                                                                 neighbours panel (right)
 --   steering (phones)             speed pill + AUTO (bottom)      CHAT / AWAY / HONK around RAGE
 --                                                                 gas + brake under them (phones)
@@ -669,10 +669,9 @@ local function buildLayout()
 			then { width = 270, anchor = Vector2.new(1, 0), position = UDim2.new(1, clusterLeft - 12, 0, 104) }
 			else { width = 330, anchor = Vector2.new(1, 1), position = UDim2.new(1, -margin, 1, clusterTop - 14) },
 		wallet = { height = if touch then 34 else 40, position = UDim2.fromOffset(margin, if touch then 8 else 12) },
-		commute = {
-			size = if touch then Vector2.new(250, 46) else Vector2.new(340, 56),
-			position = UDim2.new(0.5, 0, 0, if touch then 8 else 12),
-		},
+		-- Top centre: the 🚨 fender bender banner or JOIN THE JAM, and the host game's notices under it.
+		top = UDim2.new(0.5, 0, 0, margin),
+		notice = if touch then 56 else 66,
 		feed = { position = UDim2.new(1, -margin, 0, if touch then 8 else 12), entries = if touch then 3 else 5, width = if touch then 280 else 400 },
 		menu = {
 			tile = if touch then 44 else 56,
@@ -689,9 +688,12 @@ local function buildLayout()
 		brake = { size = Vector2.new(72, 72), anchor = Vector2.new(1, 1), position = UDim2.new(1, -(margin + 76 + 10), 1, -margin) },
 		left = { size = Vector2.new(80, 80), anchor = Vector2.new(0, 1), position = UDim2.new(0, margin, 1, -margin) },
 		right = { size = Vector2.new(80, 80), anchor = Vector2.new(0, 1), position = UDim2.new(0, margin + 80 + 12, 1, -margin) },
-		-- Toasts and the revenge pill: above the speed pill on computers, under the commute pill on phones.
+		-- Toasts above the speed pill. The revenge pill above the toasts on computers, and on phones in
+		-- the free space between the menu and the steering buttons.
 		toast = UDim2.new(0.5, 0, 1, if touch then -(margin + 48 + 8 + 34 + 10) else -(margin + 56 + 14)),
-		revenge = if touch then UDim2.new(0.5, 0, 0, 60) else UDim2.new(0.5, 0, 1, -(margin + 56 + 14 + 44 + 10)),
+		revenge = if touch
+			then { anchor = Vector2.new(0, 1), position = UDim2.new(0, margin, 1, -(margin + 80 + 14)) }
+			else { anchor = Vector2.new(0.5, 1), position = UDim2.new(0.5, 0, 1, -(margin + 56 + 14 + 44 + 10)) },
 	}
 end
 UI.Hud = buildLayout()

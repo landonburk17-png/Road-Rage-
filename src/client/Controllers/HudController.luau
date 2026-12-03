@@ -1,15 +1,12 @@
 --[[
-	HudController: the driving HUD. The money pill, the commute pill (clock, race position,
-	progress), the kill feed, banners and toasts, and the HONK and RAGE buttons (RAGE fills up
-	and is the rage meter). It reads the State packet the server pushes 4 times per second, so it
+	HudController: the driving HUD. The money pill, the kill feed, banners and toasts, and the
+	HONK and RAGE buttons (RAGE fills up and is the rage meter). It reads the State packet the server pushes 4 times per second, so it
 	can never drift out of sync for long. Where things sit comes from UI.Hud, shared with
 	JamController, AutoDriveController and the host game's HUD.
 ]]
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local RunService = game:GetService("RunService")
-local TweenService = game:GetService("TweenService")
 
 local Shared = ReplicatedStorage:WaitForChild("RoadRage")
 local Config = require(Shared:WaitForChild("Config"))
@@ -18,39 +15,21 @@ local UI = require(script.Parent:WaitForChild("UI"))
 
 local player = Players.LocalPlayer
 local C = UI.Colors
-local CC = Config.Commute
 local FACES = { "😐", "😠", "😡", "🤬" }
 local isTouch = UI.isTouch
 
 local Hud = {}
 Hud.state = nil -- latest State packet from the server
-Hud.standings = {} -- latest standings list
 
 local refs = {}
 local controllers = nil
 local feedCounter = 0
-
-local function formatClock(totalMinutes: number): string
-	local hours = math.floor(totalMinutes / 60) % 24
-	local minutes = math.floor(totalMinutes % 60)
-	local hour12 = hours % 12
-	if hour12 == 0 then
-		hour12 = 12
-	end
-	return string.format("%d:%02d %s", hour12, minutes, if hours >= 12 then "PM" else "AM")
-end
-
-local function formatElapsed(seconds: number): string
-	return string.format("%d:%02d", math.floor(seconds / 60), math.floor(seconds % 60))
-end
 
 local function formatCash(amount: number): string
 	local digits = tostring(math.floor(amount))
 	local withCommas = digits:reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", "")
 	return "$" .. withCommas
 end
-
-local DEADLINE = formatClock(CC.ClockStartMinutes + CC.ParTime * CC.ClockSecondsPerRealSecond / 60)
 
 --------------------------------------------------------------------------------------------------
 -- Messages other controllers can use
@@ -211,81 +190,6 @@ local function build()
 	refs.inventory.Font = UI.BodyFont
 	refs.inventory.Visible = true
 
-	-- Commute pill (top centre): clock, race position, time and a thin progress line.
-	local commuteSize = L.commute.size
-	local commute = UI.glass({
-		Name = "Commute",
-		AnchorPoint = Vector2.new(0.5, 0),
-		Position = L.commute.position,
-		Size = UDim2.fromOffset(commuteSize.X, commuteSize.Y),
-		Parent = root,
-	}, C.Accent)
-	commute:FindFirstChildOfClass("UICorner").CornerRadius = UDim.new(1, 0)
-	local clockSize = if isTouch then 24 else 30
-	refs.clock = UI.label({
-		Text = formatClock(CC.ClockStartMinutes),
-		Position = UDim2.fromOffset(18, 0),
-		Size = UDim2.new(0, if isTouch then 92 else 118, 1, -4),
-		TextScaled = false,
-		TextSize = clockSize,
-		Font = UI.NumberFont,
-		TextXAlignment = Enum.TextXAlignment.Left,
-		Parent = commute,
-	})
-	refs.position = UI.chip({
-		Text = "",
-		AnchorPoint = Vector2.new(0, 0.5),
-		Position = UDim2.new(0, if isTouch then 112 else 140, 0.5, -2),
-		Size = UDim2.fromOffset(0, if isTouch then 22 else 26),
-		TextSize = if isTouch then 15 else 18,
-		BackgroundColor3 = C.Accent,
-		BackgroundTransparency = 0,
-		TextColor3 = C.Ink,
-		Visible = false,
-		Parent = commute,
-	})
-	refs.sub = UI.label({
-		Text = "",
-		AnchorPoint = Vector2.new(1, 0.5),
-		Position = UDim2.new(1, -18, 0.5, -2),
-		Size = UDim2.new(1, if isTouch then -170 else -210, 0, 18),
-		TextScaled = true,
-		TextXAlignment = Enum.TextXAlignment.Right,
-		TextColor3 = C.Muted,
-		Font = UI.BodyFont,
-		Parent = commute,
-	})
-	refs.sub:FindFirstChildOfClass("UITextSizeConstraint").MaxTextSize = if isTouch then 13 else 16
-	local _, progress = UI.bar({ Position = UDim2.new(0, 22, 1, -7), Size = UDim2.new(1, -44, 0, 3), Parent = commute }, C.Accent)
-	refs.progress = progress
-
-	refs.start = UI.button({
-		Name = "StartCommute",
-		Text = "🚗  START COMMUTE",
-		AnchorPoint = Vector2.new(0.5, 0),
-		Position = L.commute.position + UDim2.fromOffset(0, commuteSize.Y + 10),
-		Size = UDim2.fromOffset(250, 46),
-		BackgroundColor3 = C.Blue,
-		TextScaled = false,
-		TextSize = 22,
-		Font = UI.DisplayFont,
-		Parent = root,
-	})
-	refs.start:FindFirstChildOfClass("UICorner").CornerRadius = UDim.new(1, 0)
-	if isTouch then
-		-- Phones: the button lives inside the commute pill (where the time shows once you're racing),
-		-- so it never sits on top of the jam panels in the middle of a small screen.
-		refs.start.Text = "🚗 START"
-		refs.start.TextSize = 16
-		refs.start.AnchorPoint = Vector2.new(1, 0.5)
-		refs.start.Position = UDim2.new(1, -8, 0.5, 0)
-		refs.start.Size = UDim2.fromOffset(104, 32)
-		refs.start.Parent = commute
-	end
-	refs.start.Activated:Connect(function()
-		Remotes.event("StartCommute"):FireServer()
-	end)
-
 	-- Kill feed (top right).
 	refs.feed = UI.new("Frame", {
 		Name = "Feed",
@@ -352,8 +256,8 @@ local function build()
 
 	refs.revenge = UI.button({
 		Text = "",
-		AnchorPoint = if isTouch then Vector2.new(0.5, 0) else Vector2.new(0.5, 1),
-		Position = L.revenge,
+		AnchorPoint = L.revenge.anchor,
+		Position = L.revenge.position,
 		Size = UDim2.fromOffset(if isTouch then 260 else 360, if isTouch then 40 else 46),
 		BackgroundColor3 = C.Revenge,
 		Visible = false,
@@ -491,35 +395,10 @@ local function refresh()
 		refs.stopRagePulse = nil
 	end
 
-	local commute = s.commute or { state = "none" }
-	refs.start.Visible = commute.state == "none"
-	-- Phones: START takes the right side of the pill, where the time shows once you're racing.
-	refs.sub.Visible = not (isTouch and refs.start.Visible)
-	refs.position.Text = if commute.position then string.format("P%d/%d", commute.position, commute.total) else ""
-	refs.position.Visible = commute.position ~= nil
-	TweenService:Create(refs.progress, UI.Motion.Base, { Size = UDim2.fromScale(commute.progress or 0, 1) }):Play()
-
 	local revenge = s.revenge
 	refs.revenge.Visible = revenge ~= nil
 	if revenge then
 		refs.revenge.Text = string.format("😈  FREE REVENGE on %s  %ds", revenge.attackerName, revenge.seconds)
-	end
-end
-
-local function updateClock()
-	local commute = Hud.state and Hud.state.commute
-	if commute and commute.state == "driving" and commute.startTime then
-		local elapsed = math.max(0, workspace:GetServerTimeNow() - commute.startTime)
-		local late = elapsed > CC.ParTime
-		refs.clock.Text = formatClock(CC.ClockStartMinutes + elapsed * CC.ClockSecondsPerRealSecond / 60)
-		refs.clock.TextColor3 = if late then C.Rage else C.Text
-		refs.sub.Text = if late then "LATE!  ⏱ " .. formatElapsed(elapsed) else "⏱ " .. formatElapsed(elapsed) .. "  ·  by " .. DEADLINE
-		refs.sub.TextColor3 = if late then C.Rage else C.Muted
-	else
-		refs.clock.Text = formatClock(CC.ClockStartMinutes)
-		refs.clock.TextColor3 = C.Text
-		refs.sub.Text = if commute and commute.state == "staged" then "Cross the on-ramp sign" else "Race to work"
-		refs.sub.TextColor3 = C.Muted
 	end
 end
 
@@ -528,7 +407,6 @@ local FEED_COLORS = {
 	reflected = C.Revenge,
 	blocked = C.Good,
 	rage = C.Rage,
-	finish = C.Cash,
 	item = C.Warning,
 }
 
@@ -539,11 +417,6 @@ function Hud.start(ctx)
 	Remotes.event("State").OnClientEvent:Connect(function(state)
 		Hud.state = state
 		refresh()
-	end)
-
-	-- The full standings list is kept for anyone who wants it; the commute pill shows your position.
-	Remotes.event("Standings").OnClientEvent:Connect(function(list)
-		Hud.standings = list
 	end)
 
 	-- Host cash for the money pill (read only).
@@ -570,20 +443,6 @@ function Hud.start(ctx)
 		data = data or {}
 		if kind == "Toast" then
 			Hud.toast(data.text)
-		elseif kind == "CommuteStarted" then
-			Hud.banner("⏱️ CLOCKED IN! GO GO GO", C.Good, 1.8)
-		elseif kind == "CommuteFinished" then
-			Hud.banner(
-				string.format(
-					"%s %s  +%s%s",
-					if data.onTime then "🏢 ON TIME!" else "😬 LATE!",
-					formatElapsed(data.elapsed),
-					formatCash(data.reward),
-					if data.personalBest then "  🏆 NEW PB" else ""
-				),
-				if data.onTime then C.Cash else C.Warning,
-				4
-			)
 		elseif kind == "RageReady" then
 			Hud.banner(if isTouch then "🤬 RAGE READY! Tap RAGE" else "🤬 RAGE READY! Press " .. Config.Controls.Rage.Name, C.Rage, 2)
 		elseif kind == "BrakeChecked" then
@@ -595,8 +454,6 @@ function Hud.start(ctx)
 			end)
 		end
 	end)
-
-	RunService.RenderStepped:Connect(updateClock)
 end
 
 return Hud
