@@ -556,7 +556,7 @@ Config.Collection = {
 	-- Sets: finishing one pays cash once and raises the cash you earn for driving, for good.
 	SetCashReward = 2500,
 	SetDriveBonus = 0.05, -- +5% driving cash per completed set
-	MaxDriveBonus = 0.3,
+	MaxDriveBonus = 0.5, -- up to 10 sets count (11 reach the book since the 2026-12-03 car expansion)
 	-- Daily streak: the first join of each UTC day counts. Missing GraceDays days keeps the streak.
 	Streak = {
 		GraceDays = 1,
@@ -655,7 +655,9 @@ Config.Ride = {
 	-- Seats, driver included. A party is up to 4, so nothing seats more than MaxSeats.
 	MaxSeats = 4,
 	DefaultSeats = 4,
-	SeatsByBody = { Buggy = 2, Coupe = 2, Taxi = 4, Van = 4, Wagon = 4, Offroad = 4 }, -- CarCatalog bodies
+	SeatsByBody = { Buggy = 2, Coupe = 2, Taxi = 4, Van = 4, Wagon = 4, Offroad = 4, -- CarCatalog bodies
+		Bubble = 2, Trike = 2, Roadster = 2, Drift = 2, Widebody = 2, Hyper = 2, Track = 2, Grand = 2, Hover = 2,
+		Tractor = 1, Garbage = 3, Mixer = 3, Dump = 3, Plow = 3 },
 	SeatsByCar = { Mini = 2, Sport = 2, Tank = 2, Truck = 3, Starter = 4 }, -- the original cars, by CarId
 	-- Who can invite whom (outside the party lobby, where the party itself decides).
 	FriendsOnly = true, -- invites only between Roblox friends or members of the same party
