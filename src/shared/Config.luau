@@ -642,6 +642,20 @@ Config.Collection = {
 		Cash = { Common = 25, Uncommon = 50, Rare = 100, Epic = 250, Legendary = 600 }, -- once per car
 	},
 	PlateDistance = 70, -- studs from which the plate over a car can be read
+	-- Real (mesh) car models (CarModels.luau lists them, Services/CarModelLoader prepares them).
+	-- Enabled = false: every car uses its part-built body.
+	Models = {
+		Enabled = true,
+		WaitSeconds = 4, -- a joining player's first car waits at most this long for the models to be ready
+		MaxParts = 220, -- a model with more visible parts than this is not used (performance with many cars)
+		MaxPartSize = 64, -- studs: bigger parts in a source are stands or baseplates, not car
+		LengthSlack = 1.15, -- a model may be this much longer than the car's collision box,
+		WidthSlack = 1.1, -- and this much wider, before it is scaled down further
+		MinPaintShare = 0.12, -- the guessed bodywork must cover at least this share of the car to be repainted
+		ShadowMinSize = 1.1, -- studs: smaller parts cast no shadow
+		DefaultLength = 16, -- collision box for a key with no blueprint (not used by today's catalog)
+		DefaultWidth = 6.2,
+	},
 }
 
 -- 🚗 RIDE ALONG (RideService, RideController): ride as a passenger in a friend's car instead of
@@ -655,9 +669,17 @@ Config.Ride = {
 	-- Seats, driver included. A party is up to 4, so nothing seats more than MaxSeats.
 	MaxSeats = 4,
 	DefaultSeats = 4,
-	SeatsByBody = { Buggy = 2, Coupe = 2, Taxi = 4, Van = 4, Wagon = 4, Offroad = 4, -- CarCatalog bodies
+	-- CarCatalog bodies. A body that isn't listed seats DefaultSeats, so list every two-seater and
+	-- single-cab truck when a body is added.
+	SeatsByBody = {
+		Buggy = 2, Coupe = 2, Muscle = 2, Blown = 2, Hotrod = 2, Rocket = 2, Super = 2, Rig = 2,
+		Pickup = 3, Monster = 3, Tow = 3,
+		Taxi = 4, Van = 4, Wagon = 4, Offroad = 4, Hatch = 4, Bus = 4, Limo = 4, Derby = 4, IceCream = 4,
+		-- the 2026-12-03 expansion
 		Bubble = 2, Trike = 2, Roadster = 2, Drift = 2, Widebody = 2, Hyper = 2, Track = 2, Grand = 2, Hover = 2,
-		Tractor = 1, Garbage = 3, Mixer = 3, Dump = 3, Plow = 3 },
+		Tractor = 1, Garbage = 3, Mixer = 3, Dump = 3, Plow = 3, Armored = 2,
+		Cruiser = 4, Ambulance = 4, FireTruck = 4, Camper = 4, Finner = 4, Kei = 4, Pod = 4, SixWheel = 4, LuxSuv = 4,
+	},
 	SeatsByCar = { Mini = 2, Sport = 2, Tank = 2, Truck = 3, Starter = 4 }, -- the original cars, by CarId
 	-- Who can invite whom (outside the party lobby, where the party itself decides).
 	FriendsOnly = true, -- invites only between Roblox friends or members of the same party

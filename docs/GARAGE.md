@@ -132,7 +132,7 @@ One record per player in DataStore `RoadRage_Garage_v1` (a separate store in Stu
 ## What changed in the host scripts
 
 - `ServerScriptService.RoadRage`: buying a collection car with cash (`Garage.priceFor` / `Garage.purchased`), one `garage` action that forwards the book's requests (`Garage.request`: open a crate, buy a crate, check a pass), the plate (`Garage.decorate` after `CarRig.attach`), paying collection rewards and showing its notices (`Garage.Reward`, `Garage.Notice`), the set bonus on driving cash (`Garage.drivePay`), the name tag's height over tall bodies (`CarBody.tagHeight`), and telling the garage whether the wallet loaded (`Garage.load(p, joinedAt, walletOk)`).
-- `StarterPlayerScripts.RoadRageClient`: GARAGE opens the collection book directly, the book's requests are passed to the server, and a notice is also handed to the book (`garage.notice`), which shows it over its own pages (the normal toast is drawn underneath the open book).
+- `StarterPlayerScripts.RoadRageClient`: GARAGE opens the collection book directly, the book's requests are passed to the server, and a notice is also handed to the book (`garage.notice`), which shows it over its own pages (the normal toast is drawn underneath the open book). Notices that arrive while the party lobby has the HUD switched off (the streak message at join) wait and show when the HUD is back.
 
 ## Check in Studio
 

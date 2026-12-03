@@ -317,7 +317,8 @@ local function newOddsSheet(panel, request)
 		-- Roblox: when an outcome can only be had once, show each player what is left for them. A car
 		-- this player owns turns into its cash payout, so its cell says so and the line on top gives
 		-- the two totals.
-		local owned = state and state.owned
+		-- `earned` is what the server's roll checks: the saved cars, without bought game-pass cars.
+		local owned = state and (state.earned or state.owned)
 		local newCar, all = 0, 0
 		for id, cell in cells do
 			local mine = owned ~= nil and owned[id] == true
@@ -1336,8 +1337,10 @@ function GarageView.new(gui, legacy, request, onClose)
 	local popup = UI.new("Frame", { Name = "NewCar", Size = UDim2.fromOffset(360, 300), AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.45), BackgroundColor3 = C.Ink, Visible = false, Active = true, ZIndex = 5, Parent = layer },
 		{ UI.corner(16) })
-	local popupStroke = UI.panel(popup, C.Warning)
-	popupStroke.Thickness = 3
+	-- A plain stroke, not UI.panel's edge: that one carries a gradient, and this outline is recoloured
+	-- to the car's rarity for every reveal.
+	local popupStroke = UI.stroke(C.Warning, 3)
+	popupStroke.Parent = popup
 	local popupScale = UI.new("UIScale", { Parent = popup })
 	local popupTitle = label(popup, 0, 10, 360, 28, 22, C.Warning)
 	popupTitle.TextXAlignment = Enum.TextXAlignment.Center

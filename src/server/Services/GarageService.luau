@@ -39,6 +39,7 @@ local CarBody = require(RS.RoadRage.CarBody)
 local Catalog = require(RS.RoadRage.CarCatalog)
 local Config = require(RS.RoadRage.Config)
 local Ledger = require(script.Parent.GarageLedger)
+local CarModelLoader = require(script.Parent.CarModelLoader) -- real car models, prepared once at start
 local RateLimiter = require(script.Parent.Parent:WaitForChild("Util"):WaitForChild("RateLimiter"))
 
 local CC = Config.Collection
@@ -522,6 +523,10 @@ function Garage.load(player, joinedAt, walletOk)
 		task.spawn(save, player, s)
 	end
 	evaluate(player, s)
+	-- The first join of a new server can beat the car models: give them a moment, so the car the
+	-- host spawns next gets its real body.
+	CarModelLoader.wait(CC.Models.WaitSeconds)
+	if sessions[player] ~= s or player.Parent ~= Players then return nil end
 	-- Passes are checked live on every visit. The equipped car's pass is checked before returning,
 	-- so the host can spawn the player straight back into it.
 	for _, car in Catalog.order do
@@ -607,6 +612,11 @@ function Garage.snapshot(player)
 	-- which can be driven but aren't part of the collection.
 	-- temporary: nothing is being saved (a failed load, or Studio's in-memory record).
 	local snapshot = { seconds = s.base + elapsed(s), owned = counted(s), temporary = not s.real }
+	-- A crate treats only saved cars as duplicates; a bought game-pass car is owned but not saved. The
+	-- odds sheet reads this list, so each player's odds match what the roll will do.
+	if next(s.pass) ~= nil then
+		snapshot.earned = s.owned
+	end
 	for id, kind in s.pass do
 		if kind == "trial" and not s.owned[id] then
 			snapshot.trial = snapshot.trial or {}
@@ -978,6 +988,7 @@ end
 function Garage.start()
 	if started then return end
 	started = true
+	task.spawn(CarModelLoader.start)
 	Marketplace.PromptGamePassPurchaseFinished:Connect(function(player, passId, purchased)
 		local s = sessions[player]
 		if not purchased or not s or s.leftAt then return end

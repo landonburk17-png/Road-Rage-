@@ -47,6 +47,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Shared = ReplicatedStorage:WaitForChild("RoadRage")
 local Config = require(Shared:WaitForChild("Config"))
 local CarCatalog = require(Shared:WaitForChild("CarCatalog"))
+local CarBody = require(Shared:WaitForChild("CarBody")) -- tagHeight: where the labels over a car sit
 local Remotes = require(Shared:WaitForChild("Remotes"))
 local RateLimiter = require(script.Parent.Parent:WaitForChild("Util"):WaitForChild("RateLimiter"))
 local DataService = require(script.Parent:WaitForChild("DataService"))
@@ -265,13 +266,17 @@ local function refreshTag(ride)
 	if not tag then
 		tag = Instance.new("BillboardGui")
 		tag.Name = TAG_NAME
-		tag.Size = UDim2.fromOffset(200, 22)
-		tag.StudsOffset = Vector3.new(0, 5.2, 0)
+		-- Anchored where the driver's name tag is (which rises over tall bodies) and stacked in pixels:
+		-- the name, the collection plate's line 26 px above it, then this line 46 px above it. A gap
+		-- in studs shrinks with distance while text doesn't, so the lines would run into each other.
+		local carId = ride.car:GetAttribute("CarId")
+		tag.Size = UDim2.fromOffset(200, 114)
+		tag.StudsOffset = Vector3.new(0, CarBody.tagHeight(if typeof(carId) == "string" then CarCatalog.byId[carId] else nil), 0)
 		tag.MaxDistance = 65
 		tag.LightInfluence = 0
 		local label = Instance.new("TextLabel")
 		label.Name = "Names"
-		label.Size = UDim2.fromScale(1, 1)
+		label.Size = UDim2.new(1, 0, 0, 22)
 		label.BackgroundTransparency = 1
 		label.TextColor3 = Color3.fromRGB(255, 230, 140)
 		label.TextStrokeTransparency = 0.35

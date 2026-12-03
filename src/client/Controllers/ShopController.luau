@@ -257,7 +257,7 @@ end
 
 local function build()
 	-- IgnoreGuiInset: the dimmed backdrop also covers the strip under Roblox's top bar.
-	local gui = UI.new("ScreenGui", { Name = "RoadRageShop", ResetOnSpawn = false, IgnoreGuiInset = true, ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 10, Parent = player:WaitForChild("PlayerGui") })
+	local gui = UI.new("ScreenGui", { Name = "RoadRageShop", ResetOnSpawn = false, IgnoreGuiInset = true, ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 25, Parent = player:WaitForChild("PlayerGui") }) -- over the collection book (20), under the lobby (30)
 	local root = UI.canvas(gui)
 	backdrop = UI.backdrop(root, function()
 		Shop.close()

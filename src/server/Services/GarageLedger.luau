@@ -288,6 +288,16 @@ function Ledger.checkpoint(old, visitId, snap, cars)
 		end
 		result.playCrates = earned
 	end
+	-- A challenge crate earned in the last seconds of a day (or week) is often saved after midnight.
+	-- It is credited against the record's own period here, before the rollover drops that period's
+	-- flags, so it isn't lost; a second server sending the same mark finds the flag or a newer day.
+	for key, tier in marks do
+		if key ~= "streak" and (snap.challengePaid or {})[key] == true and currentFlag(result.challenges, key)
+			and not result.challenges.paid[key] then
+			result.crates[tier] = (result.crates[tier] or 0) + 1
+			result.challenges.paid[key] = true
+		end
+	end
 	if snap.day then
 		Ledger.rollover(result, snap.day)
 	end
