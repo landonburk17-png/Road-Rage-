@@ -200,7 +200,7 @@ Config.World = {
 	EventEvery = { 50, 120 }, -- seconds between events, per slot
 	EventAhead = { 50, 170 }, -- studs ahead of the chosen player along the jam
 	EventReach = 420, -- studs of road on each side of an event's centre that it may use
-	EventApart = 700, -- studs of jam between two events running at once
+	EventApart = 880, -- studs between two events running at once (at least 2 x EventReach + 40, so their stretches never share road)
 	EventHintRadius = 480, -- players this close get a note saying where to look
 }
 

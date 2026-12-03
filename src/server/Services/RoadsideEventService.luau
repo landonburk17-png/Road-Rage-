@@ -47,7 +47,10 @@ local rng = Random.new()
 
 local data: Instance? = nil
 local nextId = 0
-local active = {} -- [slot] = { road, s, name } while an event runs in that slot
+local active = {} -- [slot] = { road, s, position, name, id } while an event runs in that slot
+-- [slot] = { road, s, position, quietUntil }: where a slot's last event was. The timed slots keep
+-- that area quiet for EventEvery[1] after it ends, so one cluster doesn't get events back to back.
+local recent = {}
 local lastName: string? = nil
 
 local function listHas(list: { string }?, value: string): boolean
@@ -103,35 +106,61 @@ local function roadHalf(road): (number, number)
 	return #road.lanes * Config.Map.LaneWidth / 2 + shoulder, shoulder
 end
 
--- Is this spot far enough from every other running event (other than ignoreSlot's)?
-local function apart(road, s: number, ignoreSlot: number?): boolean
-	for slot, other in active do
-		if slot ~= ignoreSlot and other.road == road and math.abs(other.s - s) < W.EventApart then
-			return false
-		end
-	end
-	return true
-end
-
--- Where players in the jam are: { road, s } for each one who's driving in it.
-local function jamSpots()
-	local spots = {}
-	for _, player in Players:GetPlayers() do
-		if not LobbyService.isInLobby(player) then
-			local road, s = TrafficService.jamSpot(TrafficService.getTrack(player))
-			if road and s then
-				table.insert(spots, { road = road, s = s })
-			end
-		end
-	end
-	return spots
-end
-
 -- The middle of the road and its right-hand direction at distance s.
 local function centreAt(road, s: number): (Vector3, Vector3)
 	local a = RoadNetwork.cframeAt(road.lanes[1], s)
 	local b = RoadNetwork.cframeAt(road.lanes[#road.lanes], s)
 	return (a.Position + b.Position) / 2, a.RightVector
+end
+
+-- Is this spot far enough from every other running event (other than ignoreSlot's), both along
+-- the road and in the world (the City highway runs back beside itself and over its own start)?
+-- With `quiet`, the areas of recently ended events count too.
+local function apart(road, s: number, ignoreSlot: number?, quiet: boolean?): boolean
+	-- Two events' stretches (s +/- EventReach) must never share road, whatever the Config says.
+	local gap = math.max(W.EventApart, 2 * W.EventReach + 40)
+	local here = centreAt(road, s)
+	local function clash(other): boolean
+		if other.road == road and math.abs(other.s - s) < gap then
+			return true
+		end
+		return other.position ~= nil and (other.position - here).Magnitude < W.EventApart
+	end
+	for slot, other in active do
+		if slot ~= ignoreSlot and clash(other) then
+			return false
+		end
+	end
+	if quiet then
+		local now = os.clock()
+		for slot, other in recent do
+			if slot ~= ignoreSlot and now < other.quietUntil and clash(other) then
+				return false
+			end
+		end
+	end
+	return true
+end
+
+-- Where players in the jam are: { road, s, lateral } for each one who's driving in it (lateral:
+-- studs right of the road's middle, from their car's position when known).
+local function jamSpots()
+	local spots = {}
+	for _, player in Players:GetPlayers() do
+		if not LobbyService.isInLobby(player) then
+			local track = TrafficService.getTrack(player)
+			local road, s = TrafficService.jamSpot(track)
+			if road and s then
+				local lateral = 0
+				if track.position then
+					local centre, right = centreAt(road, s)
+					lateral = (track.position - centre):Dot(right)
+				end
+				table.insert(spots, { road = road, s = s, lateral = lateral })
+			end
+		end
+	end
+	return spots
 end
 
 -- Does this side's shoulder stay clear of every other road's lanes along the stretch the event
@@ -161,6 +190,23 @@ local function shoulderClear(road, s: number, side: number): boolean
 	return true
 end
 
+-- Is a player out on this side's shoulder, or riding the outer line of its edge lane, along the
+-- event's stretch? (A parked breakdown there would have them driving through it.)
+local function shoulderOccupied(road, s: number, side: number): boolean
+	local half, shoulder = roadHalf(road)
+	local edge = half - shoulder - 3
+	for _, player in Players:GetPlayers() do
+		local track = TrafficService.getTrack(player)
+		if track and track.road == road and track.position and math.abs(track.s - s) <= W.EventReach then
+			local centre, right = centreAt(road, track.s)
+			if (track.position - centre):Dot(right) * side > edge then
+				return true
+			end
+		end
+	end
+	return false
+end
+
 -- Nothing overhead (an overpass deck, a bridge) for a UFO or balloons to fly through?
 local function openSky(road, s: number): boolean
 	local centre = centreAt(road, s)
@@ -169,7 +215,9 @@ end
 
 -- A centre and side for the event: ahead of a random player, not in a tunnel, not too near the
 -- road's end, apart from other running events, and meeting the event's shoulder / sky needs.
-local function chooseSpot(event, ignoreSlot: number?): (any, number?, number?)
+-- `quiet` also avoids recently used areas (the timed slots); `anywhere` skips the apart test
+-- (the EventNow test hook, which then replaces whatever runs near the spot).
+local function chooseSpot(event, ignoreSlot: number?, quiet: boolean?, anywhere: boolean?): (any, number?, number?)
 	local spots = jamSpots()
 	for _ = 1, 10 do
 		if #spots == 0 then
@@ -181,7 +229,7 @@ local function chooseSpot(event, ignoreSlot: number?): (any, number?, number?)
 		-- Keep room ahead for things that leave down the road (the tow truck, the parade).
 		local last = if road.length > 600 then road.length - 300 else road.length
 		local s = math.clamp(spot.s + rng:NextNumber(W.EventAhead[1], W.EventAhead[2]), 0, last)
-		local ok = apart(road, s, ignoreSlot)
+		local ok = anywhere or apart(road, s, ignoreSlot, quiet)
 		if ok then
 			for probe = s - 120, s + 120, 40 do
 				if RoadNetwork.featureAt(road, math.clamp(probe, 0, road.length)) == "tunnel" then
@@ -194,10 +242,18 @@ local function chooseSpot(event, ignoreSlot: number?): (any, number?, number?)
 			ok = false
 		end
 		local side = if rng:NextNumber() < 0.5 then 1 else -1
+		-- A player in an edge lane has cars pulling onto their own shoulder (Drive Away, the wall
+		-- leaning in): start with the far side for them.
+		if math.abs(spot.lateral) > Config.Map.LaneWidth then
+			side = if spot.lateral > 0 then -1 else 1
+		end
 		if ok and event.onShoulder then
-			if not shoulderClear(road, s, side) then
+			local function sideOk(which: number): boolean
+				return shoulderClear(road, s, which) and not shoulderOccupied(road, s, which)
+			end
+			if not sideOk(side) then
 				side = -side
-				ok = shoulderClear(road, s, side)
+				ok = sideOk(side)
 			end
 		end
 		if ok then
@@ -261,7 +317,9 @@ local function startEvent(slot: number, event, road, s: number, side: number)
 		warn("[RoadRage] Roadside event couldn't be encoded: " .. tostring(text))
 		return false
 	end
-	active[slot] = { road = road, s = s, name = event.name, id = id }
+	local position = (centreAt(road, s))
+	active[slot] = { road = road, s = s, position = position, name = event.name, id = id }
+	recent[slot] = { road = road, s = s, position = position, quietUntil = os.clock() + event.seconds + W.EventEvery[1] }
 	lastName = event.name
 	folder:SetAttribute("Event" .. slot, text)
 	task.delay(event.seconds, function()
@@ -274,17 +332,28 @@ local function startEvent(slot: number, event, road, s: number, side: number)
 	return true
 end
 
--- A test hook: start this event now in slot 1, ignoring the time of day and weather rules.
--- Slot 1's current event keeps running if no spot is found.
+-- A test hook: start this event now in slot 1, ignoring the time of day and weather rules. It
+-- replaces any event already running near the spot, so a solo tester always gets it. Slot 1's
+-- current event keeps running if no spot is found.
 function RoadsideEventService.trigger(name: string): boolean
 	local event = findEvent(name)
-	if not event or not data then
+	local folder = data
+	if not event or not folder then
 		return false
 	end
-	local road, s, side = chooseSpot(event, 1)
+	local road, s, side = chooseSpot(event, 1, false, true)
 	if not road or not s or not side then
-		warn("[RoadRage] EventNow: no spot for " .. name .. " (no player driving in the jam, another event within EventApart, or no clear shoulder / open sky near them)")
+		warn("[RoadRage] EventNow: no spot for " .. name .. " (no player driving in the jam, or no clear shoulder / open sky near them)")
 		return false
+	end
+	local here = centreAt(road, s)
+	for slot, other in active do
+		local near = (other.road == road and math.abs(other.s - s) < 2 * W.EventReach + 40) or (other.position - here).Magnitude < W.EventApart
+		if slot ~= 1 and near then
+			-- Its own delayed clear checks the id, so it won't clear anything later.
+			active[slot] = nil
+			folder:SetAttribute("Event" .. slot, "")
+		end
 	end
 	return startEvent(1, event, road, s, side)
 end
@@ -329,7 +398,7 @@ function RoadsideEventService.start()
 					local event = pickEvent()
 					local road, s, side = nil, nil, nil
 					if event then
-						road, s, side = chooseSpot(event, slot)
+						road, s, side = chooseSpot(event, slot, true)
 					end
 					if event and road and s and side and startEvent(slot, event, road, s, side) then
 						task.wait(event.seconds)

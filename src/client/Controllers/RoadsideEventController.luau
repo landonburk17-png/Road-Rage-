@@ -44,6 +44,9 @@ local player = Players.LocalPlayer
 local camera = workspace.CurrentCamera
 
 local ANIMATE_RANGE = 1300 -- studs: farther than this, an event isn't moved (nobody can see it)
+local FADE_IN = 1.2 -- seconds: an event fades in as it starts...
+local FADE_OUT = 2.5 -- ...and anything still in view fades out as it ends
+local EDGE_FADE = 60 -- studs: things moving along the stretch fade in / out over this near its ends
 local SMOKE = "rbxasset://textures/particles/smoke_main.dds"
 
 local WHITE = Color3.fromRGB(240, 240, 238)
@@ -387,6 +390,7 @@ type Ctx = {
 	rng: Random, -- seeded the same on every device
 	at: (d: number, lateral: number, height: number?) -> CFrame,
 	show: (thing: Instance, visible: boolean) -> (),
+	edge: (thing: Instance, d: number) -> (), -- fades a moving thing at `d` near the stretch's ends
 }
 
 --------------------------------------------------------------------------------------------------
@@ -476,10 +480,11 @@ EVENTS.Breakdown = function(ctx: Ctx)
 					setLit(part, blink and t < 44, AMBER, AMBER_DIM)
 				end
 			end
-			steam.Rate = if t < 32 then 10 else 0
+			steam.Rate = if t >= FADE_IN and t < 32 then 10 else 0
 
 			local dT = truckD(t)
 			ctx.show(truck, t >= 8 and dT < roadEnd - 2)
+			ctx.edge(truck, dT)
 			truck:PivotTo(ctx.at(dT, lane, 0))
 			setLit(beacon, (t * 2.4) % 1 < 0.5, AMBER, AMBER_DIM)
 
@@ -491,12 +496,14 @@ EVENTS.Breakdown = function(ctx: Ctx)
 				broken:PivotTo(towed(dT))
 			end
 			ctx.show(broken, t < 44 or dT - HITCH < roadEnd - 2)
+			ctx.edge(broken, if t >= 44 then dT - HITCH else c)
 
 			ctx.show(driver.model, t < 42.5)
 			if t < 34 then
-				local waving = t < 16 or (t > 22 and t < 30)
-				local lift = if waving then math.pi * 0.85 + math.sin(t * 9) * 0.35 else 0
-				pose(driver, standFrame, 0, lift, if waving then math.abs(math.sin(t * 4.5)) * 0.4 else 0)
+				-- Waves until 16 s and again from 22 s to 30 s, arms easing up and down.
+				local wave = (1 - ease((t - 16) / 0.4)) + ease((t - 22) / 0.4) * (1 - ease((t - 30) / 0.4))
+				local lift = wave * (math.pi * 0.85 + math.sin(t * 9) * 0.35)
+				pose(driver, standFrame, 0, lift, wave * math.abs(math.sin(t * 4.5)) * 0.4)
 			else
 				local walk = math.clamp((t - 34) / 8, 0, 1)
 				local turn = ease((t - 34) / 1.2) -- turn and step out over the first second
@@ -528,11 +535,13 @@ EVENTS.PoliceChase = function(ctx: Ctx)
 			local d = SPEED * math.max(0, t - 1)
 			local weave = math.sin(t * 2.6) * 0.9
 			ctx.show(suspect, t >= 1 and d > 0 and d < roadEnd - 2)
+			ctx.edge(suspect, d)
 			suspect:PivotTo(ctx.at(d, ctx.lane + weave, 0))
 			local flash = (t * 6) % 1 < 0.5
 			for i, cop in cops do
 				local cd = d - cop.gap
 				ctx.show(cop.model, cd > 0 and cd < roadEnd - 2)
+				ctx.edge(cop.model, cd)
 				cop.model:PivotTo(ctx.at(cd, ctx.lane + math.sin(t * 2.6 - 0.5 * i) * 0.9, 0))
 				local on = if i == 1 then flash else not flash
 				setLit(cop.red, on, RED, LIGHT_OFF)
@@ -587,10 +596,12 @@ EVENTS.Cow = function(ctx: Ctx)
 			local base = frameAt(t)
 			poseCow(bessie, base, t * 5)
 			ctx.show(bessie.model, along(t) < roadEnd - 4)
-			-- MOO! every 6.5 seconds (and a sound, if one is set).
-			local mooing = t % 6.5 < 1.3
+			ctx.edge(bessie.model, along(t))
+			-- MOO! every 6.5 seconds, the first once the cow has faded in (and a sound, if one is set).
+			local m = t - FADE_IN - 0.3
+			local mooing = m >= 0 and m % 6.5 < 1.3
 			bessie.moo.Enabled = mooing
-			local beat = math.floor(t / 6.5)
+			local beat = math.floor(m / 6.5)
 			if mooing and beat ~= lastMoo then
 				lastMoo = beat
 				local body = bessie.model:FindFirstChild("Body")
@@ -603,18 +614,16 @@ EVENTS.Cow = function(ctx: Ctx)
 					end
 				end
 			end
-			-- The farmer runs along the cow's trail, 3 seconds behind it, never closer than 7 studs,
-			-- always facing it.
+			-- The farmer runs along the cow's own trail, 5 seconds behind it (so he stays on the
+			-- shoulder and clear of its body round the whole figure-eight), always facing it. spot()
+			-- works for negative t too, so at the start he's already on the loop behind it.
 			local cowAt = base.Position
-			local trail = spot(math.max(0, t - 3))
-			local away = Vector3.new(trail.X - cowAt.X, 0, trail.Z - cowAt.Z)
-			if away.Magnitude < 7 then
-				away = if away.Magnitude > 0.05 then away.Unit * 7 else base.LookVector * -7
-			end
-			local feet = Vector3.new(cowAt.X + away.X, trail.Y, cowAt.Z + away.Z)
-			local facing = CFrame.lookAt(feet, Vector3.new(cowAt.X, feet.Y, cowAt.Z))
+			local feet = spot(t - 5)
+			local toCow = Vector3.new(cowAt.X - feet.X, 0, cowAt.Z - feet.Z)
+			local facing = if toCow.Magnitude > 0.05 then CFrame.lookAt(feet, feet + toCow) else CFrame.new(feet) * base.Rotation
 			pose(farmer, facing, math.sin(t * 11) * 0.8, math.pi * 0.6, math.abs(math.sin(t * 5.5)) * 0.3)
-			ctx.show(farmer.model, along(math.max(0, t - 3)) < roadEnd - 4)
+			ctx.show(farmer.model, along(t - 5) < roadEnd - 4)
+			ctx.edge(farmer.model, along(t - 5))
 		end,
 		anchor = function(): Vector3?
 			return firstShowing(ctx, { bessie.model })
@@ -641,7 +650,8 @@ EVENTS.Parade = function(ctx: Ctx)
 		local m = newModel("Float", ctx.model)
 		newPart(m, "Truck", Vector3.new(7, 2.2, 20), CFrame.new(0, 2.4, 0), Color3.fromRGB(70, 70, 80)).CastShadow = true
 		local skirtColour = PAINT[ctx.rng:NextInteger(1, #PAINT)]
-		newPart(m, "Skirt", Vector3.new(7.6, 1.6, 20.4), CFrame.new(0, 1.6, 0), skirtColour)
+		-- The skirt reaches just into the road, so the float never hovers over it.
+		newPart(m, "Skirt", Vector3.new(7.6, 2.6, 20.4), CFrame.new(0, 1.1, 0), skirtColour)
 		if prop == "Duck" then
 			local yellow = Color3.fromRGB(255, 215, 40)
 			newPart(m, "DuckBody", Vector3.new(11, 11, 11), CFrame.new(0, 9, 2), yellow, nil, Enum.PartType.Ball).CastShadow = true
@@ -714,6 +724,7 @@ EVENTS.Parade = function(ctx: Ctx)
 				local d = head - unit.offset
 				local visible = d > 0 and d < roadEnd - 2
 				local base = ctx.at(d, ctx.lane, 0)
+				ctx.edge(unit.model or unit.rig.model, d)
 				if unit.kind == "float" then
 					ctx.show(unit.model, visible)
 					unit.model:PivotTo(base * CFrame.new(0, math.sin(t * 2 + unit.offset) * 0.05, 0))
@@ -767,6 +778,12 @@ EVENTS.UFO = function(ctx: Ctx)
 	local beam = newPart(ctx.model, "Beam", Vector3.new(1, 13, 13), CFrame.new(), UFO_GREEN, Enum.Material.Neon, Enum.PartType.Cylinder)
 	beam.Transparency = 0.72
 	local victim = cow(ctx.model)
+	local victimParts = {}
+	for _, item in victim.model:GetDescendants() do
+		if item:IsA("BasePart") then
+			table.insert(victimParts, item)
+		end
+	end
 
 	local spot = ctx.at(ctx.centre, ctx.lane, 0)
 	-- The saucer's own light can't reach 55 studs down, so the beam lights the road where it lands.
@@ -784,7 +801,7 @@ EVENTS.UFO = function(ctx: Ctx)
 		if t < 6 then
 			height = HOVER + (260 - HOVER) * (1 - ease(t / 6))
 		else
-			height = HOVER + math.sin(t * 1.7) * 1.5
+			height = HOVER + (math.cos((t - 6) * 1.7) - 1) * 1.5 -- starts level with the descent
 		end
 		local base = spot * CFrame.new(0, height, 0)
 		if t > 30 then
@@ -814,7 +831,12 @@ EVENTS.UFO = function(ctx: Ctx)
 			ctx.show(victim.model, t < 23)
 			local cowBase = spot * CFrame.new(0, (HOVER - 6) * lift, 0) * CFrame.Angles(math.sin(t * 2) * 0.3 * lift, t * 1.2 * lift, 0)
 			poseCow(victim, cowBase, if lift > 0 then t * 14 else 0)
-			victim.moo.Enabled = t > 12 and t < 23 and t % 3 < 1.2
+			-- It fades away as it reaches the saucer (most of it would hang below the hull).
+			local gone = math.clamp((t - 21.5) / 1.5, 0, 1)
+			for _, part in victimParts do
+				part.Transparency = gone
+			end
+			victim.moo.Enabled = t > 12 and t < 21.5 and t % 3 < 1.2
 			for i, light in rim do
 				local lit = (math.floor(t * 8) + i) % 3 == 0
 				setLit(light, lit, if i % 2 == 0 then UFO_GREEN else Color3.fromRGB(255, 120, 230), LIGHT_OFF)
@@ -833,6 +855,9 @@ EVENTS.Balloons = function(ctx: Ctx)
 	params.FilterType = Enum.RaycastFilterType.Exclude
 	params.FilterDescendantsInstances = { ctx.model }
 	params.IgnoreWater = false
+	local overlap = OverlapParams.new()
+	overlap.FilterType = Enum.RaycastFilterType.Exclude
+	overlap.FilterDescendantsInstances = { ctx.model, workspace.Terrain }
 	local colours = {
 		{ Color3.fromRGB(230, 60, 60), Color3.fromRGB(255, 210, 60) },
 		{ Color3.fromRGB(60, 120, 230), WHITE },
@@ -880,6 +905,7 @@ EVENTS.Balloons = function(ctx: Ctx)
 			candidates = candidates,
 			ground = nil :: Vector3?,
 			failed = false,
+			retryAt = 0,
 			delay = 4 + (i - 1) * 7 + ctx.rng:NextNumber(0, 4),
 			climb = ctx.rng:NextNumber(1.3, 1.9),
 			top = ctx.rng:NextNumber(150, 230),
@@ -889,8 +915,11 @@ EVENTS.Balloons = function(ctx: Ctx)
 		})
 	end
 
-	-- Open ground for a balloon: Terrain (not water), well away from the road. Anything else under
-	-- the spot (a house, the rail, a wall, a car) and the next candidate is tried.
+	-- Open ground for a balloon: Terrain (not water) or the demo map's Ground tiles (invisible but
+	-- still there under the Terrain grass), well away from the road, with room for the whole balloon
+	-- above it (no tree, house, wall or other road in the way). Anything else and the next candidate
+	-- is tried. Nothing under a candidate at all means its ground hasn't streamed in on this device
+	-- yet: wait for it rather than skip it, so every device settles on the same candidate.
 	local function farFromRoad(point: Vector3): boolean
 		for _, p in ctx.path.points do
 			if Vector2.new(point.X - p.X, point.Z - p.Z).Magnitude < ctx.half + 35 then
@@ -904,9 +933,18 @@ EVENTS.Balloons = function(ctx: Ctx)
 			local point = ctx.at(candidate.d, candidate.lateral, 0).Position
 			if farFromRoad(point) then
 				local hit = workspace:Raycast(point + Vector3.new(0, 400, 0), Vector3.new(0, -800, 0), params)
-				if hit and hit.Instance == workspace.Terrain and hit.Material ~= Enum.Material.Water then
-					b.ground = hit.Position
+				if not hit then
+					b.retryAt = os.clock() + 1
 					return
+				end
+				local inst = hit.Instance
+				local open = (inst == workspace.Terrain and hit.Material ~= Enum.Material.Water) or (inst:IsA("BasePart") and inst.Name == "Ground")
+				if open then
+					local room = CFrame.new(hit.Position + Vector3.new(0, 24, 0)) -- 2 to 46 studs up
+					if #workspace:GetPartBoundsInBox(room, Vector3.new(30, 44, 30), overlap) == 0 then
+						b.ground = hit.Position
+						return
+					end
 				end
 			end
 		end
@@ -918,7 +956,7 @@ EVENTS.Balloons = function(ctx: Ctx)
 		update = function(t: number)
 			local from = camera.CFrame.Position
 			for _, b in balloons do
-				if not b.ground and not b.failed then
+				if not b.ground and not b.failed and os.clock() >= b.retryAt then
 					-- Only look once the spot is near this device (its ground may not be loaded before).
 					local first = ctx.at(b.candidates[1].d, b.candidates[1].lateral, 0).Position
 					if (first - from).Magnitude < ANIMATE_RANGE then
@@ -967,6 +1005,7 @@ local noteGui: ScreenGui? = nil
 local noteTitle: TextLabel? = nil
 local noteWhere: TextLabel? = nil
 local noteToken = 0
+local noteBusyUntil = 0 -- while a note shows, the next one waits its turn
 
 local function whereIs(point: Vector3): string
 	local frame = camera.CFrame
@@ -1017,6 +1056,7 @@ local function showNote(title: string, where: string)
 		noteGui, noteTitle, noteWhere = gui, titleLabel, whereLabel
 	end
 	noteToken += 1
+	noteBusyUntil = os.clock() + 5.3 -- its 4.5 s hold plus the 0.8 s fade
 	local token = noteToken
 	for _, label in { noteTitle :: TextLabel, noteWhere :: TextLabel } do
 		label.Text = if label == noteTitle then title else where
@@ -1045,14 +1085,11 @@ end
 --------------------------------------------------------------------------------------------------
 
 local folder: Folder? = nil
-local running = {} -- [slot] = { id, start, seconds, title, model, hidden, handle, home, parts, emitters, guis, fade, noted }
+local running = {} -- [slot] = { id, start, seconds, title, model, hidden, handle, home, parts, emitters, guis, edges, unitOf, written, noted }
 local titles = {}
 for _, event in WorldCatalog.Events do
 	titles[event.name] = event.title
 end
-
-local FADE_IN = 1.2 -- seconds: an event fades in as it starts...
-local FADE_OUT = 2.5 -- ...and anything still in view fades out as it ends
 
 local function stop(slot: number)
 	local run = running[slot]
@@ -1063,8 +1100,9 @@ local function stop(slot: number)
 	end
 end
 
--- Fades the whole event in over its first FADE_IN seconds and out over its last FADE_OUT, so
--- nothing pops in or vanishes in plain view.
+-- Fades the whole event in over its first FADE_IN seconds and out over its last FADE_OUT, and
+-- each moving thing near the ends of its stretch (ctx.edge), so nothing pops in or vanishes in
+-- plain view. Only parts fade; emitters and GUIs switch off as the event fades out.
 local function applyFade(run, t: number)
 	local fadeIn = 1 - math.clamp(t / FADE_IN, 0, 1)
 	local fadeOut = math.clamp((t - (run.seconds - FADE_OUT)) / FADE_OUT, 0, 1)
@@ -1079,12 +1117,13 @@ local function applyFade(run, t: number)
 			end
 		end
 	end
-	if fade == run.fade then
-		return
-	end
-	run.fade = fade
+	local edges, unitOf, written = run.edges, run.unitOf, run.written
 	for _, part in run.parts do
-		part.LocalTransparencyModifier = fade
+		local value = math.max(fade, edges[unitOf[part]] or 0)
+		if written[part] ~= value then
+			written[part] = value
+			part.LocalTransparencyModifier = value
+		end
 	end
 end
 
@@ -1126,6 +1165,7 @@ local function begin(slot: number, text: any)
 	local hidden = Instance.new("Folder")
 	hidden.Name = "Hidden"
 	local side = if ev.side == -1 then -1 else 1
+	local edges = {} -- [top-level thing] = how faded it is near the stretch's ends (0..1)
 	local ctx: Ctx = {
 		path = path,
 		model = model,
@@ -1145,6 +1185,9 @@ local function begin(slot: number, text: any)
 			if thing.Parent ~= parent then
 				thing.Parent = parent
 			end
+		end,
+		edge = function(thing: Instance, d: number)
+			edges[thing] = 1 - math.clamp((math.min(d, path.length - d) - 2) / EDGE_FADE, 0, 1)
 		end,
 	}
 	local built, handle = pcall(build, ctx)
@@ -1174,13 +1217,20 @@ local function begin(slot: number, text: any)
 		parts = {},
 		emitters = {},
 		guis = {},
-		fade = -1,
+		edges = edges,
+		unitOf = {}, -- [part] = the top-level thing it belongs to (what ctx.edge fades)
+		written = {}, -- [part] = the LocalTransparencyModifier last written
 		noted = false,
 	}
 	for _, root in { model, hidden } do
 		for _, item in root:GetDescendants() do
 			if item:IsA("BasePart") then
 				table.insert(run.parts, item)
+				local top = item
+				while top.Parent ~= model and top.Parent ~= hidden and top.Parent ~= nil do
+					top = top.Parent
+				end
+				run.unitOf[item] = top
 			elseif item:IsA("ParticleEmitter") then
 				table.insert(run.emitters, item)
 			elseif item:IsA("LayerCollector") then
@@ -1256,7 +1306,7 @@ function RoadsideEventController.start()
 					end
 				end
 				applyFade(run, t)
-				if checkNotes and anchor and not run.noted and t < run.seconds - 4 and (anchor - from).Magnitude < W.EventHintRadius then
+				if checkNotes and anchor and not run.noted and os.clock() >= noteBusyUntil and t < run.seconds - 4 and (anchor - from).Magnitude < W.EventHintRadius then
 					run.noted = true
 					showNote(run.title, whereIs(anchor))
 				end

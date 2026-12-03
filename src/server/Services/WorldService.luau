@@ -78,6 +78,11 @@ function WorldService.getClock(): (number, number)
 	if typeof(override) == "number" then
 		return override % 24, WorldClock.phaseOfHour(override % 24)
 	end
+	if not W.DayNight then
+		-- Our clock doesn't drive the sky, so go by the time players actually see.
+		local hours = Lighting.ClockTime
+		return hours, WorldClock.phaseOfHour(hours)
+	end
 	local hours, phase = WorldClock.at(workspace:GetServerTimeNow(), data and data:GetAttribute("ClockEpoch") or 0)
 	return hours, phase
 end
