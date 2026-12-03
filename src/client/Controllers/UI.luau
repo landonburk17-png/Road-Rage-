@@ -663,17 +663,16 @@ local function buildLayout()
 		honk = { size = small, anchor = centre, position = UDim2.new(1, cx - radius, 1, cy) },
 		away = { size = small, anchor = centre, position = UDim2.new(1, cx, 1, cy - radius) },
 		chat = { size = small, anchor = centre, position = UDim2.new(1, cx - diagonal, 1, cy - diagonal) },
-		-- The 👥 button (top right) opens and closes the neighbours panel. The panel and quick chat share
-		-- one slot under the button: right below it on computers, and on phones just left of the
-		-- driving buttons (the right edge of a phone is theirs). Computers start open, phones closed.
-		people = {
-			size = if touch then Vector2.new(92, 34) else Vector2.new(108, 40),
-			anchor = Vector2.new(1, 0),
-			position = UDim2.new(1, -margin, 0, if touch then 8 else 12),
-		},
+		-- The 👥 button opens and closes the neighbours panel. Computers: halfway down the right edge
+		-- (Landon: mirrors the menu tab on the left), with the panel opening beside it. Phones: top
+		-- right, with the panel just left of the driving buttons (the right edge of a phone is theirs).
+		-- The panel and quick chat share one slot. Computers start open, phones closed.
+		people = if touch
+			then { size = Vector2.new(92, 34), anchor = Vector2.new(1, 0), position = UDim2.new(1, -margin, 0, 8), side = false }
+			else { size = Vector2.new(108, 40), anchor = Vector2.new(1, 0.5), position = UDim2.new(1, -margin, 0.5, 0), side = true },
 		panel = if touch
 			then { width = 270, anchor = Vector2.new(1, 0), position = UDim2.new(1, clusterLeft - 12, 0, 50), startOpen = false }
-			else { width = 330, anchor = Vector2.new(1, 0), position = UDim2.new(1, -margin, 0, 12 + 40 + 8), startOpen = true },
+			else { width = 330, anchor = Vector2.new(1, 0.5), position = UDim2.new(1, -(margin + 108 + 10), 0.5, 0), startOpen = true },
 		wallet = { height = if touch then 34 else 40, position = UDim2.fromOffset(margin, if touch then 8 else 12) },
 		-- Top centre: the 🚨 fender bender banner or JOIN THE JAM, with the kill feed under it. (The host
 		-- game's own notice box, used only without the add-on, sits at `notice`.)
