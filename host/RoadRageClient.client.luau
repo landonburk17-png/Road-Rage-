@@ -147,7 +147,7 @@ local function responsive()
  hint.Visible=not UIS.TouchEnabled
  -- Phones: the brand panel goes and a smaller dashboard takes its place top left, so the bottom
  -- right is free for the round action buttons.
- if UI.isTouch then header.Visible=false;dash.Position=UDim2.fromOffset(18,16);local s=dash:FindFirstChild('PhoneScale') or Instance.new('UIScale');s.Name='PhoneScale';s.Scale=.75;s.Parent=dash end
+ if UI.isTouch then header.Visible=false;dash.Position=UDim2.fromOffset(18,16);local s=dash:FindFirstChild('PhoneScale') or Instance.new('UIScale');s.Name='PhoneScale';s.Scale=.7;s.Parent=dash end
 end
 responsive()
 remote:FireServer('sync')

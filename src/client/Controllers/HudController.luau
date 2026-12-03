@@ -245,7 +245,7 @@ local function build()
 	local rage = UI.glass({
 		Name = "Rage",
 		AnchorPoint = Vector2.new(0, 0.5),
-		Position = UDim2.new(0, 12, 0.5, 0),
+		Position = UDim2.new(0, 12, 0.5, if isTouch then 10 else 0),
 		Size = UDim2.fromOffset(64, rageHeight),
 		Parent = root,
 	}, C.Rage)
