@@ -1,6 +1,8 @@
 --[[
 	JamController: the social side of the traffic jam, on screen.
 
+	  - The 👥 button (top right): neighbour count / looking / chatting at a glance, and it opens and
+	    closes the neighbours panel (open on computers, tucked away on phones to start).
 	  - The neighbours panel: one card for everything social. Its header is the looking-to-chat
 	    status (or "STUCK NEXT TO"), then a row per driver beside you (avatar, name, 🎙, side) with
 	    💦 / 🍩 / 🔇 Tune out (voice blocked both ways, their bubbles and honk rage hidden), then the
@@ -66,6 +68,7 @@ local marker = nil -- the 💬 BillboardGui over our match's car
 local seekSentAt = -math.huge -- our last toggle, so a double tap can't flip it straight back
 local onRoad = false
 local chatOpen = false
+local panelOpen = UI.Hud.panel.startOpen -- the 👥 button opens and closes the neighbours panel
 local bubbles = {} -- [userId] = BillboardGui
 local lastHonkToast = {} -- [name] = os.clock()
 local blockedIds = {} -- [userId] = true for players you blocked in the Roblox menu
@@ -177,6 +180,16 @@ end
 
 function Jam.toggleWindow()
 	send("window")
+end
+
+-- The 👥 button: show or tuck away the neighbours panel. The choice holds until you leave (the
+-- ScreenGui survives respawns).
+function Jam.togglePanel()
+	panelOpen = not panelOpen
+	if panelOpen and refs.card then
+		UI.pop(refs.card, 0.92)
+	end
+	Jam.refresh()
 end
 
 -- 🔍 Looking to chat on / off. While matched, off means "leave this chat" (your match keeps looking).
@@ -331,6 +344,26 @@ local function build()
 	UI.list(Enum.FillDirection.Vertical, if isTouch then 4 else 6).Parent = card
 	UI.padding(if isTouch then 6 else 8).Parent = card
 	refs.card = card
+
+	-- The 👥 button (top right): who's around at a glance (count, looking, chatting) and the toggle
+	-- for the panel above. "▼" means tap to open, "▲" tap to close.
+	local people = UI.Hud.people
+	refs.people = UI.button({
+		Name = "People",
+		Text = "",
+		AnchorPoint = people.anchor,
+		Position = people.position,
+		Size = UDim2.fromOffset(people.size.X, people.size.Y),
+		BackgroundColor3 = C.PanelLight,
+		TextScaled = false,
+		TextSize = if isTouch then 15 else 17,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		Visible = false,
+		Parent = root,
+	})
+	refs.people:FindFirstChildOfClass("UICorner").CornerRadius = UDim.new(1, 0)
+	UI.new("UIPadding", { PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 10), Parent = refs.people })
+	refs.people.Activated:Connect(Jam.togglePanel)
 	refs.cardHeader = UI.label({
 		Name = "Header",
 		Text = "🚗 STUCK NEXT TO",
@@ -619,7 +652,27 @@ function Jam.refresh()
 	local neighbors = if s then s.neighbors or {} else {}
 	-- The panel shows on the road (for WINDOW and FIND SOMEONE), whenever someone's beside you, and
 	-- while looking to chat. Quick chat takes its slot while open.
-	refs.card.Visible = (onRoad or #neighbors > 0 or refs.matchShown) and not chatOpen
+	local wanted = onRoad or #neighbors > 0 or refs.matchShown
+	refs.card.Visible = wanted and panelOpen and not chatOpen
+	-- Phones: the open panel shares the top of the screen with the kill feed, so the feed steps aside.
+	if isTouch then
+		hud().setFeedHidden(refs.card.Visible or chatOpen)
+	end
+	local m = matchState
+	local matched = m ~= nil and m.userId ~= nil and not blockedIds[m.userId] and not m.passed
+	refs.people.Visible = wanted
+	refs.people.Text = string.format(
+		"%s  %s",
+		if matched then "💬 " .. tostring(m.name)
+			elseif m and m.state == "searching" then "🔍 " .. formatSeconds(m.waited or 0)
+			else "👥 " .. #neighbors,
+		if panelOpen then "▲" else "▼"
+	)
+	refs.people.BackgroundColor3 = if matched
+		then UI.darken(C.Cash, 0.35)
+		elseif m and m.state == "searching" then C.Blue
+		elseif #neighbors > 0 then UI.darken(C.Good, 0.35)
+		else C.PanelLight
 	refs.emptyRow.Visible = #neighbors == 0 and onRoad
 	-- Fixed rows: the server sends neighbours nearest first, and two cars level with you swap order
 	-- all the time in stop-and-go. Everyone stays in the row they're already in, even when someone
@@ -1021,6 +1074,9 @@ function EVENTS.NewNeighbor(data)
 		elseif isTouch then "Tap 💬 for quick chat"
 		else "Press " .. Config.Controls.QuickChat.Name .. " for quick chat"
 	hud().toast(string.format("🚗 %s pulled up %s! %s", data.name, where, hint), C.Good)
+	if refs.people then
+		UI.pop(refs.people, 0.8) -- a nudge toward the 👥 button when the panel is tucked away
+	end
 end
 
 function EVENTS.Joined(data)
@@ -1065,6 +1121,9 @@ function EVENTS.MatchFound(data)
 	end
 	hud().banner("💬 MATCH FOUND: " .. tostring(data.name), C.Good, 2.5)
 	hud().toast("🚦 The traffic is bringing you together. Look for the 💬 over their car", C.Good)
+	if refs.people then
+		UI.pop(refs.people, 0.8)
+	end
 end
 
 function EVENTS.Shuffled(data)

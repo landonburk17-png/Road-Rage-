@@ -482,27 +482,6 @@ Config.Rage = {
 	VoiceLoud = 0.5, -- RmsLevel that counts as full-volume screaming
 }
 
--- RETIRED (2026-12-03): the commute race was removed; nothing on the server reads this any more.
--- It stays only because main's HudController still reads it at load. Delete it once the HUD rewrite
--- (PR #21) has merged and no client script mentions Config.Commute.
-Config.Commute = {
-	StartOffset = 60, -- where the timer starts if there's no Workspace.RoadRage.StartLine part
-	FinishOffset = 60, -- distance before the road's end if there's no FinishLine part
-	ParTime = 450, -- seconds; beat it to clock in "on time" (the City road is ~6,350 studs of jam)
-	ClockStartMinutes = 8 * 60 + 45, -- the in-game clock starts at 8:45 AM...
-	ClockSecondsPerRealSecond = 2, -- ...so 450 real seconds lands exactly on 9:00 AM (Winding: 360 and 2.5, Straight: 180 and 5)
-	BaseReward = 100,
-	OnTimeBonusPerSecond = 2,
-	SabotageHitBonus = 15,
-	AbandonAfterNoVehicle = 15,
-	StandingsInterval = 1,
-	-- Anti-cheat: a car whose progress along the road jumps faster than this (studs/s) without a
-	-- server teleport (Car Swap, Airlift, START COMMUTE) has its run voided. The fastest legit
-	-- combo (Menace 105 + Nitro + Rage Mode boost) stays well under it.
-	MaxPlausibleSpeed = 400,
-	TeleportGraceSeconds = 1.5, -- after a server teleport, the next jump in progress is allowed
-}
-
 Config.JamPay = {
 	-- 💵 Playtime pay (JamPayService), which replaced the commute race's payout: every Interval
 	-- seconds in a car you get Cash 💢, plus NeighbourBonus if you spent that time next to another
