@@ -17,7 +17,7 @@ When proposing a feature, name the pillar it serves and the 10-second clip it cr
 | Path | Becomes in Studio | Contents |
 |---|---|---|
 | `src/shared` | `ReplicatedStorage.RoadRage` | Config, LaneMath, RoadLayout, DriverPersonalities, SabotageCatalog, QuickChat, Remotes, CarCatalog, CarBlueprints (generated), CarBody, CarModels (which real mesh model dresses which body), WorldCatalog, WorldClock |
-| `src/server` | `ServerScriptService.RoadRageServer` | `Main.server`, `Services/*`, `Util/RateLimiter`, `HostBridge` (the host script's door to our wallet) |
+| `src/server` | `ServerScriptService.RoadRageServer` | `Main.server`, `Services/*`, `Util/RateLimiter`, `HostBridge` (the host script's door to our wallet), `EditPreview` (the jam map copy Studio's editor shows) |
 | `src/client` | `StarterPlayer.StarterPlayerScripts.RoadRage` | `Main.client`, `Controllers/*` |
 | `host` | `ServerScriptService.RoadRage`, `StarterPlayerScripts.RoadRageClient` | The host game's two scripts (see below) |
 | `tools/car-preview` | not in Studio | `designs.js` and `designs-expansion.js` (source of every car body), `build.js` (writes CarBlueprints), `preview.js` (renders the cars to PNG) |
@@ -90,6 +90,7 @@ Before using an API you're not sure about (Audio API, AdService, CaptureService,
 - No Rojo: `/install-to-studio` pushes `src/` into the open place through the Roblox Studio MCP. Confirm which place first.
 - No Rojo and no MCP: run `tools/build-rbxmx.ps1` and have the user add the three `build/*.rbxmx` files with right-click → Insert from File (README, Option C). Rebuild after every `src/` change.
 - Fastest for the user: `tools/make-test-place.ps1 -Place <their .rbxlx>` makes `build/<Place>_Traffic.rbxlx` (their place plus the add-on, original untouched) and a launcher .bat. The team's place file was `Downloads\Road_Rage_V2.rbxlx` on 2026-11-29.
+- **Edit mode shows a saved copy of the jam map** (`Workspace.RoadRageEditPreview`, built by `src/server/EditPreview.luau` with the same DemoMapBuilder + WorldBuilder code, plus the Terrain it painted). The game deletes it first thing on start (`EditPreview.clear()` in `Main.server`), so play always builds fresh. After changing roads or scenery, refresh it in Edit mode with `require(game.ServerScriptService.RoadRageServer.EditPreview).build()` and ask the user to save.
 - Verify with `/playtest`. Fix every error, and every warning that starts with `[RoadRage]`.
 - **Never save or publish the place unless the user asks.**
 

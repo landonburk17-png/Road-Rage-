@@ -11,6 +11,10 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Shared = ReplicatedStorage:WaitForChild("RoadRage")
 require(Shared:WaitForChild("Remotes")) -- creates the RemoteEvents before anything else needs them
 
+-- The map copy saved for Studio's editor (EditPreview) goes before anything builds or measures the
+-- world, so play always gets a fresh map from the current code.
+require(script.Parent:WaitForChild("EditPreview")).clear()
+
 local Services = script.Parent:WaitForChild("Services")
 require(Services:WaitForChild("DemoMapBuilder")).buildIfMissing()
 
