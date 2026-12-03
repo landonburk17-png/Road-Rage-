@@ -117,9 +117,12 @@ function Hud.feed(text: string, color: Color3?)
 		Size = UDim2.fromOffset(0, 26),
 		BackgroundColor3 = C.Ink,
 		BackgroundTransparency = 0.3,
+		TextTruncate = Enum.TextTruncate.AtEnd,
 		LayoutOrder = -feedCounter, -- newest on top
 		Parent = refs.feed,
 	})
+	-- Long lines stop at the feed's width instead of growing across the middle of the screen.
+	UI.new("UISizeConstraint", { MaxSize = Vector2.new(400, 26), Parent = entry })
 	UI.stroke(tint, 1, 0.6).Parent = entry
 	UI.pop(entry, 0.8)
 	local entries = {}
@@ -353,8 +356,10 @@ local function build()
 		AnchorPoint = Vector2.new(0.5, 1),
 		Position = UDim2.new(0.5, 0, 1, -136),
 		Size = UDim2.fromOffset(0, 36),
+		AutomaticSize = Enum.AutomaticSize.XY,
 		Text = "",
 		TextSize = 17,
+		TextWrapped = true,
 		Font = UI.BodyFont,
 		BackgroundColor3 = C.Panel,
 		BackgroundTransparency = 0.08,
@@ -362,8 +367,14 @@ local function build()
 		ZIndex = 5,
 		Parent = root,
 	})
-	refs.toast:FindFirstChildOfClass("UIPadding").PaddingLeft = UDim.new(0, 18)
-	refs.toast:FindFirstChildOfClass("UIPadding").PaddingRight = UDim.new(0, 18)
+	-- Long toasts wrap onto a second line instead of running off a phone screen.
+	UI.new("UISizeConstraint", { MaxSize = Vector2.new(540, math.huge), Parent = refs.toast })
+	local toastPadding = refs.toast:FindFirstChildOfClass("UIPadding")
+	toastPadding.PaddingLeft = UDim.new(0, 18)
+	toastPadding.PaddingRight = UDim.new(0, 18)
+	toastPadding.PaddingTop = UDim.new(0, 8)
+	toastPadding.PaddingBottom = UDim.new(0, 8)
+	refs.toast:FindFirstChildOfClass("UICorner").CornerRadius = UDim.new(0, 18)
 	refs.toastEdge = UI.stroke(C.Line, 1.5, 0.45)
 	refs.toastEdge.Parent = refs.toast
 
@@ -373,11 +384,12 @@ local function build()
 		Position = UDim2.new(0.5, 0, 1, -180),
 		Size = UDim2.fromOffset(360, 48),
 		BackgroundColor3 = C.Revenge,
-		TextScaled = false,
-		TextSize = 19,
 		Visible = false,
 		Parent = root,
 	})
+	-- Scaled text, so a long attacker name shrinks to fit instead of spilling out of the pill.
+	refs.revenge:FindFirstChildOfClass("UITextSizeConstraint").MaxTextSize = 19
+	UI.padding(6, 16).Parent = refs.revenge
 	refs.revenge:FindFirstChildOfClass("UICorner").CornerRadius = UDim.new(1, 0)
 	UI.pulse(refs.revenge:FindFirstChildOfClass("UIStroke"), 0, 0.8)
 	refs.revenge.Activated:Connect(function()

@@ -522,9 +522,14 @@ local function settings()
 	return uiConfig
 end
 
-function UI.scale(): number
+-- `area` is the space the layer draws in (a ScreenGui's AbsoluteSize, which leaves out Roblox's
+-- top bar); without it, the camera's whole viewport.
+function UI.scale(area: Vector2?): number
 	local camera = workspace.CurrentCamera
-	local viewport = if camera then camera.ViewportSize else Vector2.new(1280, 760)
+	local viewport = area or (if camera then camera.ViewportSize else Vector2.new(1280, 760))
+	if viewport.X < 1 or viewport.Y < 1 then
+		return 1 -- not laid out yet
+	end
 	local cfg = settings()
 	local designHeight = if UI.isTouch then (cfg.TouchDesignHeight or 400) else (cfg.DesignHeight or 760)
 	local designWidth = designHeight * 16 / 9
@@ -532,41 +537,9 @@ function UI.scale(): number
 	return math.clamp(s, cfg.MinScale or 0.72, cfg.MaxScale or 1.3)
 end
 
-local canvases = {} -- [Frame] = UIScale
-local watching = false
-
-local function rescaleAll()
-	local s = UI.scale()
-	for root, uiScale in canvases do
-		if root.Parent then
-			uiScale.Scale = s
-			-- Laid out at (screen / s) and drawn at s, so it exactly fills the screen.
-			root.Size = UDim2.fromScale(1 / s, 1 / s)
-		else
-			canvases[root] = nil
-		end
-	end
-end
-
-local function watchViewport()
-	if watching then
-		return
-	end
-	watching = true
-	local function hook(camera: Camera?)
-		if camera then
-			camera:GetPropertyChangedSignal("ViewportSize"):Connect(rescaleAll)
-		end
-	end
-	hook(workspace.CurrentCamera)
-	workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
-		hook(workspace.CurrentCamera)
-		rescaleAll()
-	end)
-end
-
 -- A full-screen root inside `screenGui`. Parent HUD pieces to it and position them in design
--- pixels; the whole layer scales with the screen as one piece.
+-- pixels; the whole layer scales with the screen as one piece. The scale is measured on the
+-- ScreenGui itself, so it follows window resizes, rotation and the top-bar inset.
 function UI.canvas(screenGui: LayerCollector, name: string?): Frame
 	local root = UI.new("Frame", {
 		Name = name or "Canvas",
@@ -575,9 +548,15 @@ function UI.canvas(screenGui: LayerCollector, name: string?): Frame
 		Size = UDim2.fromScale(1, 1),
 		Parent = screenGui,
 	})
-	canvases[root] = UI.new("UIScale", { Name = "ScreenScale", Scale = 1, Parent = root })
-	watchViewport()
-	rescaleAll()
+	local uiScale = UI.new("UIScale", { Name = "ScreenScale", Scale = 1, Parent = root })
+	local function rescale()
+		local s = UI.scale(screenGui.AbsoluteSize)
+		uiScale.Scale = s
+		-- Laid out at (screen / s) and drawn at s, so it exactly fills the screen.
+		root.Size = UDim2.fromScale(1 / s, 1 / s)
+	end
+	screenGui:GetPropertyChangedSignal("AbsoluteSize"):Connect(rescale)
+	rescale()
 	return root
 end
 

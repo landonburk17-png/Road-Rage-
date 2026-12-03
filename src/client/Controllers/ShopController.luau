@@ -245,9 +245,11 @@ local function segment(bar: Frame, text: string, share: number, order: number): 
 		BackgroundColor3 = UNSELECTED,
 		TextScaled = false,
 		TextSize = 15,
+		TextTruncate = Enum.TextTruncate.AtEnd,
 		LayoutOrder = order,
 		Parent = bar,
 	})
+	UI.new("UIPadding", { PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 6), Parent = button })
 	button:FindFirstChildOfClass("UICorner").CornerRadius = UDim.new(1, 0)
 	button:FindFirstChildOfClass("UIStroke").Transparency = 0.6
 	return button

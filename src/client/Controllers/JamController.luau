@@ -358,16 +358,16 @@ local function build()
 		Text = "",
 		AnchorPoint = Vector2.new(1, 1),
 		Position = panelPosition - UDim2.fromOffset(0, card.Size.Y.Offset / 2 + 8),
-		Size = UDim2.fromOffset(340, 48),
+		Size = UDim2.fromOffset(340, 54),
 		BackgroundColor3 = C.PanelLight,
-		TextScaled = false,
-		TextSize = 15,
 		TextWrapped = true,
 		Font = UI.BodyFont,
 		Visible = false,
 		Parent = root,
 	})
 	refs.matchPill:FindFirstChildOfClass("UICorner").CornerRadius = UDim.new(0, UI.Radius.L)
+	-- Scaled (up to 15): the "merging" line with a long name and directions can run to three lines.
+	refs.matchPill:FindFirstChildOfClass("UITextSizeConstraint").MaxTextSize = 15
 	UI.new("UIPadding", { PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 12), Parent = refs.matchPill })
 	refs.matchPill.Activated:Connect(Jam.toggleSeek)
 
