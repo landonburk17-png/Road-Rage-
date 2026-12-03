@@ -199,6 +199,8 @@ Config.Jam = {
 	EscapeMinInterval = 3,
 	EscapeDuration = 4,
 	EscapeRange = 110, -- NPCs this far ahead of you in your lane pull aside
+	EscapeMinReach = 30, -- ...but only up to the next player (or their traffic wall) in your lane: closer than
+	-- this and there's no point, so Drive Away says so and costs nothing
 	EscapeSideOffset = 7.5, -- how far they pull aside (studs from their lane centre)
 	EscapePartSpeed = 12, -- studs/s sideways
 	EscapeBoost = 45, -- extra studs/s pushed into your car
@@ -312,6 +314,9 @@ Config.Wall = {
 	ColumnGap = 2.5, -- bumper gap between the cars in a side column (too small to squeeze through)
 	ColumnOverhang = 8, -- side columns reach this far past the front and rear cars (covers the corners)
 	ColumnLean = 2, -- studs the side columns sit toward you, so you can't split lanes between them
+	ColumnSqueeze = 4, -- ...and this far while someone else's opening (Drive Away, a match corridor, a siren)
+	-- comes past in that lane, so they get by on the far side and you stay boxed in (a pocket's empty lanes too).
+	-- The rest of that opening leans the same way and keeps rolling; wide cars lean less, to stay in their lane
 	SteerBlock = true, -- the cars in front and behind shift sideways to stay in your way
 	BlockMaxShift = 7, -- ...up to this far from their lane centre, staying inside their lane...
 	BlockSteerSpeed = 20, -- ...at this many studs/s (fast enough that a hard swerve doesn't beat it)
@@ -319,7 +324,8 @@ Config.Wall = {
 	-- bounding boxes, and a car you push on lags its line): the car you lean on stays in the wall
 	ShoulderReach = 8, -- ...or out onto the shoulder after you in an edge lane (Config.Demo.Shoulder)
 	ShoulderMargin = 0.5, -- studs kept between a wall car and the side barrier
-	ShoulderTrackSeconds = 0.5, -- a player who drives onto the shoulder stays tracked in the edge lane
+	ShoulderTrackSeconds = 0.5, -- a player who drives onto the shoulder stays tracked in the edge lane (not commute
+	-- racers), whatever their wall is doing, so it closes again round them there
 
 	-- How wall cars hold their spot. Each one has a slot relative to you and drives to stay in it.
 	Band = 1.5, -- studs of slack around a slot before the car corrects
@@ -356,8 +362,10 @@ Config.Wall = {
 
 	-- Pockets: players side by side.
 	TogetherRange = 45, -- studs along the road (and at most TogetherLanes lanes apart) to share a pocket.
-	-- Also the most a group may span, end to end, when its pocket forms or takes someone new in (anyone
-	-- further along gets their own box right beside it).
+	-- Also the most a group may span, end to end, when its pocket forms (anyone further along gets
+	-- their own box right beside it).
+	JoinSlack = 8, -- someone new joins a pocket that already holds together if it ends up no longer than
+	-- it was by more than this (a player dropped in beside a member lands a little behind them)
 	TogetherLanes = 3, -- (Never less than Config.Jam.ChatRadius: no wall between two neighbours.)
 	ApartRange = 80, -- a pocket only splits once they're this far apart (kept above what its walls allow)
 	PocketLength = 64, -- studs of open road around the group (the walls sit just outside this)
