@@ -1,0 +1,268 @@
+--!strict
+--[[
+	WorldCatalog: what the world around the jam is made of (content only; numbers are in
+	Config.World). WorldBuilder reads the zones and props on the server, and WorldController reads
+	the billboard jokes on each device.
+
+	Zones run along the main road, as shares of its length (0 = where it starts, 1 = its end). Every
+	scattered prop takes the zone of the nearest stretch of road, so the land between roads gets a
+	theme too. Each zone has one landmark, built where it fits on the side with more room.
+
+	A prop's `kind` must have a builder in WorldBuilder (PROPS table). Weights are relative.
+	To add a zone: add an entry here; to add a prop kind: add a builder and use it in a zone.
+	Text shown in game must use emoji from Emoji 12.0 or older (Roblox draws newer ones as nothing).
+]]
+
+export type PropWeight = { kind: string, weight: number }
+export type Zone = {
+	name: string,
+	from: number,
+	to: number,
+	density: number, -- 0..1, how full the roadside band is
+	landmark: string?,
+	props: { PropWeight },
+}
+
+export type RoadsideEvent = {
+	name: string, -- its builder in RoadsideEventController (EVENTS table)
+	title: string, -- the note players near it get
+	weight: number, -- relative odds
+	seconds: number, -- how long it lasts (the builder's timeline fits inside this)
+	phases: { string }?, -- DayCycle names it can happen in (nil = any time)
+	noWeather: { string }?, -- weathers it never happens in
+	onShoulder: boolean?, -- uses the shoulder on one side: the server picks a side clear of other roads
+	openSky: boolean?, -- needs open sky above the road (not under an overpass)
+}
+
+local WorldCatalog = {}
+
+WorldCatalog.Zones = {
+	{
+		name = "Maple Grove", -- suburbs where the jam starts
+		from = 0,
+		to = 0.14,
+		density = 0.55,
+		landmark = "WaterTower",
+		props = { { kind = "House", weight = 6 }, { kind = "Tree", weight = 6 }, { kind = "Bush", weight = 2 } },
+	},
+	{
+		name = "Honkworks Industrial",
+		from = 0.14,
+		to = 0.26,
+		density = 0.45,
+		landmark = "Factory",
+		props = {
+			{ kind = "Warehouse", weight = 4 },
+			{ kind = "Containers", weight = 4 },
+			{ kind = "Smokestack", weight = 1 },
+			{ kind = "Tree", weight = 1 },
+		},
+	},
+	{
+		name = "Gridlock Stadium",
+		from = 0.26,
+		to = 0.36,
+		density = 0.35,
+		landmark = "Stadium",
+		props = { { kind = "Tree", weight = 4 }, { kind = "ParkingLot", weight = 2 }, { kind = "Bush", weight = 2 } },
+	},
+	{
+		name = "Merge Mile", -- shops and drive-thrus
+		from = 0.36,
+		to = 0.5,
+		density = 0.5,
+		landmark = "DonutShop",
+		props = {
+			{ kind = "Shop", weight = 5 },
+			{ kind = "GasStation", weight = 1 },
+			{ kind = "Tree", weight = 3 },
+			{ kind = "ParkingLot", weight = 1 },
+		},
+	},
+	{
+		name = "Riverside",
+		from = 0.5,
+		to = 0.7,
+		density = 0.5,
+		landmark = "FerrisWheel",
+		props = { { kind = "Tree", weight = 7 }, { kind = "Bush", weight = 3 }, { kind = "House", weight = 1 } },
+	},
+	{
+		name = "Slowpoke Farms",
+		from = 0.7,
+		to = 0.84,
+		density = 0.45,
+		landmark = "WindFarm",
+		props = {
+			{ kind = "Field", weight = 6 },
+			{ kind = "Barn", weight = 1 },
+			{ kind = "Silo", weight = 1 },
+			{ kind = "WindTurbine", weight = 1 },
+			{ kind = "Tree", weight = 2 },
+		},
+	},
+	{
+		name = "Bottleneck Hills", -- pines and rocks round the tunnel
+		from = 0.84,
+		to = 1,
+		density = 0.6,
+		landmark = "HillSign",
+		props = { { kind = "Pine", weight = 8 }, { kind = "Rock", weight = 3 }, { kind = "Tree", weight = 1 } },
+	},
+} :: { Zone }
+
+-- Roadside billboards and the stadium screen cycle through these. Fictional brands only.
+WorldCatalog.BillboardJokes = {
+	"HONK IF YOU'RE LATE 📯",
+	"STILL STUCK? SAME",
+	"DONUT STOP 🍩 NEXT EXIT (NOT REALLY)",
+	"BRAKE FAST DINER ☕ OPEN 24/7",
+	"YOUR BOSS IS TYPING...",
+	"CHANGING LANES WON'T HELP. TRUST US",
+	"SMILE, YOU'RE ON TRAFFIC CAM 📷",
+	"THIS SIGN IS MOVING FASTER THAN YOU",
+	"HONKWORKS 📯 HORNS SINCE 1987",
+	"CONE ZONE AHEAD 🚧 PROBABLY",
+	"CALL YOUR MOM. YOU HAVE TIME",
+	"ROAD RAGE CITY • POP: STUCK",
+	"WINDOW DOWN? SAY HI 👋",
+	"FAST LANE IS NOT A LOUNGE",
+	"PIT STOP PIZZA 🍕 ETA: TUESDAY",
+	"RAGE RESPONSIBLY 😡",
+	"GRIDLOCK GYM 💪 YOU'RE ALREADY SITTING",
+	"MERGE MART: ZIPPER SALE ALL WEEK",
+}
+
+-- Shop signs on Merge Mile.
+WorldCatalog.ShopNames = {
+	"BRAKE FAST DINER",
+	"HONK HARDWARE",
+	"MERGE MART",
+	"PIT STOP PIZZA",
+	"CONE ZONE",
+	"GRIDLOCK GYM",
+	"LATE AGAIN LAUNDRY",
+	"BUMPER PARTS",
+	"DETOUR DELI",
+	"YIELD YOGURT",
+}
+
+-- What the landmarks say.
+WorldCatalog.Text = {
+	WaterTower = "MAPLE GROVE",
+	Factory = "HONKWORKS",
+	StadiumScreen = "GO CONES! 🚧",
+	DonutShop = "DONUT STOP 🍩",
+	HillSign = "ROAD RAGE CITY",
+	GasPrice = "GAS 💢 9.99",
+}
+
+-- Colours the props pick from.
+WorldCatalog.Palettes = {
+	House = {
+		Color3.fromRGB(236, 224, 196),
+		Color3.fromRGB(176, 205, 222),
+		Color3.fromRGB(222, 186, 160),
+		Color3.fromRGB(196, 222, 182),
+		Color3.fromRGB(240, 240, 235),
+		Color3.fromRGB(230, 200, 120),
+	},
+	Roof = {
+		Color3.fromRGB(150, 60, 50),
+		Color3.fromRGB(70, 75, 90),
+		Color3.fromRGB(110, 80, 60),
+		Color3.fromRGB(60, 95, 120),
+	},
+	Leaves = {
+		Color3.fromRGB(70, 135, 60),
+		Color3.fromRGB(95, 150, 60),
+		Color3.fromRGB(55, 115, 65),
+		Color3.fromRGB(120, 160, 70),
+		Color3.fromRGB(200, 120, 50), -- a few autumn trees
+	},
+	Container = {
+		Color3.fromRGB(190, 60, 45),
+		Color3.fromRGB(40, 100, 170),
+		Color3.fromRGB(230, 170, 40),
+		Color3.fromRGB(60, 140, 90),
+		Color3.fromRGB(120, 120, 125),
+	},
+	Shop = {
+		Color3.fromRGB(240, 90, 80),
+		Color3.fromRGB(60, 150, 230),
+		Color3.fromRGB(250, 190, 60),
+		Color3.fromRGB(120, 200, 110),
+		Color3.fromRGB(190, 110, 220),
+	},
+	Crop = {
+		Color3.fromRGB(214, 190, 90),
+		Color3.fromRGB(120, 170, 70),
+		Color3.fromRGB(150, 110, 70),
+		Color3.fromRGB(200, 210, 110),
+	},
+	ParkedCar = {
+		Color3.fromRGB(200, 40, 40),
+		Color3.fromRGB(240, 240, 240),
+		Color3.fromRGB(30, 30, 35),
+		Color3.fromRGB(50, 90, 180),
+		Color3.fromRGB(170, 170, 175),
+		Color3.fromRGB(240, 200, 50),
+	},
+}
+
+-- Roadside events: something happening beside the jam near a player, the same for everyone who's
+-- there (RoadsideEventService picks them, RoadsideEventController builds and animates them on each
+-- device). Each one is a thing to point at and talk about while you're stuck.
+WorldCatalog.Events = {
+	{ name = "Breakdown", title = "🔧 BREAKDOWN ON THE SHOULDER", weight = 4, seconds = 62, onShoulder = true },
+	{ name = "PoliceChase", title = "🚨 POLICE CHASE!", weight = 3, seconds = 22, onShoulder = true },
+	{ name = "Cow", title = "🐄 COW ON THE LOOSE!", weight = 3, seconds = 60, onShoulder = true },
+	{
+		name = "Parade",
+		title = "🎉 PARADE ON THE SHOULDER",
+		weight = 2,
+		seconds = 130,
+		phases = { "MORNING RUSH", "MIDDAY", "EVENING RUSH" },
+		noWeather = { "Rain", "Storm" },
+		onShoulder = true,
+	},
+	{
+		name = "UFO",
+		title = "🛸 UFO OVER THE ROAD!",
+		weight = 3,
+		seconds = 42,
+		phases = { "NIGHT JAM" },
+		onShoulder = true,
+		openSky = true,
+	},
+	{
+		name = "Balloons",
+		title = "🎈 HOT-AIR BALLOONS",
+		weight = 3,
+		seconds = 150,
+		phases = { "MORNING RUSH" },
+		noWeather = { "Rain", "Storm", "Fog" },
+		openSky = true,
+	},
+} :: { RoadsideEvent }
+
+-- The parade's banner (one per parade).
+WorldCatalog.ParadeBanners = {
+	"HAPPY HONK DAY",
+	"NATIONAL MERGE WEEK",
+	"LANE 3 APPRECIATION DAY",
+	"SLOW AND STEADY PARADE",
+	"FESTIVAL OF BRAKE LIGHTS",
+	"CONE DAY 🚧",
+}
+
+function WorldCatalog.zoneAt(fraction: number): Zone
+	for _, zone in WorldCatalog.Zones do
+		if fraction >= zone.from and fraction < zone.to then
+			return zone
+		end
+	end
+	return WorldCatalog.Zones[#WorldCatalog.Zones]
+end
+
+return WorldCatalog

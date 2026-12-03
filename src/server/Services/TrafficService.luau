@@ -49,6 +49,7 @@ local Config = require(Shared:WaitForChild("Config"))
 local DriverPersonalities = require(Shared:WaitForChild("DriverPersonalities"))
 local LaneMath = require(Shared:WaitForChild("LaneMath"))
 local RoadNetwork = require(script.Parent:WaitForChild("RoadNetwork"))
+local WorldBuilder = require(script.Parent:WaitForChild("WorldBuilder"))
 local VehicleService = require(script.Parent:WaitForChild("VehicleService"))
 local CarRig = require(script.Parent:WaitForChild("CarRig"))
 
@@ -3181,6 +3182,10 @@ function TrafficService.addTrainCrossing(road, s: number, duration: number): boo
 	end
 
 	folder.Parent = rootFolder
+	-- The living world's props stand on the land the train sweeps across: hide the ones in its path
+	-- while it runs (WorldBuilder), so it doesn't plough through houses.
+	local sweep = roadWidth + trainLength * 2 + 20
+	WorldBuilder.hideInBox(facing * CFrame.new(0, 25, 0), Vector3.new(16, 60, sweep), duration + 0.5)
 	TweenService:Create(train, TweenInfo.new(duration, Enum.EasingStyle.Linear), {
 		CFrame = facing * CFrame.new(0, 7, -(trainLength / 2 + roadWidth / 2)),
 	}):Play()

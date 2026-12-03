@@ -7,17 +7,21 @@
 local CollectionService = game:GetService("CollectionService")
 
 local TAG = "RoadRageNPC"
+local Lighting = game:GetService("Lighting")
+
 local BRAKE_ON, BRAKE_OFF = Color3.fromRGB(255, 35, 35), Color3.fromRGB(110, 15, 15)
+local TAIL_NIGHT = Color3.fromRGB(150, 18, 18) -- taillights at night when not braking (Neon, so it glows)
 local AMBER_ON, AMBER_OFF = Color3.fromRGB(255, 170, 0), Color3.fromRGB(120, 70, 0)
 
 local Visuals = {}
 
 local function setBrakeLights(model: Instance)
 	local on = model:GetAttribute("Braking") == true
+	local night = Lighting:GetAttribute("RoadRageNight") == true
 	for _, part in model:GetChildren() do
 		if part.Name == "BrakeLight" and part:IsA("BasePart") then
-			part.Color = if on then BRAKE_ON else BRAKE_OFF
-			part.Material = if on then Enum.Material.Neon else Enum.Material.SmoothPlastic
+			part.Color = if on then BRAKE_ON elseif night then TAIL_NIGHT else BRAKE_OFF
+			part.Material = if on or night then Enum.Material.Neon else Enum.Material.SmoothPlastic
 		end
 	end
 end
@@ -34,6 +38,11 @@ function Visuals.start()
 		watch(model)
 	end
 	CollectionService:GetInstanceAddedSignal(TAG):Connect(watch)
+	Lighting:GetAttributeChangedSignal("RoadRageNight"):Connect(function()
+		for _, model in CollectionService:GetTagged(TAG) do
+			setBrakeLights(model)
+		end
+	end)
 
 	task.spawn(function()
 		local blinkOn = false

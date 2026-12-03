@@ -86,6 +86,124 @@ Config.City = {
 	RampShoulder = 4, -- studs of shoulder on each side of a ramp lane
 }
 
+Config.World = {
+	-- The living world around the jam (WorldService + WorldBuilder on the server, WorldController and
+	-- AmbientController on each player's device). Content (zones, props, billboard jokes) lives in
+	-- shared/WorldCatalog. Every piece has its own switch so a slow device or a hand-built map can
+	-- turn parts of it off.
+	Enabled = true,
+
+	-- Day and night. One "day" runs through these phases in order, then repeats. ClockTime goes from
+	-- `from` to `to` (hours; past 24 wraps round to the next morning) over `minutes` real minutes.
+	-- Everyone in the server shares one clock. Emoji must be Emoji 12.0 or older.
+	DayNight = true,
+	DayCycle = {
+		{ name = "MORNING RUSH", emoji = "🌅", from = 5.6, to = 9.5, minutes = 5 },
+		{ name = "MIDDAY", emoji = "☀️", from = 9.5, to = 16, minutes = 4 },
+		{ name = "EVENING RUSH", emoji = "🌇", from = 16, to = 19.6, minutes = 5 },
+		{ name = "NIGHT JAM", emoji = "🌙", from = 19.6, to = 29.6, minutes = 6 },
+	},
+	StartPhase = 1, -- a new server starts at the beginning of this phase
+	PhaseBanner = true, -- a short banner at the top of the screen when the phase changes
+	LightsOn = 18.4, -- clock hour the streetlights, windows and car lights come on...
+	LightsOff = 6.3, -- ...and go off again
+	NightAmbient = Color3.fromRGB(70, 78, 110), -- so night stays readable on phones (OutdoorAmbient)
+	DayAmbient = Color3.fromRGB(135, 135, 140),
+
+	-- Weather, picked by the server and shared by everyone. Each spell lasts a random number of
+	-- minutes in `SpellMinutes`; the odds are relative.
+	Weather = true,
+	SpellMinutes = { 3, 7 },
+	WeatherOdds = { Clear = 6, Cloudy = 3, Rain = 2, Storm = 1, Fog = 1 },
+	WeatherFadeSeconds = 20,
+	RainRate = 260, -- rain particles a second on computers (phones and low graphics get a share of it)
+	RainTexture = "rbxasset://textures/particles/smoke_main.dds", -- swap for your own streak image for nicer rain
+	LightningEvery = { 9, 22 }, -- seconds between flashes in a storm
+	-- How each weather looks. cover/density: Clouds; haze/atmosphere: Atmosphere Haze and Density;
+	-- brightness: share of the place's own Lighting.Brightness; rain: share of RainRate.
+	WeatherLooks = {
+		Clear = { cover = 0.45, density = 0.55, haze = 1, atmosphere = 0.28, brightness = 1, rain = 0, cloud = Color3.fromRGB(255, 255, 255) },
+		Cloudy = { cover = 0.82, density = 0.75, haze = 1.6, atmosphere = 0.33, brightness = 0.8, rain = 0, cloud = Color3.fromRGB(215, 215, 220) },
+		Rain = { cover = 0.93, density = 0.85, haze = 2.4, atmosphere = 0.4, brightness = 0.6, rain = 1, cloud = Color3.fromRGB(150, 152, 160) },
+		Storm = { cover = 0.97, density = 0.95, haze = 3, atmosphere = 0.46, brightness = 0.45, rain = 1.4, cloud = Color3.fromRGB(95, 98, 108) },
+		Fog = { cover = 0.7, density = 0.6, haze = 6, atmosphere = 0.62, brightness = 0.75, rain = 0, cloud = Color3.fromRGB(225, 225, 228) },
+	},
+	NightLights = 14, -- streetlights close to you that get a real light at night (phones get half)
+	NightCarLights = 6, -- NPC cars close to you whose headlights really light the road at night
+
+	-- Scenery along the jam (WorldBuilder). Built once when the server starts, in small batches.
+	Scenery = true,
+	Seed = 2027, -- same seed = same world every time
+	BandNear = 26, -- studs past the road's edge where scenery starts...
+	BandFar = 300, -- ...and how far out the dense roadside band goes
+	Step = 13, -- studs between rows of scenery candidates along the road
+	FillSpacing = 70, -- studs between candidates for the open land between roads
+	FillOdds = 0.35, -- share of those that get something (land far from the road is sparser)
+	MaxProps = 1500, -- hard cap on scattered props (about 4 parts each)
+	StreetlightSpacing = 96, -- studs between highway streetlights (they alternate sides)
+	BillboardSpacing = 520, -- studs between roadside billboards
+	BillboardSeconds = 9, -- how long each billboard joke stays up before it flips
+	Landmarks = true, -- one big landmark per zone (WorldCatalog.Zones)
+	Train = true, -- a commuter rail line beside the jam, with trains on it (AmbientController)
+	TrainLength = 1400, -- studs of track at most
+	TrainOffset = 70, -- studs from the road's edge to the track
+	ExtendRiver = true, -- runs the demo map's river all the way across the land (it stops at any road at ground level)
+	TerrainHills = true, -- grassy hills and far mountains around the edge of the map (Terrain)
+	HillCount = 28,
+	MountainCount = 9,
+	KeepClear = 60, -- terrain and landmarks never go within this many studs of a part that isn't ours (RageCity, the lobby...)
+
+	-- Graphics (WorldController, each device). Post effects are added to Lighting only when the place
+	-- doesn't already have one of that kind, so a hand-tuned place keeps its own.
+	PostEffects = true, -- bloom, colour grading and sun rays, graded by the time of day
+	DepthOfField = true, -- a soft blur far away (computers only; it hides the low-detail horizon)
+	Shadows = true, -- Lighting.GlobalShadows (off on phones with low graphics)
+	EnvironmentLighting = true, -- EnvironmentDiffuseScale / SpecularScale: shinier cars and glass
+	WetRoads = true, -- roads darken and shine while it rains
+	Exhaust = true, -- puffs from the NPC cars close to you
+	ExhaustCars = 10, -- how many cars close to you puff (phones get half)
+	TerrainGround = true, -- Terrain grass under the whole map and a Terrain water river, instead of flat parts
+	-- Colour grading through the day: hour, tint, saturation, contrast, bloom intensity, sun rays.
+	-- Values between keys are blended; the list must be in hour order and cover 0..24.
+	Grades = {
+		{ hour = 0, tint = Color3.fromRGB(185, 200, 255), saturation = -0.05, contrast = 0.12, bloom = 1.1, rays = 0 },
+		{ hour = 5.2, tint = Color3.fromRGB(200, 205, 255), saturation = 0, contrast = 0.1, bloom = 1, rays = 0 },
+		{ hour = 6.6, tint = Color3.fromRGB(255, 214, 190), saturation = 0.12, contrast = 0.08, bloom = 0.8, rays = 0.12 },
+		{ hour = 9, tint = Color3.fromRGB(255, 246, 235), saturation = 0.14, contrast = 0.07, bloom = 0.5, rays = 0.05 },
+		{ hour = 13, tint = Color3.fromRGB(255, 255, 255), saturation = 0.12, contrast = 0.06, bloom = 0.45, rays = 0.04 },
+		{ hour = 17, tint = Color3.fromRGB(255, 226, 190), saturation = 0.18, contrast = 0.08, bloom = 0.7, rays = 0.12 },
+		{ hour = 19, tint = Color3.fromRGB(240, 196, 220), saturation = 0.1, contrast = 0.1, bloom = 0.9, rays = 0.06 },
+		{ hour = 20.6, tint = Color3.fromRGB(185, 200, 255), saturation = -0.05, contrast = 0.12, bloom = 1.1, rays = 0 },
+		{ hour = 24, tint = Color3.fromRGB(185, 200, 255), saturation = -0.05, contrast = 0.12, bloom = 1.1, rays = 0 },
+	},
+
+	-- Ambient life, run on each player's device near them only (AmbientController). Counts are for
+	-- computers; phones and low graphics settings get about half.
+	Ambient = true,
+	PlaneEvery = { 35, 80 }, -- seconds between planes overhead
+	Helicopter = true, -- a news helicopter that circles over the jam near you (spotlight at night)
+	BirdFlocks = 3,
+	TrainEvery = { 30, 60 }, -- seconds between trains
+	TrainSpeed = 95,
+	Boats = 4,
+	Pedestrians = 18, -- people walking on downtown sidewalks while you're close
+	AnimateRadius = 1400, -- studs: windmills, the Ferris wheel and signs only move while this close
+
+	-- Roadside events (content in WorldCatalog.Events): RoadsideEventService picks one now and then
+	-- beside a random player in the jam, and every device near it shows the same thing at the same
+	-- moment (RoadsideEventController). Scenery only: nothing in them collides or changes traffic.
+	-- Test in Play: set the attribute EventNow (an event name, e.g. "UFO") on
+	-- ReplicatedStorage.RoadRageWorld on the server. It starts next to a player, ignoring the clock.
+	Events = true,
+	EventSlots = 2, -- events that can run at once (each near different players)
+	EventFirstDelay = 45, -- seconds after the server starts before the first one
+	EventEvery = { 50, 120 }, -- seconds between events, per slot
+	EventAhead = { 50, 170 }, -- studs ahead of the chosen player along the jam
+	EventReach = 420, -- studs of road on each side of an event's centre that it may use
+	EventApart = 880, -- studs of jam between two events running at once (at least 2 x EventReach + 40, so their stretches never share road)
+	EventHintRadius = 480, -- players this close get a note saying where to look
+}
+
 Config.Vehicle = {
 	-- Drivers sit in VehicleSeats. If your cars use a plain Seat for the driver,
 	-- set this to true and give that Seat the attribute RoadRageDriverSeat = true.
@@ -787,6 +905,9 @@ Config.Sounds = {
 	ClownHorn = "",
 	Siren = "",
 	TrainHorn = "",
+	Thunder = "", -- storms (WorldController)
+	Rain = "", -- a loop while it rains
+	Moo = "", -- the cow roadside event (it also says MOO! in a speech bubble)
 }
 
 -- Screen scaling for every HUD layer (UI.canvas in src/client/Controllers/UI.luau). Screens are

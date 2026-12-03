@@ -18,6 +18,7 @@ local ORDER = {
 	"DataService",
 	"TrafficService",
 	"CityService",
+	"WorldService",
 	"RageService",
 	"SabotageService",
 	"JamService",
@@ -26,6 +27,7 @@ local ORDER = {
 	"AutoDriveService",
 	"LobbyService",
 	"JamPayService",
+	"RoadsideEventService",
 	"StateService",
 }
 
