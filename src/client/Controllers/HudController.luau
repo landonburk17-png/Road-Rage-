@@ -8,7 +8,6 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
-local UserInputService = game:GetService("UserInputService")
 
 local Shared = ReplicatedStorage:WaitForChild("RoadRage")
 local Config = require(Shared:WaitForChild("Config"))
@@ -19,7 +18,7 @@ local player = Players.LocalPlayer
 local C = UI.Colors
 local CC = Config.Commute
 local FACES = { "😐", "😠", "😡", "🤬" }
-local isTouch = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
+local isTouch = UI.isTouch
 
 local Hud = {}
 Hud.state = nil -- latest State packet from the server
@@ -60,40 +59,46 @@ local DEADLINE = formatClock(CC.ClockStartMinutes + CC.ParTime * CC.ClockSeconds
 --------------------------------------------------------------------------------------------------
 
 function Hud.toast(text: string, color: Color3?)
-	if not refs.toast then
+	local toast = refs.toast
+	if not toast then
 		return
 	end
-	refs.toast.Text = text
-	refs.toast.TextColor3 = color or C.Text
-	refs.toast.BackgroundColor3 = C.Ink
-	refs.toast.BackgroundTransparency = 0.12
-	refs.toast.Visible = true
+	toast.Text = text
+	toast.TextColor3 = color or C.Text
+	refs.toastEdge.Color = color or C.Line
 	refs.toastId = (refs.toastId or 0) + 1
 	local id = refs.toastId
+	UI.pop(toast, 0.9)
 	task.delay(3, function()
 		if refs.toastId == id then
-			refs.toast.Visible = false
+			toast.Visible = false
 		end
 	end)
 end
 
+-- The big centre-screen moment ("CLOCKED IN!", "RAGE READY!"). Display font, colored ribbon,
+-- and a springy pop so it reads in a 10-second clip.
 function Hud.banner(text: string, color: Color3?, duration: number?)
-	local label = refs.banner
-	if not label then
+	local banner = refs.banner
+	if not banner then
 		return
 	end
-	label.Text = text
-	label.TextColor3 = color or C.Text
-	label.BackgroundColor3 = C.Ink
-	label.BackgroundTransparency = 0.08
-	label.Visible = true
-	label.Size = UDim2.fromScale(0.45, 0.07)
-	TweenService:Create(label, TweenInfo.new(0.25, Enum.EasingStyle.Back), { Size = UDim2.fromScale(0.7, 0.11) }):Play()
+	local tint = color or C.Accent
+	refs.bannerText.Text = text
+	refs.bannerText.TextColor3 = UI.lighten(tint, 0.15)
+	banner.BackgroundColor3 = UI.darken(tint, 0.72)
+	refs.bannerEdge.Color = tint
 	refs.bannerId = (refs.bannerId or 0) + 1
 	local id = refs.bannerId
+	UI.pop(banner, 0.6)
 	task.delay(duration or 2.5, function()
 		if refs.bannerId == id then
-			label.Visible = false
+			UI.tween(UI.motionScale(banner), UI.Motion.Fast, { Scale = 0.85 })
+			task.delay(0.12, function()
+				if refs.bannerId == id then
+					banner.Visible = false
+				end
+			end)
 		end
 	end)
 end
@@ -103,16 +108,20 @@ function Hud.feed(text: string, color: Color3?)
 		return
 	end
 	feedCounter += 1
-	local entry = UI.label({
+	local tint = color or C.Text
+	local entry = UI.chip({
 		Text = text,
-		TextColor3 = color or C.Text,
-		Size = UDim2.new(1, 0, 0, 22),
-		LayoutOrder = -feedCounter, -- newest on top
-		TextXAlignment = Enum.TextXAlignment.Right,
-		TextStrokeTransparency = 0.3,
+		TextColor3 = tint,
 		Font = UI.BodyFont,
+		TextSize = 15,
+		Size = UDim2.fromOffset(0, 26),
+		BackgroundColor3 = C.Ink,
+		BackgroundTransparency = 0.3,
+		LayoutOrder = -feedCounter, -- newest on top
 		Parent = refs.feed,
 	})
+	UI.stroke(tint, 1, 0.6).Parent = entry
+	UI.pop(entry, 0.8)
 	local entries = {}
 	for _, child in refs.feed:GetChildren() do
 		if child:IsA("TextLabel") then
@@ -136,13 +145,15 @@ end
 function Hud.setMic(fraction: number)
 	if refs.mic then
 		refs.mic.Visible = fraction > 0.02
-		refs.mic.Size = UDim2.new(0, 8, math.clamp(fraction, 0, 1), 0)
+		refs.mic.Size = UDim2.new(0, 6, math.clamp(fraction, 0, 1), 0)
 	end
 end
 
 --------------------------------------------------------------------------------------------------
 -- Layout
 --------------------------------------------------------------------------------------------------
+
+local RAGE_IDLE = UI.darken(C.Rage, 0.55)
 
 local function build()
 	local gui = UI.new("ScreenGui", {
@@ -151,81 +162,224 @@ local function build()
 		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 		Parent = player:WaitForChild("PlayerGui"),
 	})
+	-- Everything sits on one canvas laid out in design pixels and scaled to the screen (UI.canvas).
+	local root = UI.canvas(gui)
 
 	-- Commute panel (top centre): clock, deadline, race position, progress bar.
-	local commute = UI.new("Frame", {
+	local commute = UI.glass({
+		Name = "Commute",
 		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 6),
-		Size = UDim2.fromOffset(340, 80),
-		BackgroundColor3 = C.Panel,
-		BackgroundTransparency = 0.2,
-		Parent = gui,
-	}, { UI.corner(8) })
-	UI.panel(commute, C.Good)
-	refs.clock = UI.label({ Text = formatClock(CC.ClockStartMinutes), Position = UDim2.fromOffset(12, 4), Size = UDim2.new(0.6, -12, 0, 36), TextXAlignment = Enum.TextXAlignment.Left, Parent = commute })
-	refs.position = UI.label({ Text = "", AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -12, 0, 6), Size = UDim2.new(0.4, -12, 0, 32), TextXAlignment = Enum.TextXAlignment.Right, TextColor3 = C.Warning, Parent = commute })
-	refs.sub = UI.label({ Text = "", Position = UDim2.fromOffset(12, 42), Size = UDim2.new(1, -24, 0, 16), TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = C.Muted, Font = UI.BodyFont, Parent = commute })
-	local bar = UI.new("Frame", { Position = UDim2.new(0, 12, 1, -15), Size = UDim2.new(1, -24, 0, 8), BackgroundColor3 = C.PanelLight, Parent = commute }, { UI.corner(4) })
-	refs.progress = UI.new("Frame", { Size = UDim2.fromScale(0, 1), BackgroundColor3 = C.Good, Parent = bar }, { UI.corner(4) })
+		Position = UDim2.new(0.5, 0, 0, 10),
+		Size = UDim2.fromOffset(340, 78),
+		Parent = root,
+	}, C.Accent)
+	refs.clock = UI.label({
+		Text = formatClock(CC.ClockStartMinutes),
+		Position = UDim2.fromOffset(14, 6),
+		Size = UDim2.new(0.6, -14, 0, 34),
+		TextScaled = false,
+		TextSize = 32,
+		Font = UI.NumberFont,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		Parent = commute,
+	})
+	refs.position = UI.chip({
+		Text = "",
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, -12, 0, 11),
+		Size = UDim2.fromOffset(0, 26),
+		TextSize = 18,
+		BackgroundColor3 = C.Accent,
+		BackgroundTransparency = 0,
+		TextColor3 = C.Ink,
+		Visible = false,
+		Parent = commute,
+	})
+	refs.sub = UI.label({
+		Text = "",
+		Position = UDim2.fromOffset(14, 41),
+		Size = UDim2.new(1, -28, 0, 16),
+		TextScaled = false,
+		TextSize = 14,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextColor3 = C.Muted,
+		Font = UI.BodyFont,
+		Parent = commute,
+	})
+	local _, progress = UI.bar({ Position = UDim2.new(0, 14, 1, -15), Size = UDim2.new(1, -28, 0, 7), Parent = commute }, C.Accent)
+	refs.progress = progress
 
 	refs.start = UI.button({
 		Name = "StartCommute",
-		Text = "🚗 START COMMUTE",
+		Text = "🚗  START COMMUTE",
 		AnchorPoint = Vector2.new(0.5, 0),
 		Position = UDim2.new(0.5, 0, 0, 150),
-		Size = UDim2.fromOffset(260, 48),
+		Size = UDim2.fromOffset(280, 52),
 		BackgroundColor3 = C.Blue,
-		Parent = gui,
+		TextScaled = false,
+		TextSize = 24,
+		Font = UI.DisplayFont,
+		Parent = root,
 	})
+	refs.start:FindFirstChildOfClass("UICorner").CornerRadius = UDim.new(1, 0)
 	refs.start.Activated:Connect(function()
 		Remotes.event("StartCommute"):FireServer()
 	end)
 
-	-- Rage meter (left edge).
+	-- Rage meter (left edge): a gauge that heats from amber to red and pulses when Rage Mode is ready.
 	local rageHeight = if isTouch then 220 else 300
-	local rage = UI.new("Frame", { AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 10, 0.5, 0), Size = UDim2.fromOffset(70, rageHeight), BackgroundColor3 = C.Panel, BackgroundTransparency = 0.25, Parent = gui }, { UI.corner(14) })
-	UI.panel(rage, C.Rage)
-	refs.face = UI.label({ Text = FACES[1], Position = UDim2.fromOffset(7, 6), Size = UDim2.fromOffset(56, 40), Parent = rage })
-	local tube = UI.new("Frame", { AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 52), Size = UDim2.new(0, 26, 1, -100), BackgroundColor3 = C.PanelLight, ClipsDescendants = true, Parent = rage }, { UI.corner(10) })
-	refs.rageFill = UI.new("Frame", { AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromScale(0, 1), Size = UDim2.fromScale(1, 0), BackgroundColor3 = C.Rage, Parent = tube }, { UI.corner(10) })
-	refs.rageText = UI.label({ Text = "RAGE", Position = UDim2.new(0, 4, 1, -44), Size = UDim2.new(1, -8, 0, 20), Parent = rage })
-	UI.label({ Text = if isTouch then "" else "[" .. Config.Controls.Rage.Name .. "]", Position = UDim2.new(0, 4, 1, -22), Size = UDim2.new(1, -8, 0, 16), TextColor3 = C.Muted, Font = UI.BodyFont, Parent = rage })
-	refs.mic = UI.new("Frame", { AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(1, 4, 1, 0), Size = UDim2.new(0, 8, 0, 0), BackgroundColor3 = C.Warning, Visible = false, Parent = rage }, { UI.corner(4) })
+	local rage = UI.glass({
+		Name = "Rage",
+		AnchorPoint = Vector2.new(0, 0.5),
+		Position = UDim2.new(0, 12, 0.5, 0),
+		Size = UDim2.fromOffset(64, rageHeight),
+		Parent = root,
+	}, C.Rage)
+	rage:FindFirstChildOfClass("UICorner").CornerRadius = UDim.new(0, UI.Radius.L)
+	refs.rageEdge = rage:FindFirstChild("Edge")
+	refs.face = UI.label({ Text = FACES[1], AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 8), Size = UDim2.fromOffset(40, 40), Parent = rage })
+	local tube = UI.new("Frame", {
+		Name = "Tube",
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, 54),
+		Size = UDim2.new(0, 24, 1, -104),
+		BackgroundColor3 = C.Ink,
+		BackgroundTransparency = 0.3,
+		ClipsDescendants = true,
+		Parent = rage,
+	}, { UI.round() })
+	refs.rageFill = UI.new("Frame", {
+		AnchorPoint = Vector2.new(0, 1),
+		Position = UDim2.fromScale(0, 1),
+		Size = UDim2.fromScale(1, 0),
+		BackgroundColor3 = C.Accent,
+		BorderSizePixel = 0,
+		Parent = tube,
+	}, { UI.round(), UI.gradient(Color3.new(1, 1, 1), Color3.fromRGB(205, 205, 205), 0) })
+	-- Notches every quarter, so "almost ready" is readable at a glance.
+	for i = 1, 3 do
+		UI.new("Frame", {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromScale(0.5, i / 4),
+			Size = UDim2.new(1, -8, 0, 2),
+			BackgroundColor3 = C.Line,
+			BackgroundTransparency = 0.7,
+			BorderSizePixel = 0,
+			ZIndex = 2,
+			Parent = tube,
+		})
+	end
+	refs.rageText = UI.label({ Text = "RAGE", Position = UDim2.new(0, 4, 1, -46), Size = UDim2.new(1, -8, 0, 20), TextScaled = false, TextSize = 15, Parent = rage })
+	if not isTouch then
+		UI.chip({
+			Text = Config.Controls.Rage.Name,
+			AnchorPoint = Vector2.new(0.5, 1),
+			Position = UDim2.new(0.5, 0, 1, -8),
+			TextColor3 = C.Accent,
+			Parent = rage,
+		})
+	end
+	refs.mic = UI.new("Frame", { AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(1, 5, 1, 0), Size = UDim2.new(0, 6, 0, 0), BackgroundColor3 = C.Accent, Visible = false, Parent = rage }, { UI.round() })
 
 	-- Wallet (top right, below the host game's own wallet).
-	local wallet = UI.new("Frame", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -12, 0, 88), Size = UDim2.fromOffset(230, 40), BackgroundColor3 = C.Panel, BackgroundTransparency = 0.2, Parent = gui }, { UI.corner(12) })
-	UI.panel(wallet, C.Cash)
-	refs.cash = UI.label({ Text = "$0", Position = UDim2.fromOffset(10, 5), Size = UDim2.new(0.5, -10, 1, -10), TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = C.Cash, Parent = wallet })
-	refs.inventory = UI.label({ Text = "", AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -10, 0, 5), Size = UDim2.new(0.5, -10, 1, -10), TextXAlignment = Enum.TextXAlignment.Right, Parent = wallet })
+	local wallet = UI.glass({
+		Name = "Wallet",
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, -18, 0, 88),
+		Size = UDim2.fromOffset(176, 34),
+		Parent = root,
+	}, C.Cash)
+	wallet:FindFirstChildOfClass("UICorner").CornerRadius = UDim.new(1, 0)
+	refs.cash = UI.label({ Text = "$0", Position = UDim2.fromOffset(12, 0), Size = UDim2.new(0.55, -12, 1, 0), TextScaled = false, TextSize = 17, TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = C.Cash, Parent = wallet })
+	refs.inventory = UI.label({ Text = "", AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -12, 0, 0), Size = UDim2.new(0.45, -12, 1, 0), TextScaled = false, TextSize = 15, TextXAlignment = Enum.TextXAlignment.Right, Font = UI.BodyFont, Parent = wallet })
 
 	-- Kill feed (right, under the wallet).
-	refs.feed = UI.new("Frame", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -12, 0, 136), Size = UDim2.fromOffset(380, 130), BackgroundTransparency = 1, Parent = gui }, {
-		UI.new("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 2) }),
+	refs.feed = UI.new("Frame", { Name = "Feed", AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -18, 0, 130), Size = UDim2.fromOffset(400, 170), BackgroundTransparency = 1, Parent = root }, {
+		UI.list(Enum.FillDirection.Vertical, 4, { HorizontalAlignment = Enum.HorizontalAlignment.Right }),
 	})
 
-	-- Live standings (top left; hidden on phones where the commute panel shows your position).
+	-- Live standings (top left, under the host's brand; hidden on phones where the commute panel shows your position).
+	local standings = UI.glass({
+		Name = "Standings",
+		Position = UDim2.fromOffset(18, 90),
+		Size = UDim2.fromOffset(218, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		Visible = false,
+		Parent = root,
+	}, C.Accent)
+	UI.padding(10, 12).Parent = standings
+	refs.standingsPanel = standings
 	refs.standings = UI.label({
 		Text = "",
-		Position = UDim2.fromOffset(12, 90),
-		Size = UDim2.fromOffset(220, 120),
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		TextYAlignment = Enum.TextYAlignment.Top,
 		TextScaled = false,
-		TextSize = 16,
+		TextSize = 15,
+		TextWrapped = true,
 		Font = UI.BodyFont,
 		RichText = true,
-		TextStrokeTransparency = 0.4,
-		Visible = not isTouch,
-		Parent = gui,
+		Parent = standings,
 	})
 
 	-- Banner, toast and the revenge button.
-	refs.banner = UI.label({ AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.32), Size = UDim2.fromScale(0.7, 0.11), Text = "", Visible = false, TextStrokeTransparency = 0, ZIndex = 5, Parent = gui })
-	UI.corner(8).Parent = refs.banner
-	UI.panel(refs.banner, C.Good)
-	refs.toast = UI.label({ AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -130), Size = UDim2.new(0.6, 0, 0, 28), Text = "", Visible = false, TextStrokeTransparency = 0.3, Font = UI.BodyFont, ZIndex = 5, Parent = gui })
-	UI.corner(8).Parent = refs.toast
-	refs.revenge = UI.button({ Text = "", AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -166), Size = UDim2.fromOffset(340, 44), BackgroundColor3 = Color3.fromRGB(150, 30, 160), Visible = false, Parent = gui })
+	refs.banner = UI.new("Frame", {
+		Name = "Banner",
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.3),
+		Size = UDim2.new(0.62, 0, 0, 76),
+		BackgroundColor3 = C.Ink,
+		BackgroundTransparency = 0.12,
+		Visible = false,
+		ZIndex = 5,
+		Parent = root,
+	}, { UI.corner(UI.Radius.XL), UI.new("UISizeConstraint", { MaxSize = Vector2.new(760, 76) }) })
+	refs.bannerEdge = UI.stroke(C.Accent, 3, 0)
+	refs.bannerEdge.Parent = refs.banner
+	refs.bannerText = UI.label({
+		Text = "",
+		Position = UDim2.fromOffset(16, 8),
+		Size = UDim2.new(1, -32, 1, -14),
+		Font = UI.DisplayFont,
+		ZIndex = 6,
+		Parent = refs.banner,
+	})
+	refs.bannerText:FindFirstChildOfClass("UITextSizeConstraint").MaxTextSize = 46
+	UI.textStroke(refs.bannerText, 3, 0)
+
+	refs.toast = UI.chip({
+		Name = "Toast",
+		AnchorPoint = Vector2.new(0.5, 1),
+		Position = UDim2.new(0.5, 0, 1, -136),
+		Size = UDim2.fromOffset(0, 36),
+		Text = "",
+		TextSize = 17,
+		Font = UI.BodyFont,
+		BackgroundColor3 = C.Panel,
+		BackgroundTransparency = 0.08,
+		Visible = false,
+		ZIndex = 5,
+		Parent = root,
+	})
+	refs.toast:FindFirstChildOfClass("UIPadding").PaddingLeft = UDim.new(0, 18)
+	refs.toast:FindFirstChildOfClass("UIPadding").PaddingRight = UDim.new(0, 18)
+	refs.toastEdge = UI.stroke(C.Line, 1.5, 0.45)
+	refs.toastEdge.Parent = refs.toast
+
+	refs.revenge = UI.button({
+		Text = "",
+		AnchorPoint = Vector2.new(0.5, 1),
+		Position = UDim2.new(0.5, 0, 1, -180),
+		Size = UDim2.fromOffset(360, 48),
+		BackgroundColor3 = C.Revenge,
+		TextScaled = false,
+		TextSize = 19,
+		Visible = false,
+		Parent = root,
+	})
+	refs.revenge:FindFirstChildOfClass("UICorner").CornerRadius = UDim.new(1, 0)
+	UI.pulse(refs.revenge:FindFirstChildOfClass("UIStroke"), 0, 0.8)
 	refs.revenge.Activated:Connect(function()
 		controllers.ShopController.open("revenge")
 	end)
@@ -234,30 +388,29 @@ local function build()
 	-- dashboards and mobile controls most driving games already have. Bigger on touch screens.
 	local size = if isTouch then 92 else 68
 	local keys = Config.Controls
-	local function action(text: string, color: Color3, slot: number, callback: () -> ())
-		local button = UI.button({
-			Text = text,
-			AnchorPoint = Vector2.new(1, 0.5),
+	local function action(icon: string, caption: string, key: Enum.KeyCode, color: Color3, slot: number, callback: () -> ())
+		local a = UI.actionButton({
+			icon = icon,
+			caption = caption,
+			key = key.Name,
+			color = color,
+			size = size,
+			anchor = Vector2.new(1, 0.5),
 			-- Centred a little higher on phones so slot 3 (SHOP) stays on a short landscape screen.
-			Position = UDim2.new(1, -12, if isTouch then 0.5 else 0.6, (slot - 2) * (size + 10)),
-			Size = UDim2.fromOffset(size, size),
-			BackgroundColor3 = color,
-			Parent = gui,
+			position = UDim2.new(1, -12, if isTouch then 0.5 else 0.6, (slot - 2) * (size + 10)),
+			parent = root,
 		})
-		local corner = button:FindFirstChildOfClass("UICorner")
-		if corner then
-			corner.CornerRadius = UDim.new(0, 10)
-		end
-		button.Activated:Connect(callback)
-		return button
+		a.button.Activated:Connect(callback)
+		return a
 	end
-	action(if isTouch then "📯\nHONK" else "📯 HONK\n[" .. keys.Honk.Name .. "]", Color3.fromRGB(166, 108, 0), 1, function()
+	action("📯", "HONK", keys.Honk, Color3.fromRGB(232, 150, 20), 1, function()
 		controllers.InputController.honk()
 	end)
-	refs.rageButton = action(if isTouch then "🤬\nRAGE" else "🤬 RAGE\n[" .. keys.Rage.Name .. "]", Color3.fromRGB(90, 40, 40), 2, function()
+	refs.rageButton = action("🤬", "RAGE", keys.Rage, RAGE_IDLE, 2, function()
 		controllers.InputController.rage()
 	end)
-	action(if isTouch then "💢\nSHOP" else "💢 SHOP\n[" .. keys.Shop.Name .. "]", C.Purple, 3, function()
+	refs.rageButtonStroke = refs.rageButton.button:FindFirstChildOfClass("UIStroke")
+	action("💢", "SHOP", keys.Shop, C.Purple, 3, function()
 		controllers.ShopController.toggle()
 	end)
 end
@@ -282,24 +435,44 @@ local function refresh()
 	refs.cash.Text = "💢 " .. formatCash(s.cash)
 	-- Merged economy: the host's top-right wallet shows the one balance, so ours only shows inventory.
 	refs.cash.Visible = not Config.Economy.Unified
-	refs.inventory.Text = string.format("🛡️%d  🎟️%d", s.shields or 0, tokenCount(s.tokens))
+	refs.inventory.Text = string.format("🛡️ %d   🎟️ %d", s.shields or 0, tokenCount(s.tokens))
 
 	local fraction = math.clamp(s.rage / Config.Rage.Max, 0, 1)
-	TweenService:Create(refs.rageFill, TweenInfo.new(0.2), { Size = UDim2.fromScale(1, fraction) }):Play()
+	TweenService:Create(refs.rageFill, TweenInfo.new(0.2), {
+		Size = UDim2.fromScale(1, fraction),
+		BackgroundColor3 = C.Accent:Lerp(C.Rage, math.clamp(fraction * 1.3 - 0.2, 0, 1)),
+	}):Play()
 	refs.face.Text = FACES[math.clamp(math.floor(fraction * #FACES) + 1, 1, #FACES)]
 	refs.rageText.Text = if s.raging then "RAGING" elseif s.rageReady then "READY!" else "RAGE"
 	refs.rageText.TextColor3 = if s.rageReady or s.raging then C.Rage else C.Text
-	refs.rageButton.BackgroundColor3 = if s.rageReady then C.Rage else Color3.fromRGB(90, 40, 40)
+	local hot = s.rageReady or s.raging
+	refs.rageButton.button.BackgroundColor3 = if hot then C.Rage else RAGE_IDLE
+	-- Ready: the meter's edge and the RAGE button breathe until it's used.
+	if hot and not refs.stopRagePulse then
+		local stopEdge = UI.pulse(refs.rageEdge, 0, 0.85)
+		local stopButton = UI.pulse(refs.rageButtonStroke, 0, 0.9)
+		refs.rageButtonStroke.Color = C.Accent
+		refs.stopRagePulse = function()
+			stopEdge()
+			stopButton()
+			refs.rageButtonStroke.Color = C.Ink
+			refs.rageButtonStroke.Transparency = 0.15
+		end
+	elseif not hot and refs.stopRagePulse then
+		refs.stopRagePulse()
+		refs.stopRagePulse = nil
+	end
 
 	local commute = s.commute or { state = "none" }
 	refs.start.Visible = commute.state == "none"
 	refs.position.Text = if commute.position then string.format("P%d/%d", commute.position, commute.total) else ""
-	refs.progress.Size = UDim2.fromScale(commute.progress or 0, 1)
+	refs.position.Visible = commute.position ~= nil
+	TweenService:Create(refs.progress, UI.Motion.Base, { Size = UDim2.fromScale(commute.progress or 0, 1) }):Play()
 
 	local revenge = s.revenge
 	refs.revenge.Visible = revenge ~= nil
 	if revenge then
-		refs.revenge.Text = string.format("😈 FREE REVENGE on %s (%ds)", revenge.attackerName, revenge.seconds)
+		refs.revenge.Text = string.format("😈  FREE REVENGE on %s  %ds", revenge.attackerName, revenge.seconds)
 	end
 end
 
@@ -322,7 +495,7 @@ end
 
 local FEED_COLORS = {
 	sabotage = C.Rage,
-	reflected = Color3.fromRGB(200, 120, 255),
+	reflected = C.Revenge,
 	blocked = C.Good,
 	rage = C.Rage,
 	finish = C.Cash,
@@ -347,11 +520,12 @@ function Hud.start(ctx)
 			end
 			local line = string.format("%d. %s  %d%%", i, escapeRichText(entry.name), math.floor(entry.progress * 100))
 			if entry.userId == player.UserId then
-				line = '<font color="#FFD23F">' .. line .. "</font>"
+				line = '<font color="' .. UI.hex(C.Accent) .. '"><b>' .. line .. "</b></font>"
 			end
 			table.insert(lines, line)
 		end
-		refs.standings.Text = if #lines > 0 then "🏁 <b>RACE TO WORK</b>\n" .. table.concat(lines, "\n") else ""
+		refs.standings.Text = if #lines > 0 then '<font color="' .. UI.hex(C.Accent) .. '">🏁 RACE TO WORK</font>\n' .. table.concat(lines, "\n") else ""
+		refs.standingsPanel.Visible = #lines > 0 and not isTouch
 	end)
 
 	Remotes.event("Announce").OnClientEvent:Connect(function(message)
@@ -386,7 +560,7 @@ function Hud.start(ctx)
 		elseif kind == "Sabotaged" then
 			Hud.banner(string.format("%s %s got you with %s!", data.emoji or "💢", data.from or "Someone", data.item or "a sabotage"), C.Rage, 2.5)
 			task.delay(2.6, function()
-				Hud.toast("😈 Free revenge unlocked - hit the purple button!", Color3.fromRGB(220, 140, 255))
+				Hud.toast("😈 Free revenge unlocked - hit the purple button!", UI.lighten(C.Revenge, 0.35))
 			end)
 		end
 	end)

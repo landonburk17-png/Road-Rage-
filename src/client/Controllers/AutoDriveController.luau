@@ -83,7 +83,7 @@ local function refresh()
 		local clock = string.format("%d:%02d", left // 60, left % 60)
 		local how = if isTouch then "drive to take over" else "steer or brake to take over"
 		pill.Text = "🚗 AUTO DRIVE ON  " .. clock .. "\n" .. how
-		pill.BackgroundColor3 = Color3.fromRGB(30, 140, 85)
+		pill.BackgroundColor3 = UI.darken(C.Cash, 0.35)
 	else
 		pill.Text = "🚗 AUTO DRIVE" .. key
 		pill.BackgroundColor3 = C.PanelLight
@@ -97,21 +97,23 @@ local function build()
 		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 		Parent = player:WaitForChild("PlayerGui"),
 	})
+	local root = UI.canvas(gui)
 	-- Above the host's dock (360 x 54 at 72 px from the bottom) and below our toast line.
 	local button = UI.button({
 		Name = "AutoDrive",
 		Text = "",
 		AnchorPoint = Vector2.new(0.5, 1),
 		Position = UDim2.new(0.5, 0, 1, -80),
-		Size = UDim2.fromOffset(if isTouch then 240 else 220, 42),
+		Size = UDim2.fromOffset(if isTouch then 240 else 230, 42),
 		BackgroundColor3 = C.PanelLight,
 		TextScaled = false,
-		TextSize = 14,
+		TextSize = 15,
 		TextWrapped = true,
 		Font = UI.Font,
 		Visible = false,
-		Parent = gui,
+		Parent = root,
 	})
+	button:FindFirstChildOfClass("UICorner").CornerRadius = UDim.new(1, 0)
 	button.Activated:Connect(AutoDrive.toggle)
 	pill = button
 end
