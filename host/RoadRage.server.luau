@@ -9,6 +9,13 @@ local Catalog = require(RS:WaitForChild("RoadRage"):WaitForChild("CarCatalog"))
 local CarBody = require(RS.RoadRage:WaitForChild("CarBody"))
 local Garage = require(script.Parent:WaitForChild("RoadRageServer"):WaitForChild("Services"):WaitForChild("GarageService"))
 local CarRig = require(script.Parent.RoadRageServer.Services:WaitForChild("CarRig"))
+-- Merged economy (Config.Economy.Unified in ReplicatedStorage.RoadRage.Config). When on, cash and
+-- original-car ownership live in the add-on's wallet (HostBridge), CHAOS moves into the add-on SHOP,
+-- and the add-on owns ProcessReceipt. When off, everything below behaves exactly as before.
+local HostBridge = require(script.Parent.RoadRageServer:WaitForChild("HostBridge"))
+local unified = HostBridge.isEnabled()
+-- The add-on owns ProcessReceipt when merged or when its OwnProcessReceipt is set; never both.
+local addonOwnsReceipt = unified or require(RS.RoadRage:WaitForChild("Config")).Monetization.OwnProcessReceipt == true
 local function specFor(id)
 	return Catalog.byId[id] or Config.Cars[id]
 end
@@ -31,7 +38,12 @@ local Tween=game:GetService("TweenService")
 Players.CharacterAutoLoads=false
 local function loadCharacter(p) if p.Parent==Players then p:LoadCharacter() end end
 local function send(p,msg) remote:FireClient(p,'notice',msg) end
-local function sync(p) local s=states[p]; if s then remote:FireClient(p,'state',s.cash,s.owned,s.selected,s.hp,Garage.snapshot(p)) end end
+local function sync(p) local s=states[p]; if s then remote:FireClient(p,'state',unified and HostBridge.getCash(p) or s.cash,unified and HostBridge.getOwnedCars(p) or s.owned,s.selected,s.hp,Garage.snapshot(p)) end end
+-- Wallet helpers: the add-on wallet when merged, this script's own s.cash/s.owned otherwise.
+local function addCash(p,s,amount) if unified then HostBridge.addCash(p,amount) else s.cash+=amount;sync(p) end end
+local function spendCash(p,s,amount) if unified then return HostBridge.spendCash(p,amount) end;if s.cash<amount then return false end;s.cash-=amount;return true end
+local function ownsLegacy(p,s,id) if unified then return HostBridge.ownsCar(p,id) end;return s.owned[id]==true end
+local function unlockLegacy(p,s,id) if unified then HostBridge.unlockCar(p,id) else s.owned[id]=true end end
 local function destroyCar(p)
  local s=states[p]; if not s or not s.car then return end
  local car=s.car;s.car=nil;s.hp=0;sync(p)
@@ -84,18 +96,26 @@ local function spawnCar(p,char)
  for _,collider in ipairs(CarRig.colliders(root)) do collider.Touched:Connect(onHit) end
  sync(p)
 end
-local function save(p) local s=states[p];if s and s.loaded then pcall(function() DS:UpdateAsync(tostring(p.UserId),function(old) local receipts=old and old.receipts or {};return {cash=s.cash,owned=s.owned,selected=s.legacySelected,receipts=receipts} end) end) end end
+local function save(p) if unified then return end -- merged: the add-on's DataService saves cash and cars; RoadRageV1 stays untouched for rollback
+ local s=states[p];if s and s.loaded then pcall(function() DS:UpdateAsync(tostring(p.UserId),function(old) local receipts=old and old.receipts or {};return {cash=s.cash,owned=s.owned,selected=s.legacySelected,receipts=receipts} end) end) end end
 local function join(p)
  local joinedAt = os.clock()
  local s={cash=500,owned={Starter=true},selected='Starter',legacySelected='Starter',hp=100,cool={},loaded=false};states[p]=s
+ if unified then
+	s.loaded=HostBridge.waitForProfile(p)
+	if states[p]~=s or p.Parent~=Players then return end
+	if not s.loaded then warn("[RoadRage] Wallet for "..p.Name.." didn't load in time; spawning the starter car this session") end
+	local saved=HostBridge.getSelectedCar(p);if Config.Cars[saved] and HostBridge.ownsCar(p,saved) then s.selected=saved end
+ else
  local ok,data=false,nil; if DS and not Run:IsStudio() then ok,data=pcall(function() return DS:GetAsync(tostring(p.UserId)) end) end;s.loaded=ok
  if states[p]~=s or p.Parent~=Players then return end
  if ok and type(data)=='table' then s.cash=tonumber(data.cash) or 500;s.owned=type(data.owned)=='table' and data.owned or s.owned;if Config.Cars[data.selected] and s.owned[data.selected] then s.selected=data.selected end end
+ end
  s.owned.Starter = true
  s.legacySelected = s.selected
  local equipped = Garage.load(p, joinedAt)
  if states[p] ~= s or p.Parent ~= Players then return end
- if equipped and ((Catalog.byId[equipped] and Garage.owns(p, equipped)) or (Config.Cars[equipped] and s.owned[equipped])) then
+ if equipped and ((Catalog.byId[equipped] and Garage.owns(p, equipped)) or (Config.Cars[equipped] and ownsLegacy(p, s, equipped))) then
 	s.selected = equipped
  end
  s.garageReady = true
@@ -135,13 +155,12 @@ remote.OnServerEvent:Connect(function(p,action,a,b)
 	if not car then return end
 	if Catalog.byId[a] then
 		if not Garage.owns(p, a) then send(p, "This car is still locked"); return end
-	elseif not s.owned[a] then
-		if s.cash < car.price then send(p, "Not enough cash"); return end
-		s.cash -= car.price
-		s.owned[a] = true
+	elseif not ownsLegacy(p, s, a) then
+		if not spendCash(p, s, car.price) then send(p, "Not enough cash"); return end
+		unlockLegacy(p, s, a)
 	end
 	if s.selected ~= a and Garage.equip(p, a) then
-		if Config.Cars[a] then s.legacySelected = a end
+		if Config.Cars[a] then s.legacySelected = a; if unified then HostBridge.setSelectedCar(p, a) end end
 		s.selected = a
 		if s.car then s.car:Destroy(); s.car = nil end
 		loadCharacter(p)
@@ -149,17 +168,22 @@ remote.OnServerEvent:Connect(function(p,action,a,b)
  elseif action == "carPass" and type(a) == "string" and s.garageReady then
 	local message = Garage.checkPass(p, a)
 	if message and p.Parent == Players then send(p, message) end
+ elseif action=='ability' and unified then send(p,'Chaos abilities moved to the SHOP')
  elseif action=='ability' and type(a)=='string' then local spec=Config.Abilities[a];if spec and s.cash>=spec.price then local target=type(b)=='number' and Players:GetPlayerByUserId(b) or nil;local ok,msg=ability(p,a,target);if ok then s.cash-=spec.price else send(p,msg) end else send(p,'Not enough cash') end
  elseif action=='horn' and s.car then if (s.horn or 0)<os.clock() then s.horn=os.clock()+2;remote:FireAllClients('horn',p.UserId) end
  elseif action=='reset' then if s.car then destroyCar(p) else send(p,'Respawning...') end end;sync(p)
 end)
 -- Repeatable Robux product grants cash, which can be spent on any ability.
-Market.ProcessReceipt=function(info)
- local p=Players:GetPlayerByUserId(info.PlayerId);local s=p and states[p];local amount=Config.Products[info.ProductId];if not s or not s.loaded or not amount then return Enum.ProductPurchaseDecision.NotProcessedYet end
+-- Merged: the add-on's SabotageService owns ProcessReceipt (cash packs come from Config.Economy.CashPacks),
+-- so this handler isn't installed. Unmerged: products that aren't cash packs (sabotage items) are
+-- forwarded to the add-on, since a game can only have one ProcessReceipt.
+if not addonOwnsReceipt then Market.ProcessReceipt=function(info)
+ local amount=Config.Products[info.ProductId];if not amount then return require(script.Parent.RoadRageServer.Services.SabotageService).processReceipt(info) end -- required here, not at the top, so it loads after the add-on has booted
+ local p=Players:GetPlayerByUserId(info.PlayerId);local s=p and states[p];if not s or not s.loaded then return Enum.ProductPurchaseDecision.NotProcessedYet end
  local granted=false
  local ok=pcall(function() DS:UpdateAsync(tostring(p.UserId),function(old) old=old or {};old.receipts=old.receipts or {};if old.receipts[info.PurchaseId] then granted=false;return old end;granted=true;old.receipts[info.PurchaseId]=true;old.cash=s.cash+amount;old.owned=s.owned;old.selected=s.legacySelected;return old end) end)
  if not ok then return Enum.ProductPurchaseDecision.NotProcessedYet end;if granted then s.cash+=amount;sync(p) end;return Enum.ProductPurchaseDecision.PurchaseGranted
-end
+end end
 local autosave=0
 Run.Heartbeat:Connect(function(dt)
  local now=os.clock();autosave+=dt
@@ -171,7 +195,13 @@ Run.Heartbeat:Connect(function(dt)
  CarRig.step(r,throttle,steer,spec.speed,(s.braked or 0)>now)
  if s.smoke then s.smoke.Enabled=s.hp<spec.hp*.35 end
  if r.Position.Y< -15 or r.CFrame.UpVector.Y<.15 and math.abs(v.Y)<3 then destroyCar(p)
- elseif now-s.lastReward>=5 then s.lastReward=now;if planar.Magnitude>10 then s.cash+=12;sync(p) end end
+ elseif now-s.lastReward>=5 then s.lastReward=now;if planar.Magnitude>10 then addCash(p,s,12) end end
  end end
  if autosave>60 then autosave=0;for p in pairs(states) do task.spawn(save,p) end end
 end)
+-- Hooks for the add-on shop's Explode and Nuke (only offered when merged), with 4 s spawn protection.
+HostBridge.registerHost({
+ destroyCar=function(q) local t=states[q];if not t or not t.car then return false end;destroyCar(q);return true end,
+ carAge=function(q) local t=states[q];return t and t.car and os.clock()-t.spawned or 0 end})
+-- Merged: commute pay and shop spending change the shared wallet, so refresh this HUD's balance.
+if unified then HostBridge.CashChanged:Connect(function(q) if states[q] then sync(q) end end) end

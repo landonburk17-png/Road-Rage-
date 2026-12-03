@@ -40,7 +40,7 @@ How the add-on fits in:
 - Physics effects on their cars go through `VehicleService.applyServerPhysics`, because the server owns those cars. For host cars it hands pushes and spins to `CarRig`. The server owns a host car only while its chassis keeps `SetNetworkOwner(nil)`: anchoring and unanchoring the chassis silently hands it to the driver's client. `Config.Integration` hooks their horn into our honk and rage logic.
 - `Config.Monetization.OwnProcessReceipt = false`: their handler owns purchases.
 - Our HUD stays out of their layout: our wallet sits under theirs, and our buttons are on the right edge.
-- For now there are two economies (their cash and our 💢 cash) and two sabotage menus (their CHAOS and our SHOP). The add-on side of the merge is built behind `Config.Economy.Unified` (HostBridge, RoadRageV1 migration, cash packs, ported CHAOS items). Flipping it needs the host script edits. Ask the user before changing their scripts.
+- For now there are two economies (their cash and our 💢 cash) and two sabotage menus (their CHAOS and our SHOP). The whole merge is built behind `Config.Economy.Unified` (HostBridge, RoadRageV1 migration, cash packs, ported CHAOS items), and `host/` reads the same switch, so flipping it is one Config change (`docs/ECONOMY_MERGE_HOST_EDITS.md`). Ask the user before changing their scripts.
 
 ## Architecture rules
 - **Server authoritative.** Clients send intents only (Honk, BuyItem, StartCommute...). For every client→server remote: type-check every argument (`typeof`, NaN), rate-limit with `RateLimiter`, and re-validate on the server.
