@@ -14,7 +14,7 @@
 	Optional road attributes (the demo builder writes them; a hand-built map can too):
 	  Kind      "Highway" (default), "Ramp" or "Street". Highways are where the jam happens; ramps
 	            and streets are downtown roads with their own, lighter traffic.
-	  Main      true on the jam road (commutes, joining, standstills). Config.Map.MainRoadName wins.
+	  Main      true on the jam road (joining, matches, standstills). Config.Map.MainRoadName wins.
 	  Features  "bridge:1012-1332;tunnel:4900-5574;city:0-400": what kind of stretch a spot is on.
 	  Next      the road NPCs continue onto at this road's end (a ramp into a street, an on-ramp
 	            into the highway). A street without Next carries on, or turns onto whichever street

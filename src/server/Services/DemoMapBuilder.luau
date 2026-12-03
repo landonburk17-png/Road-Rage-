@@ -10,7 +10,6 @@
 	It writes what a hand-built map has (see README > Map setup):
 	  Workspace.RoadRage.Roads.<Road>.Lane1..LaneN   waypoint folders, plus road attributes:
 	      Kind (Highway / Ramp / Street), Main, Next, NextLane, Signals, Gate, Features, SpeedLimit
-	  Workspace.RoadRage.StartLine / FinishLine       commute markers on the main road
 	  Workspace.RoadRage.CitySignals                  traffic-light heads (CityService runs them)
 	  Workspace.RoadRage.ExitGates                    boom gates on the exits (CityService)
 	A two-way street becomes two one-lane roads, <street>_N and <street>_S (or _E and _W).
@@ -291,23 +290,6 @@ end
 --------------------------------------------------------------------------------------------------
 -- Highway scenery: supports, tunnel, bridge
 --------------------------------------------------------------------------------------------------
-
-local function gantry(parent: Instance, name: string, cframe: CFrame, width: number, text: string, color: Color3)
-	local model = Instance.new("Model")
-	model.Name = name .. "Gantry"
-	part(model, "PostL", Vector3.new(2, 22, 2), cframe * CFrame.new(-width / 2 - 2, 11, 0), STEEL)
-	part(model, "PostR", Vector3.new(2, 22, 2), cframe * CFrame.new(width / 2 + 2, 11, 0), STEEL)
-	local board = part(model, "Sign", Vector3.new(width + 6, 6, 1), cframe * CFrame.new(0, 21, 0), color)
-	board.CanCollide = false
-	sign(board, Enum.NormalId.Back, text) -- drivers come from behind, so they see the Back face
-	model.Parent = parent
-end
-
-local function marker(parent: Instance, name: string, cframe: CFrame, width: number)
-	local p = part(parent, name, Vector3.new(width, 1, 1), cframe * CFrame.new(0, 0.5, 0), WHITE)
-	p.Transparency = 1
-	decor(p)
-end
 
 local function buildSupports(parent: Instance, cells, built, groundY: number)
 	local samples = built.samples
@@ -1131,19 +1113,13 @@ function DemoMapBuilder.buildIfMissing(): boolean
 		end
 	end
 
-	-- 5) Downtown, ground, commute gantries.
+	-- 5) Downtown and ground.
 	if map.blocks then
 		buildDowntown(scenery, cells, map.blocks, place, rotation, groundY)
 	end
 	if DEMO.BuildGround then
 		buildGround(scenery, builts, groundY)
 	end
-	local mainSamples = mainBuilt.samples
-	local mainWidth = mainBuilt.asphaltHalf * 2
-	gantry(scenery, "Start", frameAt(mainSamples, Config.Commute.StartOffset), mainWidth, "ON-RAMP ➜ CLOCK IN ⏱️", SIGN_GREEN)
-	gantry(scenery, "Finish", frameAt(mainSamples, mainBuilt.length - Config.Commute.FinishOffset), mainWidth, "EXIT 42 • WORK 🏢", Color3.fromRGB(30, 80, 170))
-	marker(root, "StartLine", frameAt(mainSamples, Config.Commute.StartOffset), mainWidth)
-	marker(root, "FinishLine", frameAt(mainSamples, mainBuilt.length - Config.Commute.FinishOffset), mainWidth)
 
 	checkClearance(cells, builts)
 

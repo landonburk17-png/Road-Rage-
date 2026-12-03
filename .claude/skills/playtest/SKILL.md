@@ -12,6 +12,6 @@ description: Playtest Rush Hour Rage in Roblox Studio through the Roblox Studio 
 5. Check state with `execute_luau` in the Server datamodel, for example:
    - `#workspace.RoadRage.TrafficCars:GetChildren()`: the NPC count. It should rise once a player drives onto the road; with nobody on it, traffic stays near the on-ramp.
    - `game.ReplicatedStorage.RoadRageRemotes:GetChildren()`: every remote should exist.
-6. Take a `screen_capture` to see the HUD. In Road_Rage_V2 the player spawns in their car automatically: fire `StartCommute` from the Client datamodel (`game.ReplicatedStorage.RoadRageRemotes.StartCommute:FireServer()`), drive with `user_keyboard_input` (W), honk (H), open the shop (B).
+6. Take a `screen_capture` to see the HUD. In Road_Rage_V2 the player spawns in their car automatically: check it was dropped into the jam (JOIN THE JAM if not), drive with `user_keyboard_input` (W), honk (H), open the shop (B).
 7. Player-vs-player items need two players: Studio → Test → Clients and Servers → 2 players. This is manual, so tell the user.
 8. Stop the session with `start_stop_play`. Report the errors found and fixed, the NPC count, what you saw, and what you couldn't test. Voice can't be tested in Studio, and Robux purchases need product ids.

@@ -16,7 +16,7 @@
 	  blockable     Insurance blocks it and bounces it back (default: true for Player targets)
 	  revengeAllowed  can be used as a free revenge on whoever just sabotaged you
 	  announce      shows in everyone's kill feed (default true)
-	  requiresRoad  target (or buyer) must be on a commute road (default true). false = works anywhere
+	  requiresRoad  target (or buyer) must be on a road (default true). false = works anywhere
 	                the target is driving, e.g. Road_Rage_V2's free-roam city
 	  maxRange      studs; a "Player" item only reaches targets this close. Leader/Ahead/Behind then
 	                mean "the nearest driver in range"

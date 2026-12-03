@@ -9,7 +9,6 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Shared = ReplicatedStorage:WaitForChild("RoadRage")
 local Remotes = require(Shared:WaitForChild("Remotes"))
 local AutoDriveService = require(script.Parent:WaitForChild("AutoDriveService"))
-local CommuteService = require(script.Parent:WaitForChild("CommuteService"))
 local DataService = require(script.Parent:WaitForChild("DataService"))
 local JamService = require(script.Parent:WaitForChild("JamService"))
 local MatchService = require(script.Parent:WaitForChild("MatchService"))
@@ -37,7 +36,6 @@ function StateService.start()
 					rageReady = rage.ready,
 					raging = rage.raging,
 					onRoad = TrafficService.getTrack(player) ~= nil,
-					commute = CommuteService.getRunInfo(player),
 					revenge = SabotageService.getRevenge(player),
 					cooldowns = SabotageService.getCooldowns(player),
 					hostLinked = HostBridge.isLinked(), -- host registered its hooks (Explode/Nuke usable)
