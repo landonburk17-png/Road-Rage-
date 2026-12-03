@@ -155,7 +155,7 @@ UI.new('UIGridLayout',{CellSize=UDim2.fromOffset(tile,tile),CellPadding=UDim2.fr
 local function openShop() mode=nil;refresh();local open=p:FindFirstChild('RoadRageOpenShop');if open then open:Fire() else flash('Shop is still loading...') end end
 if not unified then button(dock,'SHOP','SHOP',UDim2.fromOffset(tile,tile),UDim2.new(),T.Purple,openShop) end
 if UI.isTouch then button(dock,'CAM','CAM',UDim2.fromOffset(tile,tile),UDim2.new(),steel,function() cameraMode=3-cameraMode end) end
-local menu={{'GARAGE','🚗',steel},{'SHOP','💢',T.Purple,addon.Controls.Shop.Name},{'CHAOS','💥',T.Orange},{'CASH','💵',UI.darken(green,.4)},{'RESET','🔄',steel},{'CAM','🎥',steel}}
+local menu={{'GARAGE','🚗',steel},{'SHOP','💢',T.Purple,addon.Controls.Shop.Name},{'CHAOS','💥',T.Orange},{'CASH','💵',UI.darken(green,.4)},{'RESET','🔄',steel},{'CAM','📷',steel}}
 for order,item in ipairs(menu) do local b=dock:FindFirstChild(item[1]);if b then UI.dressTile(b,tile,item[2],item[1],item[4]);b.LayoutOrder=order;b.BackgroundColor3=item[3] end end
 panel.Position=UDim2.new(0,L.margin+dock.Size.X.Offset+12,.5,-187)
 toast.Position=UI.isTouch and UDim2.new(.5,-190,0,60) or UDim2.new(.5,-190,0,134)
