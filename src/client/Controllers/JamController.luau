@@ -238,7 +238,7 @@ local function footerButton(parent: GuiObject, order: number, key: Enum.KeyCode,
 		LayoutOrder = order,
 		Size = UDim2.new(0.5, -3, 1, 0),
 		TextScaled = false,
-		TextSize = if isTouch then 14 else 16,
+		TextSize = if isTouch then 13 else 16,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		TextTruncate = Enum.TextTruncate.AtEnd,
 		Parent = parent,
@@ -746,7 +746,7 @@ function Jam.refresh()
 	if s then
 		local down = s.windowDown ~= false
 		-- The icon shows the window's state: ⬇️ rolled down (snacks and balloons can pass), 🔒 up.
-		refs.windowButton.Text = if down then "⬇️ Window down" else "🔒 Window up"
+		refs.windowButton.Text = if isTouch then (if down then "⬇️ Window" else "🔒 Window") elseif down then "⬇️ Window down" else "🔒 Window up"
 		refs.windowButton.BackgroundColor3 = if down then WINDOW_DOWN else IDLE
 	end
 	-- One footer button left: it takes the whole width.

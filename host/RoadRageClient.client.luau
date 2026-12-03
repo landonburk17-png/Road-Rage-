@@ -147,15 +147,17 @@ end)
 -- buttons instead of ContextActionService's small ones (the add-on's round HONK blows this horn).
 local L=UI.Hud;local tile=L.menu.tile;local addon=require(RS.RoadRage:WaitForChild("Config"))
 header.Visible=false;wallet.Visible=false;hint.Visible=false
-dock.AnchorPoint=L.menu.anchor;dock.Position=L.menu.position;dock.Size=UDim2.fromOffset(tile+12,0);dock.AutomaticSize=Enum.AutomaticSize.Y
+-- Phones: two columns, so the menu stays clear of the steering buttons in the bottom-left corner.
+local columns=L.menu.columns
+dock.AnchorPoint=L.menu.anchor;dock.Position=L.menu.position;dock.Size=UDim2.fromOffset(columns*tile+(columns-1)*6+12,0);dock.AutomaticSize=Enum.AutomaticSize.Y
 dock:FindFirstChildOfClass('UICorner').CornerRadius=UDim.new(0,UI.Radius.L);UI.padding(6).Parent=dock
-UI.list(Enum.FillDirection.Vertical,UI.isTouch and 4 or 6,{HorizontalAlignment=Enum.HorizontalAlignment.Center}).Parent=dock
+UI.new('UIGridLayout',{CellSize=UDim2.fromOffset(tile,tile),CellPadding=UDim2.fromOffset(6,6),SortOrder=Enum.SortOrder.LayoutOrder,Parent=dock})
 local function openShop() mode=nil;refresh();local open=p:FindFirstChild('RoadRageOpenShop');if open then open:Fire() else flash('Shop is still loading...') end end
 if not unified then button(dock,'SHOP','SHOP',UDim2.fromOffset(tile,tile),UDim2.new(),T.Purple,openShop) end
 if UI.isTouch then button(dock,'CAM','CAM',UDim2.fromOffset(tile,tile),UDim2.new(),steel,function() cameraMode=3-cameraMode end) end
 local menu={{'GARAGE','🚗',steel},{'SHOP','💢',T.Purple,addon.Controls.Shop.Name},{'CHAOS','💥',T.Orange},{'CASH','💵',UI.darken(green,.4)},{'RESET','🔄',steel},{'CAM','🎥',steel}}
 for order,item in ipairs(menu) do local b=dock:FindFirstChild(item[1]);if b then UI.dressTile(b,tile,item[2],item[1],item[4]);b.LayoutOrder=order;b.BackgroundColor3=item[3] end end
-panel.Position=UDim2.new(0,L.margin+tile+24,.5,-187)
+panel.Position=UDim2.new(0,L.margin+dock.Size.X.Offset+12,.5,-187)
 toast.Position=UI.isTouch and UDim2.new(.5,-190,0,60) or UDim2.new(.5,-190,0,134)
 local sp=L.speed.size;local small=UI.isTouch
 dash.AnchorPoint=L.speed.anchor;dash.Position=L.speed.position;dash.Size=UDim2.fromOffset(sp.X,sp.Y);dash:FindFirstChildOfClass('UICorner').CornerRadius=UDim.new(1,0)

@@ -676,6 +676,7 @@ local function buildLayout()
 		feed = { position = UDim2.new(1, -margin, 0, if touch then 8 else 12), entries = if touch then 3 else 5, width = if touch then 280 else 400 },
 		menu = {
 			tile = if touch then 44 else 56,
+			columns = if touch then 2 else 1,
 			anchor = if touch then Vector2.new(0, 0) else Vector2.new(0, 0.5),
 			position = if touch then UDim2.fromOffset(margin, 50) else UDim2.new(0, margin, 0.5, 0),
 		},

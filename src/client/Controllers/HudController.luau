@@ -291,7 +291,7 @@ local function build()
 		Name = "Feed",
 		AnchorPoint = Vector2.new(1, 0),
 		Position = L.feed.position,
-		Size = UDim2.fromOffset(L.feed.width, 170),
+		Size = UDim2.fromOffset(L.feed.width, L.feed.entries * 30),
 		BackgroundTransparency = 1,
 		Parent = root,
 	}, {
