@@ -637,7 +637,8 @@ function Jam.refresh()
 	refs.windowButton.Visible = onRoad or #neighbors > 0
 	if s then
 		local down = s.windowDown ~= false
-		refs.window.set(if down then "⬇️" else "🔒", if down then "WIN DOWN" else "WIN UP", if down then WINDOW_DOWN else IDLE)
+		-- The icon shows the window's state: ⬇️ rolled down (snacks and balloons can pass), 🔒 up.
+		refs.window.set(if down then "⬇️" else "🔒", "WINDOW", if down then WINDOW_DOWN else IDLE)
 	end
 
 	refs.awayButton.Visible = onRoad

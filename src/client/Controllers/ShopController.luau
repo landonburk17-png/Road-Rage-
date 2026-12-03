@@ -213,7 +213,10 @@ local function makeRow(item, parent: Instance, order: number)
 		end)
 	end
 	if item.productId ~= 0 then
-		r.robux = payButton("R$ " .. item.robuxPrice, 0.3, C.Robux, 4)
+		-- Robux is the secondary, darker button, so it never looks like the earned-cash price.
+		r.robux = payButton("R$ " .. item.robuxPrice, 0.3, UI.darken(C.Robux, 0.55), 4)
+		r.robux.TextColor3 = UI.lighten(C.Robux, 0.55)
+		r.robux:FindFirstChildOfClass("UIStroke").Color = C.Robux
 		r.robux.Activated:Connect(function()
 			buy(item, "robux")
 		end)

@@ -170,7 +170,7 @@ local function build()
 		Name = "Commute",
 		AnchorPoint = Vector2.new(0.5, 0),
 		Position = UDim2.new(0.5, 0, 0, 10),
-		Size = UDim2.fromOffset(340, 78),
+		Size = UDim2.fromOffset(340, 80),
 		Parent = root,
 	}, C.Accent)
 	refs.clock = UI.label({
