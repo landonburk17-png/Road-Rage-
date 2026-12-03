@@ -3292,10 +3292,16 @@ function TrafficService.openEscape(player: Player, duration: number, dryRun: boo
 			table.insert(moves, { car = car, squeeze = dir })
 		elseif car.partSide ~= 0 then
 			table.insert(moves, { car = car, side = car.partSide })
-		elseif lean ~= 0 then
+		elseif lean ~= 0 and not car.escort then
 			table.insert(moves, { car = car, squeeze = lean })
 		else
-			local side = partSideFor(car, asideSide(car, if i % 2 == 1 then 1 else -1, player, now), line, player, now)
+			-- (Past a column, a car of the player's own wall pulls aside to the column's side: it has to stop
+			-- being their wall, and leaning would leave it their front car, steering back into their way.)
+			local preferred = if lean ~= 0 then lean else asideSide(car, if i % 2 == 1 then 1 else -1, player, now)
+			local side = partSideFor(car, preferred, line, player, now)
+			if lean ~= 0 and side ~= lean then
+				side = 0
+			end
 			if side == 0 then
 				reach = car.s - car.length / 2 - 2 - trackS
 				why = "stuck"
@@ -3445,8 +3451,8 @@ function TrafficService.partLane(lane, fromS: number, toS: number, duration: num
 	for i = 1, take do
 		local car = stretch[i]
 		local dir = leanOf(car, ownBox, now)
-		if dir == 0 and car.partSide == 0 and lean ~= 0 then
-			dir = lean
+		if dir == 0 and car.partSide == 0 and lean ~= 0 and not car.escort then
+			dir = lean -- (a car of the owner's own wall pulls aside to that side instead, below)
 		end
 		if dir ~= 0 then
 			squeezeIn(car, owner, now + duration, dir)
@@ -3457,7 +3463,11 @@ function TrafficService.partLane(lane, fromS: number, toS: number, duration: num
 			-- The side asked for (away from the player being met), unless a player or roadwork is
 			-- there or the owner is driving along that side; then the other side. Neither: it stays
 			-- in lane rather than being pushed into someone or the cones.
-			local pick = partSideFor(car, side or asideSide(car, if car.id % 2 == 1 then 1 else -1, owner, now), line, owner, now)
+			local preferred = if lean ~= 0 then lean else side or asideSide(car, if car.id % 2 == 1 then 1 else -1, owner, now)
+			local pick = partSideFor(car, preferred, line, owner, now)
+			if lean ~= 0 and pick ~= lean then
+				pick = 0
+			end
 			if pick == 0 then
 				continue
 			end
