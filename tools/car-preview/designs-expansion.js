@@ -105,7 +105,7 @@ module.exports = function expansion(h) {
 		for (const x of o.single ? [0] : [spread]) {
 			b.slab('Seat', 'seat', 0.95, y, y + 0.3, zSeat - 0.45, zSeat + 0.45, { x, m: !o.single })
 			b.slab('Seat back', 'seat', 0.95, y + 0.2, y + 1.05, zSeat + 0.35, zSeat + 0.6, { x, m: !o.single, rot: [10, 0, 0] })
-			b.slab('Headrest', 'seat', 0.6, y + 1.1, y + 1.4, zSeat + 0.45, zSeat + 0.65, { x, m: !o.single })
+			b.slab('Headrest', 'seat', 0.6, y + 1.02, y + 1.32, zSeat + 0.45, zSeat + 0.65, { x, m: !o.single })
 		}
 		const wx = o.single ? 0 : -spread
 		b.tube('Steering wheel', 'dark', 0.08, 0.7, [wx, y + 0.75, zWheel], 'z', { rot: [-25, 90, 0] })
@@ -194,6 +194,7 @@ module.exports = function expansion(h) {
 		b.slab('Hopper mouth', 'dark', d.w - 0.9, d.belt - 0.15, d.belt + 1.2, hz - 0.02, hz + 0.04)
 		b.slab('Hopper lip', 'chrome', d.w - 0.7, d.belt - 0.35, d.belt - 0.15, hz - 0.1, hz + 0.12)
 		hazard(b, d.w - 0.3, bodyTop - 0.75, bodyTop - 0.35, hz + 0.02, 10)
+		b.slab('Hopper tail light', 'tail', 0.3, d.belt - 0.1, d.belt + 0.5, hz - 0.02, hz + 0.05, { x: b.side - 0.25, m: true })
 		for (const z of [b.c2 + 1.2, b.c2 + 2.6, b.c2 + 4.0]) {
 			b.slab('Rib', 'accent', 0.08, d.belt + 0.1, bodyTop, z - 0.08, z + 0.08, { x: b.side + 0.03, m: true })
 		}
@@ -201,15 +202,15 @@ module.exports = function expansion(h) {
 		b.slab('Arm rail', 'dark', 0.2, d.belt + 0.3, d.belt + 0.5, b.c2 + 0.6, b.zr - 2.0, { x: b.side + 0.12 })
 		b.slab('Arm', 'paint', 0.24, d.belt + 0.4, d.belt + 1.6, b.c2 + 2.2, b.c2 + 2.5, { x: b.side + 0.3 })
 		b.slab('Gripper', 'dark', 0.34, d.belt + 0.2, d.belt + 0.6, b.c2 + 1.9, b.c2 + 2.8, { x: b.side + 0.45 })
-		b.slab('Beacon base', 'dark', 0.5, d.top, d.top + 0.1, b.c1 + 0.3, b.c1 + 0.8, { x: 1.5, m: true })
-		b.tube('Beacon', 'amber', 0.36, 0.42, [1.5, d.top + 0.28, b.c1 + 0.55], 'y', { m: true })
+		b.slab('Beacon base', 'dark', 0.5, d.top + 0.1, d.top + 0.2, b.c1 + 0.3, b.c1 + 0.8, { x: 1.5, m: true })
+		b.tube('Beacon', 'amber', 0.36, 0.42, [1.5, d.top + 0.38, b.c1 + 0.55], 'y', { m: true })
 		wheels(b, { r: d.r, t: 0.9, z: b.zr - 1.65, face: b.side + 0.12, caliper: 'dark' })
 		return dressVan(b, { caliper: 'dark' })
 	}
 
 	// Cement mixer: truck cab, tilted three-stage drum with a spiral, chute at the back.
 	function mixer() {
-		const b = truck({ w: 5.9, l: 11.2, cabLen: 2.1, top: 2.35, r: 0.95, tire: 0.9, bumper: 'dark', axR: 11.2 / 2 - 3.4 })
+		const b = truck({ w: 5.9, l: 11.2, cabLen: 2.1, top: 2.35, r: 0.95, tire: 0.9, bumper: 'dark', axR: 11.2 / 2 - 3.5 })
 		const d = b.d
 		const cz = b.b0 + 2.1, cy = b.wallTop + 1.2
 		b.slab('Drum cradle', 'dark', d.w - 1.0, b.belt, b.wallTop + 0.4, b.b0 + 0.5, b.b0 + 1.0)
@@ -247,8 +248,8 @@ module.exports = function expansion(h) {
 		}
 		// Ladder on the roof
 		const ly = d.top + 1.2, lz0 = b.c1 + 0.2, lz1 = b.zr + 0.4
-		b.slab('Ladder rest', 'dark', d.w - 1.4, d.top + 0.1, ly - 0.05, lz0 + 0.3, lz0 + 0.6)
-		b.slab('Ladder turntable', 'dark', 2.0, d.top + 0.1, ly - 0.05, lz1 - 2.0, lz1 - 0.9)
+		b.slab('Ladder rest', 'dark', d.w - 1.4, d.top + 0.1, ly, lz0 + 0.3, lz0 + 0.6)
+		b.slab('Ladder turntable', 'dark', 2.0, d.top + 0.1, ly, lz1 - 2.0, lz1 - 0.9)
 		for (const x of [0.75]) b.slab('Ladder rail', 'chrome', 0.14, ly, ly + 0.3, lz0, lz1, { x, m: true })
 		for (let z = lz0 + 0.3; z < lz1 - 0.1; z += 0.55) b.slab('Rung', 'chrome', 1.4, ly + 0.08, ly + 0.16, z - 0.05, z + 0.05)
 		b.tube('Hose reel', 'dark', 1.6, 1.0, [0, d.top + 0.6, b.c2 + 0.7])
@@ -326,22 +327,22 @@ module.exports = function expansion(h) {
 		const b = van({ w: 5.4, l: 8.8, top: 3.0, nose: 0.45, rake: 0.55, cabLen: 1.4, windows: 3, boxRole: 'paint', lamps: 'round', bumper: 'chrome' })
 		const d = b.d
 		const split = d.belt + 0.9
-		b.slab('Upper colour', 'white', d.w + 0.02, split, d.top, b.c2, b.zr - 0.08)
+		b.slab('Upper colour', 'white', d.w + 0.02, split, d.top + 0.02, b.c2, b.zr - 0.08)
 		b.slab('Upper colour cab', 'white', d.w + 0.02, d.top - 0.25, d.top + 0.02, b.c1 - 0.07, b.c2)
 		b.ramp('Nose panel', 'white', d.w - 0.6, b.mid + 0.35, d.belt + 0.6, b.zf - 0.02, b.zf + 0.45, 'F')
 		b.slab('Windscreen split', 'white', 0.14, d.belt, d.top, b.c1 - 0.3, b.c1 - 0.05)
-		b.slab('Swage line', 'chrome', 0.05, split - 0.06, split, b.c1, b.zr - 0.2, { x: b.side + 0.012, m: true })
+		b.slab('Swage line', 'chrome', 0.05, split - 0.06, split, b.c1, b.zr - 0.2, { x: b.side + 0.02, m: true })
 		// Pop-top tent
 		b.slab('Pop top', 'accent', d.w - 1.2, d.top + 0.1, d.top + 0.75, b.c2 + 0.2, b.zr - 1.0)
 		b.ramp('Pop top front', 'accent', d.w - 1.2, d.top + 0.1, d.top + 0.75, b.c2 - 0.5, b.c2 + 0.2, 'F')
 		b.slab('Pop top lid', 'white', d.w - 1.0, d.top + 0.75, d.top + 0.85, b.c2 - 0.4, b.zr - 0.9)
 		b.slab('Tent window', 'glass', 0.04, d.top + 0.3, d.top + 0.6, b.c2 + 0.8, b.zr - 1.6, { x: (d.w - 1.2) / 2 + 0.01, m: true })
 		// Roof rack over the cab with luggage
-		b.slab('Rack', 'chrome', d.w - 0.8, d.top + 0.3, d.top + 0.36, b.c1 - 0.2, b.c2 - 0.6)
-		b.slab('Suitcase', 'cone', 1.4, d.top + 0.36, d.top + 0.9, b.c1, b.c2 - 0.8, { x: -0.8 })
-		b.slab('Suitcase', 'red', 1.0, d.top + 0.36, d.top + 0.7, b.c1 + 0.1, b.c2 - 0.9, { x: 0.9 })
+		b.slab('Rack', 'chrome', d.w - 0.8, d.top + 0.1, d.top + 0.16, b.c1 - 0.2, b.c2 - 0.6)
+		b.slab('Suitcase', 'cone', 1.4, d.top + 0.16, d.top + 0.7, b.c1, b.c2 - 0.8, { x: -0.8 })
+		b.slab('Suitcase', 'red', 1.0, d.top + 0.16, d.top + 0.5, b.c1 + 0.1, b.c2 - 0.9, { x: 0.9 })
 		b.slab('Awning', 'accent', 0.3, d.top - 0.1, d.top + 0.05, b.c2 + 0.4, b.zr - 0.5, { x: -(b.side + 0.1) })
-		b.slab('Vent', 'chrome', 0.05, d.belt + 0.25, d.belt + 0.65, b.zr - 1.4, b.zr - 0.7, { x: b.side + 0.014, m: true })
+		b.slab('Vent', 'chrome', 0.05, d.belt + 0.25, d.belt + 0.65, b.zr - 1.4, b.zr - 0.7, { x: b.side + 0.024, m: true })
 		for (const [z] of [[b.zf + 1.6], [b.zr - 1.9]]) whitewall(b, d.r, z, b.side + 0.12)
 		return dressVan(b, { caliper: false, role: 'chrome', n: 4 })
 	}
@@ -369,7 +370,7 @@ module.exports = function expansion(h) {
 		b.tube('Front wheel', 'tire', 0.5, 1.1, [0, GROUND + 0.55, zf + 1.0], 'x')
 		b.tube('Front rim', 'rim', 0.52, 0.66, [0, GROUND + 0.55, zf + 1.0], 'x')
 		b.slab('Fork', 'dark', 0.8, GROUND + 0.55, sill + 0.5, zf + 0.9, zf + 1.1)
-		b.tube('Tail light', 'tail', 0.08, 0.3, [side - 0.6, belt - 0.2, zr + 0.13], 'z', { m: true })
+		b.tube('Tail light', 'tail', 0.08, 0.3, [side - 0.6, (sill + belt) / 2 + 0.1, zr + 0.2], 'z', { m: true })
 		b.slab('Number plate', 'white', 0.8, sill + 0.2, sill + 0.45, zr + 0.15, zr + 0.22)
 		axle(b, { r: 0.62, t: 0.5, z: zr - 1.4, face: side + 0.05, fender: { y0: sill }, fenderRise: 0.12 })
 		return b
@@ -385,7 +386,7 @@ module.exports = function expansion(h) {
 		b.tube('Tail', 'paint', w - 0.1, belt - sill, [0, (sill + belt) / 2, zr - 0.5])
 		b.slab('Bonnet bulge', 'paint', 2.0, belt, belt + 0.18, zf + 0.6, zf + 3.8)
 		b.ramp('Bonnet bulge front', 'paint', 2.0, belt, belt + 0.18, zf + 0.2, zf + 0.6, 'F')
-		for (let i = 0; i < 4; i++) b.slab('Louvre', 'dark', 0.04, belt - 0.3, belt - 0.12, zf + 3.0 + i * 0.22, zf + 3.12 + i * 0.22, { x: side + 0.012, m: true })
+		for (let i = 0; i < 4; i++) b.slab('Louvre', 'dark', 0.04, belt - 0.3, belt - 0.12, zf + 2.7 + i * 0.22, zf + 2.82 + i * 0.22, { x: side + 0.012, m: true })
 		const sz = 1.25
 		b.slab('Cockpit', 'dark', w - 1.0, belt - 0.05, belt + 0.02, zf + 4.1, zr - 2.0)
 		cockpit(b, belt - 0.4, sz, zf + 4.6, 0.95)
@@ -445,17 +446,17 @@ module.exports = function expansion(h) {
 			bumper: 'none', grille: false, tailLamps: false,
 		})
 		const d = b.d
-		lampCluster(b, b.side - 0.9, b.mid + 0.02, b.zf + 0.1, 1.0, 0.16, { drl: true })
+		lampCluster(b, b.side - 0.75, b.mid + 0.02, b.zf + 0.08, 0.95, 0.16, { drl: true })
 		tailCluster(b, b.side - 0.8, b.mid + 0.18, b.zr - 0.02, 1.2, 0.16)
 		b.slab('Tail strip', 'tail', d.w - 2.8, b.mid + 0.14, b.mid + 0.22, b.zr - 0.08, b.zr + 0.02)
 		// Over-fenders bolted on in the accent colour
 		for (const z of [b.zf + 1.5, b.zr - 1.55]) {
 			// An arch around the wheel: a block ahead of it, one behind it and a lip over the tyre
 			const rr = d.r + 0.1, lipY = GROUND + 2 * d.r + 0.05
-			b.slab('Over-fender', 'accent', 0.2, d.sill + 0.05, d.belt - 0.02, z - 1.25, z - rr, { x: b.side + 0.22, m: true })
-			b.slab('Over-fender', 'accent', 0.2, d.sill + 0.05, d.belt - 0.02, z + rr, z + 1.25, { x: b.side + 0.22, m: true })
-			b.slab('Over-fender lip', 'accent', 0.2, lipY, lipY + 0.14, z - rr - 0.05, z + rr + 0.05, { x: b.side + 0.22, m: true })
-			for (const dz of [-1.05, 1.05]) b.ball('Rivet', 'chrome', 0.1, [b.side + 0.33, d.belt - 0.15, z + dz], { m: true })
+			b.slab('Over-fender', 'accent', 0.2, d.sill + 0.05, lipY + 0.14, z - 1.25, z - rr, { x: b.side + 0.2, m: true })
+			b.slab('Over-fender', 'accent', 0.2, d.sill + 0.05, lipY + 0.14, z + rr, z + 1.25, { x: b.side + 0.2, m: true })
+			b.slab('Over-fender lip', 'accent', 0.2, lipY, lipY + 0.14, z - rr - 0.05, z + rr + 0.05, { x: b.side + 0.2, m: true })
+			for (const dz of [-1.05, 1.05]) b.ball('Rivet', 'chrome', 0.1, [b.side + 0.31, d.belt - 0.15, z + dz], { m: true })
 		}
 		b.slab('Splitter', 'dark', d.w + 0.2, d.sill - 0.12, d.sill - 0.04, b.zf - 0.25, b.zf + 0.7)
 		b.slab('Intake', 'dark', d.w * 0.55, d.sill + 0.12, d.sill + 0.38, b.zf + 0.04, b.zf + 0.3)
@@ -492,9 +493,9 @@ module.exports = function expansion(h) {
 			b.ramp('Flare front', 'paint', 0.55, d.sill + 0.02, d.belt, z - 1.85, z - 1.45, 'F', { x: flare - 0.27, m: true })
 			b.ramp('Flare rear', 'paint', 0.55, d.sill + 0.02, d.belt, z + 1.45, z + 1.85, 'R', { x: flare - 0.27, m: true })
 			b.tube('Wheel spacer', 'dark', 0.24, 0.5, [b.side + 0.29, GROUND + rr - 0.12, z], 'x', { m: true })
-						for (const dz of [-1.0, -0.35, 0.35, 1.0]) b.ball('Bolt', 'chrome', 0.1, [flare + 0.02, d.belt - 0.1, z + dz], { m: true })
+						for (const dz of [-1.0, 1.0]) b.ball('Bolt', 'chrome', 0.1, [flare + 0.02, d.belt - 0.1, z + dz], { m: true })
 		}
-		lampCluster(b, b.side - 0.95, b.mid + 0.02, b.zf + 0.1, 1.0, 0.14, { drl: true })
+		lampCluster(b, b.side - 0.8, b.mid + 0.02, b.zf + 0.08, 0.95, 0.14, { drl: true })
 		tailCluster(b, b.side - 0.8, b.mid + 0.2, b.zr - 0.02, 1.25, 0.18)
 		b.slab('Splitter', 'dark', d.w + 0.9, d.sill - 0.14, d.sill - 0.04, b.zf - 0.35, b.zf + 0.8)
 		b.slab('Intake', 'dark', d.w * 0.6, d.sill + 0.08, d.sill + 0.4, b.zf + 0.02, b.zf + 0.3)
@@ -575,12 +576,12 @@ module.exports = function expansion(h) {
 		if (o.plow) {
 			// Snow plow: a blade angled a few degrees, kept close to the bumper so it stays near the
 			// car's collision box (the jam packs cars 4 studs apart), on two arms; beacons on the cab.
-			const by = b.sill + 0.5, yaw = 6, t = 0.3, bw = d.w + 0.2, zc = b.zf - 0.5
+			const by = b.sill + 0.5, yaw = 4, t = 0.3, bw = d.w + 0.2, zc = b.zf - 0.5
 			const sin = Math.sin((yaw * Math.PI) / 180), cos = Math.cos((yaw * Math.PI) / 180)
 			// World position of a point given in the blade's own frame (x across it, z through it).
 			const onBlade = (x, z) => [x * cos + z * sin, zc - x * sin + z * cos]
 			b.add('Plow blade', 'Box', 'accent', [0, (b.sill - 0.4 + by + 0.8) / 2, zc], [bw, by + 1.2 - b.sill, t], [0, yaw, 0], false)
-			b.add('Plow edge', 'Box', 'dark', [0, b.sill - 0.42, zc - 0.05], [bw, 0.16, t + 0.1], [0, yaw, 0], false)
+			b.add('Plow edge', 'Box', 'dark', [0, b.sill - 0.42, zc - 0.05], [bw, 0.16, t], [0, yaw, 0], false)
 			for (let i = 0; i < 5; i++) {
 				const [x, z] = onBlade(-2.4 + i * 1.2, -t / 2 - 0.02)
 				b.add('Blade stripe', 'Box', i % 2 ? 'white' : 'dark', [x, by + 0.3, z], [0.6, 0.4, 0.04], [0, yaw, 0], false)
@@ -759,7 +760,7 @@ module.exports = function expansion(h) {
 			lamps: 'none', bumper: 'none', grille: false, axF: -10.2 / 2 + 1.8, axR: 10.2 / 2 - 1.75,
 		})
 		const d = b.d
-		lampCluster(b, b.side - 0.95, b.mid + 0.04, b.zf + 0.1, 1.0, 0.16, { drl: true })
+		lampCluster(b, b.side - 0.95, b.mid + 0.04, b.zf + 0.08, 1.0, 0.16, { drl: true })
 		b.slab('Grille', 'dark', 2.2, d.sill + 0.12, b.mid - 0.06, b.zf + 0.04, b.zf + 0.14)
 		for (let i = 0; i < 3; i++) b.slab('Grille slat', 'chrome', 2.1, d.sill + 0.18 + i * 0.12, d.sill + 0.22 + i * 0.12, b.zf + 0.01, b.zf + 0.06)
 		b.slab('Grille glow', 'glow', 2.3, b.mid - 0.06, b.mid - 0.01, b.zf + 0.02, b.zf + 0.14)

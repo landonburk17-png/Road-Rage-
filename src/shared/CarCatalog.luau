@@ -163,7 +163,7 @@ local rows: { any } = {
 		color = rgb(250, 190, 30), accent = rgb(70, 72, 80) },
 	{ id = "PiggyBank", label = "Piggy Bank", body = "Armored", set = "Heavy", rarity = "Rare", speed = 66, hp = 340,
 		color = rgb(70, 90, 80), accent = rgb(200, 170, 90) },
-	{ id = "Plowzilla", label = "Plowzilla", body = "Plow", set = "Heavy", rarity = "Rare", speed = 62, hp = 300,
+	{ id = "SnowProblem", label = "Snow Problem", body = "Plow", set = "Heavy", rarity = "Rare", speed = 62, hp = 300,
 		color = rgb(250, 120, 20), accent = rgb(250, 250, 250) },
 	{ id = "SixPack", label = "Six Pack", body = "SixWheel", set = "Heavy", rarity = "Epic", finish = "Matte", speed = 80, hp = 300,
 		color = rgb(190, 170, 120), accent = rgb(40, 40, 44) },
@@ -192,7 +192,7 @@ local rows: { any } = {
 		color = rgb(240, 240, 236), accent = rgb(200, 170, 100), passOnly = true },
 	{ id = "RedlineZero", label = "Redline Zero", body = "Track", set = "Showroom", rarity = "Legendary", speed = 112, hp = 95,
 		color = rgb(230, 30, 40), accent = rgb(255, 255, 255), passOnly = true },
-	{ id = "Eclipse", label = "Eclipse", body = "Hyper", set = "Showroom", rarity = "Legendary", finish = "Chrome", speed = 112, hp = 95,
+	{ id = "Umbra", label = "Umbra", body = "Hyper", set = "Showroom", rarity = "Legendary", finish = "Chrome", speed = 112, hp = 95,
 		color = rgb(210, 218, 230), accent = rgb(150, 80, 255), passOnly = true },
 }
 

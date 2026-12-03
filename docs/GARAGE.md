@@ -23,9 +23,9 @@ Switch: `Config.Collection.Enabled` (on by default). Off leaves the six playtime
 | Night Shift | Trash Talk (Common), Speed Trap (Uncommon), Siren Song (Uncommon), Spin Cycle (Rare), Undercover (Rare), Hot Seat (Epic) |
 | Retro Rides | Bubble Trouble (Common), Tri-Hard (Common), Peace Wagon (Uncommon), Tailfin (Rare), Sunday Best (Epic), Jukebox (Legendary) |
 | Neon Nights | Lunchbox (Common), Glowstick (Uncommon), Sideways (Rare), Afterburn (Epic), Overboost (Epic), Neon Ghost (Legendary) |
-| Heavy Hitters | Hay Fever (Common), Dumpster Fire (Uncommon), Piggy Bank (Rare), Plowzilla (Rare), Six Pack (Epic), Fort Knocks (Legendary) |
+| Heavy Hitters | Hay Fever (Common), Dumpster Fire (Uncommon), Piggy Bank (Rare), Snow Problem (Rare), Six Pack (Epic), Fort Knocks (Legendary) |
 | Future Shock | Smart Pill (Common), Static (Uncommon), Float Pool (Rare), Zero Hour (Epic), Voltage (Epic), Halo (Legendary) |
-| Showroom Exclusives (candidates) | Phantom Lane, Overlord, Redline Zero, Eclipse: all Legendary, `passOnly`, speed 108 to 112 (crate cars top out at 105) |
+| Showroom Exclusives (candidates) | Phantom Lane, Overlord, Redline Zero, Umbra: all Legendary, `passOnly`, speed 108 to 112 (crate cars top out at 105) |
 
 That is 10 Common, 11 Uncommon, 13 Rare, 13 Epic and 7 Legendary in crates and at the dealership. The Showroom set reaches the book only once one of its cars has a `passId`: a `passOnly` row without one is drawn by the preview tool and left out of the game, and a set with no car in the game is hidden. The host's five original cars (Rust Bucket, Toddler, Road Bully, Menace, Tank) stay in the book under **Originals** and are bought with cash as before.
 
@@ -99,7 +99,7 @@ Cars are seen window to window in the jam, so the collection is visible there: a
 
 - Every crate car can be earned without Robux: free crates from playing, and the dealership for the exact car.
 - Robux crates only change how fast a collection grows. Their odds are on screen before the purchase.
-- **Game-pass exclusives (planned, not built):** Landon wants some cars sold only as game passes, faster and better looking than the rest. A catalog row with `passOnly = true` and a `passId` is in no crate and has no price. Pass cars are never written to the save: ownership is asked from Roblox on every visit (`GetPassOwnershipAsync`), so a free trial or a refunded pass gives the car only while Roblox says the pass is active, and a trial car does not count toward sets or collection size.
+- **Game-pass exclusives (planned, not built):** Landon wants some cars sold only as game passes, faster and better looking than the rest. A catalog row with `passOnly = true` and a `passId` is in no crate and has no price. Pass cars are never written to the save: ownership is asked from Roblox on every visit (`GetPassOwnershipAsync`), so a free trial or a refunded pass gives the car only while Roblox says the pass is active, and a trial car does not count toward collection size. No pass car, bought or on trial, counts toward sets (`GarageLedger.completedSets` skips `passOnly` cars).
 - Only the server grants cars: it rolls the crate, checks the price and takes the cash through the host script. The client sends a tier or a car id and nothing else.
 
 ## How the cars look, and what code can and cannot do
@@ -122,7 +122,7 @@ A body can be a real mesh model instead of parts. `src/shared/CarModels.luau` li
 ## Add or change a car
 
 - **A new car on an existing body:** add a row to `src/shared/CarCatalog.luau` (id, label, body, set, rarity, colours, finish, speed, hp). Its rarity puts it in the crates and prices it. Adding a car changes the per-car odds of its rarity, which the book recalculates. Keep ids stable after release.
-- **A new body:** write it in `tools/car-preview/designs.js` (or `designs-expansion.js`, which gets the shared builders and detail helpers such as `spokes`, `lampCluster` and `rbox`), add it to the returned table, run the build and the preview. Body names must be unique; the build stops on a duplicate.
+- **A new body:** write it in `tools/car-preview/designs.js` (or `designs-expansion.js`, which gets the shared builders and detail helpers such as `spokes`, `lampCluster` and `rbox`), add it to `designs` in designs.js or to the table designs-expansion.js returns, run the build and the preview. Body names must be unique; the build stops on a duplicate.
 - **Numbers** (crate odds, playtime crates, prices, deals, challenges, streak, spotting, set bonus, rarity points) are in `Config.Collection`.
 
 ## Saving
