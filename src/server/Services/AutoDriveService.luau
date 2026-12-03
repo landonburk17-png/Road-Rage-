@@ -193,7 +193,8 @@ local function gapAhead(lane, s: number, half: number, lateral: number, model: M
 	local size = Vector3.new(width, AC.SenseHeight, 1)
 	local fromS = s
 	for _ = 1, AC.SenseSegments do
-		local toS = math.min(fromS + step, path.length - 0.5)
+		-- (A loop has no end to stop sensing at: cframeAt takes a distance past the lap line round the ring.)
+		local toS = if path.loop then fromS + step else math.min(fromS + step, path.length - 0.5)
 		if toS <= fromS + 0.1 then
 			break
 		end
@@ -247,7 +248,9 @@ local function plan(player: Player, d, now: number)
 	-- grows with speed so the car doesn't weave.
 	local planar = root.AssemblyLinearVelocity * Vector3.new(1, 0, 1)
 	local speed = planar.Magnitude
-	local lookS = math.min(s + math.clamp(AC.LookAhead + speed * AC.LookAheadPerSpeed, AC.LookAhead, AC.LookAheadMax), path.length - 0.5)
+	local look = math.clamp(AC.LookAhead + speed * AC.LookAheadPerSpeed, AC.LookAhead, AC.LookAheadMax)
+	-- (On a loop the aim point may be past the lap line: sample takes it round the ring.)
+	local lookS = if path.loop then s + look else math.min(s + look, path.length - 0.5)
 	local aim = (LaneMath.sample(path, lookS))
 	local toAim = flat(aim - root.Position)
 	d.yaw = math.clamp(signedYaw(heading, toAim) * AC.SteerGain, -AC.MaxYawRate, AC.MaxYawRate)
@@ -259,14 +262,15 @@ local function plan(player: Player, d, now: number)
 	local gap = gapAhead(lane, s, half, lateral, model)
 	local cap = math.min(AC.MaxSpeed, TrafficService.crawlSpeedAt(lane, s) + AC.CrawlMargin)
 	local target = math.clamp((gap - AC.StopGap) * AC.GapGain, 0, cap)
-	if s >= path.length - AC.EndMargin then
-		target = 0 -- end of the road: stop rather than drive off it
+	if not path.loop and s >= path.length - AC.EndMargin then
+		target = 0 -- end of the road: stop rather than drive off it (a loop has no end)
 	end
 	d.speed = target
 	d.lane = lane
 
 	-- Stuck (wedged on a kerb, pinned by a wreck): give the wheel back instead of pushing forever.
-	if target < AC.StuckSpeed or not d.progressS or s - d.progressS > AC.StuckDistance then
+	-- (delta: crossing a loop's lap line takes s from L back to 0, which is progress, not a jump back.)
+	if target < AC.StuckSpeed or not d.progressS or LaneMath.delta(path, d.progressS, s) > AC.StuckDistance then
 		d.progressS, d.progressAt = s, now
 	elseif now - d.progressAt > AC.StuckSeconds then
 		stop(player, "stuck")

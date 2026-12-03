@@ -23,6 +23,10 @@
 	  Signals   "383:NS;183:EW": stop lines (distance along this road) and the traffic light group
 	            each follows. CityService runs the lights.
 	  Gate      distance of a boom gate across this road (an exit into downtown). CityService opens it.
+	  Loop      true on a closed ring (highways only): the last waypoint of every lane meets its
+	            first, and the road has no end. Lanes must line up (one shared distance axis, so
+	            one lap length). A last waypoint within Config.Map.LoopSnap of the first is taken
+	            as the same point; otherwise the lane is closed with one more segment.
 
 	A helper module, not a service: TrafficService.init() calls load(). Other services and threads
 	should use this API instead of reading waypoints themselves.
@@ -30,7 +34,7 @@
 	  RoadNetwork.cframeAt(lane, s, lateral?, height?) / positionAt(lane, s)
 	  RoadNetwork.project(position) -> { road, lane, s, distance } | nil
 	  RoadNetwork.featureAt(road, s) -> "bridge" | "tunnel" | "overpass" | "underpass" | "raised" | "city" | nil
-	A road is { name, kind, main, lanes = { lane }, length, features, signals = { { s, group } },
+	A road is { name, kind, main, lanes = { lane }, length, loop?, features, signals = { { s, group } },
 	gateS? }; a lane is { road, index, name, path (LaneMath.Path), speedLimit, links, linkFrom }.
 	lane.links lists where a car at the end of the lane can go next: { lane, fromS, toS, turn, side,
 	corner?, waitS }. A car hands over from this lane at fromS to link.lane at toS. turn is 1 (right),
@@ -40,6 +44,13 @@
 	lane.linkFrom is the earliest fromS (the lane's length when it leads nowhere): no NPC spawns past
 	it. There are no left turns where traffic comes the other way through the same junction: the lane
 	simulation can't make a turning car give way to it, so those cars go straight on or turn right.
+
+	Loops: road.loop is true (else nil) and road.length is one lap, so a road can be handed to
+	LaneMath.wrap / delta / ahead / near / inSpan just like a path (lane.path.loop is set too).
+	Distance s on a loop is canonical, in [0, length): s = 0 is the seam, project() returns it that
+	way and featureAt() takes any s round the ring. A loop lane leads nowhere: links = {} and
+	linkFrom = math.huge (no "last stretch before the end" to keep NPCs out of). Never subtract or
+	compare two distances of a loop road raw: see the rules at the top of LaneMath.
 ]]
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -178,6 +189,15 @@ local function loadRoad(roadInst: Instance)
 		table.insert(exclude, entry.inst)
 	end
 
+	-- A closed ring? Only a highway can be one: ramps and streets hand cars on at their ends, and
+	-- the street junction code measures against a lane's last stretch.
+	local kindText = string.lower(stringAttribute(roadInst, "Kind") or "highway")
+	local isLoop = roadInst:GetAttribute("Loop") == true
+	if isLoop and (KINDS[kindText] or "highway") ~= "highway" then
+		warn(string.format("[RoadRage] %s: only a Highway can be a Loop; treating it as an open road", roadInst.Name))
+		isLoop = false
+	end
+
 	local laneSets, laneInsts = {}, {}
 	for _, entry in laneEntries do
 		local waypoints = {}
@@ -197,6 +217,15 @@ local function loadRoad(roadInst: Instance)
 			for i, w in waypoints do
 				points[i] = w.point
 			end
+			if isLoop then
+				-- A ring's last point IS its first (LaneMath.build insists), so the closing stretch is
+				-- an ordinary segment. Raycast noise leaves the demo builder's pair a hair apart.
+				if (points[#points] - points[1]).Magnitude <= Config.Map.LoopSnap then
+					points[#points] = points[1]
+				else
+					table.insert(points, points[1]) -- a hand-built ring may leave the closing stretch out
+				end
+			end
 			table.insert(laneSets, points)
 			table.insert(laneInsts, entry.inst)
 		else
@@ -215,7 +244,12 @@ local function loadRoad(roadInst: Instance)
 			roadInst.Name
 		))
 	end
-	local kindText = string.lower(stringAttribute(roadInst, "Kind") or "highway")
+	if isLoop and not stations and #laneSets > 1 then
+		-- Without the shared axis every lane would have its own lap length, and s could not wrap
+		-- at the same spot across the road.
+		warn(string.format("[RoadRage] %s: Loop needs lanes that line up (same number of waypoints, side by side); treating it as an open road", roadInst.Name))
+		isLoop = false
+	end
 	local gate = roadInst:GetAttribute("Gate")
 	local road = {
 		name = roadInst.Name,
@@ -223,6 +257,7 @@ local function loadRoad(roadInst: Instance)
 		main = roadInst:GetAttribute("Main") == true,
 		lanes = {},
 		length = 0,
+		loop = isLoop or nil, -- with length, makes a road a LaneMath.Ring
 		features = parseFeatures(roadInst:GetAttribute("Features")),
 		signals = parseSignals(roadInst:GetAttribute("Signals")),
 		gateS = if typeof(gate) == "number" and gate == gate then gate else nil,
@@ -238,12 +273,17 @@ local function loadRoad(roadInst: Instance)
 			road = road,
 			index = i,
 			name = inst.Name,
-			path = LaneMath.build(points, stations),
+			path = LaneMath.build(points, stations, isLoop),
 			speedLimit = inst:GetAttribute("SpeedLimit") or roadInst:GetAttribute("SpeedLimit") or Config.Map.DefaultSpeedLimit,
 			links = {},
 		})
 	end
 	road.length = road.lanes[1].path.length
+	if road.loop and road.length < 2000 then
+		-- delta / near pick the shorter way round, which is only "the car near me" while every range
+		-- the game uses (up to about 530 studs) stays far below half a lap.
+		warn(string.format("[RoadRage] %s: a Loop of %d studs is short; under 2000 the traffic's ranges can reach round the far side", road.name, road.length))
+	end
 	table.insert(roads, road)
 	roadsByName[road.name] = road
 end
@@ -285,7 +325,10 @@ local function computeLink(lane, nextLane)
 			local radius = math.max(Config.Map.TurnRadius, ahead)
 			local fromS = path.length + ahead - radius
 			local toS = landS + (corner - landPoint):Dot(e) + radius
-			if fromS > 0 and fromS <= path.length and toS > 0 and toS < nextPath.length then
+			if nextPath.loop then
+				toS = LaneMath.wrap(nextPath, toS) -- a ring has no end to land past
+			end
+			if fromS > 0 and fromS <= path.length and (nextPath.loop or (toS > 0 and toS < nextPath.length)) then
 				local turn = if d:Cross(e).Y < 0 then 1 else -1
 				return { lane = nextLane, fromS = fromS, toS = toS, turn = turn, side = turn, corner = corner }
 			end
@@ -347,6 +390,9 @@ end
 local function dropConflictingLefts()
 	local ends = {}
 	for _, road in roads do
+		if road.loop then
+			continue -- a ring has no end, so nothing arrives at a junction from it
+		end
 		for _, lane in road.lanes do
 			local point, forward = LaneMath.sample(lane.path, lane.path.length)
 			table.insert(ends, { lane = lane, point = point, forward = flat(forward) })
@@ -381,6 +427,18 @@ end
 
 local function resolveLinks()
 	for _, road in roads do
+		if road.loop then
+			-- A ring leads nowhere: NPCs wrap at the seam instead of handing over. linkFrom is the
+			-- "no spawns past here" mark, and a ring has no such stretch.
+			if road.nextName then
+				warn(string.format("[RoadRage] %s: a Loop road has no end, Next is ignored", road.name))
+			end
+			for _, lane in road.lanes do
+				lane.links = {}
+				lane.linkFrom = math.huge
+			end
+			continue
+		end
 		local target = if road.nextName then roadsByName[road.nextName] else nil
 		if road.nextName and not target then
 			warn(string.format("[RoadRage] %s: Next = \"%s\" isn't a road", road.name, road.nextName))
@@ -396,6 +454,9 @@ local function resolveLinks()
 	end
 	dropConflictingLefts()
 	for _, road in roads do
+		if road.loop then
+			continue -- keep linkFrom = math.huge (set above)
+		end
 		for _, lane in road.lanes do
 			lane.linkFrom = lane.path.length
 			for _, link in lane.links do
@@ -469,12 +530,14 @@ function RoadNetwork.positionAt(lane, s: number): Vector3
 end
 
 -- The lane a world position is on (within 0.75 lane widths, height counted), or nil.
+-- A spot within half a stud of a lane's end is off the road, except on a loop: there the seam is
+-- ordinary road (s comes back in [0, length)), and a car parked on it must keep its track.
 function RoadNetwork.project(position: Vector3)
 	local best, bestDist = nil, Config.Map.LaneWidth * 0.75
 	for _, road in roads do
 		for _, lane in road.lanes do
 			local s, dist = LaneMath.project(lane.path, position)
-			if dist < bestDist and s > 0.5 and s < lane.path.length - 0.5 then
+			if dist < bestDist and (lane.path.loop or (s > 0.5 and s < lane.path.length - 0.5)) then
 				best, bestDist = { road = road, lane = lane, s = s, distance = dist }, dist
 			end
 		end
@@ -483,9 +546,13 @@ function RoadNetwork.project(position: Vector3)
 end
 
 -- What kind of stretch distance s of a road is on ("bridge", "tunnel", ...), or nil.
+-- On a loop any s is taken round the ring first (callers pass s + an offset).
 function RoadNetwork.featureAt(road, s: number): string?
 	if not road then
 		return nil
+	end
+	if road.loop then
+		s = LaneMath.wrap(road, s)
 	end
 	for _, feature in road.features do
 		if s >= feature.from and s <= feature.to then

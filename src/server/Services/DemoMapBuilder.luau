@@ -3,13 +3,21 @@
 	demo map from shared/RoadLayout (Config.Demo.Layout), so traffic works in any place.
 
 	The City map (default): one long jammed highway that wraps around a small downtown on all four
-	sides, then flies back over its own start, crosses a river on a cable bridge and ends through a
-	lit tunnel. Exits and on-ramps tie the highway to the downtown streets, which have sidewalks,
-	buildings and traffic lights. The Winding and Straight maps are the older single-road layouts.
+	sides, then flies back over its own start, crosses a river on a cable bridge, runs through a
+	lit tunnel, and comes back east over a second bridge onto its own start: a closed loop (the
+	RoadSpec's `loop`; the road gets the Loop attribute and its last waypoints sit on its first).
+	CityDeadEnd is the same road ending north of the tunnel. Exits and on-ramps tie the highway to
+	the downtown streets, which have sidewalks, buildings and traffic lights. The Winding and
+	Straight maps are the older single-road layouts.
+
+	A loop needs no special geometry: the strips pair each sample with the next, so the last part
+	ends at the seam (s = 0, mid-straight at ground level) where the first begins. Only distances
+	measured along the road (pillars over a lower stretch, the clearance check, dashes, signs)
+	know that the end of the list is next to its start.
 
 	It writes what a hand-built map has (see README > Map setup):
 	  Workspace.RoadRage.Roads.<Road>.Lane1..LaneN   waypoint folders, plus road attributes:
-	      Kind (Highway / Ramp / Street), Main, Next, NextLane, Signals, Gate, Features, SpeedLimit
+	      Kind (Highway / Ramp / Street), Main, Loop, Next, NextLane, Signals, Gate, Features, SpeedLimit
 	  Workspace.RoadRage.CitySignals                  traffic-light heads (CityService runs them)
 	  Workspace.RoadRage.ExitGates                    boom gates on the exits (CityService)
 	A two-way street becomes two one-lane roads, <street>_N and <street>_S (or _E and _W).
@@ -49,6 +57,11 @@ local COLLINEAR = 0.99999 -- direction dot product above which neighbouring chun
 local MAX_PART = 2000 -- Roblox parts are at most 2048 studs long
 local SAME_LEVEL = 6 -- studs: roads closer than this in height meet (junction) rather than stack
 local CELL = 64 -- spatial index cell size
+
+-- The rivers of the map being built: { part, axis (unit, along the water), origin, low, high
+-- (the part's ends along axis, from origin), width }. A road that crosses the same channel twice
+-- (the City loop's two bridges) shares one River part. Cleared at the top of buildIfMissing.
+local rivers = {}
 
 local function part(parent: Instance, name: string, size: Vector3, cframe: CFrame, color: Color3, material: Enum.Material?): Part
 	local p = Instance.new("Part")
@@ -96,7 +109,12 @@ local function offsetPoint(sample, lateral: number, up: number): Vector3
 end
 
 -- Interpolated centreline frame at distance s (LookVector = along the road, RightVector = right).
-local function frameAt(samples, s: number): CFrame
+-- `length`: pass a loop road's length and s is taken round the ring (s - 140 before the seam is
+-- near the road's end, not clamped to its start).
+local function frameAt(samples, s: number, length: number?): CFrame
+	if length then
+		s %= length
+	end
 	local lo, hi = 1, #samples
 	while hi - lo > 1 do
 		local mid = (lo + hi) // 2
@@ -258,7 +276,11 @@ local function overLowerRoad(cells, self, point: Vector3, fromS: number, height:
 	for _, entry in cells[cellKey(point.X, point.Z)] or {} do
 		local other = entry.built
 		local sample = other.samples[entry.i]
-		if (other ~= self or math.abs(sample.s - fromS) > 80) and sample.height < height - 10 then
+		local ds = math.abs(sample.s - fromS)
+		if self.loop then
+			ds = math.min(ds, self.length - ds) -- the stretch just past the seam is this same stretch
+		end
+		if (other ~= self or ds > 80) and sample.height < height - 10 then
 			local d = flatDistance(point, sample.position, other.samples[entry.i + 1].position)
 			if d < other.outerHalf + 6 then
 				return true
@@ -431,11 +453,35 @@ local function buildBridge(parent: Instance, samples, roadWidth: number, groundY
 		if DEMO.BuildGround then
 			local mid = frameAt(samples, (fromS + toS) / 2)
 			local across = Vector3.new(mid.RightVector.X, 0, mid.RightVector.Z).Unit
-			local riverCFrame = CFrame.fromMatrix(Vector3.new(mid.Position.X, groundY - 0.3, mid.Position.Z), across, Vector3.yAxis)
-			local water = part(parent, "River", Vector3.new(1000, 1, math.min(160, toS - fromS - 80)), riverCFrame, Color3.fromRGB(45, 120, 185), Enum.Material.Glass)
-			water.Transparency = 0.15
-			water.Reflectance = 0.2
-			water.CanCollide = false
+			local centre = Vector3.new(mid.Position.X, groundY - 0.3, mid.Position.Z)
+			-- A second bridge over the same channel grows the river that is already there: two
+			-- overlapping sheets of water flicker, and WorldBuilder.extendRiver (and the boats)
+			-- follow the one part named River.
+			local joined = false
+			for _, river in rivers do
+				local offset = centre - river.origin
+				local along = offset:Dot(river.axis)
+				local sideways = (offset - river.axis * along).Magnitude
+				if math.abs(river.axis:Dot(across)) > 0.95 and sideways < river.width / 2 then
+					local low, high = math.min(river.low, along - 500), math.max(river.high, along + 500)
+					if high - low <= MAX_PART then
+						river.low, river.high = low, high
+						river.part.Size = Vector3.new(high - low, 1, river.width)
+						river.part.CFrame = CFrame.fromMatrix(river.origin + river.axis * ((low + high) / 2), river.axis, Vector3.yAxis)
+						joined = true
+						break
+					end
+				end
+			end
+			if not joined then
+				local width = math.min(160, toS - fromS - 80)
+				local riverCFrame = CFrame.fromMatrix(centre, across, Vector3.yAxis)
+				local water = part(parent, "River", Vector3.new(1000, 1, width), riverCFrame, Color3.fromRGB(45, 120, 185), Enum.Material.Glass)
+				water.Transparency = 0.15
+				water.Reflectance = 0.2
+				water.CanCollide = false
+				table.insert(rivers, { part = water, axis = across, origin = centre, low = -500, high = 500, width = width })
+			end
 		end
 	end
 end
@@ -502,9 +548,19 @@ local function buildHighway(parent: Instance, cells, built, groundY: number)
 	local length = samples[#samples].s
 	for i = 1, built.lanes - 1 do
 		local x = -built.lanesWidth / 2 + i * LANE_WIDTH
-		for s = 10, length - 10, 40 do
-			local dash = part(parent, "Dash", Vector3.new(0.5, 0.1, 12), frameAt(samples, s) * CFrame.new(x, 0.03, 0), WHITE)
-			decor(dash)
+		if built.loop then
+			-- A whole number of dashes round the ring, so the pattern has no odd gap at the seam.
+			local count = math.floor(length / 40)
+			for k = 0, count - 1 do
+				local s = (k + 0.5) * length / count
+				local dash = part(parent, "Dash", Vector3.new(0.5, 0.1, 12), frameAt(samples, s) * CFrame.new(x, 0.03, 0), WHITE)
+				decor(dash)
+			end
+		else
+			for s = 10, length - 10, 40 do
+				local dash = part(parent, "Dash", Vector3.new(0.5, 0.1, 12), frameAt(samples, s) * CFrame.new(x, 0.03, 0), WHITE)
+				decor(dash)
+			end
 		end
 	end
 	buildSupports(parent, cells, built, groundY)
@@ -553,7 +609,8 @@ local function noseWalls(parent: Instance, builts, ramp)
 					-- From the ramp's outer edge back to the highway's barrier line: upstream of an
 					-- exit's start, downstream of an on-ramp's end, where the barrier is whole again.
 					local a = offsetPoint(endSample, side * (ramp.asphaltHalf + 1), 0)
-					local frame = frameAt(highway.samples, nearest.s + (if atStart then -30 else 30))
+					-- (On a loop, 30 studs back from just past the seam is near the end of the list.)
+					local frame = frameAt(highway.samples, nearest.s + (if atStart then -30 else 30), if highway.loop then highway.length else nil)
 					local b = frame.Position + frame.RightVector * side * (highway.asphaltHalf + 1)
 					local flat = Vector3.new(b.X - a.X, 0, b.Z - a.Z)
 					if flat.Magnitude > 1 then
@@ -700,7 +757,9 @@ end
 
 -- A green exit sign beside the highway, ahead of where the exit peels off.
 local function exitSign(parent: Instance, highway, s: number, text: string)
-	local frame = frameAt(highway.samples, math.max(20, s))
+	-- An open road keeps the sign off its very start; on a loop "before s = 0" is the end of the lap.
+	local at = if highway.loop then s % highway.length else math.max(20, s)
+	local frame = frameAt(highway.samples, at)
 	local x = highway.asphaltHalf + 6
 	part(parent, "SignPost", Vector3.new(1, 14, 1), frame * CFrame.new(x - 5, 7, 0), STEEL, Enum.Material.Metal)
 	part(parent, "SignPost", Vector3.new(1, 14, 1), frame * CFrame.new(x + 5, 7, 0), STEEL, Enum.Material.Metal)
@@ -803,7 +862,13 @@ local function checkClearance(cells, builts)
 				for _, entry in cells[cellKey(sample.position.X, sample.position.Z)] or {} do
 					local other = entry.built
 					local o = other.samples[entry.i]
-					if other ~= built or math.abs(o.s - sample.s) > built.asphaltHalf * 6 then
+					local ds = math.abs(o.s - sample.s)
+					if built.loop then
+						-- The descent just before the seam is the neighbour of the first samples, not
+						-- another stretch crossing them.
+						ds = math.min(ds, built.length - ds)
+					end
+					if other ~= built or ds > built.asphaltHalf * 6 then
 						local d = flatDistance(sample.position, o.position, other.samples[entry.i + 1].position)
 						local gap = math.abs(sample.height - o.height)
 						if d < built.asphaltHalf + other.asphaltHalf and gap > 2 and gap < DEMO.MinRoadGap then
@@ -921,6 +986,7 @@ function DemoMapBuilder.buildIfMissing(): boolean
 		mapName = "City"
 		map = RoadLayout.Maps.City
 	end
+	table.clear(rivers)
 	local origin = DEMO.Origin
 	local groundY = origin.Y
 	local rotation = CFrame.Angles(0, -math.rad(DEMO.Heading or 0), 0)
@@ -938,11 +1004,25 @@ function DemoMapBuilder.buildIfMissing(): boolean
 			start, heading, pieces = spec.start or Vector3.zero, spec.heading or 0, spec.pieces
 		end
 		local startWorld = place(Vector3.new(start.X, 0, start.Z))
-		local samples = RoadLayout.sample(pieces, startWorld, heading + (DEMO.Heading or 0), DEMO.Step, start.Y)
+		local kind = spec.kind
+		-- A loop: only a highway (ramps and streets hand cars on at their ends), and only when the
+		-- points really come back onto their start. Anything else is built as an open road.
+		local wantLoop = spec.loop == true
+		if wantLoop and kind ~= "highway" then
+			warn(string.format("[RoadRage] RoadLayout: %s: only a highway can be a loop", spec.name))
+			wantLoop = false
+		end
+		if wantLoop and spec.points then
+			local reason = RoadLayout.checkLoop(spec.points, spec.radius)
+			if reason then
+				warn(string.format("[RoadRage] RoadLayout: %s can't be a loop: %s", spec.name, reason))
+				wantLoop = false
+			end
+		end
+		local samples, closed = RoadLayout.sample(pieces, startWorld, heading + (DEMO.Heading or 0), DEMO.Step, start.Y, wantLoop)
 		for _, sample in samples do
 			sample.height = sample.position.Y - groundY
 		end
-		local kind = spec.kind
 		local lanes = if kind == "street" then 2 else (spec.lanes or DEMO.Lanes)
 		local lanesWidth = lanes * LANE_WIDTH
 		local shoulder = if kind == "highway" then DEMO.Shoulder elseif kind == "ramp" then CITY.RampShoulder else 0
@@ -954,6 +1034,7 @@ function DemoMapBuilder.buildIfMissing(): boolean
 			kind = kind,
 			samples = samples,
 			length = samples[#samples].s,
+			loop = closed, -- true only when the last sample IS the first (RoadLayout.sample closed it)
 			lanes = lanes,
 			lanesWidth = lanesWidth,
 			asphaltHalf = asphaltHalf,
@@ -1101,11 +1182,32 @@ function DemoMapBuilder.buildIfMissing(): boolean
 					road:SetAttribute("Main", true)
 				end
 			end
-			if spec.next then
-				road:SetAttribute("Next", spec.next)
+			if built.loop then
+				-- RoadNetwork closes a lane only when its last waypoint sits on its first, so check
+				-- before promising a Loop.
+				local first, last = built.samples[1], built.samples[#built.samples]
+				for laneIndex = 1, built.lanes do
+					local lateral = -built.lanesWidth / 2 + (laneIndex - 0.5) * LANE_WIDTH
+					if (offsetPoint(last, lateral, 0) - offsetPoint(first, lateral, 0)).Magnitude >= 0.01 then
+						warn(string.format("[RoadRage] DemoMapBuilder: %s's lanes don't close; built as an open road", built.name))
+						built.loop = false
+						break
+					end
+				end
 			end
-			if spec.nextLane then
-				road:SetAttribute("NextLane", spec.nextLane)
+			if built.loop then
+				road:SetAttribute("Loop", true)
+			end
+			if built.loop and (spec.next or spec.nextLane) then
+				-- A ring has no end for cars to leave from.
+				warn(string.format("[RoadRage] RoadLayout: %s is a loop, so its next / nextLane is ignored", built.name))
+			else
+				if spec.next then
+					road:SetAttribute("Next", spec.next)
+				end
+				if spec.nextLane then
+					road:SetAttribute("NextLane", spec.nextLane)
+				end
 			end
 			for laneIndex = 1, built.lanes do
 				writeLane(road, "Lane" .. laneIndex, built.samples, keep, -built.lanesWidth / 2 + (laneIndex - 0.5) * LANE_WIDTH, false)
@@ -1129,10 +1231,11 @@ function DemoMapBuilder.buildIfMissing(): boolean
 	gatesFolder.Parent = root
 	root.Parent = workspace
 	print(string.format(
-		"[RoadRage] Built the %s demo map (%d roads, main road %d studs) at %s. Set Config.Demo.BuildIfMissing = false once your own roads are set up.",
+		"[RoadRage] Built the %s demo map (%d roads, main road %d studs%s) at %s. Set Config.Demo.BuildIfMissing = false once your own roads are set up.",
 		mapName,
 		#roadsFolder:GetChildren(),
 		math.floor(mainBuilt.length),
+		if mainBuilt.loop then ", a loop" else "",
 		tostring(origin)
 	))
 	return true

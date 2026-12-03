@@ -8,6 +8,7 @@
 local Config = {}
 
 Config.Debug = false -- prints traffic counts and purchase diagnostics to the Output window
+Config.DebugSeamChecks = false -- loop roads: once a second, warn about a car whose lane distance or leader went wrong at the seam
 
 Config.Map = {
 	RootFolderName = "RoadRage", -- Workspace.RoadRage
@@ -19,6 +20,7 @@ Config.Map = {
 	-- curve this many studs from the corner, and merge over at most MergeLength studs.
 	TurnRadius = 10,
 	MergeLength = 80,
+	LoopSnap = 1, -- Loop = true roads: a last waypoint within this many studs of the first is the same point (else the lane is closed with one more segment)
 }
 
 Config.Demo = {
@@ -26,15 +28,18 @@ Config.Demo = {
 	BuildIfMissing = true,
 	-- Which map from shared/RoadLayout.Maps:
 	--   "City"     (default) the long road wraps around a small downtown on all four sides, with 2 exits
-	--              and 2 on-ramps, then flies back over its own start, crosses a river bridge and ends
-	--              through a tunnel. About 6,350 studs of jam. See Config.City.
+	--              and 2 on-ramps, flies back over its own start, crosses a river bridge, then comes
+	--              back round through a tunnel and over a second bridge onto its own start. A closed
+	--              loop of about 7,320 studs: the jam never ends. See Config.City.
+	--   "CityDeadEnd" the City map before the loop: the road ends through the tunnel (about 6,350
+	--              studs). The way back if the loop misbehaves.
 	--   "Winding"  curves, a river bridge, a loop that crosses over itself, a tunnel (about 5,900 studs)
 	--   "Straight" the original 3,000-stud highway
 	Layout = "City",
 	Origin = Vector3.new(2500, 1, 0), -- where the map sits (Winding and Straight start here; for City it's
 	-- layout (0, 0): downtown's south-west corner is 600 studs toward -Z). Move it if it overlaps your map.
 	Heading = 0, -- degrees, turns the whole map; 0 = Winding and Straight start toward -Z. The City map
-	-- spreads about 1,250 studs toward -X, 600 toward +X, 1,200 toward -Z and 450 toward +Z from Origin.
+	-- spreads about 1,250 studs toward -X, 600 toward +X, 1,200 toward -Z and 1,050 toward +Z from Origin.
 	Lanes = 4,
 	Step = 12, -- studs between centreline samples (smaller = smoother curves, more parts)
 	Shoulder = 8, -- studs of shoulder on each side of the lanes
@@ -246,7 +251,7 @@ Config.Traffic = {
 	MaxCarsHard = 110, -- sabotage convoys may go over MaxCars up to this
 	AheadWindow = 450, -- keep traffic alive this far ahead of every driver
 	BehindWindow = 120, -- ...and this far behind
-	AmbientWindow = 600, -- with nobody on the road, keep traffic on this stretch after the on-ramp
+	AmbientWindow = 600, -- with nobody on the road, keep traffic on this stretch after the on-ramp (from the lap line on a loop)
 	MinSpawnGapToPlayer = 140, -- never pop a car into existence closer than this to a player
 	SpacingAverage = 60, -- average studs between NPC cars in a lane (LOWER = heavier traffic)
 	SpawnPerTick = 4,
@@ -288,7 +293,7 @@ Config.Jam = {
 	-- so the other lane always looks faster (pillar 1), and gaps open that you can drive away through.
 	CrawlMin = 5, -- never quite stopped: the jam always slow-rolls (only a fender bender stops it dead)
 	CrawlMax = 24,
-	WaveLength = 420, -- studs from one stop to the next
+	WaveLength = 420, -- studs from one stop to the next (on a loop it is rounded so a whole number of waves fits)
 	WavePeriod = 18, -- seconds for one stop-and-go cycle
 	LanePhaseOffset = 0.27, -- 0..1 of a cycle between neighbouring lanes
 
@@ -346,7 +351,7 @@ Config.Jam = {
 	LastSpotMemory = 30,
 	JoinPocket = 32, -- studs kept free of NPCs (centre to centre) where a joining car lands
 	PrefillRadius = 160, -- fill this much jam around a player who joins, so they never land in an empty road
-	JoinEndMargin = 400, -- never join someone this close to the end of the road
+	JoinEndMargin = 400, -- never join someone this close to the end of the road (open roads only: a loop has no end)
 	StuckRageMultiplier = 0.5, -- everyone crawls in a jam, so crawling fills rage slower
 
 	-- Courtesy: the traffic makes space for you. Drift toward the next lane and the NPC beside you
@@ -851,7 +856,7 @@ Config.AutoDrive = {
 	CrawlMargin = 2, -- may go this much over the jam's crawl speed where it is, to keep up with the car ahead
 	StopGap = 5, -- studs of clear road kept to whatever is ahead (bumper to bumper)
 	GapGain = 0.9, -- target speed = (gap - StopGap) * GapGain, so it eases in instead of braking hard
-	EndMargin = 40, -- stops this far before the end of a road
+	EndMargin = 40, -- stops this far before the end of a road (open roads only: a loop has no end)
 	PlanHz = 10, -- how often steering and speed are re-planned (the constraints are written every step)
 	-- Steering (pure pursuit toward a point on the lane centre ahead)
 	LookAhead = 10, -- studs

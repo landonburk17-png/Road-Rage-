@@ -7,6 +7,8 @@
 	Zones run along the main road, as shares of its length (0 = where it starts, 1 = its end). Every
 	scattered prop takes the zone of the nearest stretch of road, so the land between roads gets a
 	theme too. Each zone has one landmark, built where it fits on the side with more room.
+	A main road that is a loop uses LoopZones instead: there 1 meets 0 at the lap line. Zones never
+	wrap, so a zone that straddles the seam is two entries (only one of them with the landmark).
 
 	A prop's `kind` must have a builder in WorldBuilder (PROPS table). Weights are relative.
 	To add a zone: add an entry here; to add a prop kind: add a builder and use it in a zone.
@@ -109,6 +111,40 @@ WorldCatalog.Zones = {
 		landmark = "HillSign",
 		props = { { kind = "Pine", weight = 8 }, { kind = "Rock", weight = 3 }, { kind = "Tree", weight = 1 } },
 	},
+} :: { Zone }
+
+-- The zones of a main road that is a loop (WorldBuilder picks by road.loop). The City loop adds a
+-- tail to the old road (a tunnel, a second river bridge and the descent onto the start), so the
+-- shares move: the pines of Bottleneck Hills must stay round the tunnel and the farms take the
+-- second bridge. Each entry is the same-named zone above (props, density, landmark) with a new
+-- stretch, so a zone is still tuned in one place. Zones itself is untouched: open roads use it.
+local function loopZone(name: string, from: number, to: number, keepLandmark: boolean): Zone
+	for _, zone in WorldCatalog.Zones do
+		if zone.name == name then
+			return {
+				name = zone.name,
+				from = from,
+				to = to,
+				density = zone.density,
+				landmark = if keepLandmark then zone.landmark else nil,
+				props = zone.props,
+			}
+		end
+	end
+	error("WorldCatalog.LoopZones: no zone named " .. name)
+end
+
+WorldCatalog.LoopZones = {
+	loopZone("Maple Grove", 0, 0.12, true), -- from the lap line
+	loopZone("Honkworks Industrial", 0.12, 0.225, true),
+	loopZone("Gridlock Stadium", 0.225, 0.31, true),
+	loopZone("Merge Mile", 0.31, 0.435, true),
+	loopZone("Riverside", 0.435, 0.69, true), -- up to the first bridge
+	loopZone("Bottleneck Hills", 0.69, 0.815, true), -- the tunnel
+	loopZone("Slowpoke Farms", 0.815, 0.925, true), -- the climb and the second bridge
+	-- Maple Grove again: it straddles the seam, so the suburbs run unbroken through the lap line.
+	-- No landmark here, or there would be two water towers.
+	loopZone("Maple Grove", 0.925, 1, false),
 } :: { Zone }
 
 -- Roadside billboards and the stadium screen cycle through these. Fictional brands only.
@@ -256,13 +292,16 @@ WorldCatalog.ParadeBanners = {
 	"CONE DAY 🚧",
 }
 
-function WorldCatalog.zoneAt(fraction: number): Zone
-	for _, zone in WorldCatalog.Zones do
+-- The zone at a share of the main road's length. `zones` is the list to look in (LoopZones for a
+-- loop); nil = Zones.
+function WorldCatalog.zoneAt(fraction: number, zones: { Zone }?): Zone
+	local list = zones or WorldCatalog.Zones
+	for _, zone in list do
 		if fraction >= zone.from and fraction < zone.to then
 			return zone
 		end
 	end
-	return WorldCatalog.Zones[#WorldCatalog.Zones]
+	return list[#list]
 end
 
 return WorldCatalog

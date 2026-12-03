@@ -23,10 +23,14 @@
 	fine, and getting back onto the jam road ends the pass.
 
 	API (server only):
-	  CityService.getShortcuts() -> { { exit, fromS, onRamp, toS } }
+	  CityService.getShortcuts() -> { { exit, fromS, onRamp, toS, forward } }
 	      Every exit and on-ramp pair on the main road: the main-road distance where the exit leaves
 	      (fromS) and where the on-ramp merges back in (toS). Downtown links every exit to every
 	      on-ramp, so one exit is both a shortcut forward (toS > fromS) and a way back (toS < fromS).
+	      `forward` is how far along the main road the on-ramp is past the exit: toS - fromS on an
+	      open road (negative for a way back). On a loop main road there is no "back", only further
+	      round, so it is the distance going forward round the ring, [0, length), and toS < fromS
+	      just means the on-ramp is past the lap line: compare with `forward`, not toS and fromS.
 	  CityService.openExit(name, seconds?) -> boolean   lifts that exit's gate (false: no such exit)
 	  CityService.isExitOpen(name) -> boolean
 ]]
@@ -322,7 +326,14 @@ local function findShortcuts()
 	end
 	for _, out in outs do
 		for _, back in ins do
-			table.insert(shortcuts, { exit = out.name, fromS = out.s, onRamp = back.name, toS = back.s })
+			table.insert(shortcuts, {
+				exit = out.name,
+				fromS = out.s,
+				onRamp = back.name,
+				toS = back.s,
+				-- (on a loop the on-ramp may be past the lap line, where toS - fromS is meaningless)
+				forward = LaneMath.ahead(rightLane.path, out.s, back.s),
+			})
 		end
 	end
 end
@@ -335,14 +346,19 @@ end
 -- other players were put back at a moment ago, before their tracks catch up.
 local function playerNear(lane, s: number, exclude: Player, now: number): boolean
 	for _, spot in justPlaced do
-		if spot.lane == lane and now - spot.at < 2 and math.abs(spot.s - s) < RETURN_PLAYER_GAP then
+		-- (delta: on a loop a spot just past the lap line is near one just before it)
+		if spot.lane == lane and now - spot.at < 2 and math.abs(LaneMath.delta(lane.path, spot.s, s)) < RETURN_PLAYER_GAP then
 			return true
 		end
 	end
 	for _, other in Players:GetPlayers() do
 		if other ~= exclude then
 			local track = TrafficService.getTrack(other)
-			if track and track.lane == lane and math.abs(track.s + track.v * (now - track.at) - s) < RETURN_PLAYER_GAP then
+			if
+				track
+				and track.lane == lane
+				and math.abs(LaneMath.delta(lane.path, s, track.s + track.v * (now - track.at))) < RETURN_PLAYER_GAP
+			then
 				return true
 			end
 		end
@@ -353,8 +369,9 @@ end
 -- Puts a player back on the jam road where they last were (or, with no recent spot, the nearest
 -- bit of it), and tells them why. `target` ({ lane, s }, optional) puts them there instead (then
 -- `track` may be nil). Never onto roadwork, a train, a paid convoy or another player's car: it tries
--- every lane at that distance, then steps back (never ahead: no shortcut through here) toward the
--- start of the road until a spot is free.
+-- every lane at that distance, then steps back (never ahead: no shortcut through here) until a spot
+-- is free: toward the start of an open road, or back round a loop (across the lap line if need be)
+-- for at most one lap.
 local function sendBack(player: Player, track, now: number, message: string?, target)
 	if now - (sentBackAt[player] or -math.huge) < SEND_BACK_EVERY then
 		return
@@ -368,7 +385,11 @@ local function sendBack(player: Player, track, now: number, message: string?, ta
 		first, s = last.lane, last.s
 		local run = sideRuns[player]
 		if run then
-			s = math.min(s, run.s) -- mid side run: never ahead of that allowance (their last spot may be)
+			-- Mid side run: never ahead of that allowance (their last spot may be). "Ahead" by the
+			-- short way round, so it still holds when the two are either side of a loop's lap line.
+			if LaneMath.delta(first.path, s, run.s) < 0 then
+				s = run.s
+			end
 		end
 	elseif track then
 		local position = (LaneMath.sample(track.lane.path, track.s))
@@ -389,8 +410,13 @@ local function sendBack(player: Player, track, now: number, message: string?, ta
 			table.insert(lanes, lane)
 		end
 	end
-	s = math.clamp(s, 30, math.max(30, first.path.length - 60))
+	local path = first.path
+	-- A loop has no ends to keep clear of: the spot only has to be a real distance on the ring.
+	s = if path.loop then LaneMath.wrap(path, s) else math.clamp(s, 30, math.max(30, path.length - 60))
 	local spotLane = nil
+	-- On a loop "back" never reaches a start, so the walk is counted and stops short of a full lap
+	-- (one more step would be the spot it began at).
+	local back, maxBack = 0, if path.loop then path.length - RETURN_STEP else math.huge
 	while true do
 		for _, lane in lanes do
 			if TrafficService.canPlaceAt(lane, s, RETURN_STEP) and not playerNear(lane, s, player, now) then
@@ -398,13 +424,14 @@ local function sendBack(player: Player, track, now: number, message: string?, ta
 				break
 			end
 		end
-		if spotLane or s <= 30 then
+		if spotLane or (not path.loop and s <= 30) or back >= maxBack then
 			break
 		end
-		s = math.max(30, s - RETURN_STEP)
+		back += RETURN_STEP
+		s = if path.loop then LaneMath.wrap(path, s - RETURN_STEP) else math.max(30, s - RETURN_STEP)
 	end
 	if not spotLane then
-		return -- nowhere free all the way back to the start: try again on the next check
+		return -- nowhere free all the way back to the start (a whole lap, on a loop): try again on the next check
 	end
 	TrafficService.clearSpot(spotLane, s, RETURN_STEP)
 	if VehicleService.placeOnLane(player, LaneMath.cframeAt(spotLane.path, s)) then
@@ -432,7 +459,9 @@ local function startRun(player: Player, road, s: number, now: number)
 	local run
 	if left and left.lane.road == road and now - left.at <= SIDE_LINK_SECONDS then
 		-- From where they left the jam, with the clock from then too, so the jam's movement since counts.
-		run = { s = math.min(left.s, s), at = left.at }
+		-- (The further back of the two by the short way round, kept as a real distance on a loop.)
+		local path = road.lanes[1].path
+		run = { s = LaneMath.wrap(path, math.min(LaneMath.near(path, s, left.s), s)), at = left.at }
 	else
 		run = { s = s, at = now } -- (not straight from the jam: from here)
 	end
@@ -451,14 +480,21 @@ end
 -- keep counting (an exit's gate is up, so they may be heading through it). `paceLane`: the lane whose
 -- traffic sets the pace (default the right lane; back in the jam, their own lane).
 local function checkRun(player: Player, run, road, s: number, now: number, lenient: boolean, track, paceLane)
+	-- run.s is kept as a real distance on the road (wrapped on a loop), so "past the allowance" is
+	-- always asked with the driver's distance brought next to it: across a loop's lap line the raw
+	-- numbers are a whole lap apart.
+	local path = road.lanes[1].path
 	if freeToPass(player, run, now) then
-		run.s, run.at = math.max(run.s, s), now
+		if LaneMath.near(path, run.s, s) > run.s then
+			run.s = s
+		end
+		run.at = now
 		return
 	end
 	local lane = road.lanes[#road.lanes] -- the right lane: the one the ramps run beside
-	run.s += TrafficService.trafficSpeedAt(paceLane or lane, s, SIDE_SPEED_RADIUS) * (now - run.at)
+	run.s = LaneMath.wrap(path, run.s + TrafficService.trafficSpeedAt(paceLane or lane, s, SIDE_SPEED_RADIUS) * (now - run.at))
 	run.at = now
-	if not lenient and s > run.s + CITY.SideLaneSlack then
+	if not lenient and LaneMath.near(path, run.s, s) > run.s + CITY.SideLaneSlack then
 		-- Back level with the jam beside them: no gain, and no more than that as a penalty.
 		sendBack(player, track, now, SIDE_TOAST, { lane = lane, s = run.s })
 	end
@@ -511,10 +547,12 @@ local function patrol()
 						sideRuns[player] = nil
 					else
 						checkRun(player, run, road, track.s, now, false, track, track.lane)
-						if track.s > run.s + CITY.SideLaneSlack then
+						-- (Their distance next to the allowance's: see checkRun.)
+						local mine = LaneMath.near(track.lane.path, run.s, track.s)
+						if mine > run.s + CITY.SideLaneSlack then
 							continue -- (sent back, or will be once the send-back throttle allows)
 						end
-						if track.s <= run.s + CITY.SideLaneRelease then
+						if mine <= run.s + CITY.SideLaneRelease then
 							sideRuns[player] = nil
 						end
 					end

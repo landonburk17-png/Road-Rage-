@@ -4,7 +4,7 @@
 	the server). Everything goes in Workspace.RoadRage.World.
 
 	What it builds, in this order (big things first, so they get the room they need):
-	  1. A landmark per zone (WorldCatalog.Zones): water tower, factory, stadium, donut shop, Ferris
+	  1. A landmark per zone (WorldCatalog.Zones, or LoopZones when the main road is a loop): water tower, factory, stadium, donut shop, Ferris
 	     wheel, wind farm, the ROAD RAGE CITY sign on the hill.
 	  2. Streetlights and billboards along the main road.
 	  3. A commuter rail line beside the longest free stretch of the jam (AmbientController runs the
@@ -839,7 +839,8 @@ local function sampleRoad(road, step: number): { Sample }
 	local list = {}
 	local first, last = road.lanes[1], road.lanes[#road.lanes]
 	local s = 0
-	while s <= road.length do
+	-- A ring's last sample would sit on its first (s = length is s = 0 again): stop short of it.
+	while (if road.loop then s < road.length - step / 2 else s <= road.length) do
 		local a = RoadNetwork.cframeAt(first, s)
 		local b = RoadNetwork.cframeAt(last, s)
 		local forward = a.LookVector
@@ -929,14 +930,14 @@ local function weightedKind(zone): string
 	return zone.props[1].kind
 end
 
-local function buildLandmarks(samples: { Sample }, length: number, half: number, downtownCentre: Vector3?)
+local function buildLandmarks(samples: { Sample }, length: number, half: number, downtownCentre: Vector3?, zones)
 	if not W.Landmarks then
 		return
 	end
 	local folder = Instance.new("Folder")
 	folder.Name = "Landmarks"
 	folder.Parent = worldFolder
-	for _, zone in WorldCatalog.Zones do
+	for _, zone in zones do
 		local def = zone.landmark and LANDMARKS[zone.landmark]
 		if def then
 			local done = false
@@ -994,8 +995,11 @@ local function buildRoadside(road, samples: { Sample }, half: number)
 	-- Streetlights: on the ground-level stretches, alternating sides, just outside the barrier.
 	local lampSide = 1
 	local lastLamp = -math.huge
+	local firstLamp: number? = nil
 	for _, sample in samples do
-		if sample.s - lastLamp >= W.StreetlightSpacing and sample.feature == nil then
+		-- On a ring the last lamps come back round to the first one: leave it its room.
+		local meetsFirst = road.loop and firstLamp ~= nil and (firstLamp - sample.s) % road.length < W.StreetlightSpacing * 0.6
+		if sample.s - lastLamp >= W.StreetlightSpacing and sample.feature == nil and not meetsFirst then
 			local base = sample.position + sample.right * lampSide * (half + 3.5)
 			local ground = groundAt(base.X, base.Z, sample.position.Y)
 			local hit = RoadNetwork.project(base)
@@ -1010,6 +1014,7 @@ local function buildRoadside(road, samples: { Sample }, half: number)
 				m.Parent = folder
 				remember(ground.X, ground.Z, 2)
 				lastLamp = sample.s
+				firstLamp = firstLamp or sample.s
 				lampSide = -lampSide
 				yieldSometimes()
 			end
@@ -1142,7 +1147,7 @@ local function buildTrain(samples: { Sample }, half: number)
 	end
 end
 
-local function buildScatter(road, samples: { Sample }, half: number, length: number, downtownMin: Vector3?, downtownMax: Vector3?)
+local function buildScatter(road, samples: { Sample }, half: number, length: number, downtownMin: Vector3?, downtownMax: Vector3?, zones)
 	local folder = Instance.new("Folder")
 	folder.Name = "Scenery"
 	folder.Parent = worldFolder
@@ -1152,7 +1157,7 @@ local function buildScatter(road, samples: { Sample }, half: number, length: num
 	local stride = math.max(1, math.floor(W.Step / step + 0.5))
 	for i = 1, #samples, stride do
 		local sample = samples[i]
-		local zone = WorldCatalog.zoneAt(sample.s / length)
+		local zone = WorldCatalog.zoneAt(sample.s / length, zones)
 		for _, side in { -1, 1 } do
 			local d = W.BandNear + rng:NextNumber(0, 10)
 			while d < W.BandFar do
@@ -1193,7 +1198,7 @@ local function buildScatter(road, samples: { Sample }, half: number, length: num
 				end
 				if math.sqrt(bestD) > half + W.BandFar * 0.6 then
 					local towards = nearest.position - point
-					table.insert(fill, { point = point, zone = WorldCatalog.zoneAt(nearest.s / length), towards = towards, y = nearest.position.Y })
+					table.insert(fill, { point = point, zone = WorldCatalog.zoneAt(nearest.s / length, zones), towards = towards, y = nearest.position.Y })
 				end
 			end
 		end
@@ -1665,6 +1670,9 @@ function WorldBuilder.build(data: Instance)
 		return
 	end
 	local length = road.length
+	-- A loop has its own zone list: the road is longer, and its last zone must meet the first at
+	-- the lap line.
+	local zones = if road.loop then WorldCatalog.LoopZones else WorldCatalog.Zones
 	local downtownCentre = if downtownMin and downtownMax then (downtownMin + downtownMax) / 2 else nil
 
 	-- Each step on its own: one that errors is reported and the others still build.
@@ -1674,11 +1682,11 @@ function WorldBuilder.build(data: Instance)
 			warn("[RoadRage] World: " .. name .. " failed: " .. tostring(err))
 		end
 	end
-	step("landmarks", buildLandmarks, samples, length, half, downtownCentre)
+	step("landmarks", buildLandmarks, samples, length, half, downtownCentre, zones)
 	step("streetlights and billboards", buildRoadside, road, samples, half)
 	step("rail line", buildTrain, samples, half)
 	step("river", extendRiver)
-	step("scattered props", buildScatter, road, samples, half, length, downtownMin, downtownMax)
+	step("scattered props", buildScatter, road, samples, half, length, downtownMin, downtownMax, zones)
 	step("terrain", buildTerrain, samples)
 	step("downtown windows", tagDowntownWindows, root)
 

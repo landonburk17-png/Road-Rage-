@@ -264,7 +264,8 @@ local function playerNear(lane, s: number, exclude: Player): boolean
 	for _, other in Players:GetPlayers() do
 		if other ~= exclude then
 			local track = TrafficService.getTrack(other)
-			if track and track.lane == lane and math.abs(track.s - s) < 22 then
+			-- (delta: on a loop two cars either side of the seam are close, whatever their numbers say.)
+			if track and track.lane == lane and math.abs(LaneMath.delta(lane.path, track.s, s)) < 22 then
 				return true
 			end
 		end
@@ -296,11 +297,12 @@ local function spotBeside(player: Player, buddy: Player)
 			table.insert(options, { lane = lane, s = track.s }) -- lanes share one distance axis
 		end
 	end
-	table.insert(options, { lane = track.lane, s = track.s - 30 })
+	-- (wrap: on a loop "just behind" a buddy right after the seam is the end of the lap.)
+	table.insert(options, { lane = track.lane, s = LaneMath.wrap(track.lane.path, track.s - 30) })
 	for _, option in options do
 		if
-			option.s > 20
-			and option.s < option.lane.path.length - 40
+			-- A loop has no ends to keep clear of.
+			(option.lane.path.loop or (option.s > 20 and option.s < option.lane.path.length - 40))
 			and not playerNear(option.lane, option.s, player)
 			-- Never onto roadwork cones or a train crossing, and never by deleting a paid convoy car.
 			and TrafficService.canPlaceAt(option.lane, option.s, JC.JoinPocket)
@@ -316,11 +318,12 @@ end
 -- Someone back moments after leaving the jam (a RESET, off the road) is never dropped past a paid
 -- roadblock, train or convoy that was ahead of where they left it: that would dodge what was bought
 -- on them. If that leaves nowhere else, they go back where they left (or a little behind).
+-- On a loop "past" and "ahead" mean by the short way round.
 -- Returns (lane, s, buddy?).
 local function pickJoinSpot(player: Player, road)
 	local lastRoad, lastS, lastLane = TrafficService.recentJamSpot(player, JC.LastSpotMemory)
 	local function pastObstacle(s: number): boolean
-		return lastRoad == road and s > lastS and TrafficService.paidObstacleBetween(road, lastS, s)
+		return lastRoad == road and LaneMath.delta(road, lastS, s) > 0 and TrafficService.paidObstacleBetween(road, lastS, s)
 	end
 	local candidates = {}
 	for _, other in Players:GetPlayers() do
@@ -330,8 +333,7 @@ local function pickJoinSpot(player: Player, road)
 		if
 			track
 			and track.road == road
-			and track.s > 80
-			and track.s < road.length - JC.JoinEndMargin
+			and (road.loop or (track.s > 80 and track.s < road.length - JC.JoinEndMargin)) -- a loop has no ends
 			and math.abs(track.v) <= JC.CrawlMax + 6
 			and not eitherTunedOut(other, player)
 			and not TrafficService.isIdle(other)
@@ -361,14 +363,16 @@ local function pickJoinSpot(player: Player, road)
 				table.insert(order, lane)
 			end
 		end
+		local loop = road.loop
 		for step = 0, 6 do
-			-- (Never in the road's first 20 studs: someone who left from right at the start goes back just
-			-- past it, which is still short of anything that was bought ahead of them.)
+			-- (On a road that isn't a loop, never in its first 20 studs: someone who left from right at
+			-- the start goes back just past it, which is still short of anything that was bought ahead
+			-- of them. A loop has no start: the walk back simply carries on over the seam.)
 			local raw = lastS - step * 20
-			local s = math.max(raw, 21)
+			local s = if loop then LaneMath.wrap(road, raw) else math.max(raw, 21)
 			for _, lane in order do
 				if
-					s < lane.path.length - 40
+					(loop or s < lane.path.length - 40)
 					and not pastObstacle(s)
 					and not playerNear(lane, s, player)
 					and TrafficService.canPlaceAt(lane, s, JC.JoinPocket)
@@ -376,7 +380,7 @@ local function pickJoinSpot(player: Player, road)
 					return lane, s, nil
 				end
 			end
-			if raw <= 21 then
+			if not loop and raw <= 21 then
 				break
 			end
 		end
@@ -1355,7 +1359,8 @@ local function updatePairings(player: Player, list, now: number)
 			-- One way only: you earn nothing beside someone you tuned out, but they still earn beside
 			-- you, so the mute stays invisible to them. Progress is measured along the jam (a ramp lane
 			-- beside it counts at the spot level with you), and only on the road it was last measured
-			-- on: distances on two roads can't be compared.
+			-- on: distances on two roads can't be compared. (delta: creeping over a loop's seam is
+			-- progress too, not a lap backwards.)
 			local road, s = TrafficService.jamSpot(track)
 			if track and not road then
 				road, s = track.road, track.s
@@ -1364,7 +1369,7 @@ local function updatePairings(player: Player, list, now: number)
 				track
 				and TrafficService.getTrack(other)
 				and not isTunedOut(player, other)
-				and (record.lastS == nil or (road == record.lastRoad and s - record.lastS >= JC.BuddyMinProgress))
+				and (record.lastS == nil or (road == record.lastRoad and LaneMath.delta(road, record.lastS, s) >= JC.BuddyMinProgress))
 			then
 				payBuddy(player, other, (ticks - record.paid) * JC.BuddyCash, not record.everPaid)
 				record.everPaid = true

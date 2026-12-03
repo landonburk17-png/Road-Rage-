@@ -5,11 +5,16 @@
 	A map is a list of roads. Each road is a highway, a ramp (exit or on-ramp) or a two-way city
 	street, drawn either as pieces (straights and curves, like a turtle) or as corner points that
 	get rounded into curves. Maps.City is the default: one long jammed highway that wraps around a
-	small downtown on all four sides (so the jam always looks onto it), then climbs back over its own
-	start, crosses a river bridge and ends through a tunnel. Two exits lead into the downtown grid
-	(traffic lights, sidewalks, buildings) and two on-ramps lead back out. Every street is split at
-	each crossing (one road per block side), so NPCs can turn at every intersection. Maps.Winding and
-	Maps.Straight are the older single-highway maps (their pieces are in Layouts).
+	small downtown on all four sides (so the jam always looks onto it), climbs back over its own
+	start, crosses a river bridge, and then, instead of ending, swings back south through a tunnel,
+	east over a second bridge and down onto its own start. It is a closed loop (`loop = true`, a
+	figure of eight about 7,320 studs round): the jam has no end, and s starts again at the seam in
+	the middle of the first straight. Maps.CityDeadEnd is the same map with the old ending (north
+	through a tunnel to a dead end, about 6,350 studs), kept as the way back if the loop misbehaves.
+	Two exits lead into the downtown grid (traffic lights, sidewalks, buildings) and two on-ramps
+	lead back out. Every street is split at each crossing (one road per block side), so NPCs can turn
+	at every intersection. Maps.Winding and Maps.Straight are the older single-highway maps (their
+	pieces are in Layouts).
 
 	DemoMapBuilder turns a map into asphalt, barriers, bridges, tunnels and lane waypoints.
 	Traffic never reads this file: it only reads the lane waypoints the builder writes, so a
@@ -101,6 +106,7 @@ export type RoadSpec = {
 	heading: number?, -- degrees, with pieces
 	radius: number?, -- default corner radius for points
 	next: string?, -- NPCs reaching the end continue onto this road
+	loop: boolean?, -- a closed ring: the last point repeats the first (x, z, h), in the middle of a straight. Highways only; never with next.
 	nextLane: string?, -- "right" (merge into the rightmost lane) or "left"; default keeps the lane
 	signalGroup: string?, -- streets: which traffic light phase they follow ("NS" or "EW")
 }
@@ -163,6 +169,49 @@ function RoadLayout.fromPoints(points: { Point }, defaultRadius: number?): (Vect
 	return Vector3.new(points[1].x, points[1].h or 0, points[1].z), math.deg(headings[1]), pieces
 end
 
+-- Can these corner points be a loop (RoadSpec.loop)? Returns nil when they can, else the reason.
+-- A loop is drawn like any other road: fromPoints is not told about it. It closes because the last
+-- point repeats the first and the last straight runs on into the first one, so the seam needs no
+-- corner. `defaultRadius` is the road's corner radius (RoadSpec.radius), as fromPoints takes it.
+function RoadLayout.checkLoop(points: { Point }, defaultRadius: number?): string?
+	local n = #points
+	if n < 4 then
+		return "a loop needs at least 4 points"
+	end
+	local first, last = points[1], points[n]
+	if last.x ~= first.x or last.z ~= first.z then
+		return "the last point isn't the first one"
+	end
+	-- h is the height the straight ENDING at a point reaches, so the last point's h is the height
+	-- the road comes back down to: it must be the height it started at.
+	if (last.h or 0) ~= (first.h or 0) then
+		return "the last point's height isn't the first one's"
+	end
+	local headings, lengths = {}, {}
+	for i = 1, n - 1 do
+		local dx, dz = points[i + 1].x - points[i].x, points[i + 1].z - points[i].z
+		headings[i] = math.atan2(dx, -dz)
+		lengths[i] = math.sqrt(dx * dx + dz * dz)
+	end
+	if math.abs(wrapAngle(headings[n - 1] - headings[1])) > 1e-4 then
+		return "the last straight doesn't run on into the first one (the seam must be mid-straight)"
+	end
+	-- fromPoints never makes a straight shorter than 1 stud. On an open road that only bends the
+	-- shape a little; on a loop it would stop the ends meeting.
+	local tangents = {}
+	for i = 2, n - 1 do
+		local turn = wrapAngle(headings[i] - headings[i - 1])
+		tangents[i] = (points[i].r or defaultRadius or 0) * math.tan(math.abs(turn) / 2)
+	end
+	for i = 1, n - 1 do
+		local left = lengths[i] - (tangents[i] or 0) - (tangents[i + 1] or 0)
+		if left < 1 then
+			return string.format("the straight at point %d is too short for its corners", i)
+		end
+	end
+	return nil
+end
+
 -- Downtown: a compact 2x2-block grid. Avenues run north-south, streets east-west, all two-way.
 -- Each is split at every crossing into one segment per block side, named <street>-<n> (A0-1 is
 -- avenue A0 from the first street to the second), so every intersection is a road end where NPCs
@@ -170,31 +219,48 @@ end
 local AVENUES = { 0, 200, 400 } -- x
 local STREETS = { -600, -800, -1000 } -- z (south to north)
 
-local function cityMap(): Map
+-- `deadEnd` = the old road, which ends north of the tunnel (Maps.CityDeadEnd). Otherwise the road
+-- is a closed loop.
+local function cityMap(deadEnd: boolean): Map
 	local roads: { RoadSpec } = {}
 	-- The long road wraps around downtown on all four sides (north up the west side, east along
-	-- the north, south down the east, west along the south), then climbs back over its own start,
-	-- crosses the river bridge and ends through the tunnel. Bumper to bumper the whole way.
+	-- the north, south down the east, west along the south), then climbs back over its own start
+	-- and crosses the river bridge. Bumper to bumper the whole way.
+	local points: { Point } = {
+		{ x = -160, z = 450, h = 0 }, -- the loop's seam (s = 0, the lap line), mid-straight at ground level
+		{ x = -160, z = -1160 }, -- west side: Exit 1 into downtown
+		{ x = 560, z = -1160 }, -- north side: on-ramp from downtown
+		{ x = 560, z = -440 }, -- east side: Exit 2 into downtown
+		{ x = -60, z = -440, r = 100 }, -- south side: on-ramp from downtown
+		{ x = -60, z = 250, h = 28, r = 120 }, -- climb, then fly over the start of the road
+		{ x = -300, z = 250, h = 28, f = "bridge" },
+		{ x = -650, z = 250, h = 28 },
+		{ x = -1200, z = 250, h = 0 },
+	}
+	local tail: { Point }
+	if deadEnd then
+		-- The old ending: north through the tunnel, then the road just stops.
+		tail = { { x = -1200, z = -250, f = "tunnel" }, { x = -1200, z = -750 }, { x = -1200, z = -950 } }
+	else
+		-- The loop: turn south instead, through the tunnel, then east while climbing to a second
+		-- bridge over the same river, and down the last straight onto the first point again. That
+		-- straight carries on into the road's first one (same x, same heading), so the seam is in
+		-- the middle of a straight, at ground level, with no feature across it.
+		tail = {
+			{ x = -1200, z = 420, f = "tunnel" }, { x = -1200, z = 820 }, { x = -1200, z = 980 },
+			{ x = -600, z = 980, h = 28, f = "bridge" }, { x = -350, z = 980, h = 28 },
+			{ x = -160, z = 980, h = 28 }, { x = -160, z = 450, h = 0 },
+		}
+	end
+	table.move(tail, 1, #tail, #points + 1, points)
 	table.insert(roads, {
 		name = "Highway",
 		kind = "highway",
 		lanes = 4,
 		main = true,
 		radius = 150,
-		points = {
-			{ x = -160, z = 450, h = 0 },
-			{ x = -160, z = -1160 }, -- west side: Exit 1 into downtown
-			{ x = 560, z = -1160 }, -- north side: on-ramp from downtown
-			{ x = 560, z = -440 }, -- east side: Exit 2 into downtown
-			{ x = -60, z = -440, r = 100 }, -- south side: on-ramp from downtown
-			{ x = -60, z = 250, h = 28, r = 120 }, -- climb, then fly over the start of the road
-			{ x = -300, z = 250, h = 28, f = "bridge" },
-			{ x = -650, z = 250, h = 28 },
-			{ x = -1200, z = 250, h = 0 },
-			{ x = -1200, z = -250, f = "tunnel" },
-			{ x = -1200, z = -750 },
-			{ x = -1200, z = -950 },
-		},
+		points = points,
+		loop = if deadEnd then nil else true,
 	})
 	-- Exits and on-ramps: one per side, each a short one-lane ramp along the highway's right
 	-- shoulder (downtown is always on the right) that curves off to a street corner. Ramps start or
@@ -281,7 +347,8 @@ local function cityMap(): Map
 end
 
 RoadLayout.Maps = {
-	City = cityMap(),
+	City = cityMap(false),
+	CityDeadEnd = cityMap(true), -- the road before it was closed into a loop
 	Winding = { roads = { { name = "DemoRoad", kind = "highway", lanes = 4, main = true, pieces = Winding } } },
 	Straight = { roads = { { name = "DemoHighway", kind = "highway", lanes = 4, main = true, pieces = Straight } } },
 } :: { [string]: Map }
@@ -302,13 +369,25 @@ end
 -- `origin` is where the road starts, at ground level; `headingDegrees` 0 = the road starts toward
 -- -Z; `startHeight` is the road's height above the ground at its start (piece heights are above
 -- the ground too).
-function RoadLayout.sample(pieces: { Piece }, origin: Vector3, headingDegrees: number?, step: number?, startHeight: number?): { Sample }
+-- `loop`: the pieces are meant to come back to where they start. If they do (to within the
+-- rounding of the arcs), the last piece is nudged so the last sample IS the first one, and the
+-- second result is true. If they don't, it warns and the road is sampled as an open one.
+function RoadLayout.sample(
+	pieces: { Piece },
+	origin: Vector3,
+	headingDegrees: number?,
+	step: number?,
+	startHeight: number?,
+	loop: boolean?
+): ({ Sample }, boolean)
 	local stepLength = step or 12
 	local heading = 0 -- built facing -Z, then rotated by headingDegrees below
 	local x, z, height, s = 0, 0, startHeight or 0, 0
 	local raw = { { x = x, z = z, height = height, s = s, feature = nil :: string? } }
 
+	local lastStart = 1 -- index in raw where the last piece starts (for closing a loop)
 	for _, piece in pieces do
+		lastStart = #raw
 		local turn = 0
 		local length: number
 		if piece.kind == "curve" then
@@ -335,6 +414,30 @@ function RoadLayout.sample(pieces: { Piece }, origin: Vector3, headingDegrees: n
 		height = toHeight
 	end
 
+	local closed = false
+	if loop then
+		local first, last = raw[1], raw[#raw]
+		local ex, ez, eh = last.x - first.x, last.z - first.z, last.height - first.height
+		if math.sqrt(ex * ex + ez * ez) > 2 or math.abs(eh) > 0.5 then
+			warn(string.format("[RoadRage] RoadLayout: loop doesn't close (%.1f studs apart); built as an open road", math.sqrt(ex * ex + ez * ez)))
+		else
+			-- Spread the arc-rounding error (0.19 studs on City) over the last piece only, so every
+			-- sample before it is exactly what an open road gets.
+			local s0 = raw[lastStart].s
+			local span = math.max(last.s - s0, 1e-6)
+			for i = lastStart + 1, #raw do
+				local k = (raw[i].s - s0) / span
+				raw[i].x -= ex * k
+				raw[i].z -= ez * k
+				raw[i].height -= eh * k
+			end
+			-- Exactly the first sample, not merely close to it: every lane's last waypoint must land
+			-- on its first.
+			last.x, last.z, last.height = first.x, first.z, first.height
+			closed = true
+		end
+	end
+
 	local samples: { Sample } = {}
 	for i, r in raw do
 		samples[i] = {
@@ -353,9 +456,12 @@ function RoadLayout.sample(pieces: { Piece }, origin: Vector3, headingDegrees: n
 			sample.position = origin + rotation:VectorToWorldSpace(sample.position - origin)
 		end
 	end
+	-- On a closed loop the first and last samples are one point: both look from the sample before
+	-- the seam to the one after it, so they get the same forward and right.
+	local n = #samples
 	for i, sample in samples do
-		local a = samples[math.max(1, i - 1)].position
-		local b = samples[math.min(#samples, i + 1)].position
+		local a = samples[if closed and i == 1 then n - 1 else math.max(1, i - 1)].position
+		local b = samples[if closed and i == n then 2 else math.min(n, i + 1)].position
 		local forward = b - a
 		if forward.Magnitude > 1e-3 then
 			sample.forward = forward.Unit
@@ -365,7 +471,7 @@ function RoadLayout.sample(pieces: { Piece }, origin: Vector3, headingDegrees: n
 			sample.right = right.Unit
 		end
 	end
-	return samples
+	return samples, closed
 end
 
 return RoadLayout

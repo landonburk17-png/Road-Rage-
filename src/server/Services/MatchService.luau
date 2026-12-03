@@ -3,8 +3,9 @@
 
 	Flip the 🔍 toggle and you're in the queue. The server pairs you with another driver who is also
 	looking, and then the TRAFFIC brings you together:
-	  - Close by (Config.Match.DriveUpRange along the road): the NPCs between you pull aside, the
-	    cars ahead of the driver in front are held to a crawl, and the one behind drives up.
+	  - Close by (Config.Match.DriveUpRange along the road, the short way round a loop): the NPCs
+	    between you pull aside, the cars ahead of the driver in front are held to a crawl, and the
+	    one behind drives up.
 	  - Far apart, on another road, or not on the road yet: the jam shuffles one of you in right
 	    beside the other (the same landing as joining the jam).
 	Once you're side by side it's a normal jam pairing (neighbours card, voice, quick chat, snacks,
@@ -46,6 +47,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("RoadRage")
 local Config = require(Shared:WaitForChild("Config"))
+local LaneMath = require(Shared:WaitForChild("LaneMath")) -- gaps on a loop road are measured the short way round
 local Remotes = require(Shared:WaitForChild("Remotes"))
 local JamService = require(script.Parent:WaitForChild("JamService"))
 local GarageService = require(script.Parent:WaitForChild("GarageService")) -- collection stats (car unlocks)
@@ -112,7 +114,7 @@ local function areNeighbors(a: Player, b: Player): boolean
 end
 
 -- Where `other` is compared to `player`, in lane distance:
--- { sameRoad, gap (+ = other is ahead), laneOffset (+ = other is further right), track, otherTrack, otherRoot }
+-- { sameRoad, gap (+ = other is ahead, by the short way round a loop), laneOffset (+ = other is further right), track, otherTrack, otherRoot }
 local function geometry(player: Player, other: Player)
 	local track, otherTrack = TrafficService.getTrack(player), TrafficService.getTrack(other)
 	local _, otherRoot = VehicleService.getVehicle(other)
@@ -122,7 +124,9 @@ local function geometry(player: Player, other: Player)
 	return {
 		sameRoad = true,
 		-- Every lane of a road shares one distance axis, so the two are comparable on a curve too.
-		gap = otherTrack.s - track.s,
+		-- On a loop it is the signed shorter arc, so two drivers either side of the seam are close
+		-- and the one behind on that arc is the chaser.
+		gap = LaneMath.delta(track.lane.path, track.s, otherTrack.s), -- + = other is ahead by the short way round
 		laneOffset = otherTrack.lane.index - track.lane.index,
 		track = track,
 		otherTrack = otherTrack,
@@ -218,7 +222,7 @@ local function shuffle(match, g, now: number)
 		aFirst = false -- b isn't on the road: b moves
 	elseif g.sameRoad and g.gap < 0 then
 		aFirst = false -- b is behind a: b moves up
-	elseif not g.sameRoad and sameJam and bS < aS then
+	elseif not g.sameRoad and sameJam and LaneMath.delta(aRoad, aS, bS) < 0 then
 		aFirst = false -- the same, with one of them off the jam's lanes
 	end
 	-- Never lift someone past a paid roadblock, train or convoy: a match isn't a free counter to a
@@ -665,7 +669,7 @@ function MatchService.getState(player: Player)
 		name = other.DisplayName,
 		mic = JamService.hasMic(other) and JamService.hasMic(player), -- voice works between you two
 		car = g.otherRoot, -- for the 💬 marker (nil on the client if that car isn't streamed in)
-		gap = if g.sameRoad then math.floor(g.gap + 0.5) else nil, -- studs along the road, + = they're ahead
+		gap = if g.sameRoad then math.floor(g.gap + 0.5) else nil, -- studs along the road (the short way round a loop), + = they're ahead
 		laneOffset = if g.sameRoad then g.laneOffset else nil, -- lanes over, + = to your right
 		driveUp = canDriveUp(match, g, now), -- the lane is parting (false = the traffic shuffles you together)
 		seconds = if match.togetherAt then math.floor(now - match.togetherAt) else 0,
