@@ -178,15 +178,16 @@ end
 
 -- Marks the bodywork. With no names to go by: the colour that covers the most of the car, leaning
 -- toward a real colour over grey (a blue car's panels beat its black tyres and grey underside).
-local function markPaint(parts: { { source: BasePart, copy: BasePart } }, source: Instance, entry)
+local function markPaint(parts: { { source: BasePart, copy: BasePart } }, entry)
 	if entry.keepColors then
 		return
 	end
 	local found = false
 	for _, pair in parts do
-		if entry.accent and named(pair.source, source, entry.accent) then
+		-- By the part's own name: Roblox's vehicles keep every panel in a model called "Body".
+		if entry.accent and matches(pair.source.Name, entry.accent) then
 			pair.copy:SetAttribute("Role", "accent")
-		elseif entry.paint and named(pair.source, source, entry.paint) then
+		elseif entry.paint and matches(pair.source.Name, entry.paint) then
 			pair.copy:SetAttribute("Role", "paint")
 			found = true
 		end
@@ -220,7 +221,7 @@ local function markPaint(parts: { { source: BasePart, copy: BasePart } }, source
 			end
 			group.area += area
 			table.insert(group.list, copy)
-			if named(pair.source, source, PAINT_NAMES) then
+			if matches(pair.source.Name, PAINT_NAMES) then
 				group.named += area
 			end
 		end
@@ -305,7 +306,7 @@ local function prepare(key: string, whole: Instance, entry, fitLength: number, f
 			table.insert(pairsMade, { source = part, copy = copy })
 		end
 	end
-	markPaint(pairsMade, source, entry)
+	markPaint(pairsMade, entry)
 	template:SetAttribute("Length", size.Z * scale)
 	template:SetAttribute("Width", size.X * scale)
 	template:SetAttribute("Height", size.Y * scale + lift) -- the roof, over the chassis centre

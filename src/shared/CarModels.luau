@@ -62,8 +62,10 @@ local CarModels = {
 	-- By body style (CarCatalog `body`): every car on that body gets the model, in its own colours.
 	Bodies = {
 		Coupe = { asset = 6433323089, pick = "red", drop = RIG, paint = { "^body$", "^bumper$", "^left_door$", "^right_door$" } }, -- Sports Car
+		Super = { asset = 6433330180, pick = "blue", drop = RIG, paint = { "^l_door$", "^r_door$", "^bumper$", "^fenders$", "^hood_scoop$", "^roof$", "^trunk$" }, accent = { "_wheel_trim$" } }, -- Supercar
 		Taxi = { asset = 6418239833, pick = "orange", drop = RIG, paint = { "_door$", "_fender$", "_bumper$", "^hood$", "^roof$" } }, -- Sedan
-		Offroad = { asset = 6418234850, pick = "blue", drop = RIG, paint = { "_door$", "^bumper$", "^fenders$", "^hood$", "^roof$", "^trunk$" } }, -- SUV
+		Wagon = { asset = 6418234850, pick = "blue", drop = RIG, paint = { "_door$", "^bumper$", "^fenders$", "^hood$", "^roof$", "^trunk$" } }, -- SUV
+		Offroad = { asset = 6418221666, pick = "pink", drop = RIG, paint = { "_door$", "_fender$", "^rear_fender$", "^hood$" } }, -- Light Utility Vehicle
 		Pickup = { asset = 6418225759, pick = "white", drop = RIG, paint = { "_door$", "_door_mirror_frame$", "_fender$", "^body$", "^roof$" }, accent = { "^trim_red$" } }, -- Pickup Truck
 		Van = { asset = 6433316269, pick = "white", drop = RIG, paint = { "^l_door$", "^r_door$", "^roof_hood$", "^sides$" } }, -- Van
 		Buggy = { asset = 6433272094, drop = RIG, paint = { "^fender_front$", "^fender_rear$" } }, -- Dune Buggy

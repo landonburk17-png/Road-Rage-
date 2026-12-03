@@ -108,7 +108,16 @@ Each body is built from Roblox parts (boxes, wedges, cylinders, balls): 44 body 
 
 - **Designing without Studio.** `tools/car-preview/designs.js` is the source for every body. `node tools/car-preview/build.js` writes `src/shared/CarBlueprints.luau`; `node tools/car-preview/preview.js` renders every catalog car to `tools/car-preview/out/sheet-N.png` (setup once: `cd tools/car-preview && npm install --ignore-scripts`). The preview shows shape and colour. It does not show Roblox lighting, reflections or neon glow.
 - **What parts cannot do:** curved panels, real wheel arches, decals and smooth reflections. Finishes (Gloss, Metallic, Pearl, Chrome, Gold) are `Reflectance` values on SmoothPlastic in `CarBody.luau` and need a look in Studio.
-- **The next step up** is real meshes. `CarBody.build` is the only place that makes a body, so a catalog row could point at a mesh model instead of a blueprint without touching the collection. Meshes live in the place file, not in this repo, so that step needs Studio open.
+
+### Real car models
+
+A body can be a real mesh model instead of parts. `src/shared/CarModels.luau` lists which model dresses which body style (or one car), and the part-built body stays as the fallback, the collision box and the preview.
+
+- **How it works.** At server start `Services/CarModelLoader` takes each source model, copies only its visible parts and textures (scripts, seats, sounds, constraints and GUIs are never copied and the source is never put into the game), turns it nose-forward, scales it to the car's footprint, puts the wheels on the road and marks the bodywork. The result goes to `ReplicatedStorage.RoadRageCarModels`, and `CarBody.build` clones it for cars on the road and for the book's thumbnails, painting the marked panels in the car's own colour and finish. A model that fails to load or has more than `Config.Collection.Models.MaxParts` visible parts is skipped with a warning.
+- **Roblox's own vehicles load by id, with nothing to do in Studio.** `InsertService:LoadAsset` only loads models made by Roblox or owned by the game's owner (someone else's free model fails with "not authorized"; checked in Studio on 2026-12-03). Roblox's 2021 drivable set is used for eight body styles: Sports Car (Coupe), Supercar (Super), Sedan (Taxi), SUV (Wagon), Light Utility Vehicle (Offroad), Pickup Truck, Van and Dune Buggy. They are 23 to 46 mesh parts each with plain-coloured panels, so every car keeps its own paint. They are Roblox-made library assets, which this project's rules allow.
+- **A Creator Store model by someone else** has to be in the place: insert it in Studio, put it in `ServerStorage.RoadRageCarModelSources`, name it like the body style or the car id, and save the place. The loader treats it like any other source. Add an entry in `CarModels.luau` only if it needs help (`yaw` when it faces the wrong way, `paint` to name its panels, `drop` to leave parts out, `keepColors` for a model that is one textured mesh). Before using one, check that it names no real car brand and that its listing allows use in a game.
+- **Switch:** `Config.Collection.Models.Enabled = false` puts every car back on its part-built body.
+- **What stays part-built** until a model is chosen: the hatchback, bus, limo, muscle cars, hot rods, rocket car, monster truck, tow truck, semi, ice-cream truck and derby car.
 
 ## Add or change a car
 
