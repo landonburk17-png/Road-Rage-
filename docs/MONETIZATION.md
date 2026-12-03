@@ -4,7 +4,7 @@ The pitch is pay-to-get-ahead and pay-to-sabotage. That can turn into a pay-to-b
 
 ## Principles
 
-1. **Everything has an earnable path.** Every item has a `cashPrice` that comes from commutes. Robux skips the grind. Paying is never the only way.
+1. **Everything has an earnable path.** Every item has a `cashPrice` that comes from jam pay (playtime). Robux skips the grind. Paying is never the only way.
 2. **Counterplay always exists.** Insurance blocks *and reflects*. Every victim gets a free revenge for 60 seconds. Victims gain rage (power) when they're hit.
 3. **No one gets farmed.** Per-target immunity (10 s after a hit), a cap of 4 hits per target per minute, new-player protection (45 s), and per-buyer cooldowns.
    - The jam's 💦 water balloon (`Config.Window`) is a free prank, not a shop item, so it keeps its **own** counters (12 s immunity, 3 per target per minute, new-player protection, 10 s after joining the jam) and never counts toward the sabotage ones. Otherwise a friend could splash you to make you immune to a paid sabotage. Its counterplay is the window, Tune out and a free balloon back that the thrower can't dodge (it ignores the thrower's protection, window and per-minute cap, so being splashed by a friend can't make an attacker immune to it).
@@ -39,7 +39,7 @@ The pitch is pay-to-get-ahead and pay-to-sabotage. That can turn into a pay-to-b
 
 \* Ported from Road_Rage_V2's CHAOS menu. Hidden until `Config.Economy.Unified` is on (see "Merging the two economies" below). Old CHAOS Spin is the existing Oil Slick.
 
-A commute pays about 100-400 cash, so the cheap sabotages cost about one commute. Tune it in `Config.Commute` and the catalog.
+Jam pay gives 20 💢 a minute you actually play, 30 next to another player, so the cheap sabotages cost a few minutes in the jam. Tune it in `Config.JamPay` and the catalog.
 
 **Shop copy rule:** every blockable item shows "🛡️ Insurance can block & reflect this." (the shop adds it automatically). Product descriptions in Creator Hub should say the same. Buyers must know a sabotage can bounce back.
 
@@ -72,7 +72,7 @@ Road_Rage_V2 has its own cash, CHAOS menu and ProcessReceipt. The add-on has the
 
 | Pass | Why it sells | Fairness note |
 |---|---|---|
-| **VIP Commuter** | 2x cash, 1 free Insurance per run, gold plate, VIP chat tag | Grind speed, not power |
+| **VIP Commuter** | 2x cash, 1 free Insurance a day, gold plate, VIP chat tag | Grind speed, not power |
 | **Horn Pack** | Air horn, goat scream, train horn, "La Cucaracha" (audio you own) | Pure cosmetic, very clip-able |
 | **Megaphone** | Your voice carries further (range, **not** volume) | Voice users only; cap loudness |
 | **Car packs** | Monster truck, school bus, ice cream truck skins | Keep car stats close so it isn't pay-to-win |

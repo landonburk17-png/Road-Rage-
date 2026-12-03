@@ -440,10 +440,9 @@ local function startRun(player: Player, road, s: number, now: number)
 	return run
 end
 
--- Is this driver free to pass the jam right now: racing a commute or with their traffic wall open
--- (DRIVE AWAY, Rage Mode, a Siren, a Nitro, a match), or moved by the server since the run was last
--- checked (a match shuffle, a Helicopter, a send-back; not an unstick, which leaves them where they
--- were)? Then their allowance just moves up to them.
+-- Is this driver free to pass the jam right now: with their traffic wall open (DRIVE AWAY, Rage
+-- Mode, a Siren, a Nitro, a match), or moved by the server since the run was last checked (a match
+-- shuffle, a Helicopter, a send-back; not an unstick, which leaves them where they were)? Then their allowance just moves up to them.
 local function freeToPass(player: Player, run, now: number): boolean
 	return TrafficService.isWallOpen(player) or VehicleService.secondsSinceRelocation(player) <= now - run.at
 end

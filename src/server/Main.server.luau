@@ -19,12 +19,11 @@ local ORDER = {
 	"TrafficService",
 	"CityService",
 	"RageService",
-	"CommuteService",
 	"SabotageService",
 	"JamService",
 	"MatchService",
 	"AutoDriveService",
-	"LobbyService",
+	"JamPayService",
 	"StateService",
 }
 

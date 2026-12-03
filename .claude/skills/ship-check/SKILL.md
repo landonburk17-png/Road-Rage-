@@ -17,7 +17,7 @@ Run the `roblox-compliance` subagent on the repo, then go through this list. Mar
 - [ ] The Maturity & Compliance questionnaire reflects the voice and social features.
 
 **Quality**
-- [ ] `/playtest` is clean: no `[RoadRage]` errors, NPCs spawn and despawn, a commute starts and finishes, a cash purchase works.
+- [ ] `/playtest` is clean: no `[RoadRage]` errors, NPCs spawn and despawn, jam pay lands after a minute of play, a cash purchase works.
 - [ ] `Config.Debug = false`; `Config.Demo.BuildIfMissing` is right for the live map.
 - [ ] Mobile: HUD buttons are usable (Device Simulator, via the `rbx-device-simulator-lua` Roblox skill).
 - [ ] Performance: NPC count stays at or below `Config.Traffic.MaxCarsHard`, and server frame time is healthy (`rbx-perf-profiling` skill if unsure).

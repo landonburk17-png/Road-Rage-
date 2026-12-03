@@ -93,7 +93,7 @@ export type RoadSpec = {
 	name: string,
 	kind: "highway" | "ramp" | "street",
 	lanes: number?, -- highways and ramps (a street is always one lane each way)
-	main: boolean?, -- the jam road: commutes, auto-join, standstills
+	main: boolean?, -- the jam road: auto-join, matches, standstills
 	speedLimit: number?,
 	points: { Point }?,
 	pieces: { Piece }?, -- instead of points: start + heading + pieces

@@ -3,7 +3,7 @@
 A heavy-traffic, rage-inducing, voice-chat driving game for Roblox, set up as a **Claude project** so most of it can be built by AI.
 
 - 🚦 **Traffic that hates you.** Eleven NPC driver personalities (brake checkers, Sunday drivers, merge monsters...) running on a real traffic simulation.
-- ⏱️ **The commute.** Clock in before 9:00 AM and race everyone in the server to the exit.
+- 🚗 **The jam is the game.** Bumper-to-bumper traffic boxes you in next to other players. Talk, honk, trade snacks, or drive away. Every minute you play pays 💢 cash, more next to someone.
 - 😈 **Sabotage shop.** 16 items, bought with earned cash or Robux. Insurance reflects attacks, and every victim gets a free revenge.
 - 🤬 **Rage meter.** Honking, yelling into your mic and getting wrecked fill it. Rage Mode launches cars out of your way.
 - 🎙️ **Voice.** Proximity voice in cars plus yell-to-rage, and every voice feature has a non-voice equivalent.
@@ -16,7 +16,7 @@ A heavy-traffic, rage-inducing, voice-chat driving game for Roblox, set up as a 
 1. Install [Rojo](https://rojo.space) (for example `rokit add rojo-rbx/rojo`) and the Rojo Studio plugin.
 2. For the V2 place, run `rojo serve` in this folder. This syncs both driving-game scripts from `host/` and the add-on. For a baseplate or an unrelated driving host, use `rojo serve addon.project.json`.
 3. In Studio, open your driving game (or a fresh Baseplate), then Rojo plugin → **Connect**.
-4. Press **Play**. If there are no roads set up yet, a demo highway is built at `(2500, 1, 0)`. Sit in any car with a VehicleSeat and press **START COMMUTE**.
+4. Press **Play**. If there are no roads set up yet, a demo highway is built at `(2500, 1, 0)`. Sit in any car with a VehicleSeat and you're dropped into the jam.
 
 ### Option B: Claude + the Roblox Studio MCP (no Rojo)
 Open your place in Studio, then ask Claude in this folder to *"install the game into Studio"*. It uses the `/install-to-studio` skill and confirms the place before changing anything.
@@ -49,8 +49,6 @@ Workspace
     │       │   ├── 2 (Part)
     │       │   └── ...
     │       └── Lane2, Lane3 ...
-    ├── StartLine (Part)                   ← where the commute timer starts (optional)
-    └── FinishLine (Part)                  ← where it stops (optional)
 ```
 
 - Put a waypoint every 50-100 studs on straights and every 10-20 studs through curves. Lanes in the same road should run parallel.
@@ -60,7 +58,7 @@ Workspace
 - Traffic flows from waypoint 1 to N. For a two-way road, make two roads, one per direction.
 - Several connected roads (what the City map writes, all optional road attributes):
   - `Kind`: `Highway` (default, where the jam is), `Ramp` or `Street` (downtown: lighter traffic, no jam).
-  - `Main = true` on the jam road (commutes, joining, standstills). `Config.Map.MainRoadName` overrides it.
+  - `Main = true` on the jam road (joining, matches, standstills). `Config.Map.MainRoadName` overrides it.
   - `Next` (a road name): NPCs reaching the end of this road carry on onto it. `NextLane = "right"` or `"left"` picks the lane they merge into. A `Street` without `Next` carries on, or turns onto whichever street or on-ramp starts where it ends (never left across oncoming traffic). The City map splits every street at each crossing (`A200-1_N` is avenue A200's first block, northbound), so every intersection is a road end.
   - `Signals` (for example `183:NS;383:NS`): stop lines at those distances, each following a traffic light group. `CityService` runs the lights, and lights `Signal` models with a `SignalGroup` attribute in `Workspace.RoadRage.CitySignals` (the lamps are parts named `Red`, `Amber` and `Green`, direct children of the model).
   - `Gate` (a distance): a boom gate closes this road (an exit into downtown) until `CityService.openExit` lifts it. Put the gate Model (attribute `Road` = the road's name) in `Workspace.RoadRage.ExitGates`. An invisible `Block` part across the road is what stops cars; `Arm` (long along X, hinged at its +X end by the post) and `Board` are the picture. Anyone who reaches a downtown road without coming through an open gate is put back in the jam.
@@ -102,7 +100,7 @@ The repo is [landonburk17-png/Road-Rage-](https://github.com/landonburk17-png/Ro
 CLAUDE.md                   ← Claude's project brain (rules, architecture, workflow)
 docs/                       ← design, monetization, viral playbook, voice
 src/shared/                 ← Config, LaneMath, DriverPersonalities, SabotageCatalog, Remotes
-src/server/                 ← Main + Services (Traffic, Commute, Sabotage, Rage, Data, State...)
+src/server/                 ← Main + Services (Traffic, Jam, Match, JamPay, Sabotage, Rage, Data, State...)
 src/client/                 ← Main + Controllers (HUD, Shop, Effects, Input, VoiceRage, TrafficVisuals)
 .claude/skills/             ← /add-sabotage /add-npc-driver /install-to-studio /playtest /ship-check
 .claude/agents/             ← luau-reviewer, roblox-compliance

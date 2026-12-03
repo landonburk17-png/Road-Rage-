@@ -15,26 +15,26 @@
 | 🚂 Freight Train when everyone's bunched up | Shared suffering; the whole lobby screams together |
 | 🚛 Truck Wall across every lane | "Are you KIDDING me" |
 | 😈 Getting brake-checked by an NPC | Relatable real-world rage |
-| 🤡 Clown Horn during a serious race | Humiliation comedy |
+| 🤡 Clown Horn during a serious moment | Humiliation comedy |
 
 ### Build next (highest leverage first)
 1. **Share prompts at peak moments.** After a reflect, a Car Swap, or a PB, use `CaptureService` (screenshot, or video capture via `StartVideoCaptureAsync` where available) and `PromptShareCapture`. Shared captures carry an **invite link to your experience**, so every share is a free ad. Check the current API on create.roblox.com first; it has changed over time.
 2. **Instant replay banner.** When you get sabotaged, show "REPLAY?" for 3 s with the attacker's name. That's the moment people hit record.
 3. **Window-to-window rage cam.** When two players are side by side, offer a split view of the other driver's avatar. Roblox avatars can mirror real facial expressions with camera input (opt-in), so you get **real rage faces through the windshield.** Content gold.
 4. **Server-wide "THE TRAIN IS COMING" countdowns.** Shared anticipation is a magnet for streamers.
-5. **Leaderboard boards in the world:** "Most Sabotaged Today," "Fastest Commute," "Loudest Rager." Getting on a board is a reason to post.
+5. **Leaderboard boards in the world:** "Most Sabotaged Today," "Most Chat Partners," "Loudest Rager." Getting on a board is a reason to post.
 
 ## 2. What the Roblox algorithm rewards
 
 Roblox's recommendations lean on engagement signals. In practice that means:
-- **Play-through (did they stay past the first minutes?)** → the first 60 seconds in `GAME_DESIGN.md#first-time-user-experience`: in a car within 10 s, first honk within 30 s, first sabotage within 60 s (free starter tokens), first commute under 3 min.
+- **Play-through (did they stay past the first minutes?)** → the first 60 seconds in `GAME_DESIGN.md#first-time-user-experience`: in a car within 10 s, first honk within 30 s, first sabotage within 60 s (free starter tokens) and a first jam pay toast within the first minute.
 - **Session length and return rate** → "one more run" loops, daily rewards (built), rivals, weekly events.
 - **Playing with friends** → a social game like this should push invites hard:
   - `SocialService:PromptGameInvite` button: **"Invite a friend to sabotage 😈"** (the shop already says this when the server is empty).
   - Party bonus: +25% cash when commuting with a friend, plus a free Grandma Convoy token to use *on that friend*.
 - **Spending** → the fair monetization in `MONETIZATION.md` (cheap impulse items, everything earnable).
 
-**Measure it.** Instrument funnel events with `AnalyticsService` (the Roblox Studio MCP has an `rbx-instrument-analytics` skill): joined → got in a car → started a commute → first honk → first sabotage → finished a commute → second commute. Fix the biggest drop first.
+**Measure it.** Instrument funnel events with `AnalyticsService` (the Roblox Studio MCP has an `rbx-instrument-analytics` skill): joined → got in a car → joined the jam → first honk → first chat partner → first sabotage → first jam pay → stayed 10 minutes. Fix the biggest drop first.
 
 ## 3. Your Creator Hub storefront
 - **Icon:** one huge angry face behind a steering wheel, red and yellow, readable at 50px.
@@ -47,7 +47,7 @@ Roblox's recommendations lean on engagement signals. In practice that means:
 - **Weekly updates.** Ship something visible every week: a new NPC, a new sabotage, a new map. Put it in the title tag.
 - **Scheduled "MEGA RUSH HOUR"** (e.g. Saturdays): traffic x2, double cash, an exclusive horn. Create it as a Roblox **Experience Event** so players can RSVP and get notified.
 - **"Admin Rush Hour" live events.** Devs join and trigger chaos across *all* servers through `MessagingService`: meteor showers of traffic cones, everyone's horn becomes a goat, 50 Truck Walls at once. Live "admin abuse" events were among the biggest concurrency spikes of 2025's top Roblox games. Build a dev-only command panel for this early.
-- **Experience notifications (opt-in):** "🏁 Your rival Alex just beat your commute time." "🚂 Mega Rush Hour starts in 10 minutes."
+- **Experience notifications (opt-in):** "🚗 Your jam buddy Alex is online." "🚂 Mega Rush Hour starts in 10 minutes."
 - **Limited-time maps:** Snow Day, School Zone, Monster Truck Monday.
 
 ## 5. Off-platform (TikTok / YouTube Shorts)

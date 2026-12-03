@@ -47,7 +47,6 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Shared = ReplicatedStorage:WaitForChild("RoadRage")
 local Config = require(Shared:WaitForChild("Config"))
 local Remotes = require(Shared:WaitForChild("Remotes"))
-local CommuteService = require(script.Parent:WaitForChild("CommuteService"))
 local JamService = require(script.Parent:WaitForChild("JamService"))
 local TrafficService = require(script.Parent:WaitForChild("TrafficService"))
 local VehicleService = require(script.Parent:WaitForChild("VehicleService"))
@@ -66,7 +65,7 @@ local avoid = {} -- [Player] = { [UserId] = os.clock() until which they aren't p
 local toggledAt = {} -- [Player] = os.clock() of their last toggle
 local skipReadyAt = {} -- [Player] = os.clock() when their next free skip is allowed
 local shuffleReadyAt = {} -- [Player] = os.clock() when the traffic may shuffle them again
-local noCarSince = {} -- [Player] = os.clock() a matched player lost their car / started a commute
+local noCarSince = {} -- [Player] = os.clock() a matched player lost their car
 
 local Effect = Remotes.event("Effect")
 local JamEvent = Remotes.event("JamEvent")
@@ -75,9 +74,9 @@ local function toast(player: Player, text: string)
 	Effect:FireClient(player, "Toast", { text = text })
 end
 
--- In a car and not racing: can be matched and moved.
+-- In a car: can be matched and moved.
 local function eligible(player: Player): boolean
-	return VehicleService.getVehicle(player) ~= nil and CommuteService.getRunInfo(player).state == "none"
+	return VehicleService.getVehicle(player) ~= nil
 end
 
 local function partnerOf(match, player: Player): Player
@@ -357,10 +356,6 @@ local function updateMatch(match, now: number)
 	for _, player in { a, b } do
 		if not player.Parent or not seeking[player] then
 			endMatch(match, "gone", player)
-			return
-		end
-		if CommuteService.getRunInfo(player).state ~= "none" then
-			endMatch(match, "gone", player) -- started a commute: racers are never matched or moved
 			return
 		end
 	end

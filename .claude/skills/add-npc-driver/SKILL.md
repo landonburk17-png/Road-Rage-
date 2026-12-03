@@ -18,4 +18,4 @@ description: Add or tune an annoying NPC driver personality (e.g. Rubbernecker, 
    Keep per-car state in the car table created in `spawnCar` and initialise it there. Stay O(cars) per step, and never create Instances every frame.
 4. **Keep weights sane.** All the annoying drivers together should stay at or below about half of traffic, or nothing stands out anymore.
 5. **Docs.** Add the driver to the cast table in `docs/GAME_DESIGN.md` and remove it from the backlog list.
-6. **Verify** with `/playtest`. Confirm it spawns (`Config.Debug = true` prints car counts), its name tag shows, and the quirk is visible within one commute.
+6. **Verify** with `/playtest`. Confirm it spawns (`Config.Debug = true` prints car counts), its name tag shows, and the quirk is visible within a few minutes in the jam.
