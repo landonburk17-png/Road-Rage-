@@ -13,55 +13,63 @@ local Catalog = require(RS:WaitForChild("RoadRage"):WaitForChild("CarCatalog"))
 -- Merged economy: CHAOS becomes SHOP (the add-on shop) and cash packs come from the add-on config.
 local economy=require(RS.RoadRage:WaitForChild("Config")).Economy;local unified=economy.Unified==true
 local GarageView = require(script.Parent:WaitForChild("RoadRage"):WaitForChild("Controllers"):WaitForChild("GarageView"))
+-- One look for every screen: the add-on's design system (colors, fonts, glass panels, screen scaling).
+local UI = require(script.Parent:WaitForChild("RoadRage"):WaitForChild("Controllers"):WaitForChild("UI"))
 local gui=Instance.new('ScreenGui');gui.Name='RoadRageHUD';gui.ResetOnSpawn=false;gui.IgnoreGuiInset=false;gui.Parent=p:WaitForChild('PlayerGui')
-local ink=Color3.fromRGB(18,23,31);local panelColor=Color3.fromRGB(28,35,45);local steel=Color3.fromRGB(45,54,67);local white=Color3.fromRGB(244,247,250);local muted=Color3.fromRGB(160,174,190);local gold=Color3.fromRGB(255,189,67);local red=Color3.fromRGB(233,73,65);local green=Color3.fromRGB(89,211,145)
+-- HUD pieces sit on a canvas laid out in design pixels and scaled to the screen as one piece (UI.canvas).
+local root=UI.canvas(gui)
+local T=UI.Colors;local ink=T.Panel;local panelColor=T.PanelLight;local steel=T.Steel;local white=T.Text;local muted=T.Muted;local gold=T.Accent;local red=T.Rage;local green=T.Cash
+local fonts={[Enum.Font.GothamBlack]=UI.Font,[Enum.Font.GothamBold]=UI.Font,[Enum.Font.GothamMedium]=UI.BodyFont}
 local function frame(parent,name,size,pos,c,r)
  local f=Instance.new('Frame');f.Name=name;f.Size=size;f.Position=pos;f.BackgroundColor3=c;f.BorderSizePixel=0;f.Parent=parent
- local corner=Instance.new('UICorner');corner.CornerRadius=UDim.new(0,r or 12);corner.Parent=f;return f
+ local corner=Instance.new('UICorner');corner.CornerRadius=UDim.new(0,r or UI.Radius.M);corner.Parent=f;return f
 end
 local function text(parent,name,txt,size,pos,fontSize,col,weight)
- local t=Instance.new('TextLabel');t.Name=name;t.Text=txt;t.Size=size;t.Position=pos;t.BackgroundTransparency=1;t.TextColor3=col or white;t.Font=weight or Enum.Font.GothamMedium;t.TextSize=fontSize;t.TextXAlignment=Enum.TextXAlignment.Left;t.Parent=parent;return t
+ local t=Instance.new('TextLabel');t.Name=name;t.Text=txt;t.Size=size;t.Position=pos;t.BackgroundTransparency=1;t.TextColor3=col or white;t.Font=fonts[weight or Enum.Font.GothamMedium] or UI.BodyFont;t.TextSize=fontSize;t.TextXAlignment=Enum.TextXAlignment.Left;t.Parent=parent;return t
 end
 local function button(parent,name,txt,size,pos,col,fn)
- local b=Instance.new('TextButton');b.Name=name;b.Text=txt;b.Size=size;b.Position=pos;b.BackgroundColor3=col or steel;b.TextColor3=white;b.Font=Enum.Font.GothamBold;b.TextSize=13;b.BorderSizePixel=0;b.AutoButtonColor=true;b.Parent=parent
- local c=Instance.new('UICorner');c.CornerRadius=UDim.new(0,8);c.Parent=b;b.Activated:Connect(fn);return b
+ local b=UI.button({Name=name,Text=txt,Size=size,Position=pos,BackgroundColor3=col or steel,TextScaled=false,TextSize=14,Parent=parent})
+ b:FindFirstChildOfClass('UICorner').CornerRadius=UDim.new(1,0);b.Activated:Connect(fn);return b
 end
-local function stroke(f) local s=Instance.new('UIStroke');s.Color=steel;s.Thickness=1;s.Parent=f end
-local header=frame(gui,'Brand',UDim2.fromOffset(218,62),UDim2.fromOffset(18,16),ink);stroke(header)
-text(header,'Title','ROAD RAGE',UDim2.fromOffset(190,31),UDim2.fromOffset(14,5),23,gold,Enum.Font.GothamBlack)
+-- Glass panel, its top edge tinted by what the panel is about.
+local accents={Brand=gold,Wallet=green,Dashboard=T.Good,Shop=gold}
+local function stroke(f) f.BackgroundTransparency=.12;UI.panel(f,accents[f.Name]) end
+local header=frame(root,'Brand',UDim2.fromOffset(218,62),UDim2.fromOffset(18,16),ink);stroke(header)
+local brandTitle=text(header,'Title','ROAD RAGE',UDim2.fromOffset(190,31),UDim2.fromOffset(14,6),28,gold,Enum.Font.GothamBlack);brandTitle.Font=UI.DisplayFont;UI.textStroke(brandTitle,2,0)
 text(header,'Subtitle','FREE ROAM  /  V2',UDim2.fromOffset(190,19),UDim2.fromOffset(15,35),11,muted)
-local wallet=frame(gui,'Wallet',UDim2.fromOffset(176,62),UDim2.new(1,-194,0,16),ink);stroke(wallet)
+local wallet=frame(root,'Wallet',UDim2.fromOffset(176,62),UDim2.new(1,-194,0,16),ink);stroke(wallet)
 text(wallet,'Caption','CASH BALANCE',UDim2.fromOffset(150,18),UDim2.fromOffset(13,7),10,muted)
-local cashText=text(wallet,'Value','$0',UDim2.fromOffset(150,30),UDim2.fromOffset(13,24),23,green,Enum.Font.GothamBold)
-local dock=frame(gui,'Dock',UDim2.fromOffset(360,54),UDim2.new(.5,-180,1,-72),ink);stroke(dock)
-local panel=frame(gui,'Shop',UDim2.fromOffset(308,374),UDim2.new(0,18,.5,-187),ink);stroke(panel);panel.Visible=false
-local title=text(panel,'Title','GARAGE',UDim2.new(1,-70,0,35),UDim2.fromOffset(15,8),20,gold,Enum.Font.GothamBlack)
+local cashText=text(wallet,'Value','$0',UDim2.fromOffset(150,30),UDim2.fromOffset(13,24),26,green,Enum.Font.GothamBold)
+local dock=frame(root,'Dock',UDim2.fromOffset(360,54),UDim2.new(.5,-180,1,-72),ink,27);stroke(dock)
+local panel=frame(root,'Shop',UDim2.fromOffset(308,374),UDim2.new(0,18,.5,-187),ink,UI.Radius.L);stroke(panel);panel.Visible=false
+local title=text(panel,'Title','GARAGE',UDim2.new(1,-70,0,35),UDim2.fromOffset(15,8),26,gold,Enum.Font.GothamBlack);title.Font=UI.DisplayFont;UI.textStroke(title,2,0)
 local sub=text(panel,'Hint','',UDim2.new(1,-28,0,28),UDim2.fromOffset(15,40),11,muted);sub.TextWrapped=true
 local scroll=Instance.new('ScrollingFrame');scroll.Size=UDim2.new(1,-24,1,-85);scroll.Position=UDim2.fromOffset(12,73);scroll.BackgroundTransparency=1;scroll.BorderSizePixel=0;scroll.ScrollBarThickness=4;scroll.ScrollBarImageColor3=gold;scroll.AutomaticCanvasSize=Enum.AutomaticSize.Y;scroll.CanvasSize=UDim2.new();scroll.Parent=panel
 local list=Instance.new('UIListLayout');list.Padding=UDim.new(0,7);list.SortOrder=Enum.SortOrder.LayoutOrder;list.Parent=scroll
-local dash=frame(gui,'Dashboard',UDim2.fromOffset(210,116),UDim2.new(1,-228,1,-138),ink);stroke(dash)
-local speedText=text(dash,'Speed','000',UDim2.fromOffset(125,49),UDim2.fromOffset(13,4),42,white,Enum.Font.GothamBlack)
+local dash=frame(root,'Dashboard',UDim2.fromOffset(210,116),UDim2.new(1,-228,1,-138),ink,UI.Radius.L);stroke(dash)
+local speedText=text(dash,'Speed','000',UDim2.fromOffset(125,49),UDim2.fromOffset(13,4),46,white,Enum.Font.GothamBlack)
 text(dash,'Unit','STUD/S',UDim2.fromOffset(64,23),UDim2.fromOffset(132,25),10,muted)
 local carText=text(dash,'Car','RUST BUCKET',UDim2.fromOffset(180,22),UDim2.fromOffset(14,53),12,gold,Enum.Font.GothamBold)
 local healthText=text(dash,'Health','INTEGRITY 100%',UDim2.fromOffset(180,16),UDim2.fromOffset(14,76),10,muted)
-local healthBg=frame(dash,'Health track',UDim2.fromOffset(182,6),UDim2.fromOffset(14,98),steel,3)
-local healthBar=frame(healthBg,'Health fill',UDim2.fromScale(1,1),UDim2.new(),green,3)
-local hint=text(gui,'Controls','WASD  DRIVE    H  HONK    C  CAMERA',UDim2.fromOffset(330,25),UDim2.new(0,18,1,-43),12,white);hint.TextStrokeTransparency=.5
-local toast=frame(gui,'Notice',UDim2.fromOffset(380,55),UDim2.new(.5,-190,0,88),ink);stroke(toast);toast.Visible=false
+local healthBg=frame(dash,'Health track',UDim2.fromOffset(182,7),UDim2.fromOffset(14,97),T.Ink,4);healthBg.BackgroundTransparency=.35
+local healthBar=frame(healthBg,'Health fill',UDim2.fromScale(1,1),UDim2.new(),green,4);UI.shade(.3).Parent=healthBar
+local hint=text(root,'Controls','WASD  DRIVE    H  HONK    C  CAMERA',UDim2.fromOffset(330,25),UDim2.new(0,18,1,-43),12,white);hint.TextStrokeTransparency=.5
+local toast=frame(root,'Notice',UDim2.fromOffset(380,55),UDim2.new(.5,-190,0,88),ink,UI.Radius.L);stroke(toast);toast.Visible=false
 local toastText=text(toast,'Text','',UDim2.new(1,-24,1,-12),UDim2.fromOffset(12,6),15,white,Enum.Font.GothamBold);toastText.TextWrapped=true;toastText.TextXAlignment=Enum.TextXAlignment.Center
-local alert=frame(gui,'Nuke',UDim2.fromOffset(380,106),UDim2.new(.5,-190,.23,0),Color3.fromRGB(100,29,30));alert.Visible=false
-local alertTitle=text(alert,'Title','SERVER NUKE INCOMING',UDim2.new(1,-20,0,32),UDim2.fromOffset(10,9),20,white,Enum.Font.GothamBlack);alertTitle.TextXAlignment=Enum.TextXAlignment.Center
-local countdown=text(alert,'Countdown','05',UDim2.new(1,-20,0,44),UDim2.fromOffset(10,45),36,gold,Enum.Font.GothamBlack);countdown.TextXAlignment=Enum.TextXAlignment.Center
-local respawn=text(gui,'Respawn','RESPAWNING VEHICLE...',UDim2.fromOffset(320,38),UDim2.new(.5,-160,.5,-19),22,white,Enum.Font.GothamBlack);respawn.TextXAlignment=Enum.TextXAlignment.Center;respawn.TextStrokeTransparency=.35;respawn.Visible=false
+local alert=frame(root,'Nuke',UDim2.fromOffset(380,106),UDim2.new(.5,-190,.23,0),UI.darken(red,.6),UI.Radius.L);alert.Visible=false;UI.pulse(UI.panel(alert,red),0,.8)
+local alertTitle=text(alert,'Title','SERVER NUKE INCOMING',UDim2.new(1,-20,0,32),UDim2.fromOffset(10,9),26,white,Enum.Font.GothamBlack);alertTitle.TextXAlignment=Enum.TextXAlignment.Center;alertTitle.Font=UI.DisplayFont;UI.textStroke(alertTitle,2,0)
+local countdown=text(alert,'Countdown','05',UDim2.new(1,-20,0,44),UDim2.fromOffset(10,45),40,gold,Enum.Font.GothamBlack);countdown.TextXAlignment=Enum.TextXAlignment.Center;countdown.Font=UI.DisplayFont;UI.textStroke(countdown,2,0)
+local respawn=text(root,'Respawn','RESPAWNING VEHICLE...',UDim2.fromOffset(360,40),UDim2.new(.5,-180,.5,-20),28,white,Enum.Font.GothamBlack);respawn.TextXAlignment=Enum.TextXAlignment.Center;respawn.Font=UI.DisplayFont;UI.textStroke(respawn,2.5,0);respawn.Visible=false
+hint.TextColor3=muted;UI.textStroke(hint,1.5,.3)
 local cash,owned,selected,hp=0,{},'Starter',100;local mode,target=nil,nil;local noticeId=0;local shake=0;local cameraMode=1
-local function flash(t) noticeId+=1;local id=noticeId;toastText.Text=t;toast.Visible=true;task.delay(3,function() if id==noticeId then toast.Visible=false end end) end
+local function flash(t) noticeId+=1;local id=noticeId;toastText.Text=t;UI.pop(toast,.9);task.delay(3,function() if id==noticeId then toast.Visible=false end end) end
 local function getCar(q) for _,m in ipairs(vehicles:GetChildren()) do if m:GetAttribute('DriverId')==q.UserId and m.PrimaryPart then return m end end end
 local function add(top,detail,action,fn,order)
- local row=frame(scroll,'Listing',UDim2.new(1,-5,0,61),UDim2.new(),panelColor,8)
+ local row=frame(scroll,'Listing',UDim2.new(1,-5,0,61),UDim2.new(),panelColor,UI.Radius.M);row.BackgroundTransparency=.2
  row.LayoutOrder = order or 0
  local t=text(row,'Name',top,UDim2.new(1,-85,0,23),UDim2.fromOffset(10,7),14,white,Enum.Font.GothamBold);t.TextTruncate=Enum.TextTruncate.AtEnd
  local d=text(row,'Details',detail,UDim2.new(1,-80,0,20),UDim2.fromOffset(10,31),10,muted);d.TextTruncate=Enum.TextTruncate.AtEnd
- button(row,'Action',action,UDim2.fromOffset(73,35),UDim2.new(1,-79,0,13),steel,fn)
+ button(row,'Action',action,UDim2.fromOffset(73,35),UDim2.new(1,-79,0,13),T.Blue,fn)
  return d
 end
 local refresh
@@ -108,10 +116,10 @@ remote.OnClientEvent:Connect(function(action,a,b,c,d,progress)
  elseif action=='horn' then local q=Players:GetPlayerByUserId(a);local m=q and getCar(q);local ownCar=getCar(p);if m and ownCar and q~=p and (m.PrimaryPart.Position-ownCar.PrimaryPart.Position).Magnitude<100 then flash(q.DisplayName..' honked!') end end
 end)
 local keys={};local function drive(action,state) keys[action]=state==Enum.UserInputState.Begin or state==Enum.UserInputState.Change;return Enum.ContextActionResult.Sink end
-for _,entry in ipairs({{'Forward',Enum.KeyCode.W,Enum.KeyCode.Up},{'Back',Enum.KeyCode.S,Enum.KeyCode.Down},{'Left',Enum.KeyCode.A,Enum.KeyCode.Left},{'Right',Enum.KeyCode.D,Enum.KeyCode.Right}}) do CAS:BindActionAtPriority(entry[1],drive,true,3000,entry[2],entry[3]);CAS:SetTitle(entry[1],entry[1]) end
+for _,entry in ipairs({{'Forward',Enum.KeyCode.W,Enum.KeyCode.Up},{'Back',Enum.KeyCode.S,Enum.KeyCode.Down},{'Left',Enum.KeyCode.A,Enum.KeyCode.Left},{'Right',Enum.KeyCode.D,Enum.KeyCode.Right}}) do CAS:BindActionAtPriority(entry[1],drive,not UI.isTouch,3000,entry[2],entry[3]);CAS:SetTitle(entry[1],entry[1]) end
 CAS:SetPosition('Forward',UDim2.new(0,70,1,-170));CAS:SetPosition('Back',UDim2.new(0,70,1,-90));CAS:SetPosition('Left',UDim2.new(0,0,1,-90));CAS:SetPosition('Right',UDim2.new(0,140,1,-90))
-CAS:BindAction('RageHorn',function(_,state) if state==Enum.UserInputState.Begin then remote:FireServer('horn');flash('HONK!') end;return Enum.ContextActionResult.Sink end,true,Enum.KeyCode.H);CAS:SetTitle('RageHorn','HONK')
-CAS:BindAction('RageCamera',function(_,state) if state==Enum.UserInputState.Begin then cameraMode=3-cameraMode end;return Enum.ContextActionResult.Sink end,true,Enum.KeyCode.C);CAS:SetTitle('RageCamera','CAM')
+CAS:BindAction('RageHorn',function(_,state) if state==Enum.UserInputState.Begin then remote:FireServer('horn');flash('HONK!') end;return Enum.ContextActionResult.Sink end,not UI.isTouch,Enum.KeyCode.H);CAS:SetTitle('RageHorn','HONK')
+CAS:BindAction('RageCamera',function(_,state) if state==Enum.UserInputState.Begin then cameraMode=3-cameraMode end;return Enum.ContextActionResult.Sink end,not UI.isTouch,Enum.KeyCode.C);CAS:SetTitle('RageCamera','CAM')
 CAS:SetPosition('RageHorn',UDim2.new(1,-95,1,-185));CAS:SetPosition('RageCamera',UDim2.new(1,-160,1,-185))
 CAS:BindActionAtPriority('NoJump',function() return Enum.ContextActionResult.Sink end,false,3000,Enum.PlayerActions.CharacterJump)
 UIS.WindowFocusReleased:Connect(function() table.clear(keys) end)
@@ -133,11 +141,46 @@ Run:BindToRenderStep('RageChaseCamera',Enum.RenderPriority.Camera.Value+1,functi
  shake*=math.exp(-dt*7);eye+=Vector3.new(math.sin(os.clock()*49),math.cos(os.clock()*57),0)*shake*.18
  local goal=CFrame.lookAt(eye,focus);if lastCar~=car or not cameraCF then cameraCF=goal else cameraCF=cameraCF:Lerp(goal,1-math.exp(-dt*9)) end;lastCar=car;cam.CFrame=cameraCF;cam.Focus=CFrame.new(focus);cam.FieldOfView=cam.FieldOfView+((69+math.min(speed/12,8))-cam.FieldOfView)*math.min(dt*5,1)
 end)
-local function responsive()
- local cam=workspace.CurrentCamera;if not cam then return end;local small=cam.ViewportSize.X<700
- local function scale(o,n) local s=o:FindFirstChildOfClass('UIScale') or Instance.new('UIScale');s.Scale=n;s.Parent=o end
- scale(header,small and .74 or 1);scale(wallet,small and .74 or 1);scale(panel,small and .85 or 1);scale(dock,small and .83 or 1);scale(dash,small and .75 or 1)
- dock.Position=UDim2.new(.5,small and -149 or -180,1,-72);wallet.Position=UDim2.new(1,small and -148 or -194,0,16);dash.Position=UDim2.new(1,small and -171 or -228,1,-138);hint.Visible=not small and not UIS.TouchEnabled
+-- Simple layout (UI.Hud, shared with the RoadRage add-on's HUD): the dock becomes the menu bar on
+-- the left, the dashboard a speed pill at the bottom, and the add-on's money pill shows this cash,
+-- so the brand, the wallet and the controls hint step aside. Phones get big gas, brake and steering
+-- buttons instead of ContextActionService's small ones (the add-on's round HONK blows this horn).
+local L=UI.Hud;local tile=L.menu.tile;local addon=require(RS.RoadRage:WaitForChild("Config"))
+header.Visible=false;wallet.Visible=false;hint.Visible=false
+-- Phones: two columns, so the menu stays clear of the steering buttons in the bottom-left corner.
+local columns=L.menu.columns
+dock.AnchorPoint=L.menu.anchor;dock.Position=L.menu.position;dock.Size=UDim2.fromOffset(columns*tile+(columns-1)*6+12,0);dock.AutomaticSize=Enum.AutomaticSize.Y
+dock:FindFirstChildOfClass('UICorner').CornerRadius=UDim.new(0,UI.Radius.L);UI.padding(6).Parent=dock
+UI.new('UIGridLayout',{CellSize=UDim2.fromOffset(tile,tile),CellPadding=UDim2.fromOffset(6,6),SortOrder=Enum.SortOrder.LayoutOrder,Parent=dock})
+local function openShop() mode=nil;refresh();local open=p:FindFirstChild('RoadRageOpenShop');if open then open:Fire() else flash('Shop is still loading...') end end
+if not unified then button(dock,'SHOP','SHOP',UDim2.fromOffset(tile,tile),UDim2.new(),T.Purple,openShop) end
+if UI.isTouch then button(dock,'CAM','CAM',UDim2.fromOffset(tile,tile),UDim2.new(),steel,function() cameraMode=3-cameraMode end) end
+local menu={{'GARAGE','🚗',steel},{'SHOP','💢',T.Purple,addon.Controls.Shop.Name},{'CHAOS','💥',T.Orange},{'CASH','💵',UI.darken(green,.4)},{'RESET','🔄',steel},{'CAM','📷',steel}}
+for order,item in ipairs(menu) do local b=dock:FindFirstChild(item[1]);if b then UI.dressTile(b,tile,item[2],item[1],item[4]);b.LayoutOrder=order;b.BackgroundColor3=item[3] end end
+panel.Position=UDim2.new(0,L.margin+dock.Size.X.Offset+12,.5,-187)
+toast.Position=UDim2.new(.5,-190,0,L.notice)
+local sp=L.speed.size;local small=UI.isTouch
+dash.AnchorPoint=L.speed.anchor;dash.Position=L.speed.position;dash.Size=UDim2.fromOffset(sp.X,sp.Y);dash:FindFirstChildOfClass('UICorner').CornerRadius=UDim.new(1,0)
+local right=small and 80 or 98;local barWidth=sp.X-right-18
+speedText.Position=UDim2.fromOffset(small and 14 or 18,0);speedText.Size=UDim2.new(0,right-20,1,0);speedText.TextSize=small and 28 or 36;speedText.Font=UI.NumberFont
+local unit=dash:FindFirstChild('Unit');if unit then unit.Position=UDim2.fromOffset(right,small and 6 or 8);unit.Size=UDim2.fromOffset(barWidth,small and 10 or 12);unit.TextSize=small and 9 or 10 end
+carText.Position=UDim2.fromOffset(right,small and 15 or 19);carText.Size=UDim2.fromOffset(barWidth,small and 15 or 18);carText.TextSize=small and 12 or 14;carText.TextTruncate=Enum.TextTruncate.AtEnd
+healthText.Visible=false;healthBg.Position=UDim2.fromOffset(right,small and 33 or 40);healthBg.Size=UDim2.fromOffset(barWidth,5)
+if UI.isTouch then
+ -- Hold to drive: each button keeps its key down until that same touch ends, wherever the finger goes.
+ local function pedal(slot,name,icon,action,color)
+  local a=UI.tile({name=name,icon=icon,caption=name,color=color,size=slot.size.X,anchor=slot.anchor,position=slot.position,parent=root})
+  local b=a.button;b.Size=UDim2.fromOffset(slot.size.X,slot.size.Y);b.AutoButtonColor=false;b.BackgroundTransparency=.15
+  local held=nil
+  b.InputBegan:Connect(function(input)
+   if input.UserInputType~=Enum.UserInputType.Touch and input.UserInputType~=Enum.UserInputType.MouseButton1 then return end
+   held=input;keys[action]=true;b.BackgroundTransparency=0
+   local c;c=input:GetPropertyChangedSignal('UserInputState'):Connect(function()
+    if input.UserInputState==Enum.UserInputState.End or input.UserInputState==Enum.UserInputState.Cancel then c:Disconnect();if held==input then held=nil;keys[action]=false;b.BackgroundTransparency=.15 end end
+   end)
+  end)
+ end
+ pedal(L.gas,'GAS','▲','Forward',UI.darken(green,.35));pedal(L.brake,'BRAKE','▼','Back',UI.darken(red,.3))
+ pedal(L.left,'LEFT','◀','Left',steel);pedal(L.right,'RIGHT','▶','Right',steel)
 end
-responsive();if workspace.CurrentCamera then workspace.CurrentCamera:GetPropertyChangedSignal('ViewportSize'):Connect(responsive) end
 remote:FireServer('sync')

@@ -588,4 +588,14 @@ Config.Sounds = {
 	TrainHorn = "",
 }
 
+-- Screen scaling for every HUD layer (UI.canvas in src/client/Controllers/UI.luau). Screens are
+-- designed at DesignHeight design pixels tall (TouchDesignHeight on phones, whose layout already
+-- uses bigger buttons) and scaled to the real screen within MinScale..MaxScale.
+Config.UI = {
+	DesignHeight = 760,
+	TouchDesignHeight = 400,
+	MinScale = 0.72,
+	MaxScale = 1.3,
+}
+
 return Config
