@@ -7,6 +7,10 @@ extended mostly by AI. Read this file first, then the doc for your task:
 - `docs/MONETIZATION.md`: the sabotage economy and its fairness rules
 - `docs/VIRAL_PLAYBOOK.md`: growth features and why they matter
 - `docs/VOICE_CHAT.md`: voice features, setup and platform limits
+- `docs/CONTRIBUTING.md`: setup on a contributor's own PC, and the collaboration rules every contributor follows (branches, small PRs, new files over shared ones, files that are off limits)
+- `docs/PHONE_AND_FIRST_PERSON.md`: the brief for the first-person camera and the in-car phone
+
+**Working on someone else's PC?** If this isn't the computer of Landon, the repo owner (`landonburk17-png`), read `docs/CONTRIBUTING.md` before changing anything and follow its rules.
 
 ## Design pillars (check every feature against these)
 1. **Traffic is the villain.** 2. **Every rival is a frenemy.** 3. **Rage is a resource.**
