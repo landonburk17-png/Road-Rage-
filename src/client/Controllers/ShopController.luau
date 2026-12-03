@@ -73,7 +73,7 @@ local function setTarget(value: any)
 	targetLabel.Text = "TARGET  ·  " .. text
 	-- Phones hide the target line, so the pick button itself names who you picked.
 	if targetButtons.Player then
-		targetButtons.Player.Text = if typeof(value) == "number" then "👤 " .. text .. " ▸" else "👤 Pick ▸"
+		targetButtons.Player.Text = if typeof(value) == "number" then "👤 " .. text else "👤 Pick"
 	end
 end
 
@@ -302,7 +302,8 @@ local function build()
 		Parent = panel,
 	})
 	UI.stroke(C.Cash, 1.5, 0.5).Parent = balanceLabel
-	local close = UI.button({ Text = "✕", AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -16, 0, 16), Size = UDim2.fromOffset(38, 38), TextScaled = false, TextSize = 20, BackgroundColor3 = C.Rage, Parent = panel })
+	-- A plain X: Roblox's fonts have no ✕ or ▸ glyph (they show as an empty box).
+	local close = UI.button({ Text = "X", AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -16, 0, 16), Size = UDim2.fromOffset(38, 38), TextScaled = false, TextSize = 20, Font = UI.DisplayFont, BackgroundColor3 = C.Rage, Parent = panel })
 	close:FindFirstChildOfClass("UICorner").CornerRadius = UDim.new(1, 0)
 	close.Activated:Connect(function()
 		Shop.close()
@@ -312,7 +313,7 @@ local function build()
 	targetRow = UI.new("Frame", { Position = UDim2.fromOffset(0, LAYOUT.target), Size = UDim2.new(1, 0, 0, LAYOUT.targetBar + LAYOUT.targetHeight), BackgroundTransparency = 1, Parent = panel })
 	targetLabel = UI.label({ Text = "", Position = UDim2.fromOffset(22, 0), Size = UDim2.new(1, -44, 0, 18), TextScaled = false, TextSize = 13, TextXAlignment = Enum.TextXAlignment.Left, Font = UI.BodyFont, TextColor3 = C.Muted, Visible = not UI.isTouch, Parent = targetRow })
 	local targetBar = segmented(targetRow, UDim2.fromOffset(18, LAYOUT.targetBar), LAYOUT.targetHeight)
-	for i, option in { { "Leader", "🏆 Leader" }, { "Ahead", "⬆️ Ahead" }, { "Behind", "⬇️ Behind" }, { "Player", "👤 Pick ▸" } } do
+	for i, option in { { "Leader", "🏆 Leader" }, { "Ahead", "⬆️ Ahead" }, { "Behind", "⬇️ Behind" }, { "Player", "👤 Pick" } } do
 		local key, text = option[1], option[2]
 		local button = segment(targetBar, text, 0.25, i)
 		targetButtons[key] = button
