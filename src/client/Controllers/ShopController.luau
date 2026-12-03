@@ -3,7 +3,6 @@
 	in game), a token (free), revenge (free) or Robux. The server re-checks everything.
 ]]
 
-local TweenService = game:GetService("TweenService")
 local MarketplaceService = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -42,8 +41,16 @@ local busy = false
 local pricesLoaded = false
 local category = "All"
 local categoryButtons = {}
-local list, balanceLabel, panelScale
-local KIND_COLORS = { Sabotage = C.Purple, Boost = C.Blue, Defense = Color3.fromRGB(0, 112, 108), Chaos = Color3.fromRGB(164, 65, 44) }
+local list, balanceLabel, backdrop
+local sections = {} -- [kind] = the grid frame holding that kind's cards
+local KIND_COLORS = { Sabotage = C.Purple, Boost = C.Blue, Defense = C.Teal, Chaos = C.Orange }
+-- Phones get a tighter header so more of the item grid fits on a short landscape screen.
+local LAYOUT = if UI.isTouch
+	then { title = 10, titleSize = 26, target = 50, targetBar = 0, targetHeight = 38, tabs = 94, tabHeight = 36, list = 138, card = 132 }
+	else { title = 14, titleSize = 34, target = 62, targetBar = 22, targetHeight = 42, tabs = 134, tabHeight = 40, list = 184, card = 142 }
+local CASH_ON = UI.darken(C.Cash, 0.3)
+local CASH_OFF = UI.darken(C.Steel, 0.25)
+local UNSELECTED = C.PanelLight
 
 local function hud()
 	return controllers.HudController
@@ -53,7 +60,8 @@ local function setTarget(value: any)
 	target = value
 	for key, button in targetButtons do
 		local selected = key == value or (key == "Player" and typeof(value) == "number")
-		button.BackgroundColor3 = if selected then C.Blue else C.PanelLight
+		button.BackgroundColor3 = if selected then C.Accent else UNSELECTED
+		button.TextColor3 = if selected then C.Ink else C.Text
 	end
 	local text
 	if typeof(value) == "number" then
@@ -62,7 +70,11 @@ local function setTarget(value: any)
 	else
 		text = TARGET_TEXT[value] or "?"
 	end
-	targetLabel.Text = "Target: " .. text
+	targetLabel.Text = "TARGET  ·  " .. text
+	-- Phones hide the target line, so the pick button itself names who you picked.
+	if targetButtons.Player then
+		targetButtons.Player.Text = if typeof(value) == "number" then "👤 " .. text else "👤 Pick"
+	end
 end
 
 local function cyclePlayer()
@@ -118,41 +130,76 @@ local function available(item, state): boolean
 	return true
 end
 
+-- One item card: kind-colored icon tile, name, description, and the ways to pay.
 local function makeRow(item, parent: Instance, order: number)
-	local row = UI.new("Frame", { Name = item.id, Size = UDim2.new(1, -10, 0, 152), BackgroundColor3 = KIND_COLORS[item.kind] or C.PanelLight, LayoutOrder = order, Parent = parent }, { UI.corner(10) })
-	UI.panel(row, C.Good)
-	local icon = UI.new("Frame", { Position = UDim2.fromOffset(10, 10), Size = UDim2.fromOffset(54, 54), BackgroundColor3 = C.Ink, BackgroundTransparency = 0.25, Parent = row }, { UI.corner(8) })
-	UI.label({ Text = item.emoji, Size = UDim2.fromScale(1, 1), Parent = icon })
-	UI.label({ Text = string.upper(item.name), Position = UDim2.fromOffset(74, 8), Size = UDim2.new(1, -84, 0, 26), TextXAlignment = Enum.TextXAlignment.Left, Parent = row })
+	local kindColor = KIND_COLORS[item.kind] or C.Steel
+	local row = UI.new("Frame", {
+		Name = item.id,
+		BackgroundColor3 = C.PanelLight,
+		BackgroundTransparency = 0.2,
+		LayoutOrder = order,
+		Parent = parent,
+	}, { UI.corner(UI.Radius.L) })
+	UI.panel(row, kindColor)
+	local icon = UI.new("Frame", {
+		Position = UDim2.fromOffset(12, 12),
+		Size = UDim2.fromOffset(52, 52),
+		BackgroundColor3 = kindColor,
+		Parent = row,
+	}, { UI.corner(UI.Radius.M), UI.shade(0.35), UI.stroke(C.Ink, 2, 0.2) })
+	UI.label({ Text = item.emoji, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromScale(0.72, 0.72), Parent = icon })
+	UI.label({
+		Text = string.upper(item.name),
+		Position = UDim2.fromOffset(76, 12),
+		Size = UDim2.new(1, -88, 0, 22),
+		TextScaled = false,
+		TextSize = 19,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		Parent = row,
+	})
 	UI.label({
 		Text = item.description
 			.. (if item.maxRange then " Hits your 👤 pick, or the nearest driver in range." else "")
 			.. (if item.blockable then " 🛡️ Insurance can block & reflect this." else ""),
-		Position = UDim2.fromOffset(74, 38),
-		Size = UDim2.new(1, -84, 0, 60),
+		Position = UDim2.fromOffset(76, 36),
+		Size = UDim2.new(1, -88, 0, 54),
 		TextXAlignment = Enum.TextXAlignment.Left,
 		TextYAlignment = Enum.TextYAlignment.Top,
 		TextScaled = false,
 		TextSize = 14,
 		TextWrapped = true,
+		TextTruncate = Enum.TextTruncate.AtEnd,
 		TextColor3 = C.Muted,
-		Font = UI.BodyFont,
+		Font = UI.LightFont,
 		Parent = row,
 	})
-	local buttons = UI.new("Frame", { AnchorPoint = Vector2.new(1, 1), Position = UDim2.new(1, -8, 1, -8), Size = UDim2.new(1, -16, 0, 42), BackgroundTransparency = 1, Parent = row }, {
-		UI.new("UIListLayout", {
-			FillDirection = Enum.FillDirection.Horizontal,
+	local buttons = UI.new("Frame", { AnchorPoint = Vector2.new(1, 1), Position = UDim2.new(1, -10, 1, -10), Size = UDim2.new(1, -20, 0, 38), BackgroundTransparency = 1, Parent = row }, {
+		UI.list(Enum.FillDirection.Horizontal, 6, {
 			HorizontalAlignment = Enum.HorizontalAlignment.Right,
 			VerticalAlignment = Enum.VerticalAlignment.Center,
-			Padding = UDim.new(0, 4),
-			SortOrder = Enum.SortOrder.LayoutOrder,
 		}),
 	})
 
+	local function payButton(text: string, width: number, color: Color3, layoutOrder: number, visible: boolean?): TextButton
+		local button = UI.button({
+			Text = text,
+			Size = UDim2.new(width, 0, 1, 0),
+			BackgroundColor3 = color,
+			TextScaled = false,
+			TextSize = 19,
+			LayoutOrder = layoutOrder,
+			Visible = visible ~= false,
+			Parent = buttons,
+		})
+		button:FindFirstChildOfClass("UICorner").CornerRadius = UDim.new(1, 0)
+		return button
+	end
+
 	local r = { item = item, row = row }
-	r.cooldown = UI.label({ Text = "", Size = UDim2.new(0.16, 0, 1, 0), LayoutOrder = 0, TextColor3 = C.Warning, Visible = false, Parent = buttons })
-	r.revenge = UI.button({ Text = "😈 FREE", Size = UDim2.new(0.45, 0, 1, 0), BackgroundColor3 = Color3.fromRGB(150, 30, 160), LayoutOrder = 1, Visible = false, Parent = buttons })
-	r.token = UI.button({ Text = "🎟️", Size = UDim2.new(0.2, 0, 1, 0), BackgroundColor3 = Color3.fromRGB(70, 90, 160), LayoutOrder = 2, Visible = false, Parent = buttons })
+	r.cooldown = UI.chip({ Text = "", Size = UDim2.fromOffset(0, 26), TextSize = 14, TextColor3 = C.Accent, LayoutOrder = 0, Visible = false, Parent = buttons })
+	r.revenge = payButton("😈 FREE", 0.45, C.Revenge, 1, false)
+	r.token = payButton("🎟️", 0.2, C.Blue, 2, false)
 	r.revenge.Activated:Connect(function()
 		buy(item, "revenge")
 	end)
@@ -160,13 +207,16 @@ local function makeRow(item, parent: Instance, order: number)
 		buy(item, "token")
 	end)
 	if item.cashPrice then
-		r.cash = UI.button({ Text = "$" .. item.cashPrice, Size = UDim2.new(0.28, 0, 1, 0), BackgroundColor3 = Color3.fromRGB(40, 120, 60), LayoutOrder = 3, Parent = buttons })
+		r.cash = payButton("$" .. item.cashPrice, 0.3, CASH_ON, 3)
 		r.cash.Activated:Connect(function()
 			buy(item, "cash")
 		end)
 	end
 	if item.productId ~= 0 then
-		r.robux = UI.button({ Text = "R$" .. item.robuxPrice, Size = UDim2.new(0.28, 0, 1, 0), BackgroundColor3 = C.Robux, LayoutOrder = 4, Parent = buttons })
+		-- Robux is the secondary, darker button, so it never looks like the earned-cash price.
+		r.robux = payButton("R$ " .. item.robuxPrice, 0.3, UI.darken(C.Robux, 0.55), 4)
+		r.robux.TextColor3 = UI.lighten(C.Robux, 0.55)
+		r.robux:FindFirstChildOfClass("UIStroke").Color = C.Robux
 		r.robux.Activated:Connect(function()
 			buy(item, "robux")
 		end)
@@ -176,39 +226,97 @@ end
 
 local refresh
 
+-- A row of pill buttons that behaves like one segmented control.
+local function segmented(parent: Instance, position: UDim2, height: number): Frame
+	local bar = UI.new("Frame", {
+		Position = position,
+		Size = UDim2.new(1, -36, 0, height),
+		BackgroundColor3 = C.Ink,
+		BackgroundTransparency = 0.45,
+		Parent = parent,
+	}, { UI.round(), UI.padding(4), UI.list(Enum.FillDirection.Horizontal, 4) })
+	return bar
+end
+
+local function segment(bar: Frame, text: string, share: number, order: number): TextButton
+	local button = UI.button({
+		Text = text,
+		Size = UDim2.new(share, -4, 1, 0),
+		BackgroundColor3 = UNSELECTED,
+		TextScaled = false,
+		TextSize = 16,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		LayoutOrder = order,
+		Parent = bar,
+	})
+	UI.new("UIPadding", { PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 6), Parent = button })
+	button:FindFirstChildOfClass("UICorner").CornerRadius = UDim.new(1, 0)
+	button:FindFirstChildOfClass("UIStroke").Transparency = 0.6
+	return button
+end
+
 local function build()
-	local gui = UI.new("ScreenGui", { Name = "RoadRageShop", ResetOnSpawn = false, ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 10, Parent = player:WaitForChild("PlayerGui") })
+	-- IgnoreGuiInset: the dimmed backdrop also covers the strip under Roblox's top bar.
+	local gui = UI.new("ScreenGui", { Name = "RoadRageShop", ResetOnSpawn = false, IgnoreGuiInset = true, ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 10, Parent = player:WaitForChild("PlayerGui") })
+	local root = UI.canvas(gui)
+	backdrop = UI.backdrop(root, function()
+		Shop.close()
+	end)
 	panel = UI.new("Frame", {
+		Name = "Shop",
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.5),
-		Size = UDim2.new(0.95, 0, 0.85, 0),
+		Size = UDim2.new(0.94, 0, 0.88, 0),
 		BackgroundColor3 = C.Panel,
-		BackgroundTransparency = 0,
+		BackgroundTransparency = 0.03,
 		Visible = false,
-		Parent = gui,
+		Active = true, -- taps on the panel don't fall through to the backdrop's close
+		Parent = root,
 	}, {
-		UI.corner(16),
-		UI.stroke(C.Good, 3),
-		UI.new("UISizeConstraint", { MaxSize = Vector2.new(780, 720) }),
+		UI.corner(UI.Radius.XL),
+		UI.new("UISizeConstraint", { MaxSize = Vector2.new(860, 720) }),
 	})
-	panelScale = UI.new("UIScale", { Scale = 1, Parent = panel })
-	local header = UI.new("Frame", { Position = UDim2.fromOffset(8, 8), Size = UDim2.new(1, -16, 0, 58), BackgroundColor3 = C.Blue, Parent = panel }, { UI.corner(10) })
-	title = UI.label({ Text = "💢 SABOTAGE SHOP", Position = UDim2.fromOffset(10, 2), Size = UDim2.new(1, -62, 0, 32), TextXAlignment = Enum.TextXAlignment.Left, Parent = header })
-	balanceLabel = UI.label({ Text = "CASH / TOKENS / ROBUX", Position = UDim2.fromOffset(10, 34), Size = UDim2.new(1, -62, 0, 18), TextColor3 = C.Cash, TextXAlignment = Enum.TextXAlignment.Left, Font = UI.BodyFont, Parent = header })
-	local close = UI.button({ Text = "✕", AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -10, 0, 8), Size = UDim2.fromOffset(36, 36), BackgroundColor3 = Color3.fromRGB(170, 40, 40), Parent = panel })
+	UI.panel(panel, C.Purple)
+
+	-- Header: title, balance chip, close.
+	title = UI.label({
+		Text = "💢 SABOTAGE SHOP",
+		Position = UDim2.fromOffset(20, LAYOUT.title),
+		Size = UDim2.new(1, -230, 0, 38),
+		TextScaled = false,
+		TextSize = LAYOUT.titleSize,
+		Font = UI.DisplayFont,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		Parent = panel,
+	})
+	UI.textStroke(title, 2.5, 0)
+	balanceLabel = UI.chip({
+		Text = "$0",
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, -66, 0, 18),
+		Size = UDim2.fromOffset(0, 32),
+		TextSize = 19,
+		TextColor3 = C.Cash,
+		BackgroundColor3 = C.Ink,
+		BackgroundTransparency = 0.3,
+		Parent = panel,
+	})
+	UI.stroke(C.Cash, 1.5, 0.5).Parent = balanceLabel
+	-- A plain X: Roblox's fonts have no ✕ or ▸ glyph (they show as an empty box).
+	local close = UI.button({ Text = "X", AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -16, 0, 16), Size = UDim2.fromOffset(38, 38), TextScaled = false, TextSize = 20, Font = UI.DisplayFont, BackgroundColor3 = C.Rage, Parent = panel })
+	close:FindFirstChildOfClass("UICorner").CornerRadius = UDim.new(1, 0)
 	close.Activated:Connect(function()
 		Shop.close()
 	end)
 
 	-- Target picker.
-	targetRow = UI.new("Frame", { Position = UDim2.fromOffset(12, 72), Size = UDim2.new(1, -24, 0, 62), BackgroundTransparency = 1, Parent = panel })
-	targetLabel = UI.label({ Text = "", Size = UDim2.new(1, 0, 0, 20), TextXAlignment = Enum.TextXAlignment.Left, Font = UI.BodyFont, TextColor3 = C.Muted, Parent = targetRow })
-	local buttonRow = UI.new("Frame", { Position = UDim2.fromOffset(0, 24), Size = UDim2.new(1, 0, 0, 36), BackgroundTransparency = 1, Parent = targetRow }, {
-		UI.new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }),
-	})
-	for i, option in { { "Leader", "🏆 Leader" }, { "Ahead", "⬆️ Ahead" }, { "Behind", "⬇️ Behind" }, { "Player", "👤 Pick ▸" } } do
+	targetRow = UI.new("Frame", { Position = UDim2.fromOffset(0, LAYOUT.target), Size = UDim2.new(1, 0, 0, LAYOUT.targetBar + LAYOUT.targetHeight), BackgroundTransparency = 1, Parent = panel })
+	targetLabel = UI.label({ Text = "", Position = UDim2.fromOffset(22, 0), Size = UDim2.new(1, -44, 0, 18), TextScaled = false, TextSize = 13, TextXAlignment = Enum.TextXAlignment.Left, Font = UI.BodyFont, TextColor3 = C.Muted, Visible = not UI.isTouch, Parent = targetRow })
+	local targetBar = segmented(targetRow, UDim2.fromOffset(18, LAYOUT.targetBar), LAYOUT.targetHeight)
+	for i, option in { { "Leader", "🏆 Leader" }, { "Ahead", "⬆️ Ahead" }, { "Behind", "⬇️ Behind" }, { "Player", "👤 Pick" } } do
 		local key, text = option[1], option[2]
-		local button = UI.button({ Text = text, Size = UDim2.new(0.25, -5, 1, 0), LayoutOrder = i, Parent = buttonRow })
+		local button = segment(targetBar, text, 0.25, i)
 		targetButtons[key] = button
 		button.Activated:Connect(function()
 			if key == "Player" then
@@ -219,10 +327,10 @@ local function build()
 		end)
 	end
 
-	-- Item list grouped by kind.
-	local tabs = UI.new("Frame", { Position = UDim2.fromOffset(12, 142), Size = UDim2.new(1, -24, 0, 36), BackgroundTransparency = 1, Parent = panel }, { UI.new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }) })
+	-- Category tabs.
+	local tabs = segmented(panel, UDim2.fromOffset(18, LAYOUT.tabs), LAYOUT.tabHeight)
 	for i, kind in { "All", "Sabotage", "Boost", "Defense", "Chaos" } do
-		local button = UI.button({ Text = string.upper(kind), Size = UDim2.new(0.2, -4, 1, 0), LayoutOrder = i, Parent = tabs })
+		local button = segment(tabs, string.upper(kind), 0.2, i)
 		categoryButtons[kind] = button
 		button.Activated:Connect(function()
 			category = kind
@@ -230,26 +338,58 @@ local function build()
 			refresh()
 		end)
 	end
+
+	-- Items: a section per kind (title + a two-column grid of cards).
 	list = UI.new("ScrollingFrame", {
-		Position = UDim2.fromOffset(10, 188),
-		Size = UDim2.new(1, -20, 1, -198),
+		Position = UDim2.fromOffset(12, LAYOUT.list),
+		Size = UDim2.new(1, -24, 1, -(LAYOUT.list + 10)),
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
-		ScrollBarThickness = 6,
+		ScrollBarThickness = 5,
+		ScrollBarImageColor3 = C.Muted,
+		ScrollBarImageTransparency = 0.4,
 		AutomaticCanvasSize = Enum.AutomaticSize.Y,
 		CanvasSize = UDim2.new(),
 		Parent = panel,
 	}, {
-		UI.new("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 6) }),
+		UI.list(Enum.FillDirection.Vertical, 8),
+		UI.new("UIPadding", { PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 12), PaddingBottom = UDim.new(0, 10) }),
 	})
 	local order = 0
 	for _, kind in Catalog.Kinds do
 		order += 1
-		headers[kind] = UI.label({ Text = KIND_TITLES[kind] or kind, Size = UDim2.new(1, -10, 0, 26), TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = C.Warning, LayoutOrder = order, Parent = list })
+		headers[kind] = UI.label({
+			Text = KIND_TITLES[kind] or kind,
+			Size = UDim2.new(1, 0, 0, 30),
+			TextScaled = false,
+			TextSize = 20,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			TextYAlignment = Enum.TextYAlignment.Bottom,
+			TextColor3 = UI.lighten(KIND_COLORS[kind] or C.Accent, 0.35),
+			LayoutOrder = order,
+			Parent = list,
+		})
+		order += 1
+		local grid = UI.new("Frame", {
+			Name = kind,
+			Size = UDim2.fromScale(1, 0),
+			AutomaticSize = Enum.AutomaticSize.Y,
+			BackgroundTransparency = 1,
+			LayoutOrder = order,
+			Parent = list,
+		}, {
+			UI.new("UIGridLayout", {
+				CellSize = UDim2.new(0.5, -5, 0, LAYOUT.card),
+				CellPadding = UDim2.fromOffset(10, 10),
+				SortOrder = Enum.SortOrder.LayoutOrder,
+			}),
+		})
+		sections[kind] = grid
+		local itemOrder = 0
 		for _, item in Catalog.Items do
 			if item.kind == kind then
-				order += 1
-				makeRow(item, list, order)
+				itemOrder += 1
+				makeRow(item, grid, itemOrder)
 			end
 		end
 	end
@@ -268,13 +408,24 @@ refresh = function()
 	local revengeMode = mode == "revenge"
 	title.Text = if revengeMode then string.format("😈 REVENGE on %s (%ds)", revenge.attackerName, revenge.seconds) else "💢 SABOTAGE SHOP"
 	targetRow.Visible = not revengeMode
-	balanceLabel.Text = string.format("BALANCE  $%d", state.cash or 0)
+	-- Revenge has no target or tabs, so the items move up into their space.
+	local listTop = if revengeMode then LAYOUT.target else LAYOUT.list
+	list.Position = UDim2.fromOffset(12, listTop)
+	list.Size = UDim2.new(1, -24, 1, -(listTop + 10))
+	balanceLabel.Text = string.format("💵 $%d", state.cash or 0)
 	for kind, button in categoryButtons do
 		button.Visible = not revengeMode
-		button.BackgroundColor3 = if kind == category then C.Blue else C.PanelLight
+		local selected = kind == category
+		button.BackgroundColor3 = if selected then (KIND_COLORS[kind] or C.Accent) else UNSELECTED
+		button.TextColor3 = if selected and kind == "All" then C.Ink else C.Text
+	end
+	if categoryButtons.All then
+		categoryButtons.All.Parent.Visible = not revengeMode
 	end
 	for kind, header in headers do
-		header.Visible = if revengeMode then kind == "Sabotage" else category == "All" or category == kind
+		local shown = if revengeMode then kind == "Sabotage" else category == "All" or category == kind
+		header.Visible = shown
+		sections[kind].Visible = shown
 	end
 	for id, r in rows do
 		local item = r.item
@@ -288,7 +439,7 @@ refresh = function()
 		r.revenge.Visible = revengeMode
 		if r.cash then
 			r.cash.Visible = not revengeMode
-			r.cash.BackgroundColor3 = if state.cash >= item.cashPrice then Color3.fromRGB(40, 120, 60) else Color3.fromRGB(70, 70, 70)
+			r.cash.BackgroundColor3 = if state.cash >= item.cashPrice then CASH_ON else CASH_OFF
 		end
 		if r.robux then
 			r.robux.Visible = not revengeMode
@@ -309,7 +460,7 @@ local function loadPrices()
 					return MarketplaceService:GetProductInfo(r.item.productId, Enum.InfoType.Product)
 				end)
 				if ok and type(info) == "table" and info.PriceInRobux then
-					r.robux.Text = "R$" .. info.PriceInRobux
+					r.robux.Text = "R$ " .. info.PriceInRobux
 				end
 			end
 		end
@@ -324,15 +475,13 @@ function Shop.open(newMode: string?)
 	end
 	category = "All"
 	list.CanvasPosition = Vector2.zero
-	panel.Visible = true
-	panelScale.Scale = 0.96
-	TweenService:Create(panelScale, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+	UI.openModal(panel, backdrop)
 	loadPrices()
 	refresh()
 end
 
 function Shop.close()
-	panel.Visible = false
+	UI.closeModal(panel, backdrop)
 	mode = "normal"
 end
 

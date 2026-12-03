@@ -1,14 +1,12 @@
 --[[
-	HudController: the driving HUD. Clock, commute progress, rage meter, cash, kill feed,
-	banners and the big mobile buttons. It reads the State packet the server pushes 4 times
-	per second, so it can never drift out of sync for long.
+	HudController: the driving HUD. The money pill, the kill feed, banners and toasts, and the
+	HONK and RAGE buttons (RAGE fills up and is the rage meter). It reads the State packet the server pushes 4 times per second, so it
+	can never drift out of sync for long. Where things sit comes from UI.Hud, shared with
+	JamController, AutoDriveController and the host game's HUD.
 ]]
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local RunService = game:GetService("RunService")
-local TweenService = game:GetService("TweenService")
-local UserInputService = game:GetService("UserInputService")
 
 local Shared = ReplicatedStorage:WaitForChild("RoadRage")
 local Config = require(Shared:WaitForChild("Config"))
@@ -17,31 +15,15 @@ local UI = require(script.Parent:WaitForChild("UI"))
 
 local player = Players.LocalPlayer
 local C = UI.Colors
-local CC = Config.Commute
 local FACES = { "😐", "😠", "😡", "🤬" }
-local isTouch = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
+local isTouch = UI.isTouch
 
 local Hud = {}
 Hud.state = nil -- latest State packet from the server
-Hud.standings = {} -- latest standings list
 
 local refs = {}
 local controllers = nil
 local feedCounter = 0
-
-local function formatClock(totalMinutes: number): string
-	local hours = math.floor(totalMinutes / 60) % 24
-	local minutes = math.floor(totalMinutes % 60)
-	local hour12 = hours % 12
-	if hour12 == 0 then
-		hour12 = 12
-	end
-	return string.format("%d:%02d %s", hour12, minutes, if hours >= 12 then "PM" else "AM")
-end
-
-local function formatElapsed(seconds: number): string
-	return string.format("%d:%02d", math.floor(seconds / 60), math.floor(seconds % 60))
-end
 
 local function formatCash(amount: number): string
 	local digits = tostring(math.floor(amount))
@@ -49,51 +31,51 @@ local function formatCash(amount: number): string
 	return "$" .. withCommas
 end
 
-local function escapeRichText(text: string): string
-	return (text:gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"))
-end
-
-local DEADLINE = formatClock(CC.ClockStartMinutes + CC.ParTime * CC.ClockSecondsPerRealSecond / 60)
-
 --------------------------------------------------------------------------------------------------
 -- Messages other controllers can use
 --------------------------------------------------------------------------------------------------
 
 function Hud.toast(text: string, color: Color3?)
-	if not refs.toast then
+	local toast = refs.toast
+	if not toast then
 		return
 	end
-	refs.toast.Text = text
-	refs.toast.TextColor3 = color or C.Text
-	refs.toast.BackgroundColor3 = C.Ink
-	refs.toast.BackgroundTransparency = 0.12
-	refs.toast.Visible = true
+	toast.Text = text
+	toast.TextColor3 = color or C.Text
+	refs.toastEdge.Color = color or C.Line
 	refs.toastId = (refs.toastId or 0) + 1
 	local id = refs.toastId
+	UI.pop(toast, 0.9)
 	task.delay(3, function()
 		if refs.toastId == id then
-			refs.toast.Visible = false
+			toast.Visible = false
 		end
 	end)
 end
 
+-- The big centre-screen moment ("CLOCKED IN!", "RAGE READY!"). Display font, colored ribbon,
+-- and a springy pop so it reads in a 10-second clip.
 function Hud.banner(text: string, color: Color3?, duration: number?)
-	local label = refs.banner
-	if not label then
+	local banner = refs.banner
+	if not banner then
 		return
 	end
-	label.Text = text
-	label.TextColor3 = color or C.Text
-	label.BackgroundColor3 = C.Ink
-	label.BackgroundTransparency = 0.08
-	label.Visible = true
-	label.Size = UDim2.fromScale(0.45, 0.07)
-	TweenService:Create(label, TweenInfo.new(0.25, Enum.EasingStyle.Back), { Size = UDim2.fromScale(0.7, 0.11) }):Play()
+	local tint = color or C.Accent
+	refs.bannerText.Text = text
+	refs.bannerText.TextColor3 = UI.lighten(tint, 0.15)
+	banner.BackgroundColor3 = UI.darken(tint, 0.72)
+	refs.bannerEdge.Color = tint
 	refs.bannerId = (refs.bannerId or 0) + 1
 	local id = refs.bannerId
+	UI.pop(banner, 0.6)
 	task.delay(duration or 2.5, function()
 		if refs.bannerId == id then
-			label.Visible = false
+			UI.tween(UI.motionScale(banner), UI.Motion.Fast, { Scale = 0.85 })
+			task.delay(0.12, function()
+				if refs.bannerId == id then
+					banner.Visible = false
+				end
+			end)
 		end
 	end)
 end
@@ -103,16 +85,23 @@ function Hud.feed(text: string, color: Color3?)
 		return
 	end
 	feedCounter += 1
-	local entry = UI.label({
+	local tint = color or C.Text
+	local entry = UI.chip({
 		Text = text,
-		TextColor3 = color or C.Text,
-		Size = UDim2.new(1, 0, 0, 22),
-		LayoutOrder = -feedCounter, -- newest on top
-		TextXAlignment = Enum.TextXAlignment.Right,
-		TextStrokeTransparency = 0.3,
+		TextColor3 = tint,
 		Font = UI.BodyFont,
+		TextSize = 15,
+		Size = UDim2.fromOffset(0, 26),
+		BackgroundColor3 = C.Ink,
+		BackgroundTransparency = 0.3,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		LayoutOrder = -feedCounter, -- newest on top
 		Parent = refs.feed,
 	})
+	-- Long lines stop at the feed's width instead of growing across the middle of the screen.
+	UI.new("UISizeConstraint", { MaxSize = Vector2.new(UI.Hud.feed.width, 26), Parent = entry })
+	UI.stroke(tint, 1, 0.6).Parent = entry
+	UI.pop(entry, 0.8)
 	local entries = {}
 	for _, child in refs.feed:GetChildren() do
 		if child:IsA("TextLabel") then
@@ -122,7 +111,7 @@ function Hud.feed(text: string, color: Color3?)
 	table.sort(entries, function(a, b)
 		return a.LayoutOrder < b.LayoutOrder
 	end)
-	for i = 6, #entries do
+	for i = UI.Hud.feed.entries + 1, #entries do
 		entries[i]:Destroy()
 	end
 	task.delay(10, function()
@@ -132,17 +121,46 @@ function Hud.feed(text: string, color: Color3?)
 	end)
 end
 
--- 0..1 loudness from VoiceRageController; the yellow bar beside the rage meter.
+-- JamController hides the feed on phones while the neighbours panel is open (they share the top).
+function Hud.setFeedHidden(hidden: boolean)
+	if refs.feed then
+		refs.feed.Visible = not hidden
+	end
+end
+
+-- 0..1 loudness from VoiceRageController; the thin yellow bar beside the RAGE button.
 function Hud.setMic(fraction: number)
 	if refs.mic then
 		refs.mic.Visible = fraction > 0.02
-		refs.mic.Size = UDim2.new(0, 8, math.clamp(fraction, 0, 1), 0)
+		refs.mic.Size = UDim2.new(0, 5, 0, math.clamp(fraction, 0, 1) * UI.Hud.rage.size)
 	end
 end
 
 --------------------------------------------------------------------------------------------------
 -- Layout
 --------------------------------------------------------------------------------------------------
+
+local L = UI.Hud
+local RAGE_IDLE = UI.darken(C.Rage, 0.62)
+
+-- The host game's script copies its cash balance into this attribute on the local player (it
+-- never leaves this client), so the one money pill can show both balances and the host can hide
+-- its separate wallet. Reading an attribute has no timing race: it is there whenever we look.
+local HOST_CASH = "RoadRageHostCash"
+
+local function walletLabel(order: number, color: Color3, parent: Instance): TextLabel
+	return UI.label({
+		Text = "",
+		LayoutOrder = order,
+		Size = UDim2.new(0, 0, 1, 0),
+		AutomaticSize = Enum.AutomaticSize.X,
+		TextScaled = false,
+		TextSize = if isTouch then 16 else 19,
+		TextColor3 = color,
+		Visible = false,
+		Parent = parent,
+	})
+end
 
 local function build()
 	local gui = UI.new("ScreenGui", {
@@ -151,115 +169,165 @@ local function build()
 		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 		Parent = player:WaitForChild("PlayerGui"),
 	})
+	-- Everything sits on one canvas laid out in design pixels and scaled to the screen (UI.canvas).
+	-- Positions come from UI.Hud, the one layout every HUD script shares.
+	local root = UI.canvas(gui)
 
-	-- Commute panel (top centre): clock, deadline, race position, progress bar.
-	local commute = UI.new("Frame", {
+	-- Money pill (top left): the host's cash, our 💢 cash (until the economies merge), shields and
+	-- revenge tokens, in one place.
+	local wallet = UI.glass({
+		Name = "Wallet",
+		Position = L.wallet.position,
+		Size = UDim2.fromOffset(0, L.wallet.height),
+		AutomaticSize = Enum.AutomaticSize.X,
+		Parent = root,
+	}, C.Cash)
+	wallet:FindFirstChildOfClass("UICorner").CornerRadius = UDim.new(1, 0)
+	UI.list(Enum.FillDirection.Horizontal, if isTouch then 10 else 14, { VerticalAlignment = Enum.VerticalAlignment.Center }).Parent = wallet
+	UI.padding(0, 14).Parent = wallet
+	refs.hostCash = walletLabel(1, C.Cash, wallet)
+	refs.cash = walletLabel(2, UI.lighten(C.Rage, 0.2), wallet)
+	refs.inventory = walletLabel(3, C.Text, wallet)
+	refs.inventory.Font = UI.BodyFont
+	refs.inventory.Visible = true
+
+	-- Kill feed (top centre, under the banner slot).
+	refs.feed = UI.new("Frame", {
+		Name = "Feed",
 		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 6),
-		Size = UDim2.fromOffset(340, 80),
-		BackgroundColor3 = C.Panel,
-		BackgroundTransparency = 0.2,
-		Parent = gui,
-	}, { UI.corner(8) })
-	UI.panel(commute, C.Good)
-	refs.clock = UI.label({ Text = formatClock(CC.ClockStartMinutes), Position = UDim2.fromOffset(12, 4), Size = UDim2.new(0.6, -12, 0, 36), TextXAlignment = Enum.TextXAlignment.Left, Parent = commute })
-	refs.position = UI.label({ Text = "", AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -12, 0, 6), Size = UDim2.new(0.4, -12, 0, 32), TextXAlignment = Enum.TextXAlignment.Right, TextColor3 = C.Warning, Parent = commute })
-	refs.sub = UI.label({ Text = "", Position = UDim2.fromOffset(12, 42), Size = UDim2.new(1, -24, 0, 16), TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = C.Muted, Font = UI.BodyFont, Parent = commute })
-	local bar = UI.new("Frame", { Position = UDim2.new(0, 12, 1, -15), Size = UDim2.new(1, -24, 0, 8), BackgroundColor3 = C.PanelLight, Parent = commute }, { UI.corner(4) })
-	refs.progress = UI.new("Frame", { Size = UDim2.fromScale(0, 1), BackgroundColor3 = C.Good, Parent = bar }, { UI.corner(4) })
-
-	refs.start = UI.button({
-		Name = "StartCommute",
-		Text = "🚗 START COMMUTE",
-		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 150),
-		Size = UDim2.fromOffset(260, 48),
-		BackgroundColor3 = C.Blue,
-		Parent = gui,
-	})
-	refs.start.Activated:Connect(function()
-		Remotes.event("StartCommute"):FireServer()
-	end)
-
-	-- Rage meter (left edge).
-	local rageHeight = if isTouch then 220 else 300
-	local rage = UI.new("Frame", { AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 10, 0.5, 0), Size = UDim2.fromOffset(70, rageHeight), BackgroundColor3 = C.Panel, BackgroundTransparency = 0.25, Parent = gui }, { UI.corner(14) })
-	UI.panel(rage, C.Rage)
-	refs.face = UI.label({ Text = FACES[1], Position = UDim2.fromOffset(7, 6), Size = UDim2.fromOffset(56, 40), Parent = rage })
-	local tube = UI.new("Frame", { AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 52), Size = UDim2.new(0, 26, 1, -100), BackgroundColor3 = C.PanelLight, ClipsDescendants = true, Parent = rage }, { UI.corner(10) })
-	refs.rageFill = UI.new("Frame", { AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromScale(0, 1), Size = UDim2.fromScale(1, 0), BackgroundColor3 = C.Rage, Parent = tube }, { UI.corner(10) })
-	refs.rageText = UI.label({ Text = "RAGE", Position = UDim2.new(0, 4, 1, -44), Size = UDim2.new(1, -8, 0, 20), Parent = rage })
-	UI.label({ Text = if isTouch then "" else "[" .. Config.Controls.Rage.Name .. "]", Position = UDim2.new(0, 4, 1, -22), Size = UDim2.new(1, -8, 0, 16), TextColor3 = C.Muted, Font = UI.BodyFont, Parent = rage })
-	refs.mic = UI.new("Frame", { AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(1, 4, 1, 0), Size = UDim2.new(0, 8, 0, 0), BackgroundColor3 = C.Warning, Visible = false, Parent = rage }, { UI.corner(4) })
-
-	-- Wallet (top right, below the host game's own wallet).
-	local wallet = UI.new("Frame", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -12, 0, 88), Size = UDim2.fromOffset(230, 40), BackgroundColor3 = C.Panel, BackgroundTransparency = 0.2, Parent = gui }, { UI.corner(12) })
-	UI.panel(wallet, C.Cash)
-	refs.cash = UI.label({ Text = "$0", Position = UDim2.fromOffset(10, 5), Size = UDim2.new(0.5, -10, 1, -10), TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = C.Cash, Parent = wallet })
-	refs.inventory = UI.label({ Text = "", AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -10, 0, 5), Size = UDim2.new(0.5, -10, 1, -10), TextXAlignment = Enum.TextXAlignment.Right, Parent = wallet })
-
-	-- Kill feed (right, under the wallet).
-	refs.feed = UI.new("Frame", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -12, 0, 136), Size = UDim2.fromOffset(380, 130), BackgroundTransparency = 1, Parent = gui }, {
-		UI.new("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 2) }),
-	})
-
-	-- Live standings (top left; hidden on phones where the commute panel shows your position).
-	refs.standings = UI.label({
-		Text = "",
-		Position = UDim2.fromOffset(12, 90),
-		Size = UDim2.fromOffset(220, 120),
-		TextXAlignment = Enum.TextXAlignment.Left,
-		TextYAlignment = Enum.TextYAlignment.Top,
-		TextScaled = false,
-		TextSize = 16,
-		Font = UI.BodyFont,
-		RichText = true,
-		TextStrokeTransparency = 0.4,
-		Visible = not isTouch,
-		Parent = gui,
+		Position = L.feed.position,
+		Size = UDim2.fromOffset(L.feed.width, L.feed.entries * 30),
+		BackgroundTransparency = 1,
+		Parent = root,
+	}, {
+		UI.list(Enum.FillDirection.Vertical, 4, { HorizontalAlignment = Enum.HorizontalAlignment.Center }),
 	})
 
 	-- Banner, toast and the revenge button.
-	refs.banner = UI.label({ AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.32), Size = UDim2.fromScale(0.7, 0.11), Text = "", Visible = false, TextStrokeTransparency = 0, ZIndex = 5, Parent = gui })
-	UI.corner(8).Parent = refs.banner
-	UI.panel(refs.banner, C.Good)
-	refs.toast = UI.label({ AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -130), Size = UDim2.new(0.6, 0, 0, 28), Text = "", Visible = false, TextStrokeTransparency = 0.3, Font = UI.BodyFont, ZIndex = 5, Parent = gui })
-	UI.corner(8).Parent = refs.toast
-	refs.revenge = UI.button({ Text = "", AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -166), Size = UDim2.fromOffset(340, 44), BackgroundColor3 = Color3.fromRGB(150, 30, 160), Visible = false, Parent = gui })
+	refs.banner = UI.new("Frame", {
+		Name = "Banner",
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.3),
+		Size = UDim2.new(0.62, 0, 0, 76),
+		BackgroundColor3 = C.Ink,
+		BackgroundTransparency = 0.12,
+		Visible = false,
+		ZIndex = 5,
+		Parent = root,
+	}, { UI.corner(UI.Radius.XL), UI.new("UISizeConstraint", { MaxSize = Vector2.new(760, 76) }) })
+	refs.bannerEdge = UI.stroke(C.Accent, 3, 0)
+	refs.bannerEdge.Parent = refs.banner
+	refs.bannerText = UI.label({
+		Text = "",
+		Position = UDim2.fromOffset(16, 8),
+		Size = UDim2.new(1, -32, 1, -14),
+		Font = UI.DisplayFont,
+		ZIndex = 6,
+		Parent = refs.banner,
+	})
+	refs.bannerText:FindFirstChildOfClass("UITextSizeConstraint").MaxTextSize = 46
+	UI.textStroke(refs.bannerText, 3, 0)
+
+	refs.toast = UI.chip({
+		Name = "Toast",
+		AnchorPoint = Vector2.new(0.5, 1),
+		Position = L.toast,
+		Size = UDim2.fromOffset(0, 36),
+		AutomaticSize = Enum.AutomaticSize.XY,
+		Text = "",
+		TextSize = if isTouch then 15 else 17,
+		TextWrapped = true,
+		Font = UI.BodyFont,
+		BackgroundColor3 = C.Panel,
+		BackgroundTransparency = 0.08,
+		Visible = false,
+		ZIndex = 5,
+		Parent = root,
+	})
+	-- Long toasts wrap onto a second line instead of running off a phone screen.
+	UI.new("UISizeConstraint", { MaxSize = Vector2.new(if isTouch then 420 else 540, math.huge), Parent = refs.toast })
+	local toastPadding = refs.toast:FindFirstChildOfClass("UIPadding")
+	toastPadding.PaddingLeft = UDim.new(0, 18)
+	toastPadding.PaddingRight = UDim.new(0, 18)
+	toastPadding.PaddingTop = UDim.new(0, 8)
+	toastPadding.PaddingBottom = UDim.new(0, 8)
+	refs.toast:FindFirstChildOfClass("UICorner").CornerRadius = UDim.new(0, 18)
+	refs.toastEdge = UI.stroke(C.Line, 1.5, 0.45)
+	refs.toastEdge.Parent = refs.toast
+
+	refs.revenge = UI.button({
+		Text = "",
+		AnchorPoint = L.revenge.anchor,
+		Position = L.revenge.position,
+		Size = UDim2.fromOffset(if isTouch then 260 else 360, if isTouch then 40 else 46),
+		BackgroundColor3 = C.Revenge,
+		Visible = false,
+		ZIndex = 4,
+		Parent = root,
+	})
+	-- Scaled text, so a long attacker name shrinks to fit instead of spilling out of the pill.
+	refs.revenge:FindFirstChildOfClass("UITextSizeConstraint").MaxTextSize = 19
+	UI.padding(6, 16).Parent = refs.revenge
+	refs.revenge:FindFirstChildOfClass("UICorner").CornerRadius = UDim.new(1, 0)
+	UI.pulse(refs.revenge:FindFirstChildOfClass("UIStroke"), 0, 0.8)
 	refs.revenge.Activated:Connect(function()
 		controllers.ShopController.open("revenge")
 	end)
 
-	-- Action buttons, stacked on the right edge so they stay clear of the bottom-corner
-	-- dashboards and mobile controls most driving games already have. Bigger on touch screens.
-	local size = if isTouch then 92 else 68
+	-- Driving buttons (bottom right): RAGE is the big one, HONK beside it; JamController adds CHAT
+	-- and DRIVE AWAY around it (UI.Hud.chat / .away). The shop lives in the menu bar now (and on B).
 	local keys = Config.Controls
-	local function action(text: string, color: Color3, slot: number, callback: () -> ())
-		local button = UI.button({
-			Text = text,
-			AnchorPoint = Vector2.new(1, 0.5),
-			-- Centred a little higher on phones so slot 3 (SHOP) stays on a short landscape screen.
-			Position = UDim2.new(1, -12, if isTouch then 0.5 else 0.6, (slot - 2) * (size + 10)),
-			Size = UDim2.fromOffset(size, size),
-			BackgroundColor3 = color,
-			Parent = gui,
+	local function action(slot, icon: string, caption: string, key: Enum.KeyCode, color: Color3, callback: () -> ())
+		local a = UI.actionButton({
+			icon = icon,
+			caption = caption,
+			key = key.Name,
+			color = color,
+			size = slot.size,
+			anchor = slot.anchor,
+			position = slot.position,
+			parent = root,
 		})
-		local corner = button:FindFirstChildOfClass("UICorner")
-		if corner then
-			corner.CornerRadius = UDim.new(0, 10)
-		end
-		button.Activated:Connect(callback)
-		return button
+		a.button.Activated:Connect(callback)
+		return a
 	end
-	action(if isTouch then "📯\nHONK" else "📯 HONK\n[" .. keys.Honk.Name .. "]", Color3.fromRGB(166, 108, 0), 1, function()
+	action(L.honk, "📯", "HONK", keys.Honk, Color3.fromRGB(232, 150, 20), function()
 		controllers.InputController.honk()
 	end)
-	refs.rageButton = action(if isTouch then "🤬\nRAGE" else "🤬 RAGE\n[" .. keys.Rage.Name .. "]", Color3.fromRGB(90, 40, 40), 2, function()
+
+	-- RAGE doubles as the rage meter: it fills from the bottom like a glass of something angry,
+	-- heating from amber to red, and glows once Rage Mode is ready.
+	local rage = action(L.rage, FACES[1], "RAGE", keys.Rage, RAGE_IDLE, function()
 		controllers.InputController.rage()
 	end)
-	action(if isTouch then "💢\nSHOP" else "💢 SHOP\n[" .. keys.Shop.Name .. "]", C.Purple, 3, function()
-		controllers.ShopController.toggle()
-	end)
+	refs.rageButton = rage
+	refs.rageButtonStroke = rage.button:FindFirstChildOfClass("UIStroke")
+	rage.icon.ZIndex = 2
+	rage.caption.ZIndex = 2
+	refs.rageFill = UI.new("Frame", {
+		Name = "Fill",
+		Size = UDim2.fromScale(1, 1),
+		BackgroundColor3 = C.Accent,
+		BorderSizePixel = 0,
+		ZIndex = 1,
+		Parent = rage.button,
+	}, { UI.round() })
+	refs.rageFillGradient = UI.new("UIGradient", {
+		Rotation = -90, -- bottom to top
+		Transparency = UI.fillSequence(0),
+		Parent = refs.rageFill,
+	})
+	refs.rageFraction = 0
+	-- Mic loudness (VoiceRageController): a thin bar between the RAGE button and the screen edge.
+	refs.mic = UI.new("Frame", {
+		Name = "Mic",
+		AnchorPoint = Vector2.new(0.5, 1),
+		Position = L.rage.position + UDim2.fromOffset(L.rage.size / 2 + 8, L.rage.size / 2),
+		Size = UDim2.new(0, 5, 0, 0),
+		BackgroundColor3 = C.Accent,
+		Visible = false,
+		Parent = root,
+	}, { UI.round() })
 end
 
 --------------------------------------------------------------------------------------------------
@@ -274,85 +342,105 @@ local function tokenCount(tokens): number
 	return total
 end
 
+-- Eases the RAGE fill toward the server's value (a UIGradient can't be tweened directly).
+local function setRageFill(fraction: number)
+	refs.rageTarget = fraction
+	if refs.rageAnimating then
+		return
+	end
+	refs.rageAnimating = true
+	task.spawn(function()
+		while refs.rageFill and math.abs(refs.rageFraction - refs.rageTarget) > 0.004 do
+			local dt = task.wait()
+			refs.rageFraction += (refs.rageTarget - refs.rageFraction) * math.min(dt * 10, 1)
+			refs.rageFillGradient.Transparency = UI.fillSequence(refs.rageFraction)
+		end
+		refs.rageFraction = refs.rageTarget
+		refs.rageFillGradient.Transparency = UI.fillSequence(refs.rageFraction)
+		refs.rageAnimating = false
+	end)
+end
+
 local function refresh()
 	local s = Hud.state
 	if not s or not refs.cash then
 		return
 	end
 	refs.cash.Text = "💢 " .. formatCash(s.cash)
-	-- Merged economy: the host's top-right wallet shows the one balance, so ours only shows inventory.
+	-- Merged economy: the host's balance is the one balance, so ours hides.
 	refs.cash.Visible = not Config.Economy.Unified
-	refs.inventory.Text = string.format("🛡️%d  🎟️%d", s.shields or 0, tokenCount(s.tokens))
+	refs.inventory.Text = string.format("🛡️ %d  🎟️ %d", s.shields or 0, tokenCount(s.tokens))
 
 	local fraction = math.clamp(s.rage / Config.Rage.Max, 0, 1)
-	TweenService:Create(refs.rageFill, TweenInfo.new(0.2), { Size = UDim2.fromScale(1, fraction) }):Play()
-	refs.face.Text = FACES[math.clamp(math.floor(fraction * #FACES) + 1, 1, #FACES)]
-	refs.rageText.Text = if s.raging then "RAGING" elseif s.rageReady then "READY!" else "RAGE"
-	refs.rageText.TextColor3 = if s.rageReady or s.raging then C.Rage else C.Text
-	refs.rageButton.BackgroundColor3 = if s.rageReady then C.Rage else Color3.fromRGB(90, 40, 40)
-
-	local commute = s.commute or { state = "none" }
-	refs.start.Visible = commute.state == "none"
-	refs.position.Text = if commute.position then string.format("P%d/%d", commute.position, commute.total) else ""
-	refs.progress.Size = UDim2.fromScale(commute.progress or 0, 1)
+	setRageFill(fraction)
+	refs.rageFill.BackgroundColor3 = C.Accent:Lerp(C.Rage, math.clamp(fraction * 1.3 - 0.2, 0, 1))
+	local hot = s.rageReady or s.raging
+	refs.rageButton.set(
+		FACES[math.clamp(math.floor(fraction * #FACES) + 1, 1, #FACES)],
+		if s.raging then "RAGING" elseif s.rageReady then "READY!" else "RAGE",
+		if hot then C.Rage else RAGE_IDLE
+	)
+	-- Ready: the RAGE button breathes until it's used.
+	if hot and not refs.stopRagePulse then
+		refs.rageButtonStroke.Color = C.Accent
+		refs.rageButtonStroke.Thickness = 4
+		local stopButton = UI.pulse(refs.rageButtonStroke, 0, 0.9)
+		refs.stopRagePulse = function()
+			stopButton()
+			refs.rageButtonStroke.Color = C.Ink
+			refs.rageButtonStroke.Thickness = 2.5
+			refs.rageButtonStroke.Transparency = 0.15
+		end
+	elseif not hot and refs.stopRagePulse then
+		refs.stopRagePulse()
+		refs.stopRagePulse = nil
+	end
 
 	local revenge = s.revenge
 	refs.revenge.Visible = revenge ~= nil
 	if revenge then
-		refs.revenge.Text = string.format("😈 FREE REVENGE on %s (%ds)", revenge.attackerName, revenge.seconds)
-	end
-end
-
-local function updateClock()
-	local commute = Hud.state and Hud.state.commute
-	if commute and commute.state == "driving" and commute.startTime then
-		local elapsed = math.max(0, workspace:GetServerTimeNow() - commute.startTime)
-		local late = elapsed > CC.ParTime
-		refs.clock.Text = formatClock(CC.ClockStartMinutes + elapsed * CC.ClockSecondsPerRealSecond / 60)
-		refs.clock.TextColor3 = if late then C.Rage else C.Text
-		refs.sub.Text = (if late then "LATE FOR WORK!  " else "Clock in by " .. DEADLINE .. "  ") .. formatElapsed(elapsed)
-	else
-		refs.clock.Text = formatClock(CC.ClockStartMinutes)
-		refs.clock.TextColor3 = C.Text
-		refs.sub.Text = if commute and commute.state == "staged"
-			then "Cross the on-ramp sign to start the clock"
-			else "Get in a car and hit START COMMUTE"
+		refs.revenge.Text = string.format("😈  FREE REVENGE on %s  %ds", revenge.attackerName, revenge.seconds)
 	end
 end
 
 local FEED_COLORS = {
 	sabotage = C.Rage,
-	reflected = Color3.fromRGB(200, 120, 255),
+	reflected = C.Revenge,
 	blocked = C.Good,
 	rage = C.Rage,
-	finish = C.Cash,
 	item = C.Warning,
 }
 
 function Hud.start(ctx)
 	controllers = ctx
 	build()
+	-- The host game's notices ("HONK!", "<name> honked!", purchases) show as our toasts, so the
+	-- screen has one place for short messages. Its script fires this event instead of its own box:
+	--   Players.LocalPlayer:FindFirstChild("RoadRageToast"):Fire(text)
+	local toastEvent = Instance.new("BindableEvent")
+	toastEvent.Name = "RoadRageToast"
+	toastEvent.Event:Connect(function(text)
+		if typeof(text) == "string" then
+			Hud.toast(text)
+		end
+	end)
+	toastEvent.Parent = player
 
 	Remotes.event("State").OnClientEvent:Connect(function(state)
 		Hud.state = state
 		refresh()
 	end)
 
-	Remotes.event("Standings").OnClientEvent:Connect(function(list)
-		Hud.standings = list
-		local lines = {}
-		for i, entry in list do
-			if i > 5 then
-				break
-			end
-			local line = string.format("%d. %s  %d%%", i, escapeRichText(entry.name), math.floor(entry.progress * 100))
-			if entry.userId == player.UserId then
-				line = '<font color="#FFD23F">' .. line .. "</font>"
-			end
-			table.insert(lines, line)
+	-- Host cash for the money pill.
+	local function showHostCash()
+		local cash = player:GetAttribute(HOST_CASH)
+		refs.hostCash.Visible = typeof(cash) == "number"
+		if typeof(cash) == "number" then
+			refs.hostCash.Text = formatCash(cash)
 		end
-		refs.standings.Text = if #lines > 0 then "🏁 <b>RACE TO WORK</b>\n" .. table.concat(lines, "\n") else ""
-	end)
+	end
+	player:GetAttributeChangedSignal(HOST_CASH):Connect(showHostCash)
+	showHostCash()
 
 	Remotes.event("Announce").OnClientEvent:Connect(function(message)
 		Hud.feed(message.text, FEED_COLORS[message.kind])
@@ -365,20 +453,6 @@ function Hud.start(ctx)
 		data = data or {}
 		if kind == "Toast" then
 			Hud.toast(data.text)
-		elseif kind == "CommuteStarted" then
-			Hud.banner("⏱️ CLOCKED IN! GO GO GO", C.Good, 1.8)
-		elseif kind == "CommuteFinished" then
-			Hud.banner(
-				string.format(
-					"%s %s  +%s%s",
-					if data.onTime then "🏢 ON TIME!" else "😬 LATE!",
-					formatElapsed(data.elapsed),
-					formatCash(data.reward),
-					if data.personalBest then "  🏆 NEW PB" else ""
-				),
-				if data.onTime then C.Cash else C.Warning,
-				4
-			)
 		elseif kind == "RageReady" then
 			Hud.banner(if isTouch then "🤬 RAGE READY! Tap RAGE" else "🤬 RAGE READY! Press " .. Config.Controls.Rage.Name, C.Rage, 2)
 		elseif kind == "BrakeChecked" then
@@ -386,12 +460,10 @@ function Hud.start(ctx)
 		elseif kind == "Sabotaged" then
 			Hud.banner(string.format("%s %s got you with %s!", data.emoji or "💢", data.from or "Someone", data.item or "a sabotage"), C.Rage, 2.5)
 			task.delay(2.6, function()
-				Hud.toast("😈 Free revenge unlocked - hit the purple button!", Color3.fromRGB(220, 140, 255))
+				Hud.toast("😈 Free revenge unlocked - hit the purple button!", UI.lighten(C.Revenge, 0.35))
 			end)
 		end
 	end)
-
-	RunService.RenderStepped:Connect(updateClock)
 end
 
 return Hud

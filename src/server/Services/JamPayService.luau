@@ -1,0 +1,151 @@
+--[[
+	JamPayService: playtime pay. Every Config.JamPay.Interval seconds, each player who is in a car
+	and has actually played in that time gets 💢 cash, plus a bonus if they spent it next to another
+	player (JamService neighbours). This replaced the commute race's finish payout when the race was
+	removed (2026-12-03): the game is a social jam now, so you earn by being in it, not by racing.
+
+	"Actually played" (anti-AFK): in the last ActiveWindow seconds the player drove (their car moved
+	along the road, or the host's RoadRageEvent saw non-zero drive input), honked, yelled, used Rage
+	Mode or a jam action (quick chat, Drive Away, window, snacks...). Auto Drive moving the car does
+	NOT count, so the AutoDrive fairness rule still holds: nobody idles all night earning cash.
+
+	Pillars: 2 (sitting next to someone pays more, so rivals have a reason to stay close) and
+	5 (no voice needed: driving, honking and quick chat all count as playing).
+	Clip: none on its own; it's the quiet engine that funds the sabotage shop.
+]]
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Shared = ReplicatedStorage:WaitForChild("RoadRage")
+local Config = require(Shared:WaitForChild("Config"))
+local Remotes = require(Shared:WaitForChild("Remotes"))
+local AutoDriveService = require(script.Parent:WaitForChild("AutoDriveService"))
+local DataService = require(script.Parent:WaitForChild("DataService"))
+local JamService = require(script.Parent:WaitForChild("JamService"))
+local TrafficService = require(script.Parent:WaitForChild("TrafficService"))
+local VehicleService = require(script.Parent:WaitForChild("VehicleService"))
+
+local PC = Config.JamPay
+
+local JamPayService = {}
+
+-- [Player] = { lastActive, earnedAt (start of this pay period), hadNeighbour, lastS, lastRoad, paidCount, sinceToast }
+local players = {}
+
+local Effect = Remotes.event("Effect")
+
+local function entry(player: Player)
+	local e = players[player]
+	if not e then
+		local now = os.clock()
+		e = { lastActive = now, earnedAt = now, hadNeighbour = false, lastS = nil, lastRoad = nil, paidCount = 0, sinceToast = 0 }
+		players[player] = e
+	end
+	return e
+end
+
+local function markActive(player: Player)
+	if player.Parent then
+		entry(player).lastActive = os.clock()
+	end
+end
+
+-- Only listens: the services that own these remotes still validate and rate-limit them. Nothing a
+-- client sends here is read except that it arrived (and, for host input, that it isn't all zero).
+local function watchRemotes()
+	for _, name in { "Honk", "VoiceRage", "ActivateRage", "JamAction" } do
+		Remotes.event(name).OnServerEvent:Connect(markActive)
+	end
+	local hostName = Config.Integration.HornRemoteName
+	if hostName == "" then
+		return
+	end
+	task.spawn(function()
+		local remote = ReplicatedStorage:WaitForChild(hostName, 30)
+		if not remote or not remote:IsA("RemoteEvent") then
+			return
+		end
+		remote.OnServerEvent:Connect(function(player, action, a, b)
+			if action == "input" then
+				if
+					typeof(a) == "number"
+					and typeof(b) == "number"
+					and a == a
+					and b == b
+					and (math.abs(a) > PC.InputDeadzone or math.abs(b) > PC.InputDeadzone)
+				then
+					markActive(player)
+				end
+			elseif action == Config.Integration.HornAction or action == "ability" then
+				markActive(player)
+			end
+		end)
+	end)
+end
+
+local function tick(now: number)
+	for _, player in Players:GetPlayers() do
+		local e = entry(player)
+		local hasCar = VehicleService.getVehicle(player) ~= nil
+		local track = TrafficService.getTrack(player)
+		-- Driving yourself counts as playing; Auto Drive crawling for you doesn't.
+		if track and not AutoDriveService.isOn(player) then
+			if e.lastRoad == track.road and e.lastS and math.abs(track.s - e.lastS) >= PC.MoveStuds then
+				e.lastActive = now
+			end
+		end
+		if track then
+			if e.lastRoad ~= track.road or not e.lastS or math.abs(track.s - e.lastS) >= PC.MoveStuds then
+				e.lastS, e.lastRoad = track.s, track.road
+			end
+		else
+			e.lastS, e.lastRoad = nil, nil
+		end
+		if hasCar and #JamService.getNeighbors(player) > 0 then
+			e.hadNeighbour = true
+		end
+
+		if now - e.earnedAt >= PC.Interval then
+			local active = hasCar and now - e.lastActive <= PC.ActiveWindow
+			if active then
+				local amount = PC.Cash + (if e.hadNeighbour then PC.NeighbourBonus else 0)
+				DataService.addCash(player, amount)
+				DataService.bump(player, "jamMinutes")
+				e.paidCount += 1
+				e.sinceToast += amount
+				if e.paidCount == 1 then
+					Effect:FireClient(player, "Toast", {
+						text = string.format("💵 Jam pay +%d 💢 You earn cash every minute you play, more next to other drivers", amount),
+					})
+					e.sinceToast = 0
+				elseif e.paidCount % PC.ToastEvery == 0 then
+					Effect:FireClient(player, "Toast", {
+						text = string.format("💵 Jam pay +%d 💢 for the last %d minutes", e.sinceToast, PC.ToastEvery),
+					})
+					e.sinceToast = 0
+				end
+			end
+			e.earnedAt = now
+			e.hadNeighbour = false
+		end
+	end
+end
+
+function JamPayService.init() end
+
+function JamPayService.start()
+	if not PC.Enabled then
+		return
+	end
+	watchRemotes()
+	Players.PlayerRemoving:Connect(function(player)
+		players[player] = nil
+	end)
+	while true do
+		task.wait(1)
+		tick(os.clock())
+	end
+end
+
+return JamPayService

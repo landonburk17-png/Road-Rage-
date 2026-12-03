@@ -26,15 +26,20 @@ local RageService = {}
 -- Fires with (player) after every accepted honk. JamService uses it: honking at the player next
 -- to you annoys them (a little rage for them).
 RageService.Honked = Instance.new("BindableEvent")
+-- Fires with (passenger) when a ride-along passenger honks or yells: RideService counts it as
+-- playing (passenger pay needs activity the server saw, not a client "still here" ping).
+RageService.PassengerActive = Instance.new("BindableEvent")
 
 local rage = {} -- [Player] = 0..Max
 local ready = {} -- [Player] = true when Rage Mode can be triggered
 local ragingUntil = {} -- [Player] = os.clock() time
 local clownUntil = {} -- [Player] = os.clock() time (Clown Horn sabotage)
+local sharedRage = {} -- [Player passenger] = { start, given } rage given to their driver this minute
 
 local honkLimit = RateLimiter.new(4, 1)
 local voiceLimit = RateLimiter.new(RC.VoiceReportsPerSecond, 1)
 local activateLimit = RateLimiter.new(2, 1)
+local passengerHonkLimit = RateLimiter.new(Config.Ride.PassengerHonksPerSecond, 1) -- keyed by the driver
 
 local Effect = Remotes.event("Effect")
 local Announce = Remotes.event("Announce")
@@ -131,12 +136,51 @@ local function showHonk(root: BasePart, clown: boolean)
 	Debris:AddItem(gui, 0.7)
 end
 
+-- Ride along: a passenger's honks and yelling go into the DRIVER's meter, at Config.Ride.RageShare
+-- and at most RageSharePerMinute per passenger, so a full car can help but can't print Rage Mode.
+local function shareRage(passenger: Player, driver: Player, amount: number)
+	local now = os.clock()
+	local window = sharedRage[passenger]
+	if not window or now - window.start >= 60 then
+		window = { start = now, given = 0 }
+		sharedRage[passenger] = window
+	end
+	local give = math.min(amount * Config.Ride.RageShare, Config.Ride.RageSharePerMinute - window.given)
+	if give > 0 then
+		window.given += give
+		RageService.add(driver, give, "passenger")
+	end
+end
+
+-- A passenger honking: the car's own horn, and the car honks as one (the passengers share one
+-- limit per car, and the jam's honk chorus counts the car once, as its driver).
+local function onPassengerHonk(player: Player, driver: Player)
+	RageService.PassengerActive:Fire(player)
+	if not passengerHonkLimit:allow(driver) then
+		return
+	end
+	local _, root = VehicleService.getVehicle(driver)
+	if not root then
+		return
+	end
+	local clown = (clownUntil[driver] or 0) > os.clock()
+	playSound(root, if clown then Config.Sounds.ClownHorn else Config.Sounds.Horn)
+	showHonk(root, clown)
+	shareRage(player, driver, RC.FromHonk)
+	TrafficService.onHonk(driver)
+	RageService.Honked:Fire(driver)
+end
+
 local function onHonk(player: Player)
 	if not honkLimit:allow(player) then
 		return
 	end
 	local _, root = VehicleService.getVehicle(player)
 	if not root then
+		local driver = VehicleService.getRideDriver(player)
+		if driver then
+			onPassengerHonk(player, driver)
+		end
 		return
 	end
 	local clown = (clownUntil[player] or 0) > os.clock()
@@ -153,10 +197,21 @@ local function onVoice(player: Player, level: any)
 	if typeof(level) ~= "number" or level ~= level then
 		return -- not a number, or NaN
 	end
-	if not voiceLimit:allow(player) or not VehicleService.getVehicle(player) then
+	if not voiceLimit:allow(player) then
 		return
 	end
-	RageService.add(player, math.clamp(level, 0, 1) * RC.FromVoicePerReport, "voice")
+	local amount = math.clamp(level, 0, 1) * RC.FromVoicePerReport
+	if not VehicleService.getVehicle(player) then
+		local driver = VehicleService.getRideDriver(player)
+		if driver then
+			shareRage(player, driver, amount) -- yelling from the back seat
+			if level >= 0.2 then
+				RageService.PassengerActive:Fire(player)
+			end
+		end
+		return
+	end
+	RageService.add(player, amount, "voice")
 end
 
 local function onActivate(player: Player)
@@ -230,6 +285,7 @@ function RageService.start()
 
 	Players.PlayerRemoving:Connect(function(player)
 		rage[player], ready[player], ragingUntil[player], clownUntil[player] = nil, nil, nil, nil
+		sharedRage[player] = nil
 	end)
 
 	-- Passive rage from crawling in traffic, and slow decay otherwise. In the jam everyone crawls

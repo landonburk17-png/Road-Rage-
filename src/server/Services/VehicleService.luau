@@ -59,6 +59,35 @@ function VehicleService.getVehicle(player: Player): (Model?, BasePart?, BasePart
 	return model, model.PrimaryPart or seat, seat
 end
 
+-- Ride along (RideService): a passenger sits in a friend's car, not in a VehicleSeat of their own,
+-- so getVehicle(passenger) is nil on purpose. Everything about *controlling* a car (driving, Drive
+-- Away, Auto Drive, placing, being a sabotage target, matchmaking) keeps using getVehicle, so only
+-- the driver can do it. Social things (quick chat, neighbours, honks) use getPresence instead.
+local rideResolver: ((Player) -> Player?)? = nil
+
+function VehicleService.setRideResolver(resolver: (Player) -> Player?)
+	rideResolver = resolver
+end
+
+-- The driver whose car this player is riding in, or nil.
+function VehicleService.getRideDriver(player: Player): Player?
+	return if rideResolver then rideResolver(player) else nil
+end
+
+-- The car this player is physically in: their own, or the friend's car they ride in.
+-- Returns (carModel, rootPart, the car's driver seat) like getVehicle.
+function VehicleService.getPresence(player: Player): (Model?, BasePart?, BasePart?)
+	local model, root, seat = VehicleService.getVehicle(player)
+	if model then
+		return model, root, seat
+	end
+	local driver = VehicleService.getRideDriver(player)
+	if driver and driver ~= player then
+		return VehicleService.getVehicle(driver)
+	end
+	return nil, nil, nil
+end
+
 -- Rough bumper-to-bumper length of a car (cached on the model as an attribute).
 function VehicleService.getLength(model: Model): number
 	local cached = model:GetAttribute("RoadRageLength")
@@ -105,7 +134,7 @@ function VehicleService.placeOnLane(player: Player, laneCFrame: CFrame, inPlace:
 end
 
 -- Seconds since the server last teleported this player's car (math.huge if never).
--- CommuteService uses it to tell our own teleports apart from an exploiter's.
+-- Lets anti-cheat checks tell our own teleports apart from an exploiter's.
 function VehicleService.secondsSinceTeleport(player: Player): number
 	local at = lastTeleport[player]
 	return if at then os.clock() - at else math.huge

@@ -31,7 +31,6 @@ local REASONS = {
 	nocar = "🚗 Hop in your car first",
 	unsupported = "🚗 Auto Drive isn't available in this car",
 	offroad = "🚗 Get back on the road to use Auto Drive",
-	commute = "🏁 No Auto Drive during a commute race. Drive it yourself!",
 	timeout = "⏰ Auto Drive switched off. Drive a little to switch it back on",
 	drivefirst = "⏰ Drive a little yourself first, then Auto Drive can take over again",
 	stuck = "🚗 Auto Drive got stuck. You have the wheel",
@@ -46,7 +45,6 @@ local controllers = nil
 local pill: TextButton? = nil
 local state = nil -- state.autoDrive: { on, left } or nil when the feature is off
 local onRoad = false
-local commuting = false
 local sentAt = -math.huge
 
 local function hud()
@@ -73,19 +71,16 @@ local function refresh()
 	if not pill then
 		return
 	end
-	pill.Visible = state ~= nil and onRoad and (state.on or not commuting)
+	pill.Visible = state ~= nil and onRoad
 	if not state then
 		return
 	end
-	local key = if isTouch then "" else "  [" .. AC.Key.Name .. "]"
 	if state.on then
 		local left = state.left or 0
-		local clock = string.format("%d:%02d", left // 60, left % 60)
-		local how = if isTouch then "drive to take over" else "steer or brake to take over"
-		pill.Text = "🚗 AUTO DRIVE ON  " .. clock .. "\n" .. how
-		pill.BackgroundColor3 = Color3.fromRGB(30, 140, 85)
+		pill.Text = string.format("🚗 AUTO %d:%02d", left // 60, left % 60)
+		pill.BackgroundColor3 = UI.darken(C.Cash, 0.35)
 	else
-		pill.Text = "🚗 AUTO DRIVE" .. key
+		pill.Text = "🚗 AUTO"
 		pill.BackgroundColor3 = C.PanelLight
 	end
 end
@@ -97,21 +92,37 @@ local function build()
 		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 		Parent = player:WaitForChild("PlayerGui"),
 	})
-	-- Above the host's dock (360 x 54 at 72 px from the bottom) and below our toast line.
+	local root = UI.canvas(gui)
+	-- Beside the host's speed pill on computers, just above it on phones (UI.Hud.auto).
+	local slot = UI.Hud.auto
 	local button = UI.button({
 		Name = "AutoDrive",
 		Text = "",
-		AnchorPoint = Vector2.new(0.5, 1),
-		Position = UDim2.new(0.5, 0, 1, -80),
-		Size = UDim2.fromOffset(if isTouch then 240 else 220, 42),
+		AnchorPoint = slot.anchor,
+		Position = slot.position,
+		Size = UDim2.fromOffset(slot.size.X, slot.size.Y),
 		BackgroundColor3 = C.PanelLight,
 		TextScaled = false,
-		TextSize = 14,
-		TextWrapped = true,
+		TextSize = if isTouch then 15 else 17,
+		TextXAlignment = if isTouch then Enum.TextXAlignment.Center else Enum.TextXAlignment.Left,
 		Font = UI.Font,
 		Visible = false,
-		Parent = gui,
+		Parent = root,
 	})
+	button:FindFirstChildOfClass("UICorner").CornerRadius = UDim.new(1, 0)
+	if not isTouch then
+		UI.new("UIPadding", { PaddingLeft = UDim.new(0, 14), Parent = button })
+		UI.chip({
+			Text = AC.Key.Name,
+			AnchorPoint = Vector2.new(1, 0.5),
+			Position = UDim2.new(1, -10, 0.5, 0),
+			BackgroundColor3 = C.Ink,
+			BackgroundTransparency = 0.05,
+			TextColor3 = C.Accent,
+			TextSize = 11,
+			Parent = button,
+		})
+	end
 	button.Activated:Connect(AutoDrive.toggle)
 	pill = button
 end
@@ -135,7 +146,6 @@ function AutoDrive.start(ctx)
 	Remotes.event("State").OnClientEvent:Connect(function(packet)
 		state = packet.autoDrive
 		onRoad = packet.onRoad == true
-		commuting = packet.commute ~= nil and packet.commute.state == "driving"
 		refresh()
 	end)
 

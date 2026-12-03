@@ -47,7 +47,6 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Shared = ReplicatedStorage:WaitForChild("RoadRage")
 local Config = require(Shared:WaitForChild("Config"))
 local Remotes = require(Shared:WaitForChild("Remotes"))
-local CommuteService = require(script.Parent:WaitForChild("CommuteService"))
 local JamService = require(script.Parent:WaitForChild("JamService"))
 local GarageService = require(script.Parent:WaitForChild("GarageService")) -- collection stats (car unlocks)
 local TrafficService = require(script.Parent:WaitForChild("TrafficService"))
@@ -67,7 +66,7 @@ local avoid = {} -- [Player] = { [UserId] = os.clock() until which they aren't p
 local toggledAt = {} -- [Player] = os.clock() of their last toggle
 local skipReadyAt = {} -- [Player] = os.clock() when their next free skip is allowed
 local shuffleReadyAt = {} -- [Player] = os.clock() when the traffic may shuffle them again
-local noCarSince = {} -- [Player] = os.clock() a matched player lost their car / started a commute
+local noCarSince = {} -- [Player] = os.clock() a matched player lost their car
 local met = {} -- [Player] = { [UserId] = true }: partners already counted toward the "chats" collection stat this session
 
 local Effect = Remotes.event("Effect")
@@ -77,9 +76,9 @@ local function toast(player: Player, text: string)
 	Effect:FireClient(player, "Toast", { text = text })
 end
 
--- In a car and not racing: can be matched and moved.
+-- In a car: can be matched and moved.
 local function eligible(player: Player): boolean
-	return VehicleService.getVehicle(player) ~= nil and CommuteService.getRunInfo(player).state == "none"
+	return VehicleService.getVehicle(player) ~= nil and not JamService.isHeld(player) -- not in the party lobby
 end
 
 local function partnerOf(match, player: Player): Player
@@ -372,10 +371,6 @@ local function updateMatch(match, now: number)
 			endMatch(match, "gone", player)
 			return
 		end
-		if CommuteService.getRunInfo(player).state ~= "none" then
-			endMatch(match, "gone", player) -- started a commute: racers are never matched or moved
-			return
-		end
 	end
 	local pending = match.pendingEnd
 	if pending and pending.reason == "muted" and pending.by and not JamService.isTunedOut(pending.by, partnerOf(match, pending.by)) then
@@ -562,6 +557,10 @@ local function setSeeking(player: Player, on: any)
 		return
 	end
 	local now = os.clock()
+	if on and JamService.isHeld(player) then
+		toast(player, "🔍 Matching starts once you're in traffic")
+		return
+	end
 	if (seeking[player] ~= nil) == on or now - (toggledAt[player] or -math.huge) < MC.SeekToggleCooldown then
 		return
 	end

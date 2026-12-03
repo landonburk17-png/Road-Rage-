@@ -27,6 +27,8 @@
 
 	  - Hooks for MatchService ("looking to chat"): registerAction, setSkipHook, canTalk, placeBeside.
 	    While you're matched, DRIVE AWAY is a free skip.
+	  - Hooks for LobbyService (the party lobby): setJoinHold keeps a player in their garage bay (no
+	    auto-join, no join, no placeBeside), addVoiceFilter adds who can't hear whom, refreshVoice.
 
 	Pillars: 1 (the jam traps you), 2 (every neighbour is a frenemy), 3 (Drive Away spends rage),
 	4 (the jam parting as you leave is the clip), 5 (quick chat + honks work without voice).
@@ -46,7 +48,6 @@ local LaneMath = require(Shared:WaitForChild("LaneMath"))
 local QuickChat = require(Shared:WaitForChild("QuickChat"))
 local Remotes = require(Shared:WaitForChild("Remotes"))
 local RateLimiter = require(script.Parent.Parent:WaitForChild("Util"):WaitForChild("RateLimiter"))
-local CommuteService = require(script.Parent:WaitForChild("CommuteService"))
 local DataService = require(script.Parent:WaitForChild("DataService"))
 local RageService = require(script.Parent:WaitForChild("RageService"))
 local SabotageService = require(script.Parent:WaitForChild("SabotageService"))
@@ -78,6 +79,8 @@ local offRoadSince = {} -- [Player] = os.clock() they left the road (auto rejoin
 local lastTracked = {} -- [Player] = { at = os.clock(), position } last time they were in traffic
 local hadCar = {} -- [Player] = true once their first car of the session has been seen
 local windowUp = {} -- [Player] = true while their window is rolled up
+local joinHold: ((Player) -> boolean)? = nil -- LobbyService: true while the player is in the lobby
+local voiceFilters: { (Player, Player) -> boolean } = {} -- (speaker, listener) -> true = listener can't hear
 local lastWindow = {} -- [Player] = os.clock() of their last window toggle
 local snackReadyAt = {} -- [Player] = os.clock()
 local balloonReadyAt = {} -- [Player] = os.clock()
@@ -112,11 +115,6 @@ local function toast(player: Player, text: string)
 	Effect:FireClient(player, "Toast", { text = text })
 end
 
--- Staged at the on-ramp or racing: never teleport them.
-local function inCommute(player: Player): boolean
-	return CommuteService.getRunInfo(player).state ~= "none"
-end
-
 -- A whole-number UserId. Live ids are positive, but Studio's multi-client test players are -1, -2...
 -- Rejects NaN, infinities and fractions before they reach GetPlayerByUserId.
 local function isUserId(value: any): boolean
@@ -130,6 +128,11 @@ end
 
 local function eitherTunedOut(a: Player, b: Player): boolean
 	return isTunedOut(a, b) or isTunedOut(b, a)
+end
+
+-- In the party lobby? Nothing in here moves them into the jam while they are.
+local function held(player: Player): boolean
+	return joinHold ~= nil and joinHold(player) == true
 end
 
 --------------------------------------------------------------------------------------------------
@@ -230,6 +233,20 @@ local function applyVoiceBlocks(speaker: Player)
 	for userId in tunedOut[speaker] or {} do
 		add(userId)
 	end
+	-- Other services' rules (the party lobby: only your party hears you in your garage bay).
+	if #voiceFilters > 0 then
+		for _, listener in Players:GetPlayers() do
+			if listener ~= speaker then
+				for _, filter in voiceFilters do
+					local ok, denied = pcall(filter, speaker, listener)
+					if ok and denied then
+						add(listener.UserId)
+						break
+					end
+				end
+			end
+		end
+	end
 	local ok, err = pcall(function()
 		device.AccessType = Enum.AccessModifierType.Deny
 		device:SetUserIdAccessList(deny)
@@ -308,7 +325,7 @@ local function pickJoinSpot(player: Player, road)
 	local candidates = {}
 	for _, other in Players:GetPlayers() do
 		local track = if other ~= player then TrafficService.getTrack(other) else nil
-		-- Not racers or fast movers (we'd prefill traffic in their face), not someone who tuned you out,
+		-- Not fast movers (we'd prefill traffic in their face), not someone who tuned you out,
 		-- and not someone parked or AFK (the traffic wall would leave you stuck beside a car that never moves).
 		if
 			track
@@ -316,7 +333,6 @@ local function pickJoinSpot(player: Player, road)
 			and track.s > 80
 			and track.s < road.length - JC.JoinEndMargin
 			and math.abs(track.v) <= JC.CrawlMax + 6
-			and not inCommute(other)
 			and not eitherTunedOut(other, player)
 			and not TrafficService.isIdle(other)
 		then
@@ -369,7 +385,7 @@ local function pickJoinSpot(player: Player, road)
 end
 
 function JamService.join(player: Player, auto: boolean?): boolean
-	if not JC.Enabled then
+	if not JC.Enabled or held(player) then
 		return false
 	end
 	local road = TrafficService.getMainRoad()
@@ -379,12 +395,6 @@ function JamService.join(player: Player, auto: boolean?): boolean
 	if not VehicleService.getVehicle(player) then
 		if not auto then
 			toast(player, "Hop in a car first! 🚗")
-		end
-		return false
-	end
-	if inCommute(player) then
-		if not auto then
-			toast(player, "You're mid-commute! Finish the run first ⏱️")
 		end
 		return false
 	end
@@ -410,9 +420,10 @@ end
 
 -- The traffic shuffles `player` in right beside `buddy` (MatchService: two matched players who are
 -- too far apart to drive to each other). Same landing as joining the jam: the spot is cleared, traffic
--- is packed around it, and the car is teleported by the server. Never moves a racer.
+-- is packed around it, and the car is teleported by the server.
 function JamService.placeBeside(player: Player, buddy: Player): boolean
-	if not JC.Enabled or not VehicleService.getVehicle(player) or inCommute(player) then
+	-- Never someone parked in the party lobby: the lobby places its own drivers.
+	if not JC.Enabled or held(player) or not VehicleService.getVehicle(player) then
 		return false
 	end
 	local track = TrafficService.getTrack(buddy)
@@ -445,9 +456,8 @@ local function driveAway(player: Player)
 	-- in the queue. "free": side by side with your match, so the parting costs nothing. "plain": you
 	-- haven't met yet, so the match is skipped but the lane only parts on your normal free charge
 	-- (a match must never be a way around Drive Away's cost). nil: an ordinary Drive Away (no match,
-	-- or the skip cooldown is running). Racers never skip: a match made before the start line can't
-	-- buy them a free parted lane.
-	local skip = if skipHook ~= nil and not inCommute(player) then skipHook(player, false) else nil
+	-- or the skip cooldown is running).
+	local skip = if skipHook ~= nil then skipHook(player, false) else nil
 	local skipping = skip ~= nil
 	local freeSkip = skip == "free"
 	if not VehicleService.getVehicle(player) or not TrafficService.getTrack(player) then
@@ -475,9 +485,8 @@ local function driveAway(player: Player)
 		-- to pull over: don't burn the charge or the rage, and no shove into them. Cars already aside for
 		-- someone else's Drive Away or a match corridor only wait for THAT player, so they'd pull back in
 		-- on top of you once they're past: they wait for you too (free, and no shove). That doesn't open
-		-- your traffic wall: someone else's opening isn't your way out of the box. Not for a racer: a
-		-- racer is never handed a parted lane for free.
-		if othersAside > 0 and not blocked and not inCommute(player) then
+		-- your traffic wall: someone else's opening isn't your way out of the box.
+		if othersAside > 0 and not blocked then
 			lastEscape[player] = now
 			TrafficService.openEscape(player, JC.EscapeDuration, false, true)
 		end
@@ -515,10 +524,10 @@ local function driveAway(player: Player)
 	lastEscape[player] = now
 
 	local parted = TrafficService.openEscape(player, JC.EscapeDuration)
-	-- Racers only get the parted lane, not the shove: Drive Away is for leaving people, not a free Nitro.
-	-- Same for a free skip made while the charge is recharging: the lane parts, but no shove.
+	-- A free skip made while the charge is recharging only parts the lane, with no shove: Drive Away
+	-- is for leaving people, not a free Nitro.
 	local paidWithRage = not free and not freeSkip
-	local boost = if inCommute(player) or (freeSkip and not free) then 0 else JC.EscapeBoost
+	local boost = if freeSkip and not free then 0 else JC.EscapeBoost
 	local serverPhysics = boost > 0
 		and VehicleService.applyServerPhysics(player, "push", {
 			boost = boost,
@@ -614,7 +623,7 @@ local function quickChat(player: Player, lineId: any)
 	if not line or now < (chatReadyAt[player] or 0) then
 		return -- the HUD shows the countdown (chatIn), so an early line is a stale tap or an exploit
 	end
-	local _, carRoot = VehicleService.getVehicle(player)
+	local _, carRoot = VehicleService.getPresence(player) -- a passenger's bubble sits on the car they ride in
 	if not carRoot then
 		-- The bubble sits on your car (e.g. it just exploded). Nothing goes out, so only the short wait.
 		chatReadyAt[player] = now + JC.QuickChatRetryCooldown
@@ -629,7 +638,7 @@ local function quickChat(player: Player, lineId: any)
 		return
 	end
 	local text = filteredLine(player, line)
-	local _, root = VehicleService.getVehicle(player)
+	local _, root = VehicleService.getPresence(player)
 	if not player.Parent or chatReadyAt[player] ~= spentUntil then
 		-- Left, or Roblox was so slow that a newer line was handled meanwhile: drop this one and
 		-- leave the newer cooldown alone (never two lines less than 10 s apart).
@@ -654,7 +663,7 @@ local function quickChat(player: Player, lineId: any)
 	JamEvent:FireClient(player, "Bubble", payload)
 	for _, other in Players:GetPlayers() do
 		if other ~= player and not isTunedOut(other, player) then
-			local _, otherRoot = VehicleService.getVehicle(other)
+			local _, otherRoot = VehicleService.getPresence(other)
 			if otherRoot and (otherRoot.Position - root.Position).Magnitude <= JC.BubbleRange then
 				-- One thread per listener: an uncached permission check is a web call, and nobody's
 				-- bubble should wait behind everyone else's.
@@ -1414,8 +1423,9 @@ local function autoJoin(player: Player, model: Model?, now: number)
 		offRoadSince[player] = nil
 		return
 	end
-	if inCommute(player) then
-		offRoadSince[player] = nil
+	if held(player) then
+		-- Parked in the party lobby: the lobby drives them in when they're ready.
+		joinAt[player], offRoadSince[player] = nil, nil
 		return
 	end
 	if joinAt[player] and now >= joinAt[player] then
@@ -1446,11 +1456,13 @@ local function scan()
 	local now = os.clock()
 	local cars = {}
 	for _, player in Players:GetPlayers() do
-		local model, root, seat = VehicleService.getVehicle(player)
+		local model = VehicleService.getVehicle(player)
+		-- Passengers (ride along) are next to whoever their car is next to, and never "next to" the
+		-- people in their own car: no buddy cash for sitting in your friend's back seat.
+		local carModel, root, seat = VehicleService.getPresence(player)
 		if root and seat then
-			cars[player] = { position = root.Position, seatCFrame = seat.CFrame }
+			cars[player] = { position = root.Position, seatCFrame = seat.CFrame, car = carModel }
 		end
-		TrafficService.setCourtesy(player, not inCommute(player)) -- racers get no room made for them
 		autoJoin(player, model, now)
 		-- First time the traffic wall closes around them: say what it is and how to get out (🔍 only
 		-- for someone who can chat: MatchService turns the others away). First pocket: what it's for.
@@ -1472,7 +1484,7 @@ local function scan()
 		local list = {}
 		if mine then
 			for other, theirs in cars do
-				if other ~= player then
+				if other ~= player and theirs.car ~= mine.car then
 					local distance = (theirs.position - mine.position).Magnitude
 					-- Someone on the overpass above you isn't "next to" you.
 					local heightGap = math.abs(theirs.position.Y - mine.position.Y)
@@ -1517,6 +1529,7 @@ function JamService.getState(player: Player)
 		end
 		local other = entry.player
 		local record = known[other]
+		local riding = VehicleService.getRideDriver(other) ~= nil -- a passenger: nothing to pass to
 		table.insert(shown, {
 			userId = other.UserId,
 			name = other.DisplayName,
@@ -1526,7 +1539,8 @@ function JamService.getState(player: Player)
 			mic = other:FindFirstChildOfClass("AudioDeviceInput") ~= nil,
 			tunedOut = isTunedOut(player, other),
 			windowDown = windowOpenFor(player, other), -- someone who tuned you out always looks "window up"
-			canPass = (entry.side == "left" or entry.side == "right") and entry.distance <= WC.PassRadius,
+			canPass = not riding and (entry.side == "left" or entry.side == "right") and entry.distance <= WC.PassRadius,
+			riding = riding,
 		})
 	end
 	local readyAt = escapeReadyAt[player] or 0
@@ -1564,7 +1578,7 @@ function JamService.getState(player: Player)
 		wall = TrafficService.getWall(player), -- "box", "pocket" or nil (the traffic wall, Config.Wall)
 		canJoin = TrafficService.getMainRoad() ~= nil
 			and not TrafficService.getTrack(player)
-			and not inCommute(player),
+			and VehicleService.getRideDriver(player) == nil, -- passengers ride; HOP OUT is theirs
 	}
 end
 
@@ -1634,6 +1648,27 @@ function JamService.canTalk(a: Player, b: Player): boolean?
 		end)
 	end
 	return nil
+end
+
+-- LobbyService: `hold(player)` true = they're in the party lobby. Auto-join, join and placeBeside
+-- leave them alone until it returns false (the lobby releases them, then places them itself).
+function JamService.setJoinHold(hold: (Player) -> boolean)
+	joinHold = hold
+end
+
+-- In the party lobby right now (MatchService leaves them out of matching).
+function JamService.isHeld(player: Player): boolean
+	return held(player)
+end
+
+-- Another rule for who can't hear whom: `filter(speaker, listener)` true = listener can't hear the
+-- speaker. Applied with the tune-out lists; call refreshVoice when its answer changes.
+function JamService.addVoiceFilter(filter: (Player, Player) -> boolean)
+	table.insert(voiceFilters, filter)
+end
+
+function JamService.refreshVoice(speaker: Player)
+	applyVoiceBlocks(speaker)
 end
 
 --------------------------------------------------------------------------------------------------

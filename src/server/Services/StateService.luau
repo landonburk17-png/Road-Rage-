@@ -9,16 +9,27 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Shared = ReplicatedStorage:WaitForChild("RoadRage")
 local Remotes = require(Shared:WaitForChild("Remotes"))
 local AutoDriveService = require(script.Parent:WaitForChild("AutoDriveService"))
-local CommuteService = require(script.Parent:WaitForChild("CommuteService"))
 local DataService = require(script.Parent:WaitForChild("DataService"))
 local JamService = require(script.Parent:WaitForChild("JamService"))
+local LobbyService = require(script.Parent:WaitForChild("LobbyService"))
 local MatchService = require(script.Parent:WaitForChild("MatchService"))
 local RageService = require(script.Parent:WaitForChild("RageService"))
 local SabotageService = require(script.Parent:WaitForChild("SabotageService"))
+local RideService = require(script.Parent:WaitForChild("RideService"))
 local TrafficService = require(script.Parent:WaitForChild("TrafficService"))
 local HostBridge = require(script.Parent.Parent:WaitForChild("HostBridge"))
 
 local PUSH_INTERVAL = 0.25
+
+-- The lobby is the newest piece: if it ever errors, the rest of everyone's HUD keeps updating.
+local function lobbyState(player: Player)
+	local ok, result = pcall(LobbyService.getState, player)
+	if not ok then
+		warn("[RoadRage] LobbyService.getState failed: " .. tostring(result))
+		return nil
+	end
+	return result
+end
 
 local StateService = {}
 
@@ -37,13 +48,14 @@ function StateService.start()
 					rageReady = rage.ready,
 					raging = rage.raging,
 					onRoad = TrafficService.getTrack(player) ~= nil,
-					commute = CommuteService.getRunInfo(player),
 					revenge = SabotageService.getRevenge(player),
 					cooldowns = SabotageService.getCooldowns(player),
 					hostLinked = HostBridge.isLinked(), -- host registered its hooks (Explode/Nuke usable)
+					ride = RideService.getState(player), -- 🚗 riding along: your car, passengers, invites
 					jam = JamService.getState(player), -- neighbours, Drive Away charge, join button
 					match = MatchService.getState(player), -- looking to chat: queue, match, where they are
 					autoDrive = AutoDriveService.getState(player), -- 🚗 Auto Drive on / off, seconds left
+					lobby = lobbyState(player), -- party lobby: in the garage?, party, invites
 				})
 			end
 		end

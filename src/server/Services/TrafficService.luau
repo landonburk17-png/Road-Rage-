@@ -107,7 +107,6 @@ local cars = {} -- see spawnCar for the fields of a car
 local tracks = {} -- [Player] = { player, model, road, lane, s, v, length, at }
 local blockers = {} -- { { id, road, laneIndex (nil = all lanes), s, sEnd, untilTime, kind, parts } }
 local sirens = {} -- [Player] = os.clock() time the siren ends
-local noCourtesy = {} -- [Player] = true: NPCs don't make room for this player (commute racers)
 local drifting = {} -- [Player] = { road, line, since, centredSince }: how long they've been heading for one lane line
 local densityMultiplier, densityUntil = 1, 0
 local standstillFrom, standstillUntil = 0, 0 -- JamService's fender bender: the whole jam stops
@@ -1091,8 +1090,7 @@ end
 -- "The traffic makes space for you": a player who drifts toward the next lane gets let in. The NPC
 -- level with them in that lane slides away from them, and it and the one behind hold back, so a
 -- gap opens where the player is heading. Paid sabotage convoys (pinned) never yield, wall cars
--- (Config.Wall) hold their slots, and racers get no courtesy (noCourtesy): in a commute, traffic is
--- still the villain.
+-- (Config.Wall) hold their slots.
 local function applyCourtesy(now: number)
 	if not (JAM and JC.YieldEnabled) then
 		return
@@ -1101,7 +1099,7 @@ local function applyCourtesy(now: number)
 	for player, track in tracks do
 		local lateral = track.lateral
 		local drift = drifting[player]
-		if noCourtesy[player] or walled[player] then
+		if walled[player] then
 			-- Boxed in by the traffic wall: nobody makes room (that's the point of the wall).
 			drifting[player] = nil
 			continue
@@ -1874,7 +1872,6 @@ local function updateTracks(now: number)
 				not best
 				and WALL
 				and last
-				and not noCourtesy[player]
 				and (not WC.MainRoadOnly or last.road == mainRoad)
 				and now - last.at <= WC.ShoulderTrackSeconds
 			then
@@ -1882,8 +1879,7 @@ local function updateTracks(now: number)
 				-- edge lane you left, so the traffic wall boxes you there and nobody drives round a box
 				-- on the shoulder, or waits out an opening (or 6 s parked) there and then drives off
 				-- unboxed. The chain lasts as long as you stay on the shoulder, whatever your wall is
-				-- doing. Commute racers are simply off the road, as before: they're never boxed. A
-				-- shoulder track only counts as a car in the lane while it's walled in there
+				-- doing. A shoulder track only counts as a car in the lane while it's walled in there
 				-- (buildOccupancy), and cars pulling over never pull onto it (sideBusy).
 				local s, distance = LaneMath.project(last.lane.path, root.Position)
 				if distance <= Config.Map.LaneWidth / 2 + WC.ShoulderReach and s > 0.5 and s < last.lane.path.length - 0.5 then
@@ -2148,22 +2144,6 @@ local function obstacleDistance(lane, refS: number, dir: number, now: number, in
 	return best
 end
 
--- Is a commute racer (a player NPCs give no courtesy to) in this lane between fromS and toS? Racers
--- must meet ordinary traffic: never a wall, a parted corridor or a pace car.
-local function racerIn(lane, fromS: number, toS: number, now: number?): boolean
-	now = now or os.clock()
-	for player in noCourtesy do
-		local track = tracks[player]
-		if track and track.lane == lane then
-			local s = track.s + track.v * (now - track.at)
-			if s > fromS and s < toS then
-				return true
-			end
-		end
-	end
-	return false
-end
-
 -- At the car cap: retire the ambient car farthest from every player, if it's far enough away that
 -- nobody sees it go. Walls are the game; empty road at the far end of a bubble isn't. Only a car from
 -- the same budget (groupCount) makes room: retiring a downtown car never frees a place in the jam.
@@ -2409,13 +2389,12 @@ local function buildBox(group, now: number, used, idle: boolean)
 			assignEscort(front, box, offset, if WC.SteerBlock then frontPlayer else nil, 0, toward, used, "front")
 			-- A pocket still opening: the cars ahead of its front wall move up to make room. Never in a
 			-- fender bender (nobody moves), never for a lone box (pushing the car in front mustn't
-			-- clear the lane ahead), never with a commute racer in that stretch (it'd be a free Siren).
+			-- clear the lane ahead).
 			if
 				pocket
 				and not idle
 				and now >= standstillUntil
 				and c + offset - front.s > WC.Band * 2
-				and not racerIn(lane, front.s, front.s + WC.FlushRange, now)
 			then
 				local flushSpeed = math.max(0, box.refV) + WC.FlushSpeed
 				for _, car in cars do
@@ -2473,9 +2452,9 @@ local function buildBox(group, now: number, used, idle: boolean)
 		local centre = (top + bottom) / 2
 		local above = centre + obstacleDistance(lane, centre, 1, now, inBox, clippedTop)
 		local below = centre - obstacleDistance(lane, centre, -1, now, inBox, clippedBottom)
-		-- Something already walls that side (another player's car, a convoy truck, roadwork), or a
-		-- racer is coming up it: no column this pass. A racer must meet ordinary traffic, not a wall.
-		if top <= bottom or above <= top + WC.ColumnClearance or below >= bottom - WC.ColumnClearance or racerIn(lane, bottom - WC.RacerLookback, top, now) then
+		-- Something already walls that side (another player's car, a convoy truck, roadwork): no
+		-- column this pass.
+		if top <= bottom or above <= top + WC.ColumnClearance or below >= bottom - WC.ColumnClearance then
 			continue
 		end
 		-- Never a car from the far side of a closure: it would have to drive through the cones.
@@ -2597,8 +2576,7 @@ local function updateWalls(now: number)
 				idleSince[player] = nil
 			end
 			if
-				not noCourtesy[player]
-				and now >= (wallOpenUntil[player] or 0)
+				now >= (wallOpenUntil[player] or 0)
 				and (not WC.MainRoadOnly or track.road == mainRoad)
 				and not mustMerge(track, s)
 			then
@@ -2758,11 +2736,6 @@ local function cleanup(now: number)
 			sirens[player] = nil
 		end
 	end
-	for player in noCourtesy do
-		if not player.Parent then
-			noCourtesy[player] = nil
-		end
-	end
 	for player in drifting do
 		if not player.Parent then
 			drifting[player] = nil
@@ -2856,7 +2829,7 @@ local function manage(now: number)
 end
 
 --------------------------------------------------------------------------------------------------
--- Public API (used by RageService, SabotageService, CommuteService)
+-- Public API (used by RageService, SabotageService, JamService, MatchService and others)
 --------------------------------------------------------------------------------------------------
 
 function TrafficService.getMainRoad()
@@ -3457,9 +3430,6 @@ function TrafficService.openEscape(player: Player, duration: number, dryRun: boo
 	return #moves, 0, reach, why
 end
 
--- How far behind a parted or paced stretch a commute racer still counts as held up by it.
-local RACER_MARGIN = 80
-
 -- Can a player's car be dropped at distance s in this lane? Not inside a roadwork zone or train
 -- crossing (anchored cones and gates), and not where a paid sabotage convoy car would have to be
 -- deleted to make room. Ordinary NPCs don't count: the caller clears those (clearSpot).
@@ -3516,9 +3486,7 @@ function TrafficService.partLane(lane, fromS: number, toS: number, duration: num
 	toS = clearUpTo(lane, fromS, toS, owner, now)
 	local ownBox = if owner then walled[owner] else nil
 	local line = if owner then lineOf(tracks[owner], lane) else 0
-	-- Not while a commute racer is in (or just behind) this stretch: a parted lane is what the paid
-	-- Siren sells, and a racer shouldn't get one because two strangers matched ahead of them.
-	if toS <= fromS or racerIn(lane, fromS - RACER_MARGIN, toS) then
+	if toS <= fromS then
 		return 0
 	end
 	local stretch = {}
@@ -3595,11 +3563,6 @@ function TrafficService.paceAhead(player: Player, range: number, speed: number, 
 	local now = os.clock()
 	local trackS = track.s + track.v * (now - track.at)
 	local count = 0
-	-- Never box in a commute racer: one inside the paced stretch, or stuck right behind this player,
-	-- would be held to `speed` too.
-	if racerIn(track.lane, trackS - RACER_MARGIN, trackS + range) then
-		return 0
-	end
 	for _, car in cars do
 		if not car.dead and not car.flung and not car.pinned and car.lane == track.lane then
 			local ds = car.s - trackS
@@ -3620,12 +3583,6 @@ function TrafficService.crawlSpeedAt(lane, s: number): number
 		return lane.speedLimit
 	end
 	return jamCap({ s = s, lane = lane }, os.clock())
-end
-
--- Should NPCs make room when this player drifts toward the next lane? (JamService turns it off
--- for commute racers.)
-function TrafficService.setCourtesy(player: Player, on: boolean)
-	noCourtesy[player] = if on then nil else true
 end
 
 -- A stop line across every lane of `road` at distance s. state: true or "red" (NPCs stop before it),
@@ -3758,11 +3715,10 @@ function TrafficService.getWall(player: Player): string?
 	return if box.pocket then "pocket" else "box"
 end
 
--- Is this player meant to be free of the traffic wall right now: racing a commute (no courtesy), or
--- with their wall open (a match being brought together, DRIVE AWAY, Rage Mode, a Siren, a Nitro)?
+-- Is this player meant to be free of the traffic wall right now: with their wall open (a match being brought together, DRIVE AWAY, Rage Mode, a Siren, a Nitro)?
 -- CityService lets them use a ramp lane's asphalt beside the jam then, like the shoulder.
 function TrafficService.isWallOpen(player: Player): boolean
-	return noCourtesy[player] == true or os.clock() < (wallOpenUntil[player] or 0)
+	return os.clock() < (wallOpenUntil[player] or 0)
 end
 
 -- Has this player sat still for Config.Wall.IdleSeconds (parked or AFK)? Only tracked while the wall

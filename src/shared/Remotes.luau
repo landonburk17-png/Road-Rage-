@@ -3,11 +3,13 @@
 	Remotes: every network message, named in one place.
 	The server creates them when this module is first required; clients wait for them.
 
-	Server -> client:  State, Standings, Announce, Effect, JamEvent
-	Client -> server:  Honk, VoiceRage, ActivateRage, StartCommute, JamAction, BuyItem (RemoteFunction)
+	Server -> client:  State, Announce, Effect, JamEvent, LobbyEvent
+	Client -> server:  Honk, VoiceRage, ActivateRage, JamAction, LobbyAction, BuyItem (RemoteFunction)
 
 	JamAction carries every jam intent as (action, arg): chat, escape, join, window, snack, balloon,
 	tune, and MatchService's seek / pass. JamEvent carries the jam's and the matchmaker's one-off events.
+	LobbyAction carries every party-lobby intent as (action, arg): invite, accept, decline, ready, kick,
+	leave, emote, ride, prompted, drive, solo. LobbyEvent carries invites, emotes and lobby notices.
 
 	Every client -> server message is type-checked and rate-limited on the server.
 ]]
@@ -16,8 +18,13 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
 local FOLDER_NAME = "RoadRageRemotes"
-local EVENTS = { "State", "Standings", "Announce", "Effect", "Honk", "VoiceRage", "ActivateRage", "StartCommute", "JamAction", "JamEvent" }
+local EVENTS = { "State", "Announce", "Effect", "Honk", "VoiceRage", "ActivateRage", "JamAction", "JamEvent", "LobbyAction", "LobbyEvent" }
 local FUNCTIONS = { "BuyItem" }
+
+-- Ride along (RideService): RideAction carries every passenger intent as (action, arg): invite,
+-- accept, decline, leave, drop, emote. RideEvent carries invites, reactions and ride notices.
+table.insert(EVENTS, "RideAction")
+table.insert(EVENTS, "RideEvent")
 
 local folder: Instance
 if RunService:IsServer() then

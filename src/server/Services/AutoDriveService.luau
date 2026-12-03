@@ -23,7 +23,6 @@
 	  really stops.
 
 	Fair play (Config.AutoDrive)
-	  - Never during a commute race: a car that finishes the commute by itself is an AFK payout.
 	  - Turns itself off after MaxMinutes, and can't come back on until the player has driven
 	    themselves again, so nobody idles all night earning the host's driving cash.
 	  - Speed never above MaxSpeed (the jam's crawl) and never above the jam's own speed there.
@@ -50,7 +49,6 @@ local Remotes = require(Shared:WaitForChild("Remotes"))
 
 local Services = script.Parent
 local CarRig = require(Services:WaitForChild("CarRig"))
-local CommuteService = require(Services:WaitForChild("CommuteService"))
 local JamService = require(Services:WaitForChild("JamService"))
 local TrafficService = require(Services:WaitForChild("TrafficService"))
 local VehicleService = require(Services:WaitForChild("VehicleService"))
@@ -117,9 +115,6 @@ local function blocker(player: Player): string?
 	end
 	if not TrafficService.getTrack(player) then
 		return "offroad"
-	end
-	if CommuteService.getRunInfo(player).state == "driving" then
-		return "commute"
 	end
 	if mustDrive[player] then
 		return "drivefirst"
@@ -321,7 +316,11 @@ local function watchHost()
 			local target = Players:GetPlayerByUserId(b)
 			local d = target and target ~= player and drivers[target]
 			local _, fromRoot = VehicleService.getVehicle(player)
-			local _, toRoot = if target then VehicleService.getVehicle(target) else nil
+			local toRoot = nil -- (an if-expression keeps only the first return value, so not `local _, toRoot = if ...`)
+			if target then
+				local _, root = VehicleService.getVehicle(target)
+				toRoot = root
+			end
 			local inRange = fromRoot and toRoot and (fromRoot.Position - toRoot.Position).Magnitude <= AC.HostAbilityRange
 			if pause and d and inRange then
 				-- We can't see whether the host accepted it (cash, protection), so a spammer with no cash
