@@ -4,22 +4,29 @@
 	What's on screen
 	  - The feed: every post in this server, newest first. A card is the author (avatar, name, "NPC"
 	    for the DriverPersonalities accounts), the staged still (Phone/Stage), the caption the game
-	    wrote (PhoneCatalog.render) with its hashtags, and four reaction buttons (❤️ 😂 💢 🤡, taps
-	    only). Your own posts show 🗑️ Delete; posts that tag you show 🏷️ Untag me.
+	    wrote (PhoneCatalog.render) with its hashtags, and the reaction buttons (❤️ 😂 💢 🤡, taps
+	    only; no 🤡 on a post that names another player). Your own posts show 🗑️ Delete; posts that
+	    tag you show 🏷️ Untag me.
+	  - Roblox blocks: posts by someone you blocked never show, anyone you blocked reads "someone",
+	    notifications from them are dropped, and the server is told ("blocks") so it keeps the two of
+	    you out of each other's posts.
 	  - The draft: when the server offers you a moment ("📸 Post this?"), it's pinned on top with a
 	    countdown, POST and ✕. While the phone is closed the shell pops the same card up beside the
 	    phone button (renderPopup), so posting is one tap either way.
 	  - 🔔 Activity: your notifications ("Jake 😂'd your post", "📸 Brake Checker posted about you").
 
 	Everything comes from PhoneService through PhoneEvent and goes back as PhoneAction intents; the
-	client never writes text anyone else sees. Stills are built only for cards on screen and cleared
-	as they scroll away or the phone closes (each car is ~90 parts).
+	client never writes text anyone else sees. Stills are built only for cards on screen, at most
+	Config.Phone.StillsPerFrame per frame, and cleared as they scroll away or the phone closes (each
+	car is ~90 parts). The pinned draft's still waits until the Feed is open.
 ]]
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local StarterGui = game:GetService("StarterGui")
 local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
 
 local Shared = ReplicatedStorage:WaitForChild("RoadRage")
 local Config = require(Shared:WaitForChild("Config"))
@@ -38,6 +45,7 @@ local PhoneAction = Remotes.event("PhoneAction")
 
 local DRAFT_ORDER = -2 ^ 30 -- the pinned draft sits above every post
 local STILL_RATIO = 0.56 -- still height / width (full cards)
+local AGO_EVERY = 30 -- seconds between refreshes of the "2m" labels
 
 local api = nil -- the shell's callbacks (see PhoneController)
 local refs = {}
@@ -49,8 +57,11 @@ local activity = {} -- { { icon, text, at } }, newest first
 local unread = 0
 local tab = "feed"
 local shown = false
-local blocked = {} -- [UserId] = true: Roblox blocks, refreshed now and then
+local blocked = {} -- [UserId] = true: Roblox blocks (GetBlockedUserIds, PlayerBlocked / PlayerUnblocked)
 local visibleQueued = false
+local stillQueue = {} -- { { holder, post, w, h, ok } }: stills waiting to be built, a few per frame
+local stillPumping = false
+local draftStill = nil -- the pinned draft's still, built once the Feed is open: { holder, w, h, built }
 
 --------------------------------------------------------------------------------------------------
 -- Helpers
@@ -96,22 +107,23 @@ local function tagsMe(post): boolean
 	return false
 end
 
-local function refreshBlocked()
-	local ok, list = pcall(function()
-		return StarterGui:GetCore("GetBlockedUserIds")
-	end)
-	if ok and type(list) == "table" then
-		blocked = {}
-		for _, userId in list do
-			blocked[userId] = true
-		end
-	end
-end
-
 -- Posts by someone you blocked on Roblox stay off your phone.
 local function hiddenForMe(post): boolean
 	local author = authorOf(post)
 	return author ~= nil and author.k == "p" and blocked[author.u] == true
+end
+
+-- Anyone you blocked reads "someone" in a post (the server does the same once it hears about the
+-- block; this covers the moment in between). Returns true if anything changed.
+local function maskBlocked(post): boolean
+	local changed = false
+	for index, actor in post.actors or {} do
+		if type(actor) == "table" and actor.k == "p" and actor.u ~= player.UserId and blocked[actor.u] then
+			post.actors[index] = { k = "x" }
+			changed = true
+		end
+	end
+	return changed
 end
 
 local function textSize(normal: number): number
@@ -212,6 +224,18 @@ local function header(parent: Instance, post, order: number, rightText: string?)
 		Size = UDim2.new(0, 34, 1, 0),
 		Parent = row,
 	})
+end
+
+-- The reactions a post offers: no 🤡 on a post that names another player.
+local function reactionsFor(post): { any }
+	local list = {}
+	local others = PhoneCatalog.namesOtherPlayer(post)
+	for _, reaction in PhoneCatalog.Reactions do
+		if not (reaction.notOnOthers and others) then
+			table.insert(list, reaction)
+		end
+	end
+	return list
 end
 
 local function captionText(post): string
@@ -355,8 +379,9 @@ local function buildCard(post)
 		LayoutOrder = 4,
 		Parent = frame,
 	}, { UI.list(Enum.FillDirection.Horizontal, 4) })
-	local each = math.floor((inner - 4 * (#PhoneCatalog.Reactions - 1)) / #PhoneCatalog.Reactions)
-	for order, reaction in PhoneCatalog.Reactions do
+	local offered = reactionsFor(post)
+	local each = math.floor((inner - 4 * (#offered - 1)) / #offered)
+	for order, reaction in offered do
 		local button = UI.button({
 			Name = reaction.id,
 			Text = reaction.emoji,
@@ -389,15 +414,16 @@ local function buildCard(post)
 			Parent = frame,
 		})
 		local armedAt = -math.huge
+		local window = PC.DeleteConfirmSeconds
 		action.Activated:Connect(function()
 			if mine then
 				-- Two taps, so a stray tap while driving doesn't delete a post.
-				if os.clock() - armedAt > 3 then
+				if os.clock() - armedAt > window then
 					armedAt = os.clock()
 					action.Text = "Tap again to delete"
 					action.TextColor3 = C.Rage
-					task.delay(3, function()
-						if action.Parent and os.clock() - armedAt >= 3 then
+					task.delay(window, function()
+						if action.Parent and os.clock() - armedAt >= window then
 							action.Text = "🗑️ Delete"
 							action.TextColor3 = C.Muted
 						end
@@ -415,9 +441,10 @@ local function buildCard(post)
 end
 
 local function addPost(post)
-	if type(post) ~= "table" or type(post.id) ~= "number" or hiddenForMe(post) then
+	if type(post) ~= "table" or type(post.id) ~= "number" or type(post.actors) ~= "table" or hiddenForMe(post) then
 		return
 	end
+	maskBlocked(post)
 	posts[post.id] = post
 	if refs.list then
 		buildCard(post)
@@ -443,6 +470,50 @@ end
 -- Building stills only for cards on screen
 --------------------------------------------------------------------------------------------------
 
+-- Builds the queued stills, Config.Phone.StillsPerFrame per frame: each is a few hundred parts, and a
+-- Rage Mode moment can ask for several at once.
+local function pumpStills()
+	if stillPumping then
+		return
+	end
+	stillPumping = true
+	task.spawn(function()
+		while #stillQueue > 0 do
+			local built = 0
+			while built < PC.StillsPerFrame and #stillQueue > 0 do
+				local job = table.remove(stillQueue, 1)
+				if job.holder.Parent and job.ok() then
+					local loading = job.holder:FindFirstChild("Loading")
+					if loading then
+						loading.Visible = false
+					end
+					Stage.build(job.holder, job.post, job.w, job.h)
+					built += 1
+				end
+			end
+			RunService.Heartbeat:Wait()
+		end
+		stillPumping = false
+	end)
+end
+
+local function queueStill(holder: Frame, post, w: number, h: number, ok: () -> boolean)
+	table.insert(stillQueue, { holder = holder, post = post, w = w, h = h, ok = ok })
+	pumpStills()
+end
+
+-- The pinned draft's still, once the Feed is open.
+local function buildDraftStill()
+	local still = draftStill
+	if still and not still.built and shown and tab == "feed" and draft then
+		still.built = true
+		local post = draft
+		queueStill(still.holder, post, still.w, still.h, function()
+			return draftStill == still and draft == post
+		end)
+	end
+end
+
 local function updateVisible()
 	visibleQueued = false
 	local list = refs.list
@@ -458,11 +529,11 @@ local function updateVisible()
 		local near = shown and tab == "feed" and y + h > -height * 0.5 and y < height * 1.5
 		if near and not card.built and posts[id] then
 			card.built = true
-			local loading = holder:FindFirstChild("Loading")
-			if loading then
-				loading.Visible = false
-			end
-			Stage.build(holder, posts[id], card.stillW, card.stillH)
+			card.token = (card.token or 0) + 1
+			local token = card.token
+			queueStill(holder, posts[id], card.stillW, card.stillH, function()
+				return cards[id] == card and card.built and card.token == token
+			end)
 		elseif not near and card.built and (not shown or y + h < -height * 1.5 or y > height * 2.5) then
 			card.built = false
 			Stage.clear(holder)
@@ -487,6 +558,7 @@ end
 
 local function clearDraft()
 	draft = nil
+	draftStill = nil
 	for _, frame in draftCards do
 		frame:Destroy()
 	end
@@ -510,14 +582,14 @@ local function sendDraft()
 	end
 	PhoneAction:FireServer("post", draft.id)
 	local id = draft.id
-	task.delay(4, function()
+	task.delay(PC.PostRetrySeconds, function()
 		-- No answer (a dropped packet): let them try again.
 		if draft and draft.id == id and draft.sending then
 			draft.sending = false
 			for _, frame in draftCards do
 				local post = frame:FindFirstChild("Post", true)
 				if post then
-					post.Text = "POST"
+					post.Text = post:GetAttribute("Label") or "POST"
 				end
 			end
 		end
@@ -548,7 +620,7 @@ local function buildDraftCard(parent: Instance, width: number, popup: boolean): 
 	}, { UI.corner(UI.Radius.M), UI.padding(8), UI.list(Enum.FillDirection.Vertical, 6) })
 	local edge = UI.stroke(C.Accent, 2, 0)
 	edge.Parent = frame
-	UI.pulse(edge, 0, 0.6)
+	frame.Destroying:Connect(UI.pulse(edge, 0, 0.6)) -- the pulse tween repeats forever otherwise
 	UI.label({
 		Name = "Title",
 		Text = "📸 Post this? · " .. moment.emoji .. " " .. moment.label,
@@ -563,10 +635,15 @@ local function buildDraftCard(parent: Instance, width: number, popup: boolean): 
 		Parent = frame,
 	})
 	local holder, w, h = body(frame, draft, 2, inner)
-	Stage.build(holder, draft, w, h)
-	local loading = holder:FindFirstChild("Loading")
-	if loading then
-		loading.Visible = false
+	if popup then
+		-- A frame later, so the moment itself (Rage Mode, a sabotage landing) doesn't hitch.
+		local post = draft
+		queueStill(holder, post, w, h, function()
+			return draft == post
+		end)
+	else
+		draftStill = { holder = holder, w = w, h = h, built = false }
+		buildDraftStill()
 	end
 
 	local _, fill = UI.bar({ Name = "Countdown", Size = UDim2.new(1, 0, 0, 4), LayoutOrder = 4, Parent = frame }, C.Accent)
@@ -582,14 +659,17 @@ local function buildDraftCard(parent: Instance, width: number, popup: boolean): 
 		LayoutOrder = 5,
 		Parent = frame,
 	}, { UI.list(Enum.FillDirection.Horizontal, 6) })
+	-- On a gamepad the popup's buttons are out of reach, so its button posts it (PhoneController).
+	local label = if popup and UserInputService.GamepadEnabled then "POST (" .. (string.gsub(PC.GamepadKey.Name, "^Button", "")) .. ")" else "POST"
 	local post = UI.button({
 		Name = "Post",
-		Text = if draft.sending then "POSTING..." else "POST",
+		Text = if draft.sending then "POSTING..." else label,
 		BackgroundColor3 = C.Cash,
 		Size = UDim2.fromOffset(inner - buttonHeight - 6, buttonHeight),
 		LayoutOrder = 1,
 		Parent = row,
 	})
+	post:SetAttribute("Label", label)
 	post.Activated:Connect(sendDraft)
 	local close = UI.button({
 		Name = "Dismiss",
@@ -617,7 +697,10 @@ local function setDraft(data)
 	draft.expiresAt = os.clock() + draft.seconds
 	if refs.list then
 		buildDraftCard(refs.list, refs.cardWidth, false)
-		refs.list.CanvasPosition = Vector2.zero
+		-- Jump to the top for it, unless they're reading further down the feed right now.
+		if not shown or refs.list.CanvasPosition.Y < 40 then
+			refs.list.CanvasPosition = Vector2.zero
+		end
 	end
 	if refs.empty then
 		refs.empty.Visible = false
@@ -712,6 +795,80 @@ local function showTab(which: string)
 	end
 	setUnread(0)
 	refreshVisible()
+	buildDraftStill()
+end
+
+--------------------------------------------------------------------------------------------------
+-- Roblox blocks
+--------------------------------------------------------------------------------------------------
+
+-- GetCore can error until Roblox's CoreScripts have registered these, so each one is retried
+-- (the same pattern as JamController and LobbyController).
+local function getCoreWithRetry(name: string): any
+	for _ = 1, 20 do
+		local ok, value = pcall(StarterGui.GetCore, StarterGui, name)
+		if ok and value ~= nil then
+			return value
+		end
+		task.wait(2)
+	end
+	return nil
+end
+
+-- The block list changed: drop the posts of anyone blocked, mask them in the rest, and tell the
+-- server (the players in this server you blocked; it only takes those).
+local function applyBlocks()
+	for id, post in posts do
+		if hiddenForMe(post) then
+			posts[id] = nil
+			removeCard(id)
+		elseif maskBlocked(post) and refs.list then
+			buildCard(post)
+		end
+	end
+	local list = {}
+	for userId in blocked do
+		if Players:GetPlayerByUserId(userId) then
+			table.insert(list, userId)
+		end
+	end
+	PhoneAction:FireServer("blocks", list)
+end
+
+local function refreshBlocked()
+	-- GetBlockedUserIds only covers blocked players who are in this server, so it's re-read on joins.
+	local list = getCoreWithRetry("GetBlockedUserIds")
+	if typeof(list) == "table" then
+		for _, userId in list do
+			if typeof(userId) == "number" then
+				blocked[userId] = true
+			end
+		end
+		applyBlocks()
+	end
+end
+
+local function watchBlocks()
+	Players.PlayerAdded:Connect(function()
+		-- Roblox may not know about a joiner yet after 3 s; the second read is cheap insurance.
+		task.delay(3, refreshBlocked)
+		task.delay(15, refreshBlocked)
+	end)
+	task.spawn(refreshBlocked)
+	for name, isBlock in { PlayerBlockedEvent = true, PlayerUnblockedEvent = false } do
+		task.spawn(function()
+			local event = getCoreWithRetry(name)
+			if typeof(event) == "Instance" and event:IsA("BindableEvent") then
+				event.Event:Connect(function(who)
+					local userId = if typeof(who) == "Instance" and who:IsA("Player") then who.UserId elseif typeof(who) == "number" then who else nil
+					if userId then
+						blocked[userId] = if isBlock then true else nil
+						applyBlocks()
+					end
+				end)
+			end
+		end)
+	end
 end
 
 --------------------------------------------------------------------------------------------------
@@ -810,11 +967,10 @@ function Feed.build(screen: Frame, width: number, shell)
 	end
 	refs.empty.Visible = next(posts) == nil and draft == nil
 
-	-- "2m" labels age while you look; Roblox blocks change now and then.
+	-- "2m" labels age while you look.
 	task.spawn(function()
 		while true do
-			task.wait(30)
-			refreshBlocked()
+			task.wait(AGO_EVERY)
 			if shown then
 				for id, card in cards do
 					local post = posts[id]
@@ -825,12 +981,26 @@ function Feed.build(screen: Frame, width: number, shell)
 			end
 		end
 	end)
-	refreshBlocked()
+	watchBlocks()
 end
 
 function Feed.show()
 	shown = true
 	showTab(tab)
+	buildDraftStill()
+end
+
+-- Posts the waiting draft (the gamepad's button while the popup shows).
+function Feed.post()
+	sendDraft()
+end
+
+-- Where the gamepad's selection starts when the phone opens on the Feed: the pinned draft's POST,
+-- else the Feed tab.
+function Feed.firstButton(): GuiObject?
+	local pinned = refs.list and refs.list:FindFirstChild("Draft")
+	local post = pinned and pinned:FindFirstChild("Post", true)
+	return (post or refs.feedTab) :: GuiObject?
 end
 
 function Feed.hide()
@@ -891,6 +1061,7 @@ function Feed.handle(kind: string, data: any)
 		local post = posts[data.id]
 		if post and type(data.actors) == "table" then
 			post.actors = data.actors
+			maskBlocked(post)
 			if hiddenForMe(post) then
 				posts[data.id] = nil
 				removeCard(data.id)
@@ -917,7 +1088,7 @@ function Feed.handle(kind: string, data: any)
 				for _, frame in draftCards do
 					local button = frame:FindFirstChild("Post", true)
 					if button then
-						button.Text = "POST"
+						button.Text = button:GetAttribute("Label") or "POST"
 					end
 				end
 			end
@@ -926,7 +1097,7 @@ function Feed.handle(kind: string, data: any)
 			api.toast(data.text)
 		end
 	elseif kind == "notify" then
-		if type(data.text) ~= "string" then
+		if type(data.text) ~= "string" or (type(data.from) == "number" and blocked[data.from]) then
 			return
 		end
 		table.insert(activity, 1, { text = data.text, at = workspace:GetServerTimeNow() })

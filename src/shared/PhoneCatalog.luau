@@ -20,9 +20,14 @@
 	  {item}      the sabotage item's name, {itemEmoji} its emoji (SabotageCatalog)
 	  {event}     the roadside event ("a UFO"), {eventEmoji} its emoji
 
-	Writing captions: many variations per moment, so the jokes don't repeat; first person from the
-	author; frenemy teasing, never mean, and never a ranking of a named player (the brief's safety
-	rule). Emoji only up to Emoji 12.0 (2019): newer ones draw as nothing in Roblox. `check()` runs
+	Writing captions: many variations per moment, so the jokes don't repeat. A player's post is the
+	GAME narrating what happened, in the third person, like a kill feed ("{npc} brake checked {me}"):
+	never the player talking. So no I / me / my, no speaking to a named player, no greetings, no
+	questions to people, nothing romantic, nothing about money spent, no made-up quotes from a real
+	player, no "revenge target" or keeping a file on someone. Frenemy teasing, never mean, never a
+	ranking of a named player (the brief's safety rule). NPC accounts do talk in the first person
+	(they're characters), and when an NPC post names a player, the joke is on the NPC. "a {item}"
+	reads wrong ("a Explode"), so items go without an article. Emoji only up to Emoji 12.0 (2019): newer ones draw as nothing in Roblox. `check()` runs
 	on the server at startup and warns about any that slip in; tools/luau-check flags them too.
 ]]
 
@@ -32,7 +37,11 @@ local SabotageCatalog = require(script.Parent:WaitForChild("SabotageCatalog"))
 local rgb = Color3.fromRGB
 
 export type App = { id: string, name: string, emoji: string, color: Color3, ready: boolean, blurb: string }
-export type Reaction = { id: string, emoji: string }
+export type Reaction = {
+	id: string,
+	emoji: string,
+	notOnOthers: boolean?, -- not allowed on a post that names another player (see namesOtherPlayer)
+}
 export type StageCar = {
 	role: string, -- which actor: "me", "them", "npc", or "v1".."v3" (Rage Mode's flying NPCs)
 	x: number, y: number, z: number, -- studs; the stage's cars face -Z
@@ -87,11 +96,13 @@ PhoneCatalog.Apps = {
 -- Reactions: taps only, so they work for every player (no typed comments).
 --------------------------------------------------------------------------------------------------
 
+-- 🤡 is fine on your own brake check or Rage Mode, but never a way to pile on another player, so it
+-- isn't offered on posts that name one (sabotage, water balloons, NPC brags and complaints).
 PhoneCatalog.Reactions = {
 	{ id = "love", emoji = "❤️" },
 	{ id = "lol", emoji = "😂" },
 	{ id = "rage", emoji = "💢" },
-	{ id = "clown", emoji = "🤡" },
+	{ id = "clown", emoji = "🤡", notOnOthers = true },
 } :: { Reaction }
 
 PhoneCatalog.ReactionById = {} :: { [string]: Reaction }
@@ -99,8 +110,23 @@ for _, reaction in PhoneCatalog.Reactions do
 	PhoneCatalog.ReactionById[reaction.id] = reaction
 end
 
+-- How NPC accounts react to players' posts (weights). Never 🤡.
+PhoneCatalog.NpcReactions = { { "lol", 5 }, { "love", 3 }, { "rage", 1 } } :: { { any } }
+
 -- Who an untagged (or unknown) actor turns into.
 PhoneCatalog.Someone = "someone"
+
+-- Notices and notifications PhoneService sends (%s = a name, then a reaction's emoji).
+PhoneCatalog.Text = {
+	gone = "That moment's gone. Catch the next one! 📸",
+	expired = "Too slow! That moment expired. 📸",
+	tooFast = "Posting too fast. Give it a second.",
+	untagged = "🏷️ Untagged. You're just \"someone\" in that post now.",
+	taggedYou = "📸 %s posted a moment with you in it",
+	reacted = "%s %s'd your post",
+	npcReacted = "%s (NPC) %s'd your post",
+	hot = "🔥 Your post is heating up!",
+}
 
 --------------------------------------------------------------------------------------------------
 -- Roadside events (WorldCatalog.Events names) as the Feed talks about them.
@@ -153,36 +179,37 @@ Moments.brakeCheck = {
 	label = "Brake checked!",
 	stage = "brakeCheck",
 	captions = {
-		"{npcEmoji} {npc} brake checked me. In a JAM. Where nobody is moving.",
-		"Me: going 4 mph. {npc}: and I took that personally. {npcEmoji}",
-		"{npc} slammed the brakes so hard my airbag filed a complaint.",
-		"Brake checked by {npc}. My coffee is now on the ceiling. ☕",
-		"POV: you leave one car length and {npc} sees it as a challenge. {npcEmoji}",
-		"{npc} braked for absolutely nothing. Honestly? Respect the commitment.",
-		"Tailgating? Me? I was two inches away like a normal person. {npcEmoji}",
-		"Today's forecast: 100% chance of {npc} brake lights. 🛑",
-		"Just got brake checked by {npc}. Adding them to my prayers. And my list. 📝",
-		"{npc} hit the brakes like they saw a spider on the dashboard.",
-		"My reflexes vs {npc}: 1-0 to me. My heart rate vs {npc}: 0-1.",
+		"{npcEmoji} {npc} brake checked {me}. In a JAM. Where nobody is moving.",
+		"{me} was doing 4 mph. {npc} took that personally. {npcEmoji}",
+		"{npc} slammed the brakes so hard {me}'s airbag filed a complaint.",
+		"Brake checked by {npc}. {me}'s coffee now lives on the ceiling. ☕",
+		"{me} left one car length. {npc} saw it as a challenge. {npcEmoji}",
+		"{npc} braked for absolutely nothing. Commitment to the bit: 10/10.",
+		"Today's forecast for {me}: 100% chance of {npc} brake lights. 🛑",
+		"{npc} hit the brakes like there was a spider on the dashboard. {me} was right behind.",
+		"{me}'s reflexes vs {npc}: 1-0. {me}'s heart rate vs {npc}: 0-1.",
 		"Nobody: ... Absolutely nobody: ... {npc}: 🛑🛑🛑",
-		"Brake lights so bright I can see them with my eyes closed. Thanks {npc}.",
-		"{npc} said 'after you' and then did not let me go after them.",
-		"Every day I wake up and choose peace. Every day {npc} chooses brakes.",
+		"Brake lights so bright {me} can still see them with both eyes closed. {npcEmoji}",
+		"{npc} waved {me} on. Then {npc} did not let {me} on.",
+		"Every day {me} chooses peace. Every day {npc} chooses brakes.",
+		"Breaking news: {npc} discovers the brake pedal. {me} discovers fear. 📰",
+		"Insurance claim #4021: {npc} vs {me}'s nerves. {npcEmoji}",
+		"{me}: 0 mph. {npc}: somehow less than 0 mph. 🛑",
 	},
 	variants = {
 		StudentDriver = {
-			"The 🔰 STUDENT DRIVER panicked and stopped dead. Honestly, same.",
-			"Got brake checked by a student driver. Their instructor looked at me like it was MY fault. 🔰",
-			"Lesson 1: the brake. The student driver has mastered lesson 1. 🔰",
+			"The 🔰 STUDENT DRIVER panicked and stopped dead in front of {me}. Honestly, same.",
+			"{me} got brake checked by a student driver. The instructor glared back like it was {me}'s fault. 🔰",
+			"Lesson 1: the brake. The student driver has mastered lesson 1. {me} was there for the exam. 🔰",
 		},
 		LostTourist = {
-			"The Lost Tourist stopped to read a sign. On the highway. I was behind them. 🗺️",
-			"Lost Tourist slammed on the brakes to ask me for directions. I don't know where we are either.",
-			"Hazards on, brakes on, map upside down. The Lost Tourist is having a day. 🗺️",
+			"The Lost Tourist stopped to read a sign. On the highway. With {me} right behind. 🗺️",
+			"The Lost Tourist slammed on the brakes to ask {me} for directions. Nobody here knows where anything is. 🗺️",
+			"Hazards on, brakes on, map upside down. The Lost Tourist is having a day. So is {me}. 🗺️",
 		},
 		BrakeChecker = {
-			"The Brake Checker has one hobby and today I was it. 😈",
-			"Brake Checker struck again. Their car doesn't even have a gas pedal, I'm convinced. 😈",
+			"The Brake Checker has one hobby and today {me} was it. 😈",
+			"The Brake Checker struck again. Experts believe that car has no gas pedal at all. 😈",
 		},
 	},
 	tags = { "#BrakeCheckSzn", "#WhyAreYouLikeThis", "#BrakeLightsOfDoom", "#TailgatingIsAMyth", "#CoffeeOnTheCeiling" },
@@ -196,20 +223,21 @@ Moments.rageMode = {
 	stage = "rage",
 	captions = {
 		"Rage Mode: activated. Traffic: deactivated. 🤬",
-		"I asked nicely. Then I asked with RAGE MODE.",
-		"Therapist: and how does the traffic make you feel? Me: 🤬🚗💨",
-		"Not my proudest moment. Definitely my favorite though.",
-		"Those cars were in my way. Were. 😤",
-		"Deep breaths, they said. I took one. Then I hit RAGE.",
-		"When the jam won't move, you move the jam. 💥",
-		"Rage meter said 100. Who am I to argue?",
-		"Somewhere a {npc} is explaining me to their insurance company.",
-		"Sorry to everyone in the fast lane. No I'm not. 🤬",
-		"Yoga teacher said let it all out. So I did. On the highway.",
-		"I'm a very calm person. The meter is just broken. Probably.",
-		"Day 1 of anger management: going great, cars are flying.",
-		"Traffic tried me and traffic found out. 💥",
-		"Five seconds of RAGE MODE is cheaper than therapy.",
+		"{me} asked the traffic nicely. Then {me} asked with RAGE MODE.",
+		"{me} vs the jam. The jam lost. 🤬🚗💨",
+		"Not the proudest moment of {me}'s commute. Definitely the best one.",
+		"Those cars were in {me}'s way. Were. 😤",
+		"Deep breaths, they said. {me} took one. Then {me} hit RAGE.",
+		"The jam wouldn't move, so {me} moved the jam. 💥",
+		"The rage meter said 100. {me} did not argue.",
+		"Somewhere a {npc} is explaining {me} to their insurance company.",
+		"{me} would like to apologise to everyone in the fast lane. ({me} would not like to apologise.) 🤬",
+		"A yoga teacher told {me} to let it all out. {me} did. On the highway.",
+		"{me} is a very calm person. The meter is just broken. Probably.",
+		"Day 1 of anger management for {me}: going great, cars are flying.",
+		"Traffic tried {me}. Traffic found out. 💥",
+		"Five seconds of RAGE MODE. Cheaper than therapy. 💥",
+		"Local commuter {me} reaches 100% rage. Three cars report sudden flight. 🤬",
 	},
 	tags = { "#RageMode", "#RoadRage", "#NoChill", "#LetItOut", "#AngerManagementSpeedrun", "#ItWasFull" },
 }
@@ -221,21 +249,21 @@ Moments.sabotaged = {
 	label = "You got sabotaged!",
 	stage = "sabotagedMe",
 	captions = {
-		"{them} hit me with {item} {itemEmoji}. I have screenshots. I have a long memory. 📝",
-		"Sending love and light to {them}, who just hit me with {item}. And revenge. Mostly revenge.",
-		"Who did this? (It was {them}. {itemEmoji})",
-		"{them} used {item} on me and I'm choosing to see it as flirting.",
-		"Thank you {them} for the {item} {itemEmoji}. I will be returning the favour shortly. 😤",
-		"Day 1 of my revenge arc. Target: {them}.",
-		"{item} from {them}. Wow. I didn't get you anything. Yet.",
-		"{them}: *uses {item}*. Me: *opens the shop*. 💢",
-		"Not {them} hitting me with {item} while I'm just trying to get to work.",
-		"Just found out {them} has {item} money. Noted. 📝",
-		"{itemEmoji} {item}? From {them}? On a weekday?",
-		"Plot twist: {them} is the villain in my story. And villains get revenge'd.",
-		"{them} thought I wouldn't post this. {them} was wrong. {itemEmoji}",
+		"{itemEmoji} {them} hit {me} with {item}. The whole jam saw it.",
+		"{me} was just trying to get to work. {them} had other plans. {itemEmoji}",
+		"Mystery solved: it was {them}. With {item}. {itemEmoji}",
+		"{item} from {them}, on a weekday. Bold. {itemEmoji}",
+		"{me} vs {them}: round 1 goes to {them} and {item}. 🔔",
+		"Breaking news: {me} hit by {item}. Suspect: {them}. Motive: unknown. 📰",
+		"{them} used {item}. {me} felt that one. {itemEmoji}",
+		"Plot twist in {me}'s commute: {them}, armed with {item}. {itemEmoji}",
+		"Friendship status between {me} and {them}: complicated. {itemEmoji}",
+		"{me} got hit by {item}. Sender: {them}. Mood: 😤",
+		"Traffic was already bad. Then {them} added {item}. {itemEmoji}",
+		"Commute report for {me}: heavy traffic, scattered {item}, a strong chance of {them}. {itemEmoji}",
+		"{them} chose chaos today. Specifically {item}. {itemEmoji}",
 	},
-	tags = { "#RevengeArc", "#Frenemies", "#Sabotaged", "#ItsPersonalNow", "#WatchYourMirrors" },
+	tags = { "#Frenemies", "#Sabotaged", "#WatchYourMirrors", "#PlotTwist", "#ThatEscalatedQuickly" },
 }
 
 -- You landed a sabotage on someone (SabotageService.Landed). Author: the attacker; {them} the victim.
@@ -245,20 +273,19 @@ Moments.sabotager = {
 	label = "Direct hit!",
 	stage = "sabotagedThem",
 	captions = {
-		"Gifted {them} a {item} {itemEmoji}. Thoughtful? Yes. Necessary? Also yes.",
-		"{them} looked too comfortable. Fixed it. {itemEmoji}",
-		"No thoughts, just {item}. Sorry {them} 🤷",
-		"{them} if you're reading this: it was the {item}. And it was me. 😇",
-		"Spent my hard-earned money on {them}. Worth every cent.",
-		"{item} delivered to {them}. Rate your delivery experience ⭐⭐⭐⭐⭐",
-		"I'm not saying {them} needed a {item}. I'm just not NOT saying it.",
-		"Friendship is temporary. {item} is forever. Love you {them}. {itemEmoji}",
-		"Me: I'm gonna be nice today. Also me: {item} on {them}.",
-		"{them} and I are best friends. This is how we show it. {itemEmoji}",
-		"Breaking news: local driver receives {item}. Sender: me. 📰",
-		"It's not sabotage if you say sorry. Sorry {them}! {itemEmoji}",
+		"{me} used {item} on {them}. Frenemies forever. {itemEmoji}",
+		"{them} looked too comfortable. {me} fixed that. {itemEmoji}",
+		"Breaking news: {them} hit by {item}. The suspect, {me}, is smiling. 😇",
+		"{me} promised to be nice today. That lasted until {item}. {itemEmoji}",
+		"{me} and {them}: the best of frenemies. This is how they show it. {itemEmoji}",
+		"{item} landed on {them}. {me} claims it was an accident. 😇",
+		"No thoughts, just {item}. {me} vs {them}. {itemEmoji}",
+		"{me} hit {them} with {item}. Nothing personal. Probably. 😇",
+		"{them} was having a calm commute. Then {me} found the {item} button. {itemEmoji}",
+		"Direct hit: {me} ➡️ {them}. {item}. The jam goes wild. 🎉",
+		"{me} wasn't going to use {item} on {them}. Then {me} did. {itemEmoji}",
 	},
-	tags = { "#Frenemies", "#SabotageSzn", "#NothingPersonal", "#ItWasMe", "#SorryNotSorry" },
+	tags = { "#Frenemies", "#NothingPersonal", "#SabotageSzn", "#DirectHit", "#OopsAllChaos" },
 }
 
 -- A water balloon hit you through your open window (JamService.Splashed). Author: the target.
@@ -268,18 +295,18 @@ Moments.splashed = {
 	label = "SPLASHED!",
 	stage = "splashMe",
 	captions = {
-		"{them} water-ballooned me through my window. I was having a good day. 💦",
-		"Note to self: roll the window UP when {them} is around. 💦",
-		"Free car wash from {them}. Inside the car. 💦",
-		"Me: window down, vibing. {them}: 💦",
-		"{them} has declared war. I have a donut and a grudge. 🍩",
-		"Soaked by {them}. My seats will never be the same.",
+		"{them} water-ballooned {me} through the window. It was a good day until then. 💦",
+		"Lesson learned: roll the window UP when {them} is around. 💦",
+		"Free car wash for {me}, courtesy of {them}. Inside the car. 💦",
+		"Window down, vibes up. Then {them} happened. 💦",
+		"{me} now has a donut, a wet seat and a new frenemy: {them}. 🍩💦",
+		"Soaked by {them}. {me}'s seats will never be the same.",
 		"Hydration is important, but {them} took it too far. 💦",
-		"Can't believe {them} wasted a perfectly good balloon on my face.",
-		"My hair took 40 minutes this morning. {them} took 4 seconds. 💦",
-		"The forecast said dry. The forecast didn't know about {them}.",
-		"I'm not crying, {them} just water-ballooned me. 💦",
-		"{them} owes me a towel and an apology. In that order.",
+		"{them} spent a perfectly good balloon on {me}. 💦",
+		"{me}'s hair took 40 minutes this morning. {them} took 4 seconds. 💦",
+		"The forecast said dry. The forecast didn't know about {them}. 🌧️",
+		"Splash report: {me} 100% wet, {them} 100% pleased. 💦",
+		"{them} owes {me} one towel. 💦",
 	},
 	tags = { "#WindowDown", "#SplashZone", "#SoakedInTraffic", "#WaterBalloonWars", "#RollItUp" },
 }
@@ -291,16 +318,16 @@ Moments.splasher = {
 	label = "Direct hit!",
 	stage = "splashThem",
 	captions = {
-		"Direct hit on {them}. Three points. 🏀",
-		"{them} left the window down. That's on them. 💦",
-		"Just helped {them} cool off. You're welcome. 💦",
-		"Water balloon to {them}: delivered. Arm: still got it. 💪",
-		"{them} said it was hot today. I listen to my friends.",
-		"Rate my aim. {them} rated it 💦/10.",
-		"Hit {them} from a moving car. Okay, a car going 2 mph. Still counts. 🎯",
-		"{them} rolled the window down. I took that as an invitation.",
-		"Little gift for {them}: one balloon, extra wet. 💦",
-		"Splash first, apologize never. Hi {them}! 👋",
+		"Direct hit on {them}. Three points to {me}. 🏀",
+		"{me} helped {them} cool off. 💦",
+		"Water balloon from {me} to {them}: right on target. 💪",
+		"{me} hit {them} from a moving car. Okay, a car doing 2 mph. Still counts. 🎯",
+		"One balloon, one open window, one very wet {them}. 💦",
+		"Splash first, explain never. {me} strikes again. 💦",
+		"{me}'s aim: unmatched. {them}'s seats: soaked. 🎯",
+		"Breaking news: {them} drenched in traffic. Witnesses point at {me}. 📰",
+		"The water balloon war has begun. {me} threw first. 💦",
+		"{me} + one water balloon + {them} = 💦",
 	},
 	tags = { "#WindowDown", "#SplashZone", "#WaterBalloonWars", "#BullseyeInTheJam", "#NiceArm" },
 }
@@ -312,38 +339,38 @@ Moments.roadside = {
 	label = "Caught it on camera!",
 	stage = "roadside",
 	captions = {
-		"Traffic so slow I had time to watch {event} from start to finish. {eventEmoji}",
-		"Just saw {event} on the shoulder. Still a better commute than yesterday. {eventEmoji}",
-		"Me, stuck in traffic, staring at {event} like it's a movie. 🍿",
-		"{event}?? On MY commute?? {eventEmoji}",
-		"Nobody is going to believe me about {event}. That's why I'm posting it. 📸",
+		"Traffic so slow {me} watched {event} from start to finish. {eventEmoji}",
+		"{event} on the shoulder. Still a better commute than yesterday. {eventEmoji}",
+		"{me}, stuck in traffic, staring at {event} like it's a movie. 🍿",
+		"{event}?! On a COMMUTE?! {eventEmoji}",
+		"Nobody would believe {me} about {event}. So here's the proof. 📸",
 		"The jam: 0 mph. {event}: the most exciting thing all week. {eventEmoji}",
 	},
 	variants = {
 		Breakdown = {
-			"Somebody's day is going worse than mine. Stay strong, tow truck friend. 🔧",
-			"A breakdown on the shoulder. At least THEY have an excuse for not moving.",
+			"Somebody's day is going worse than {me}'s. Stay strong, tow truck. 🔧",
+			"A breakdown on the shoulder. At least THAT car has an excuse for not moving.",
 		},
 		PoliceChase = {
 			"A police chase is going faster than the entire highway. Must be nice to MOVE. 🚓",
-			"Watched a police chase go by. They were the only ones doing the speed limit. 🚨",
+			"A police chase went by. The only cars on the road doing the speed limit. 🚨",
 		},
 		Cow = {
-			"There is a cow on the highway and it is moving faster than me. 🐄",
-			"The cow got the shoulder. I got the jam. Who's the real animal here? 🐄",
-			"A cow just walked past my car. It didn't even honk. More manners than most drivers. 🐄",
+			"There is a cow on the highway and it is moving faster than {me}. 🐄",
+			"The cow got the shoulder. {me} got the jam. Who's the real animal here? 🐄",
+			"A cow just walked past {me}'s car. It didn't even honk. More manners than most drivers. 🐄",
 		},
 		Parade = {
 			"A parade on the shoulder. Finally, somebody's celebrating this traffic. 🎉",
-			"The parade is moving faster than the jam. I'm thinking of joining it. 🎉",
+			"The parade is moving faster than the jam. {me} is thinking of joining it. 🎉",
 		},
 		UFO = {
-			"UFO over the highway. I'd let them abduct me if it gets me out of this lane. 🛸",
+			"UFO over the highway. {me} would happily be abducted if it means leaving this lane. 🛸",
 			"Even the aliens are stuck in this jam. 👽",
-			"The UFO hovered over us for a minute and then flew away. Even they didn't want to deal with this traffic. 🛸",
+			"The UFO hovered over the jam for a minute and flew off. Even aliens don't want this traffic. 🛸",
 		},
 		Balloons = {
-			"Hot-air balloons at sunrise. Beautiful. Still haven't moved a single inch. 🎈",
+			"Hot-air balloons over the jam. Beautiful. Traffic still hasn't moved an inch. 🎈",
 			"Those balloons are going nowhere slowly. Relatable. 🎈",
 		},
 	},
@@ -361,33 +388,35 @@ Moments.npc = {
 	tags = { "#NPCLife", "#JustDriving", "#ScenicRoute", "#LiveLaughLane" },
 }
 
--- An NPC bragging about the player it just brake checked. {them} is that player.
+-- An NPC bragging about the player it just brake checked. {them} is that player, named only on
+-- their own phone (everyone else reads "someone"). The joke is always on the NPC.
 Moments.npcBrag = {
 	id = "npcBrag",
 	emoji = "😈",
 	label = "",
 	stage = "npcBrag",
 	captions = {
-		"Just brake checked {them}. You should've seen their face. {npcEmoji}",
-		"{them} was tailgating me. Was. 😎",
-		"Shoutout to {them} for helping me test my brake lights. They work! 🛑",
+		"Brake checked {them} today. Felt powerful for one second. Then remembered I'm stuck in the same jam. {npcEmoji}",
+		"Gave {them} a front-row seat to my brake lights. Free of charge. 🛑",
+		"Brake checked {them}. My brake pads would like a word with me. {npcEmoji}",
 	},
 	accountLines = "brags",
 	tags = { "#BrakeCheckSzn", "#StillGotIt", "#BackOff" },
 }
 
--- An NPC complaining about the player whose Rage Mode launched it. {them} is that player.
+-- An NPC complaining about the player whose Rage Mode launched it. {them} is that player, named
+-- only on their own phone. The joke is always on the NPC.
 Moments.npcFlung = {
 	id = "npcFlung",
 	emoji = "😵",
 	label = "",
 	stage = "npcFlung",
 	captions = {
-		"I was just sitting there and {them} launched me into next week. 😵",
-		"One minute I'm in traffic, the next I'm in the sky. Thanks {them}.",
-		"{them} in Rage Mode is a natural disaster. 🌪️",
-		"Can someone tell {them} that honking is free and flinging me is NOT. 😵",
-		"I have seen the clouds up close. {them} sent me there.",
+		"I was just sitting there and {them}'s Rage Mode launched me into next week. 😵",
+		"One minute in traffic, the next in the sky. Rage Mode is no joke. 😵",
+		"{them} in Rage Mode is a weather event. 🌪️",
+		"Note to self: never park next to {them} when the rage meter is full. 😵",
+		"I have seen the clouds up close. Ten out of ten, would not fly again. ☁️",
 	},
 	accountLines = "flung",
 	tags = { "#RageModeVictim", "#Airborne", "#WasJustSittingThere" },
@@ -439,9 +468,9 @@ PhoneCatalog.Accounts = {
 			"Who needs a gas pedal when you have this much confidence?",
 		},
 		brags = {
-			"{them} got a little too close. So I got a little too stoppy. 😈",
-			"New personal best: made {them} spill their drink. ☕",
-			"{them} learned about brakes today. Class dismissed. 😎",
+			"Brake checked {them}. Then sat in the same traffic as {them} for 20 minutes. Worth it? Unclear. 😈",
+			"Stopped dead in front of {them}. Then the car behind ME stopped dead too. Karma is fast today. 😬",
+			"Brake checked {them}. Still haven't found the gas pedal. Day 400. 😎",
 		},
 	},
 	Texter = {
@@ -462,7 +491,7 @@ PhoneCatalog.Accounts = {
 		handle = "merge_monster",
 		lines = {
 			"There's no such thing as too small a gap. 🦈",
-			"Signal? I barely know her.",
+			"Blinkers are for people who ask permission.",
 			"Merged across four lanes in two seconds. Personal best.",
 			"Your car length is my car length.",
 			"Zipper merge? I AM the zipper. 🦈",
@@ -479,7 +508,7 @@ PhoneCatalog.Accounts = {
 			"The lane ends in 500 feet. Your problem, not mine.",
 			"Bumper to bumper with the car ahead. Nobody's getting in. Nobody. 🙅",
 			"Let someone merge once. Never again.",
-			"My front bumper and their back bumper are in a committed relationship.",
+			"My front bumper and their back bumper are basically one car now.",
 		},
 		flung = { "{them} didn't merge in front of me. {them} merged me into orbit. 🙅" },
 	},
@@ -507,8 +536,8 @@ PhoneCatalog.Accounts = {
 			"Parallel parking next week. Pray for the cones. 🔰",
 		},
 		brags = {
-			"{them} was SO close behind me so I panicked and stopped. Sorry!! 🔰",
-			"I did an emergency stop and {them} was there for it! My instructor gave me a thumbs up?? 🔰",
+			"Panicked and stopped dead in front of {them}. My instructor is breathing into a paper bag. 🔰",
+			"Did an emergency stop with {them} right behind me! The instructor gave a thumbs up?? I think?? 🔰",
 		},
 		flung = { "Is flying part of the driving test?? {them} launched me and I wasn't ready!! 🔰" },
 	},
@@ -530,11 +559,11 @@ PhoneCatalog.Accounts = {
 			"What's everyone looking at? Oh, it's me. I'm looking. 👀",
 			"Slowed down to see the accident. There was no accident. Still worth it.",
 			"Your car is very interesting from the next lane. 👀",
-			"If you're driving beside me, smile! I'm watching. 👀",
+			"Slowed to 2 mph to read a bumper sticker. Worth it. 👀",
 			"Whole lane behind me crawling at my speed. Teamwork.",
 			"Saw a cow. Stopped for ten minutes. No regrets. 🐄",
 		},
-		flung = { "I was staring at {them} when they went into Rage Mode. Best view I've ever had. 👀" },
+		flung = { "I was rubbernecking when {them} hit Rage Mode. Best view I've ever had. From the sky. 👀" },
 	},
 	LostTourist = {
 		handle = "where_is_exit_7",
@@ -547,8 +576,8 @@ PhoneCatalog.Accounts = {
 			"We came here for the beach. There is no beach. There is a highway. 🗺️",
 		},
 		brags = {
-			"Stopped to read a sign. {them} did not enjoy it. 🗺️",
-			"Hit the brakes to check the map. {them} checked their brakes too! We're like twins. 🗺️",
+			"Stopped to read a sign. {them} got a free reading too. Still lost. 🗺️",
+			"Hit the brakes to check the map. {them} checked their brakes too! Teamwork. Still lost. 🗺️",
 		},
 		flung = { "{them} sent me flying and now I REALLY don't know where I am. 🗺️" },
 	},
@@ -732,6 +761,19 @@ function PhoneCatalog.actorName(actor: any): string
 	return PhoneCatalog.Someone
 end
 
+-- Does the post name a player other than its author (or someone who untagged themselves)? Those
+-- are the posts 🤡 can't go on. Same answer on the server and every phone, whatever names a
+-- phone was shown.
+function PhoneCatalog.namesOtherPlayer(post: any): boolean
+	local roles = post.roles or {}
+	for index, actor in post.actors or {} do
+		if index ~= roles.me and type(actor) == "table" and actor.k ~= "n" then
+			return true
+		end
+	end
+	return false
+end
+
 -- The key captionPool uses for a post: its NPC's personality, else its roadside event.
 function PhoneCatalog.captionKey(post: any): string?
 	local roles = post.roles or {}
@@ -814,7 +856,7 @@ local NEW_EMOJI_ELSEWHERE = {
 	[0x1F6D6] = true, [0x1F6D7] = true, [0x1F6DC] = true, [0x1F6DD] = true, [0x1F6DE] = true, [0x1F6DF] = true,
 	[0x1F6FB] = true, [0x1F6FC] = true, [0x1F7F0] = true, [0x1F90C] = true, [0x1F972] = true, [0x1F977] = true,
 	[0x1F978] = true, [0x1F979] = true, [0x1F9A3] = true, [0x1F9A4] = true, [0x1F9AB] = true, [0x1F9AC] = true,
-	[0x1F9AD] = true, [0x1F9CB] = true, [0x1F9CC] = true,
+	[0x1F9AD] = true, [0x1F9CB] = true, [0x1F9CC] = true, [0x26A7] = true,
 }
 
 local function tooNew(codepoint: number): boolean
@@ -862,6 +904,9 @@ function PhoneCatalog.check(): { string }
 		look(event.emoji)
 	end
 	look(table.concat(PhoneCatalog.GlobalTags, " "))
+	for _, text in PhoneCatalog.Text do
+		look(text)
+	end
 	for _, moment in Moments do
 		look(moment.emoji)
 		look(moment.label)

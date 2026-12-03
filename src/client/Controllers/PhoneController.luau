@@ -2,19 +2,22 @@
 	PhoneController: the in-car phone's shell (brief: docs/PHONE_AND_FIRST_PERSON.md, section 2).
 
 	The rule that defines it: no driving penalty. Opening the phone never changes handling, speed,
-	input or the camera. It binds no actions (only listens for its own key, like InputController),
-	never takes the gamepad's UI selection, never touches the mouse or the camera. It sits in a corner
+	input or the camera. It binds no actions (only listens for its own key, like InputController) and
+	never touches the mouse or the camera. It takes the gamepad's UI selection only when it was opened
+	with the gamepad's button, and gives it back when it closes. It sits in a corner
 	(UI.Hud.phone: bottom left on computers, over the menu column on phones) and never covers the road
 	ahead. The only cost is split attention, which is the skill.
 
 	What's here
-	  - The 📱 button (UI.Hud.phone.button), P on a keyboard, LB on a gamepad (Config.Phone).
+	  - The 📱 button (UI.Hud.phone.button), P on a keyboard, LB on a gamepad (Config.Phone). While a
+	    "📸 Post this?" pops up beside the closed phone, LB posts it (the popup says so).
 	  - The phone: a status bar with the game clock (WorldClock), the home screen of app icons
 	    (PhoneCatalog.Apps), each app's screen and the home bar. Only the Feed (Controllers/Phone/Feed)
 	    works in step 1; the other apps show "coming soon".
 	  - While the phone is closed: the "📸 Post this?" draft pops up where the phone would be (one tap
 	    posts it), notifications show as small banners there, and the button shakes and shows an
-	    unread badge.
+	    unread badge. On a phone screen a banner never stacks under the draft (it would reach the
+	    revenge pill): it goes to the HUD's toast instead.
 	  - Hidden in the party lobby. On computers it moves up above RideController's ride card while
 	    that's showing, so the two never overlap.
 
@@ -22,6 +25,7 @@
 	sent just for opening or closing the phone.
 ]]
 
+local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
@@ -45,7 +49,6 @@ local COMPACT = SLOT.compact
 local BEZEL = if COMPACT then 5 else 7
 local STATUS_HEIGHT = if COMPACT then 14 else 18
 local HOME_BAR = if COMPACT then 12 else 16
-local BANNER_SECONDS = 3.5
 
 local controllers = nil
 local refs = {}
@@ -55,6 +58,7 @@ local lift = 0 -- design pixels the phone is raised by (above the ride card)
 local unread = 0
 local bannerQueue = {}
 local bannerBusy = false
+local bannerToken = 0 -- bumped when the banners are cleared, so an old banner's timer doesn't start the next
 
 --------------------------------------------------------------------------------------------------
 -- Small pieces
@@ -124,10 +128,11 @@ end
 --------------------------------------------------------------------------------------------------
 
 local function nextBanner()
-	if bannerBusy or #bannerQueue == 0 then
+	if bannerBusy or #bannerQueue == 0 or isOpen then
 		return
 	end
 	bannerBusy = true
+	local token = bannerToken
 	local text = table.remove(bannerQueue, 1)
 	local banner = UI.label({
 		Name = "Banner",
@@ -149,11 +154,25 @@ local function nextBanner()
 	UI.stroke(C.Good, 1.5, 0.3).Parent = banner
 	UI.pop(banner, 0.9)
 	buzz()
-	task.delay(BANNER_SECONDS, function()
+	task.delay(PC.BannerSeconds, function()
 		banner:Destroy()
-		bannerBusy = false
-		nextBanner()
+		if token == bannerToken then
+			bannerBusy = false
+			nextBanner()
+		end
 	end)
+end
+
+-- Opening the phone drops the banners: they'd draw over it, and the 🔔 list has them all anyway.
+local function clearBanners()
+	bannerToken += 1
+	bannerBusy = false
+	table.clear(bannerQueue)
+	for _, child in refs.popup:GetChildren() do
+		if child.Name == "Banner" then
+			child:Destroy()
+		end
+	end
 end
 
 -- A notification while the phone is closed, or a short toast inside it while it's open.
@@ -165,14 +184,20 @@ local function banner(text: string)
 		UI.pop(toast, 0.9)
 		local id = (refs.toastId or 0) + 1
 		refs.toastId = id
-		task.delay(2.5, function()
+		task.delay(PC.ToastSeconds, function()
 			if refs.toastId == id then
 				toast.Visible = false
 			end
 		end)
 		return
 	end
-	if #bannerQueue >= 3 then
+	if COMPACT and refs.popup:FindFirstChild("Draft") then
+		-- A phone screen: under the draft, a banner would reach the revenge pill.
+		hudToast(text)
+		buzz()
+		return
+	end
+	if #bannerQueue >= PC.BannersQueued then
 		table.remove(bannerQueue, 1) -- a flood: only the latest few matter
 	end
 	table.insert(bannerQueue, text)
@@ -378,21 +403,35 @@ function Phone.isOpen(): boolean
 	return isOpen
 end
 
-function Phone.open(which: string?)
+-- `gamepad`: opened with the gamepad's button, so the gamepad gets the phone's UI selection (its
+-- buttons are otherwise out of reach). Nothing else here ever takes the selection.
+function Phone.open(which: string?, gamepad: boolean?)
 	if not refs.gui or not refs.gui.Enabled then
 		return
 	end
 	isOpen = true
+	clearBanners()
 	refs.phone.Visible = true
 	UI.pop(refs.phone, 0.9)
 	-- A waiting draft opens straight on the Feed, where it's pinned on top.
 	showScreen(which or (if Feed.hasDraft() then "Feed" else app))
 	refreshPopup()
+	if gamepad then
+		local feedSlot = refs.home:FindFirstChild("Feed", true)
+		local target = if app == "Feed" then Feed.firstButton() else feedSlot and feedSlot:FindFirstChild("Icon")
+		if target then
+			GuiService.SelectedObject = target
+		end
+	end
 end
 
 function Phone.close()
 	isOpen = false
 	if refs.phone then
+		local selected = GuiService.SelectedObject
+		if selected and selected:IsDescendantOf(refs.phone) then
+			GuiService.SelectedObject = nil -- give the gamepad back
+		end
 		refs.phone.Visible = false
 		refs.toast.Visible = false
 		Feed.hide()
@@ -400,11 +439,11 @@ function Phone.close()
 	end
 end
 
-function Phone.toggle()
+function Phone.toggle(gamepad: boolean?)
 	if isOpen then
 		Phone.close()
 	else
-		Phone.open()
+		Phone.open(nil, gamepad)
 	end
 end
 
@@ -442,7 +481,9 @@ local function build()
 		action.icon.Size = UDim2.fromScale(0.72, 0.72)
 		action.icon.Position = UDim2.fromScale(0.5, 0.14)
 	end
-	action.button.Activated:Connect(Phone.toggle)
+	action.button.Activated:Connect(function()
+		Phone.toggle()
+	end)
 	refs.badge = UI.chip({
 		Name = "Badge",
 		Text = "",
@@ -676,7 +717,14 @@ function Phone.start(ctx)
 		if gameProcessed then
 			return -- typing in chat, a focused text box...
 		end
-		if input.KeyCode == PC.Key or input.KeyCode == PC.GamepadKey then
+		if input.KeyCode == PC.GamepadKey then
+			-- The draft popup's buttons can't be reached with a gamepad, so its button posts it.
+			if not isOpen and refs.popup:FindFirstChild("Draft") then
+				Feed.post()
+			else
+				Phone.toggle(true)
+			end
+		elseif input.KeyCode == PC.Key then
 			Phone.toggle()
 		end
 	end)

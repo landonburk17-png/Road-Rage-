@@ -30,9 +30,17 @@
 	    (RateLimiter + per-action cooldowns). Drafts are the server's: a client can only post a draft
 	    id the server offered it, before it expires.
 	  - At most Config.Phone.MaxPosts posts are kept; the oldest go first.
+	  - Captions are the game narrating what happened (PhoneCatalog), never a player talking.
 	  - Anyone tagged in a post can untag themselves ("untag": their actor becomes "someone"), and an
 	    author can delete their own post. A post never names someone who tuned its author out
 	    (JamService's tune out), and a tuned-out author's posts don't reach that listener's feed.
+	  - Roblox blocks work both ways: each phone reports its blocks ("blocks"), and two players with a
+	    block between them never see each other's posts or name each other in one.
+	  - An NPC account's post names a player only on that player's own phone (everyone else reads
+	    "someone"), so NPCs never mock anyone in front of the server. 🤡 can't go on a post that
+	    names another player, and NPCs never hand one out.
+	  - A player named in a post stays out of other players' posts for Config.Phone.TagGap.
+	  - When a player leaves, their posts go with them and they become "someone" in the rest.
 	  - Players in the party lobby get no drafts. Nothing here changes driving.
 	  - Every emoji in PhoneCatalog is checked against Emoji 12.0 at startup (PhoneCatalog.check).
 ]]
@@ -68,19 +76,23 @@ local draftAt = {} -- [Player] = os.clock() of the last draft offered
 local kindAt = {} -- [Player] = { [kind] = os.clock() }
 local postAt = {} -- [Player] = os.clock() of their last post
 local syncAt = {} -- [Player] = os.clock() of their last sync
-local notifyAt = {} -- [Player] = os.clock() of their last notification
+local blocks = {} -- [Player] = { [UserId] = true }: the Roblox blocks their phone reported
 local mentionAt = {} -- [UserId] = os.clock() an NPC post last named them
+local tagAt = {} -- [UserId] = os.clock() a player's post last named them (Config.Phone.TagGap)
+local dirty = {} -- [post] = true: reaction counts waiting to go out (flushReactions)
 local recentCaptions = {} -- [kind .. "/" .. key] = { caption indexes used lately } (no quick repeats)
-local seenEvents = {} -- [roadside event id] = true
+local seenEvents = {} -- [roadside event id] = true...
+local seenOrder = {} -- ...oldest first, so the set stays small
 
 local actionLimit = RateLimiter.new(PC.ActionsPerSecond, 1)
-local reactLimit = RateLimiter.new(4, 1)
+local reactLimit = RateLimiter.new(PC.ReactsPerSecond, 1)
 
 local PhoneEvent = nil -- RemoteEvent, set in start()
 
-local ACTIONS = { sync = true, post = true, dismiss = true, react = true, untag = true, delete = true }
--- How NPC accounts react (weights): mostly laughing, sometimes a heart, rarely a clown.
-local NPC_REACTIONS = { { "lol", 5 }, { "love", 3 }, { "clown", 2 }, { "rage", 1 } }
+local ACTIONS = { sync = true, post = true, dismiss = true, react = true, untag = true, delete = true, blocks = true }
+local MAX_BLOCKS = 100 -- UserIds in one "blocks" report (only players in this server count anyway)
+local SEEN_EVENTS_KEPT = 32
+local Text = PhoneCatalog.Text
 
 --------------------------------------------------------------------------------------------------
 -- Small helpers
@@ -89,6 +101,11 @@ local NPC_REACTIONS = { { "lol", 5 }, { "love", 3 }, { "clown", 2 }, { "rage", 1
 -- A whole, finite number (post and draft ids).
 local function isId(value: any): boolean
 	return typeof(value) == "number" and value == value and value % 1 == 0 and value > 0 and value < 2 ^ 53
+end
+
+-- A UserId: whole and finite. Studio's test players have negative ones.
+local function isUserId(value: any): boolean
+	return typeof(value) == "number" and value == value and value % 1 == 0 and value ~= 0 and math.abs(value) < 2 ^ 53
 end
 
 local function pickWeighted(list)
@@ -160,7 +177,7 @@ local function pickCaption(kind: string, key: string?): number?
 	end
 	local recentKey = kind .. "/" .. (key or "")
 	local recent = recentCaptions[recentKey] or {}
-	local keep = math.min(4, count - 1)
+	local keep = math.min(PC.CaptionMemory, count - 1)
 	local choice = rng:NextInteger(1, count)
 	for _ = 1, 8 do
 		if not table.find(recent, choice) then
@@ -209,14 +226,55 @@ local function isTagged(post, userId: number): boolean
 	return false
 end
 
--- A tuned-out author's posts don't reach the listener who tuned them out, unless the post is
--- about that listener (so they can still untag themselves).
+local function hasBlocked(player: Player, userId: number): boolean
+	local list = blocks[player]
+	return list ~= nil and list[userId] == true
+end
+
+-- Roblox blocks work both ways.
+local function blockedEither(a: Player, b: Player): boolean
+	return hasBlocked(a, b.UserId) or hasBlocked(b, a.UserId)
+end
+
+-- `listener` wants nothing from `other`: tuned them out in the jam, or a block either way.
+local function shutOut(listener: Player, other: Player): boolean
+	return blockedEither(listener, other) or JamService.isTunedOut(listener, other)
+end
+
+-- Two players with a block between them never see each other's posts. A tuned-out author's posts
+-- don't reach the listener who tuned them out, unless the post is about that listener (so they can
+-- still untag themselves).
 local function canSee(viewer: Player, post): boolean
 	local author = authorOf(post)
-	if author and author ~= viewer and JamService.isTunedOut(viewer, author) then
-		return isTagged(post, viewer.UserId)
+	if author and author ~= viewer then
+		if blockedEither(viewer, author) then
+			return false
+		end
+		if JamService.isTunedOut(viewer, author) then
+			return isTagged(post, viewer.UserId)
+		end
 	end
 	return true
+end
+
+-- The post's actors as one phone sees them. A player the viewer has a block with reads "someone",
+-- and an NPC account's post names a player only on that player's own phone.
+local function viewActors(post, viewer: Player)
+	local view = nil
+	for index, actor in post.actors do
+		if actor.k == "p" and actor.u ~= viewer.UserId then
+			local hide = post.authorId == nil
+			if not hide then
+				local other = Players:GetPlayerByUserId(actor.u)
+				hide = other ~= nil and blockedEither(viewer, other)
+			end
+			if hide then
+				view = view or table.clone(post.actors)
+				view[index] = { k = "x" }
+			end
+		end
+	end
+	return view or post.actors
 end
 
 -- What one phone gets for a post: the shared data plus that viewer's own reaction.
@@ -225,7 +283,7 @@ local function serialize(post, viewer: Player)
 		id = post.id,
 		at = post.at,
 		kind = post.kind,
-		actors = post.actors,
+		actors = viewActors(post, viewer),
 		roles = post.roles,
 		cap = post.cap,
 		tags = post.tags,
@@ -236,16 +294,13 @@ local function serialize(post, viewer: Player)
 	}
 end
 
+-- Always sent, so the 🔔 list is complete; the phone paces the banners (Config.Phone.BannerSeconds).
+-- payload = { icon, text, post, from = the UserId of the player behind it (the phone drops ones from
+-- someone it blocked), tagged = it's about you (so you can untag) }
 local function notify(player: Player, payload)
-	if not player.Parent then
-		return
+	if player.Parent then
+		PhoneEvent:FireClient(player, "notify", payload)
 	end
-	local now = os.clock()
-	if now - (notifyAt[player] or -math.huge) < PC.NotifyGap then
-		return -- a flood of reactions: the phone already buzzed a moment ago
-	end
-	notifyAt[player] = now
-	PhoneEvent:FireClient(player, "notify", payload)
 end
 
 -- A short message on the player's phone. `drop` = their draft is gone, so the phone drops it too.
@@ -259,10 +314,53 @@ end
 
 local function removePost(post)
 	postsById[post.id] = nil
+	dirty[post] = nil
 	local index = table.find(posts, post)
 	if index then
 		table.remove(posts, index)
 	end
+end
+
+-- Sends a post's changed actors (an untag, a block, someone leaving) to every phone that has it.
+local function sendUpdate(post, also: Player?)
+	for _, viewer in Players:GetPlayers() do
+		if canSee(viewer, post) or viewer == also then
+			PhoneEvent:FireClient(viewer, "update", { id = post.id, actors = viewActors(post, viewer) })
+		end
+	end
+end
+
+-- Reaction counts go out in batches (Config.Phone.ReactionFlush), so a burst of taps on one post is
+-- one packet per phone, not one per tap.
+local function flushReactions()
+	while true do
+		task.wait(PC.ReactionFlush)
+		if next(dirty) then
+			local list = dirty
+			dirty = {}
+			local viewers = Players:GetPlayers()
+			for post in list do
+				if postsById[post.id] then
+					for _, viewer in viewers do
+						if canSee(viewer, post) then
+							PhoneEvent:FireClient(viewer, "reactions", { id = post.id, r = post.r, mine = post.reactors[viewer.UserId] })
+						end
+					end
+				end
+			end
+		end
+	end
+end
+
+-- Reactions from players (NPCs' don't count toward "heating up").
+local function playerReactions(post): number
+	local total = 0
+	for key in post.reactors do
+		if typeof(key) == "number" then
+			total += 1
+		end
+	end
+	return total
 end
 
 local function reactNpc(post, personalityId: string)
@@ -273,21 +371,17 @@ local function reactNpc(post, personalityId: string)
 	if post.reactors[key] then
 		return
 	end
-	local reaction = pickWeighted(NPC_REACTIONS)
+	local reaction = pickWeighted(PhoneCatalog.NpcReactions)
 	post.reactors[key] = reaction
 	post.r[reaction] += 1
-	for _, viewer in Players:GetPlayers() do
-		if canSee(viewer, post) then
-			PhoneEvent:FireClient(viewer, "reactions", { id = post.id, r = post.r, mine = post.reactors[viewer.UserId] })
-		end
-	end
+	dirty[post] = true
 	local author = authorOf(post)
 	local personality = DriverPersonalities.ById[personalityId]
 	local emoji = PhoneCatalog.ReactionById[reaction].emoji
 	if author and personality then
 		notify(author, {
 			icon = personality.emoji,
-			text = string.format("%s %s %s'd your post", personality.emoji, personality.displayName, emoji),
+			text = string.format(Text.npcReacted, personality.emoji .. " " .. personality.displayName, emoji),
 			post = post.id,
 		})
 	end
@@ -307,14 +401,18 @@ end
 
 -- Adds a post to the feed and sends it to every phone that may see it.
 local function publish(post)
-	-- Respect tune out: nobody is named in a post by someone they tuned out.
+	-- A player's post never names someone who left, who tuned its author out or has a block with
+	-- them, or who was just named in another post (TagGap: no pile-ons).
 	local author = authorOf(post)
 	if author then
+		local now = os.clock()
 		for index, actor in post.actors do
 			if index ~= post.roles.me and actor.k == "p" then
 				local tagged = Players:GetPlayerByUserId(actor.u)
-				if tagged and JamService.isTunedOut(tagged, author) then
+				if not tagged or shutOut(tagged, author) or now - (tagAt[actor.u] or -math.huge) < PC.TagGap then
 					post.actors[index] = { k = "x" }
+				else
+					tagAt[actor.u] = now
 				end
 			end
 		end
@@ -341,8 +439,9 @@ local function publish(post)
 			if tagged and tagged ~= author then
 				notify(tagged, {
 					icon = "📸",
-					text = string.format("📸 %s posted about you", authorName),
+					text = string.format(Text.taggedYou, authorName),
 					post = post.id,
+					from = post.authorId,
 					tagged = true,
 				})
 			end
@@ -408,10 +507,9 @@ end
 -- Drafts
 --------------------------------------------------------------------------------------------------
 
--- Offers `player` a ready-made post about something that just happened to them.
--- spec = { actors = { actor }, roles = { me = 1, them = ?, npc = ?, ... }, x = { item?, event? } }
--- Returns true if a draft was offered.
-function PhoneService.offer(player: Player, kind: string, spec): boolean
+-- Could `player` be offered a draft of `kind` right now? Cheap, so the moment handlers ask before
+-- they look around for NPCs.
+local function canOffer(player: Player, kind: string): boolean
 	if not PC.Enabled or not PhoneEvent or not player.Parent or not PhoneCatalog.Moments[kind] then
 		return false
 	end
@@ -422,13 +520,33 @@ function PhoneService.offer(player: Player, kind: string, spec): boolean
 	if now - (draftAt[player] or -math.huge) < PC.DraftGap then
 		return false
 	end
-	local kinds = kindAt[player] or {}
-	if now - (kinds[kind] or -math.huge) < (PC.KindCooldown[kind] or 30) then
+	local kinds = kindAt[player]
+	return not kinds or now - (kinds[kind] or -math.huge) >= (PC.KindCooldown[kind] or PC.DefaultKindCooldown)
+end
+
+-- Offers `player` a ready-made post about something that just happened to them.
+-- spec = { actors = { actor }, roles = { me = 1, them = ?, npc = ?, ... }, x = { item?, event? } }
+-- Returns true if a draft was offered.
+function PhoneService.offer(player: Player, kind: string, spec): boolean
+	if not canOffer(player, kind) then
 		return false
+	end
+	local now = os.clock()
+	local kinds = kindAt[player] or {}
+	-- The draft already reads "someone" for a player who has a block with this one, tuned them out
+	-- or was just named in a post (publish checks all of it again when it's posted).
+	local actors = table.clone(spec.actors)
+	for index, actor in actors do
+		if index ~= spec.roles.me and actor.k == "p" then
+			local other = Players:GetPlayerByUserId(actor.u)
+			if not other or shutOut(other, player) or now - (tagAt[actor.u] or -math.huge) < PC.TagGap then
+				actors[index] = { k = "x" }
+			end
+		end
 	end
 	local draft = {
 		kind = kind,
-		actors = spec.actors,
+		actors = actors,
 		roles = spec.roles,
 		x = spec.x or {},
 	}
@@ -487,18 +605,18 @@ end
 local function onPost(player: Player, draftId: number)
 	local draft = drafts[player]
 	if not draft or draft.id ~= draftId then
-		notice(player, "That moment's gone. Catch the next one! 📸", true)
+		notice(player, Text.gone, true)
 		return
 	end
 	-- A second of grace for the round trip: the countdown on the phone hit zero at the same time.
 	if os.clock() > draft.expires + 1 then
 		drafts[player] = nil
-		notice(player, "Too slow! That moment expired. 📸", true)
+		notice(player, Text.expired, true)
 		return
 	end
 	local now = os.clock()
 	if now - (postAt[player] or -math.huge) < PC.PostCooldown then
-		notice(player, "Posting too fast. Give it a second.")
+		notice(player, Text.tooFast)
 		return
 	end
 	drafts[player] = nil
@@ -527,6 +645,9 @@ local function onReact(player: Player, arg)
 	end
 	local before = post.reactors[player.UserId]
 	local after = if before == arg.r then nil else arg.r -- tapping your reaction again takes it back
+	if after and PhoneCatalog.ReactionById[after].notOnOthers and PhoneCatalog.namesOtherPlayer(post) then
+		return -- no 🤡 on a post about another player
+	end
 	if before then
 		post.r[before] = math.max(0, post.r[before] - 1)
 	end
@@ -534,37 +655,26 @@ local function onReact(player: Player, arg)
 		post.r[after] += 1
 	end
 	post.reactors[player.UserId] = after
-	for _, viewer in Players:GetPlayers() do
-		if canSee(viewer, post) then
-			PhoneEvent:FireClient(viewer, "reactions", { id = post.id, r = post.r, mine = post.reactors[viewer.UserId] })
-		end
-	end
+	dirty[post] = true
 
 	local author = authorOf(post)
 	if not author or not after then
 		return
 	end
 	-- One notification per person per post, however often they change their mind; none from
-	-- someone the author tuned out.
-	if not post.told[player.UserId] and not JamService.isTunedOut(author, player) then
+	-- someone the author tuned out or has a block with.
+	if not post.told[player.UserId] and not shutOut(author, player) then
 		post.told[player.UserId] = true
 		notify(author, {
 			icon = PhoneCatalog.ReactionById[after].emoji,
-			text = string.format("%s %s'd your post", player.DisplayName, PhoneCatalog.ReactionById[after].emoji),
+			text = string.format(Text.reacted, player.DisplayName, PhoneCatalog.ReactionById[after].emoji),
 			post = post.id,
+			from = player.UserId,
 		})
 	end
-	local total = 0
-	for _, count in post.r do
-		total += count
-	end
-	if not post.hot and total >= PC.HotAt then
+	if not post.hot and playerReactions(post) >= PC.HotAt then
 		post.hot = true
-		task.delay(PC.NotifyGap + 0.1, function()
-			if author.Parent and postsById[post.id] then
-				notify(author, { icon = "🔥", text = "🔥 Your post is heating up!", post = post.id })
-			end
-		end)
+		notify(author, { icon = "🔥", text = Text.hot, post = post.id })
 	end
 end
 
@@ -583,12 +693,47 @@ local function onUntag(player: Player, postId: number)
 	if not changed then
 		return
 	end
-	for _, viewer in Players:GetPlayers() do
-		if canSee(viewer, post) or viewer == player then
-			PhoneEvent:FireClient(viewer, "update", { id = post.id, actors = post.actors })
+	sendUpdate(post, player)
+	notice(player, Text.untagged)
+end
+
+-- Anyone named in a post across a block reads "someone", both ways: the blocker in the blocked
+-- player's posts, and the blocked player in the blocker's.
+local function untagAcrossBlock(player: Player, userId: number)
+	for _, post in posts do
+		local target = if post.authorId == userId then player.UserId elseif post.authorId == player.UserId then userId else nil
+		if target then
+			local changed = false
+			for index, actor in post.actors do
+				if index ~= post.roles.me and actor.k == "p" and actor.u == target then
+					post.actors[index] = { k = "x" }
+					changed = true
+				end
+			end
+			if changed then
+				sendUpdate(post)
+			end
 		end
 	end
-	notice(player, "🏷️ Untagged. You're just \"someone\" in that post now.")
+end
+
+-- The phone's Roblox blocks (StarterGui "GetBlockedUserIds" plus PlayerBlocked / PlayerUnblocked),
+-- as the whole list each time it changes. Only players in this server matter. A client can only
+-- shut itself off from people with this, which untag and tune out already allow.
+local function onBlocks(player: Player, list: { number })
+	local old = blocks[player] or {}
+	local new = {}
+	for _, userId in list do
+		if userId ~= player.UserId and Players:GetPlayerByUserId(userId) then
+			new[userId] = true
+		end
+	end
+	blocks[player] = new
+	for userId in new do
+		if not old[userId] then
+			untagAcrossBlock(player, userId)
+		end
+	end
 end
 
 local function onDelete(player: Player, postId: number)
@@ -616,6 +761,19 @@ local function onAction(player: Player, action: any, arg: any)
 			return
 		end
 		onReact(player, { id = arg.id, r = arg.r })
+	elseif action == "blocks" then
+		-- arg = { UserId, ... }
+		if typeof(arg) ~= "table" or #arg > MAX_BLOCKS then
+			return
+		end
+		local list = {}
+		for index = 1, #arg do
+			if not isUserId(arg[index]) then
+				return
+			end
+			table.insert(list, arg[index])
+		end
+		onBlocks(player, list)
 	elseif not isId(arg) then
 		return
 	elseif action == "post" then
@@ -646,7 +804,7 @@ local function npcAhead(player: Player): string?
 	for _, model in trafficCars() do
 		local offset = origin:PointToObjectSpace(model:GetPivot().Position)
 		local ahead = -offset.Z -- cars face -Z
-		if ahead > 0 and ahead < PC.BrakeCheckAhead and math.abs(offset.X) < PC.BrakeCheckWidth and math.abs(offset.Y) < 12 then
+		if ahead > 0 and ahead < PC.BrakeCheckAhead and math.abs(offset.X) < PC.BrakeCheckWidth and math.abs(offset.Y) < PC.BrakeCheckHeight then
 			local personality = DriverPersonalities.ById[model:GetAttribute("Personality")]
 			if personality then
 				local checker = personality.brakeCheckChance ~= nil or personality.honkReaction == "brakeCheck"
@@ -685,6 +843,11 @@ local function npcsNear(player: Player, range: number, count: number): { string 
 end
 
 local function onBrakeChecked(player: Player)
+	-- BrakeChecked can fire a few times a second (a honk at a brake checker): don't look around
+	-- for the NPC unless a draft can actually go out.
+	if not canOffer(player, "brakeCheck") then
+		return
+	end
 	local personalityId = npcAhead(player) or "BrakeChecker"
 	PhoneService.offer(player, "brakeCheck", {
 		actors = { playerActor(player), npcActor(personalityId) },
@@ -692,11 +855,14 @@ local function onBrakeChecked(player: Player)
 	})
 	-- ...and the NPC brags about it.
 	if rng:NextNumber() < PC.NpcBragChance then
-		task.delay(rng:NextNumber(4, 9), npcPost, "npcBrag", personalityId, player)
+		task.delay(rng:NextNumber(PC.NpcBragDelay[1], PC.NpcBragDelay[2]), npcPost, "npcBrag", personalityId, player)
 	end
 end
 
 local function onRageMode(player: Player)
+	if not canOffer(player, "rageMode") then
+		return
+	end
 	local victims = npcsNear(player, PC.RageVictimRange, 3)
 	local flung = victims[1]
 	-- The post always shows three cars in the air; any that weren't really there are extras.
@@ -714,7 +880,7 @@ local function onRageMode(player: Player)
 		roles = { me = 1, npc = 2, v1 = 2, v2 = 3, v3 = 4 },
 	})
 	if flung and rng:NextNumber() < PC.NpcFlungChance then
-		task.delay(rng:NextNumber(6, 11), npcPost, "npcFlung", flung, player)
+		task.delay(rng:NextNumber(PC.NpcFlungDelay[1], PC.NpcFlungDelay[2]), npcPost, "npcFlung", flung, player)
 	end
 end
 
@@ -767,6 +933,10 @@ local function onRoadsideEvent(text: any)
 		return
 	end
 	seenEvents[event.id] = true
+	table.insert(seenOrder, event.id)
+	if #seenOrder > SEEN_EVENTS_KEPT then
+		seenEvents[table.remove(seenOrder, 1)] = nil
+	end
 	-- points is the road's centreline from the start of the stretch, one point every `step` studs.
 	local index = math.clamp(math.floor(centre / step), 0, #points // 3 - 1) * 3
 	local x, y, z = points[index + 1], points[index + 2], points[index + 3]
@@ -830,6 +1000,37 @@ end
 -- Lifecycle
 --------------------------------------------------------------------------------------------------
 
+-- A player left: their posts go with them, and they read "someone" in everyone else's.
+local function onLeave(player: Player)
+	drafts[player], draftAt[player], kindAt[player], postAt[player] = nil, nil, nil, nil
+	syncAt[player], blocks[player] = nil, nil
+	local userId = player.UserId
+	mentionAt[userId], tagAt[userId] = nil, nil
+	for _, list in blocks do
+		list[userId] = nil
+	end
+	for index = #posts, 1, -1 do
+		local post = posts[index]
+		if post.authorId == userId then
+			table.remove(posts, index)
+			postsById[post.id] = nil
+			dirty[post] = nil
+			PhoneEvent:FireAllClients("remove", { id = post.id })
+		else
+			local changed = false
+			for actorIndex, actor in post.actors do
+				if actor.k == "p" and actor.u == userId then
+					post.actors[actorIndex] = { k = "x" }
+					changed = true
+				end
+			end
+			if changed then
+				sendUpdate(post)
+			end
+		end
+	end
+end
+
 function PhoneService.init()
 	for _, text in PhoneCatalog.check() do
 		warn("[RoadRage] PhoneCatalog: emoji newer than Emoji 12.0 (Roblox draws nothing): " .. text)
@@ -849,10 +1050,8 @@ function PhoneService.start()
 	JamService.Splashed.Event:Connect(onSplashed)
 	task.spawn(watchRoadsideEvents)
 
-	Players.PlayerRemoving:Connect(function(player)
-		drafts[player], draftAt[player], kindAt[player], postAt[player] = nil, nil, nil, nil
-		syncAt[player], notifyAt[player] = nil, nil
-	end)
+	Players.PlayerRemoving:Connect(onLeave)
+	task.spawn(flushReactions)
 
 	-- A few NPC posts from "earlier", so the first phone opened in a new server isn't empty.
 	local now = workspace:GetServerTimeNow()
@@ -860,7 +1059,7 @@ function PhoneService.start()
 	for index = PC.NpcSeedPosts, 1, -1 do
 		local id = randomPersonality(used)
 		used[id] = true
-		npcPost("npc", id, nil, now - index * rng:NextNumber(50, 90))
+		npcPost("npc", id, nil, now - index * rng:NextNumber(PC.NpcSeedSpacing[1], PC.NpcSeedSpacing[2]))
 	end
 	runNpcPoster()
 end

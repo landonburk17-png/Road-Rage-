@@ -45,10 +45,10 @@ local SKIES = {
 }
 
 -- The host game's original cars (not in CarCatalog), from its RoadRageConfig, if this place has it.
+-- Only a found table is kept: if the module isn't there yet, the next still asks again.
 local hostCars = nil
 local function hostCarSpec(id: string)
 	if hostCars == nil then
-		hostCars = false
 		local module = ReplicatedStorage:FindFirstChild("RoadRageConfig")
 		if module and module:IsA("ModuleScript") then
 			local ok, config = pcall(require, module)
@@ -83,7 +83,10 @@ local function part(parent: Instance, size: Vector3, cframe: CFrame, color: Colo
 end
 
 -- Asphalt with three lanes (centres at x = -12, 0, 12), shoulders and grass.
-local function buildRoad(parent: Instance, night: boolean)
+-- The road is the same in every still (day or night), so it's built once and cloned after that.
+local roadTemplates = {} -- [night] = Model
+
+local function makeRoad(parent: Instance, night: boolean)
 	local y = GROUND - 0.5
 	local asphalt = if night then rgb(30, 32, 38) else rgb(58, 60, 66)
 	local shoulder = if night then rgb(40, 42, 48) else rgb(78, 80, 86)
@@ -99,6 +102,17 @@ local function buildRoad(parent: Instance, night: boolean)
 			part(parent, Vector3.new(0.35, 1.02, 4.5), CFrame.new(x, y, z), rgb(236, 236, 228))
 		end
 	end
+end
+
+local function buildRoad(parent: Instance, night: boolean)
+	local template = roadTemplates[night]
+	if not template then
+		template = Instance.new("Model")
+		template.Name = "Road"
+		makeRoad(template, night)
+		roadTemplates[night] = template
+	end
+	template:Clone().Parent = parent
 end
 
 -- A cheap boxy car of background traffic, facing -Z.
