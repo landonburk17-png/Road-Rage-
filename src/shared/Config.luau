@@ -572,7 +572,7 @@ Config.Collection = {
 		StudioTestPurchases = true, -- in Studio only: a Robux tier without a productId can be "bought" for free, to test the flow
 	},
 	--[[ Challenges: `Count` of each pool are active per UTC day / week (weeks start Monday), the same
-		for everyone. `stat` is one of honks, chats, commutes, sabotages, spots (cars of other players
+		for everyone. `stat` is one of honks, chats, rages (Rage Mode started), sabotages, spots (cars of other players
 		you parked next to), crates (opened) or minutes (played). A reward is `cash` or a free crate
 		tier. `id` is saved, so never reuse one for a different challenge. ]]
 	Challenges = {
@@ -581,7 +581,7 @@ Config.Collection = {
 			Pool = {
 				{ id = "d_honk", stat = "honks", goal = 25, text = "Honk 25 times", cash = 300 },
 				{ id = "d_chat", stat = "chats", goal = 2, text = "Meet 2 chat partners", crate = "Commuter" },
-				{ id = "d_commute", stat = "commutes", goal = 1, text = "Finish a commute", cash = 400 },
+				{ id = "d_rage", stat = "rages", goal = 1, text = "Go into Rage Mode", cash = 400 },
 				{ id = "d_sabotage", stat = "sabotages", goal = 2, text = "Land 2 sabotages", cash = 400 },
 				{ id = "d_spot", stat = "spots", goal = 2, text = "Park next to 2 players' cars", crate = "Commuter" },
 				{ id = "d_minutes", stat = "minutes", goal = 20, text = "Play for 20 minutes", crate = "Commuter" },
@@ -593,7 +593,7 @@ Config.Collection = {
 			Pool = {
 				{ id = "w_honk", stat = "honks", goal = 300, text = "Honk 300 times", crate = "RushHour" },
 				{ id = "w_chat", stat = "chats", goal = 10, text = "Meet 10 chat partners", crate = "RushHour" },
-				{ id = "w_commute", stat = "commutes", goal = 8, text = "Finish 8 commutes", cash = 3000 },
+				{ id = "w_rage", stat = "rages", goal = 8, text = "Go into Rage Mode 8 times", cash = 3000 },
 				{ id = "w_sabotage", stat = "sabotages", goal = 15, text = "Land 15 sabotages", cash = 3000 },
 				{ id = "w_spot", stat = "spots", goal = 10, text = "Park next to 10 players' cars", crate = "RushHour" },
 				{ id = "w_minutes", stat = "minutes", goal = 120, text = "Play for 2 hours", crate = "RushHour" },

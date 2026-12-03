@@ -75,7 +75,7 @@ Road_Rage_V2 has its own cash, CHAOS menu and ProcessReceipt. The add-on has the
 | **VIP Commuter** | 2x cash, 1 free Insurance per run, gold plate, VIP chat tag | Grind speed, not power |
 | **Horn Pack** | Air horn, goat scream, train horn, "La Cucaracha" (audio you own) | Pure cosmetic, very clip-able |
 | **Megaphone** | Your voice carries further (range, **not** volume) | Voice users only; cap loudness |
-| **Exclusive cars** | Cars sold only as a game pass, faster and better looking than crate cars (Landon's call, 2026-12-03; `passOnly` rows in `CarCatalog`) | The jam is not a race, but commutes are: watch the commute leaderboard once these exist |
+| **Exclusive cars** | Cars sold only as a game pass, faster and better looking than crate cars (Landon's call, 2026-12-03; `passOnly` rows in `CarCatalog`) | Speed matters little in the jam itself; keep an eye on anything timed that gets added later |
 | **Starter Pack** (once per account) | Bundle: 3 Insurance + 3 Mud + Nitro, cheap | Offer it once. No fake countdowns. |
 
 ## Free-player monetization: rewarded video ads

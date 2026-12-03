@@ -69,13 +69,13 @@ Every crate car also has a cash price (`Config.Collection.Dealership.Price`, or 
 |---|---|---|---|
 | Honk 25 times | $300 | Honk 300 times | Rush Hour crate |
 | Meet 2 chat partners | Commuter crate | Meet 10 chat partners | Rush Hour crate |
-| Finish a commute | $400 | Finish 8 commutes | $3,000 |
+| Go into Rage Mode | $400 | Go into Rage Mode 8 times | $3,000 |
 | Land 2 sabotages | $400 | Land 15 sabotages | $3,000 |
 | Park next to 2 players' cars | Commuter crate | Park next to 10 players' cars | Rush Hour crate |
 | Play for 20 minutes | Commuter crate | Play for 2 hours | Rush Hour crate |
 | Open 2 crates | $300 | Open 15 crates | $2,500 |
 
-The counters come from the add-on's services through `GarageService.addStat(player, key)` (`honks`, `chats`, `commutes`, `sabotages`). A chat partner counts once per visit. To add a challenge, add a row with a new `id`.
+The counters come from the add-on's services through `GarageService.addStat(player, key)` (`honks`, `chats`, `rages`, `sabotages`). A chat partner counts once per visit. To add a challenge, add a row with a new `id`.
 
 ## Other reasons to come back
 
