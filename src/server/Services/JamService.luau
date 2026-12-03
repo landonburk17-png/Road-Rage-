@@ -27,6 +27,8 @@
 
 	  - Hooks for MatchService ("looking to chat"): registerAction, setSkipHook, canTalk, placeBeside.
 	    While you're matched, DRIVE AWAY is a free skip.
+	  - Hooks for LobbyService (the party lobby): setJoinHold keeps a player in their garage bay (no
+	    auto-join, no join, no placeBeside), addVoiceFilter adds who can't hear whom, refreshVoice.
 
 	Pillars: 1 (the jam traps you), 2 (every neighbour is a frenemy), 3 (Drive Away spends rage),
 	4 (the jam parting as you leave is the clip), 5 (quick chat + honks work without voice).
@@ -77,6 +79,8 @@ local offRoadSince = {} -- [Player] = os.clock() they left the road (auto rejoin
 local lastTracked = {} -- [Player] = { at = os.clock(), position } last time they were in traffic
 local hadCar = {} -- [Player] = true once their first car of the session has been seen
 local windowUp = {} -- [Player] = true while their window is rolled up
+local joinHold: ((Player) -> boolean)? = nil -- LobbyService: true while the player is in the lobby
+local voiceFilters: { (Player, Player) -> boolean } = {} -- (speaker, listener) -> true = listener can't hear
 local lastWindow = {} -- [Player] = os.clock() of their last window toggle
 local snackReadyAt = {} -- [Player] = os.clock()
 local balloonReadyAt = {} -- [Player] = os.clock()
@@ -124,6 +128,11 @@ end
 
 local function eitherTunedOut(a: Player, b: Player): boolean
 	return isTunedOut(a, b) or isTunedOut(b, a)
+end
+
+-- In the party lobby? Nothing in here moves them into the jam while they are.
+local function held(player: Player): boolean
+	return joinHold ~= nil and joinHold(player) == true
 end
 
 --------------------------------------------------------------------------------------------------
@@ -223,6 +232,20 @@ local function applyVoiceBlocks(speaker: Player)
 	end
 	for userId in tunedOut[speaker] or {} do
 		add(userId)
+	end
+	-- Other services' rules (the party lobby: only your party hears you in your garage bay).
+	if #voiceFilters > 0 then
+		for _, listener in Players:GetPlayers() do
+			if listener ~= speaker then
+				for _, filter in voiceFilters do
+					local ok, denied = pcall(filter, speaker, listener)
+					if ok and denied then
+						add(listener.UserId)
+						break
+					end
+				end
+			end
+		end
 	end
 	local ok, err = pcall(function()
 		device.AccessType = Enum.AccessModifierType.Deny
@@ -362,7 +385,7 @@ local function pickJoinSpot(player: Player, road)
 end
 
 function JamService.join(player: Player, auto: boolean?): boolean
-	if not JC.Enabled then
+	if not JC.Enabled or held(player) then
 		return false
 	end
 	local road = TrafficService.getMainRoad()
@@ -1613,6 +1636,22 @@ function JamService.canTalk(a: Player, b: Player): boolean?
 		end)
 	end
 	return nil
+end
+
+-- LobbyService: `hold(player)` true = they're in the party lobby. Auto-join, join and placeBeside
+-- leave them alone until it returns false (the lobby releases them, then places them itself).
+function JamService.setJoinHold(hold: (Player) -> boolean)
+	joinHold = hold
+end
+
+-- Another rule for who can't hear whom: `filter(speaker, listener)` true = listener can't hear the
+-- speaker. Applied with the tune-out lists; call refreshVoice when its answer changes.
+function JamService.addVoiceFilter(filter: (Player, Player) -> boolean)
+	table.insert(voiceFilters, filter)
+end
+
+function JamService.refreshVoice(speaker: Player)
+	applyVoiceBlocks(speaker)
 end
 
 --------------------------------------------------------------------------------------------------

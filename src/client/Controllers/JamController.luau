@@ -1,17 +1,19 @@
 --[[
 	JamController: the social side of the traffic jam, on screen.
 
-	  - "STUCK NEXT TO" card: who's beside you (side, how long, 🎙 if they have voice) and a
-	    🔇 Tune out button per player (voice blocked both ways, their bubbles and honk rage hidden).
+	  - The neighbours panel: one card for everything social. Its header is the looking-to-chat
+	    status (or "STUCK NEXT TO"), then a row per driver beside you (avatar, name, 🎙, side) with
+	    💦 / 🍩 / 🔇 Tune out (voice blocked both ways, their bubbles and honk rage hidden), then the
+	    WINDOW and FIND SOMEONE buttons.
 	  - 💬 CHAT: preset quick-chat lines that pop over your car (the non-voice way to talk), one
 	    every Config.Jam.QuickChatCooldown seconds. Bubbles from players you blocked in the Roblox
 	    menu never show.
 	  - 💨 DRIVE AWAY: the traffic ahead pulls aside so you can leave someone you don't like.
 	  - 🚗 JOIN THE JAM when you're not in traffic.
-	  - 🔍 LOOKING TO CHAT (MatchService): a pill above the neighbour card that is both the toggle and
-	    the status line (in the queue, match found and where they are, chatting). Your match's car
-	    gets a 💬 marker you can see from far away, and DRIVE AWAY turns into ⏭ SKIP.
-	  - WINDOW up/down (⬆ / ⬇), and per-neighbour 🍩 snack / 💦 water balloon buttons (window to window).
+	  - 🔍 LOOKING TO CHAT (MatchService): the panel's FIND SOMEONE button and header (in the queue,
+	    match found and where they are, chatting). Your match's car gets a 💬 marker you can see from
+	    far away, its row a green ring, and DRIVE AWAY turns into ⏭ SKIP.
+	  - WINDOW up/down, and per-neighbour 🍩 snack / 💦 water balloon buttons (window to window).
 	  - The 🚨 fender bender banner: the whole jam is stopped, honk together to clear it.
 	  - Quick-chat bubbles over other players' cars, and toasts when someone pulls up, honks at
 	    you, or drives away.
@@ -26,7 +28,6 @@ local RunService = game:GetService("RunService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local StarterGui = game:GetService("StarterGui")
 local TweenService = game:GetService("TweenService")
-local UserInputService = game:GetService("UserInputService")
 
 local Shared = ReplicatedStorage:WaitForChild("RoadRage")
 local Config = require(Shared:WaitForChild("Config"))
@@ -39,7 +40,7 @@ local C = UI.Colors
 local JC = Config.Jam
 local WC = Config.Window
 local MC = Config.Match
-local isTouch = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
+local isTouch = UI.isTouch
 local SIDE_ARROWS = { left = "◀", right = "▶", ahead = "▲", behind = "▼" }
 local NUMBER_KEYS = {
 	Enum.KeyCode.One,
@@ -141,7 +142,11 @@ function Jam.toggleChat()
 	end
 	chatOpen = not chatOpen
 	if refs.chatPanel then
-		refs.chatPanel.Visible = chatOpen
+		if chatOpen then
+			UI.pop(refs.chatPanel, 0.9)
+		else
+			refs.chatPanel.Visible = false
+		end
 	end
 	Jam.refresh()
 end
@@ -203,21 +208,54 @@ end
 -- UI
 --------------------------------------------------------------------------------------------------
 
-local function actionButton(gui: ScreenGui, text: string, color: Color3, slot: number, size: number, callback: () -> ()): TextButton
-	-- A second column just left of HudController's HONK / RAGE / SHOP column (slots 1-3), so it
-	-- fits on landscape phones too.
-	local button = UI.button({
-		Text = text,
-		AnchorPoint = Vector2.new(1, 0.5),
-		-- Centred a little higher on phones so slot 3 stays on a short landscape screen.
-		Position = UDim2.new(1, -(22 + size), if isTouch then 0.5 else 0.6, (slot - 2) * (size + 10)),
-		Size = UDim2.fromOffset(size, size),
-		BackgroundColor3 = color,
-		Parent = gui,
+-- Button colors for this controller (one meaning each, so the buttons read at a glance).
+local AWAY = C.Orange
+local SKIP = C.Accent
+local IDLE = UI.darken(C.Steel, 0.2)
+local WINDOW_DOWN = Color3.fromRGB(70, 140, 205)
+local L = UI.Hud
+
+local function actionButton(root: GuiObject, slot, icon: string, caption: string, key: Enum.KeyCode, color: Color3, callback: () -> ())
+	-- CHAT and DRIVE AWAY sit around HudController's RAGE button (UI.Hud.chat / .away).
+	local a = UI.actionButton({
+		icon = icon,
+		caption = caption,
+		key = key.Name,
+		color = color,
+		size = slot.size,
+		anchor = slot.anchor,
+		position = slot.position,
+		parent = root,
 	})
-	local corner = button:FindFirstChildOfClass("UICorner")
-	if corner then
-		corner.CornerRadius = UDim.new(1, 0)
+	a.button.Activated:Connect(callback)
+	return a
+end
+
+-- Wide pill button for the neighbours panel's footer, with its key hint on the right (keyboards).
+local function footerButton(parent: GuiObject, order: number, key: Enum.KeyCode, callback: () -> ()): TextButton
+	local button = UI.button({
+		Text = "",
+		LayoutOrder = order,
+		Size = UDim2.new(0.5, -3, 1, 0),
+		TextScaled = false,
+		TextSize = if isTouch then 13 else 16,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		Parent = parent,
+	})
+	button:FindFirstChildOfClass("UICorner").CornerRadius = UDim.new(1, 0)
+	UI.new("UIPadding", { PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, if isTouch then 8 else 34), Parent = button })
+	if not isTouch then
+		UI.chip({
+			Text = key.Name,
+			AnchorPoint = Vector2.new(1, 0.5),
+			Position = UDim2.new(1, 28, 0.5, 0),
+			BackgroundColor3 = C.Ink,
+			BackgroundTransparency = 0.05,
+			TextColor3 = C.Accent,
+			TextSize = 11,
+			Parent = button,
+		})
 	end
 	button.Activated:Connect(callback)
 	return button
@@ -231,99 +269,140 @@ local function build()
 		Parent = player:WaitForChild("PlayerGui"),
 	})
 	refs.gui = gui
+	local root = UI.canvas(gui)
 	local keys = Config.Controls
-	local size = if isTouch then 92 else 68
 
-	refs.chatButton = actionButton(gui, if isTouch then "💬\nCHAT" else "💬 CHAT\n[" .. keys.QuickChat.Name .. "]", C.Blue, 1, size, Jam.toggleChat)
-	refs.awayButton = actionButton(gui, "💨", Color3.fromRGB(183, 79, 16), 3, size, Jam.driveAway)
-	refs.awayButton.TextSize = if isTouch then 16 else 14
-	refs.awayButton.TextScaled = false
-	refs.awayButton.TextWrapped = true
-	refs.windowButton = actionButton(gui, "WINDOW", Color3.fromRGB(90, 130, 170), 2, size, Jam.toggleWindow)
-	refs.windowButton.TextSize = if isTouch then 16 else 14
-	refs.windowButton.TextScaled = false
-	refs.windowButton.TextWrapped = true
+	refs.chat = actionButton(root, L.chat, "💬", "CHAT", keys.QuickChat, C.Blue, Jam.toggleChat)
+	refs.chatButton = refs.chat.button
+	refs.away = actionButton(root, L.away, "💨", "AWAY", keys.DriveAway, AWAY, Jam.driveAway)
+	refs.awayButton = refs.away.button
 
-	-- 🚨 Fender bender banner (shares the slot with JOIN THE JAM: you only see one of them).
+	-- 🚨 Fender bender banner and JOIN THE JAM share the top-centre slot (you only see one).
+	local bannerSlot = L.top
 	refs.standstill = UI.label({
 		Name = "Standstill",
 		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 204),
-		Size = UDim2.fromOffset(if isTouch then 340 else 460, 44),
-		BackgroundColor3 = Color3.fromRGB(170, 30, 30),
-		BackgroundTransparency = 0.1,
+		Position = bannerSlot,
+		Size = UDim2.fromOffset(if isTouch then 330 else 500, if isTouch then 38 else 44),
+		BackgroundColor3 = UI.darken(C.Rage, 0.35),
+		BackgroundTransparency = 0.05,
 		TextScaled = true,
 		Visible = false,
-		Parent = gui,
+		Parent = root,
 	})
-	UI.corner(10).Parent = refs.standstill
+	refs.standstill:FindFirstChildOfClass("UITextSizeConstraint").MaxTextSize = 22
+	UI.round().Parent = refs.standstill
+	UI.padding(6, 16).Parent = refs.standstill
+	local standstillEdge = UI.stroke(C.Accent, 2.5, 0)
+	standstillEdge.Parent = refs.standstill
+	UI.pulse(standstillEdge, 0, 0.8)
 
 	refs.join = UI.button({
 		Name = "JoinJam",
-		Text = "🚗 JOIN THE JAM",
+		Text = "🚗  JOIN THE JAM",
 		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 204),
-		Size = UDim2.fromOffset(260, 48),
-		BackgroundColor3 = Color3.fromRGB(183, 79, 16),
+		Position = bannerSlot,
+		Size = UDim2.fromOffset(if isTouch then 220 else 260, if isTouch then 40 else 46),
+		BackgroundColor3 = AWAY,
+		TextScaled = false,
+		TextSize = if isTouch then 18 else 22,
+		Font = UI.DisplayFont,
 		Visible = false,
-		Parent = gui,
+		Parent = root,
 	})
+	refs.join:FindFirstChildOfClass("UICorner").CornerRadius = UDim.new(1, 0)
 	refs.join.Activated:Connect(Jam.join)
 
-	-- Panel slot just left of both button columns. The neighbour card and the chat panel share it.
-	local panelPosition = UDim2.new(1, -(2 * size + 40), 0.6, 0)
-	local rowHeight = 34
-	local card = UI.new("Frame", {
-		AnchorPoint = Vector2.new(1, 0.5),
-		Position = panelPosition,
-		Size = UDim2.fromOffset(340, 32 + JC.MaxNeighborsShown * (rowHeight + 4)),
-		BackgroundColor3 = C.Panel,
-		BackgroundTransparency = 0.2,
+	-- The neighbours panel: everything social in one card. The header is the looking-to-chat status
+	-- (or who you're stuck next to), then one row per driver beside you with their avatar and the
+	-- window-to-window buttons, then WINDOW and FIND SOMEONE. It replaces the old WINDOW button and
+	-- the separate looking-to-chat pill, so the screen has fewer things on it.
+	local rowHeight = if isTouch then 32 else 40
+	local card = UI.glass({
+		Name = "Neighbors",
+		AnchorPoint = L.panel.anchor,
+		Position = L.panel.position,
+		Size = UDim2.fromOffset(L.panel.width, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
 		Visible = false,
-		Parent = gui,
-	}, { UI.corner(12) })
+		Parent = root,
+	}, C.Good)
+	card:FindFirstChildOfClass("UICorner").CornerRadius = UDim.new(0, UI.Radius.L)
+	UI.list(Enum.FillDirection.Vertical, if isTouch then 4 else 6).Parent = card
+	UI.padding(if isTouch then 6 else 8).Parent = card
 	refs.card = card
-	UI.panel(card, C.Good)
-	refs.cardHeader = UI.label({ Text = "🚗 STUCK NEXT TO", Position = UDim2.fromOffset(10, 4), Size = UDim2.new(1, -20, 0, 22), TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = C.Warning, Parent = card })
+	refs.cardHeader = UI.label({
+		Name = "Header",
+		Text = "🚗 STUCK NEXT TO",
+		LayoutOrder = 1,
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		TextScaled = false,
+		TextSize = if isTouch then 13 else 15,
+		TextWrapped = true,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextColor3 = C.Accent,
+		BackgroundColor3 = C.Ink,
+		BackgroundTransparency = 1,
+		Parent = card,
+	})
+	UI.corner(UI.Radius.S + 2).Parent = refs.cardHeader
+	UI.new("UIPadding", {
+		PaddingLeft = UDim.new(0, 8),
+		PaddingRight = UDim.new(0, 8),
+		PaddingTop = UDim.new(0, 4),
+		PaddingBottom = UDim.new(0, 4),
+		Parent = refs.cardHeader,
+	})
 	for i = 1, JC.MaxNeighborsShown do
 		local row = UI.new("Frame", {
-			Position = UDim2.fromOffset(6, 28 + (i - 1) * (rowHeight + 4)),
-			Size = UDim2.new(1, -12, 0, rowHeight),
+			Name = "Neighbor" .. i,
+			LayoutOrder = 1 + i,
+			Size = UDim2.new(1, 0, 0, rowHeight),
 			BackgroundColor3 = C.PanelLight,
+			BackgroundTransparency = 0.35,
 			Visible = false,
 			Parent = card,
-		}, { UI.corner(8) })
+		}, { UI.round() })
+		local avatarSize = rowHeight - 6
+		local avatar = UI.new("ImageLabel", {
+			Name = "Avatar",
+			AnchorPoint = Vector2.new(0, 0.5),
+			Position = UDim2.new(0, 3, 0.5, 0),
+			Size = UDim2.fromOffset(avatarSize, avatarSize),
+			BackgroundColor3 = C.Steel,
+			Image = "",
+			Parent = row,
+		}, { UI.round() })
+		local avatarRing = UI.stroke(C.Line, 2, 0.4)
+		avatarRing.Parent = avatar
+		local buttonSize = rowHeight - 8
 		local label = UI.label({
-			Position = UDim2.fromOffset(8, 2),
-			Size = UDim2.new(1, -150, 1, -4),
+			Position = UDim2.fromOffset(avatarSize + 10, 0),
+			Size = UDim2.new(1, -(avatarSize + 14 + 3 * (buttonSize + 4)), 1, 0),
 			TextXAlignment = Enum.TextXAlignment.Left,
 			Font = UI.BodyFont,
 			TextScaled = false,
-			TextSize = 15,
+			TextSize = if isTouch then 14 else 16,
 			TextTruncate = Enum.TextTruncate.AtEnd,
 			Parent = row,
 		})
-		local tune = UI.button({
-			Text = "🔇",
-			AnchorPoint = Vector2.new(1, 0.5),
-			Position = UDim2.new(1, -4, 0.5, 0),
-			Size = UDim2.fromOffset(42, rowHeight - 6),
-			BackgroundColor3 = Color3.fromRGB(70, 74, 86),
-			Parent = row,
-		})
-		local function rowButton(text: string, offset: number, color: Color3): TextButton
-			return UI.button({
+		local function rowButton(text: string, slot: number, color: Color3): TextButton
+			local button = UI.button({
 				Text = text,
 				AnchorPoint = Vector2.new(1, 0.5),
-				Position = UDim2.new(1, -4 - offset, 0.5, 0),
-				Size = UDim2.fromOffset(42, rowHeight - 6),
+				Position = UDim2.new(1, -4 - slot * (buttonSize + 4), 0.5, 0),
+				Size = UDim2.fromOffset(buttonSize, buttonSize),
 				BackgroundColor3 = color,
 				Parent = row,
 			})
+			button:FindFirstChildOfClass("UICorner").CornerRadius = UDim.new(1, 0)
+			return button
 		end
-		local snack = rowButton("🍩", 46, Color3.fromRGB(190, 120, 70))
-		local balloon = rowButton("💦", 92, Color3.fromRGB(50, 130, 210))
-		local entry = { frame = row, label = label, tune = tune, snack = snack, balloon = balloon, userId = nil, changedAt = 0 }
+		local tune = rowButton("🔇", 0, C.Steel)
+		local snack = rowButton("🍩", 1, Color3.fromRGB(214, 128, 64))
+		local balloon = rowButton("💦", 2, Color3.fromRGB(46, 140, 230))
+		local entry = { frame = row, avatar = avatar, avatarRing = avatarRing, label = label, tune = tune, snack = snack, balloon = balloon, userId = nil, changedAt = 0 }
 		-- A row that just changed hands ignores taps for a moment: the tap was aimed at whoever was
 		-- there before (the server only sends the nearest few, so a row can be handed over).
 		local function tap(action: string)
@@ -342,42 +421,47 @@ local function build()
 		end)
 		rows[i] = entry
 	end
-
-	-- 🔍 Looking to chat: one pill above the card. It's the toggle and the status line in one, so it
-	-- needs no slot in the button columns (a fourth round button doesn't fit a landscape phone).
-	refs.matchPill = UI.button({
-		Name = "LookingToChat",
-		Text = "",
-		AnchorPoint = Vector2.new(1, 1),
-		Position = panelPosition - UDim2.fromOffset(0, card.Size.Y.Offset / 2 + 8),
-		Size = UDim2.fromOffset(340, 46),
-		BackgroundColor3 = C.PanelLight,
+	refs.emptyRow = UI.label({
+		Name = "Empty",
+		Text = "🚗 Pull up beside another car to talk",
+		LayoutOrder = 10,
+		Size = UDim2.new(1, 0, 0, if isTouch then 20 else 24),
 		TextScaled = false,
-		TextSize = 14,
-		TextWrapped = true,
+		TextSize = if isTouch then 13 else 15,
 		Font = UI.BodyFont,
+		TextColor3 = C.Muted,
+		TextXAlignment = Enum.TextXAlignment.Left,
 		Visible = false,
-		Parent = gui,
+		Parent = card,
 	})
-	UI.new("UIPadding", { PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8), Parent = refs.matchPill })
-	refs.matchPill.Activated:Connect(Jam.toggleSeek)
+	UI.new("UIPadding", { PaddingLeft = UDim.new(0, 8), Parent = refs.emptyRow })
+	local footer = UI.new("Frame", {
+		Name = "Footer",
+		LayoutOrder = 20,
+		Size = UDim2.new(1, 0, 0, if isTouch then 30 else 36),
+		BackgroundTransparency = 1,
+		Parent = card,
+	}, { UI.list(Enum.FillDirection.Horizontal, 6) })
+	refs.footer = footer
+	refs.windowButton = footerButton(footer, 1, keys.Window, Jam.toggleWindow)
+	refs.seekButton = footerButton(footer, 2, keys.Seek, Jam.toggleSeek)
 
 	-- Two columns everywhere: one column of 10 lines is taller than a landscape phone screen.
+	-- Same slot as the neighbours panel (it hides while quick chat is open).
 	local columns = 2
 	local lineHeight = if isTouch then 30 else 34
 	local lineRows = math.ceil(#QuickChat.Lines / columns)
-	local chatPanel = UI.new("Frame", {
-		AnchorPoint = Vector2.new(1, 0.5),
-		Position = panelPosition,
-		Size = UDim2.fromOffset(if isTouch then 330 else 380, 34 + lineRows * (lineHeight + 4)),
-		BackgroundColor3 = C.Panel,
-		BackgroundTransparency = 0.15,
+	local chatWidth = if isTouch then 330 else 380
+	local chatPanel = UI.glass({
+		Name = "QuickChat",
+		AnchorPoint = L.panel.anchor,
+		Position = L.panel.position,
+		Size = UDim2.fromOffset(chatWidth, 36 + lineRows * (lineHeight + 4)),
 		Visible = false,
-		Parent = gui,
-	}, { UI.corner(12) })
+		Parent = root,
+	}, C.Good)
 	refs.chatPanel = chatPanel
-	UI.panel(chatPanel, C.Blue)
-	UI.label({ Text = "💬 QUICK CHAT", Position = UDim2.fromOffset(10, 4), Size = UDim2.new(1, -20, 0, 22), TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = C.Good, Parent = chatPanel })
+	UI.label({ Text = "💬 QUICK CHAT", Position = UDim2.fromOffset(12, 6), Size = UDim2.new(1, -24, 0, 20), TextScaled = false, TextSize = 15, TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = C.Good, Parent = chatPanel })
 	local grid = UI.new("Frame", {
 		Position = UDim2.fromOffset(6, 30),
 		Size = UDim2.new(1, -12, 1, -34),
@@ -391,13 +475,15 @@ local function build()
 		}),
 	})
 	for i, line in QuickChat.Lines do
-		local keyHint = if isTouch then "" else (if i == 10 then "0" else tostring(i)) .. "  "
+		local keyHint = if isTouch then "" else '<font color="' .. UI.hex(C.Accent) .. '">' .. (if i == 10 then "0" else tostring(i)) .. "</font>  "
 		local button = UI.button({
 			Text = keyHint .. line.text,
 			LayoutOrder = i,
 			TextScaled = false,
 			TextSize = if isTouch then 13 else 15,
 			Font = UI.BodyFont,
+			BackgroundColor3 = C.PanelLight,
+			RichText = true,
 			TextXAlignment = Enum.TextXAlignment.Left,
 			TextTruncate = Enum.TextTruncate.AtEnd,
 			Parent = grid,
@@ -452,11 +538,11 @@ local function refreshMarker(m)
 		local label = UI.label({
 			Name = "Label",
 			Size = UDim2.fromScale(1, 1),
-			BackgroundColor3 = Color3.fromRGB(30, 110, 70),
-			BackgroundTransparency = 0.15,
+			BackgroundColor3 = UI.darken(C.Good, 0.6),
+			BackgroundTransparency = 0.1,
 			Parent = marker,
 		})
-		UI.corner(14).Parent = label
+		UI.round().Parent = label
 		UI.stroke(C.Good, 2).Parent = label
 		UI.new("UIPadding", { PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8), Parent = label })
 		marker.Parent = player:FindFirstChildOfClass("PlayerGui") -- BillboardGuis don't render inside a ScreenGui
@@ -468,41 +554,47 @@ local function refreshMarker(m)
 	end
 end
 
-local function refreshMatch()
+-- The looking-to-chat status for the neighbours panel's header and its FIND SOMEONE button.
+-- Returns (header text or nil, header tint or nil); nil means "show who you're stuck next to".
+local function refreshMatch(): (string?, Color3?)
 	local m = matchState
-	local pill = refs.matchPill
+	local seek = refs.seekButton
 	passIfBlocked()
 	if m and m.userId and (blockedIds[m.userId] or m.passed) then
 		-- Matched with someone you blocked: the pass is on its way. Until the server drops the match,
-		-- show the queue instead of them (no pill, no marker).
+		-- show the queue instead of them (no status, no marker).
 		m = { seeking = true, state = "searching", waited = 0, others = 0 }
 	end
 	refreshMarker(m)
-	-- Hidden behind the chat panel (same slot) and during a commute (you can't be matched while racing).
-	local commuteState = hud().state and hud().state.commute and hud().state.commute.state or "none"
-	pill.Visible = m ~= nil and not chatOpen and (m.seeking or commuteState == "none")
-	if not m then
-		return
+	refs.matchShown = m ~= nil
+	seek.Visible = refs.matchShown
+	if not m or not refs.matchShown then
+		return nil, nil
 	end
-	local key = if isTouch then "" else "  [" .. Config.Controls.Seek.Name .. "]"
-	local tap = if isTouch then "tap" else Config.Controls.Seek.Name
-	local skipKey = if isTouch then "💨" else Config.Controls.DriveAway.Name
+	local skipKey = if isTouch then "AWAY" else Config.Controls.DriveAway.Name
 	-- Same rule as the Drive Away button: during the skip cooldown that key is an ordinary Drive Away.
 	local skipHint = if (m.skipIn or 0) > 0 then string.format("skip in %ds", m.skipIn) else skipKey .. " = skip"
 	local voice = if m.mic then " 🎙" else ""
 	if m.state == "idle" then
 		local others = m.others or 0
-		local waiting = if others == 1 then "\n1 driver is looking right now" elseif others > 1 then string.format("\n%d drivers are looking right now", others) else ""
-		pill.Text = "🔍 FIND SOMEONE TO CHAT WITH" .. key .. waiting
-		pill.BackgroundColor3 = if others > 0 then C.Blue else C.PanelLight
+		seek.Text = "🔍 Find someone"
+		seek.BackgroundColor3 = if others > 0 then C.Blue else UI.darken(C.Blue, 0.35)
+		if others > 0 then
+			return string.format("🔍 %d driver%s looking to chat", others, if others == 1 then " is" else "s are"), nil
+		end
+		return nil, nil
 	elseif m.state == "paused" then
-		pill.Text = "🔍 Looking is paused\nHop in a car (and finish your commute) to be matched"
-		pill.BackgroundColor3 = Color3.fromRGB(80, 70, 64)
+		seek.Text = "⏹ Stop looking"
+		seek.BackgroundColor3 = IDLE
+		return "🔍 Looking is paused. Hop in a car to be matched", IDLE
 	elseif m.state == "searching" then
+		seek.Text = "⏹ Stop looking"
+		seek.BackgroundColor3 = IDLE
 		local line = if (m.others or 0) > 0 then "Finding you a match" else "Waiting for another driver to look"
-		pill.Text = string.format("🔍 %s  %s\n%s to stop looking", line, formatSeconds(m.waited or 0), tap)
-		pill.BackgroundColor3 = C.Blue
+		return string.format("🔍 %s  %s", line, formatSeconds(m.waited or 0)), UI.darken(C.Blue, 0.25)
 	elseif m.state == "merging" then
+		seek.Text = "👋 Leave"
+		seek.BackgroundColor3 = IDLE
 		local hint
 		if m.gap == nil or not m.driveUp then
 			hint = "the traffic is shuffling you together"
@@ -511,22 +603,24 @@ local function refreshMatch()
 		else
 			hint = "ease off, they're coming to you"
 		end
-		pill.Text = string.format("💬 %s%s: %s\n%s  ·  %s", m.name, voice, whereText(m), hint, skipHint)
-		pill.BackgroundColor3 = Color3.fromRGB(200, 130, 30)
-	else
-		pill.Text = string.format("💬 Chatting with %s%s  %s\n%s  ·  %s = leave", m.name, voice, formatSeconds(m.seconds or 0), skipHint, tap)
-		pill.BackgroundColor3 = Color3.fromRGB(30, 130, 80)
+		return string.format("💬 %s%s: %s\n%s  ·  %s", m.name, voice, whereText(m), hint, skipHint), UI.darken(C.Orange, 0.3)
 	end
+	seek.Text = "👋 Leave chat"
+	seek.BackgroundColor3 = IDLE
+	return string.format("💬 CHATTING WITH %s%s  %s\n%s", string.upper(m.name), voice, formatSeconds(m.seconds or 0), skipHint), UI.darken(C.Cash, 0.45)
 end
 
 function Jam.refresh()
 	if not refs.gui then
 		return
 	end
-	refreshMatch()
+	local matchText, matchTint = refreshMatch()
 	local s = jamState
 	local neighbors = if s then s.neighbors or {} else {}
-	refs.card.Visible = #neighbors > 0 and not chatOpen
+	-- The panel shows on the road (for WINDOW and FIND SOMEONE), whenever someone's beside you, and
+	-- while looking to chat. Quick chat takes its slot while open.
+	refs.card.Visible = (onRoad or #neighbors > 0 or refs.matchShown) and not chatOpen
+	refs.emptyRow.Visible = #neighbors == 0 and onRoad
 	-- Fixed rows: the server sends neighbours nearest first, and two cars level with you swap order
 	-- all the time in stop-and-go. Everyone stays in the row they're already in, even when someone
 	-- above them leaves (that row just goes empty). New neighbours only take empty rows, nearest
@@ -564,17 +658,25 @@ function Jam.refresh()
 			entry.changedAt = os.clock()
 		end
 		entry.frame.Visible = n ~= nil
+		if id ~= entry.userId then
+			-- Roblox's avatar headshot, straight from the thumbnail service (no yielding call).
+			entry.avatar.Image = if id then string.format("rbxthumb://type=AvatarHeadShot&id=%d&w=48&h=48", id) else ""
+		end
 		entry.userId = id
 		if n then
 			entry.label.Text = string.format(
-				"%s %s%s%s  %s",
-				SIDE_ARROWS[n.side] or "•",
+				"%s%s%s  %s",
 				n.name,
 				if n.mic and not n.tunedOut then " 🎙" else "",
 				if n.windowDown == false then " 🔒" else "",
-				formatSeconds(n.seconds or 0)
+				SIDE_ARROWS[n.side] or ""
 			)
 			entry.label.TextColor3 = if n.tunedOut then C.Muted else C.Text
+			entry.avatar.ImageTransparency = if n.tunedOut then 0.6 else 0
+			-- Your match's row gets a green ring, so you know who you were paired with.
+			local isMatch = matchState ~= nil and matchState.userId == n.userId
+			entry.avatarRing.Color = if isMatch then C.Cash else C.Line
+			entry.avatarRing.Transparency = if isMatch then 0 else 0.4
 			entry.tune.Text = if n.tunedOut then "🔊" else "🔇"
 			-- Window-to-window buttons only light up when they're right beside you.
 			local reach = n.canPass == true and not n.tunedOut
@@ -591,8 +693,7 @@ function Jam.refresh()
 		end
 	end
 
-	local commuteState = hud().state and hud().state.commute and hud().state.commute.state or "none"
-	refs.join.Visible = s ~= nil and s.canJoin == true and commuteState == "none"
+	refs.join.Visible = s ~= nil and s.canJoin == true
 
 	local jam = s and s.standstill
 	local standstillText = nil
@@ -605,13 +706,24 @@ function Jam.refresh()
 			standstillText = string.format("🚨 %s%s to clear it! 📯 %d/%d   %ds", honk, together, jam.have, jam.needed, jam.endsIn)
 		end
 	end
-	-- On phones the banner would sit on top of the neighbour card, so while the card is up the
-	-- standstill line moves into the card's header instead.
+	-- On phones the banner would crowd the small screen, so while the panel is up the standstill line
+	-- moves into the panel's header instead.
 	local inCard = isTouch and refs.card.Visible and standstillText ~= nil
 	refs.standstill.Visible = standstillText ~= nil and not inCard
 	refs.standstill.Text = standstillText or ""
-	refs.cardHeader.Text = if inCard then standstillText else "🚗 STUCK NEXT TO"
-	refs.cardHeader.TextColor3 = if inCard then C.Rage else C.Warning
+	local header = refs.cardHeader
+	if inCard then
+		header.Text, header.TextColor3, header.BackgroundTransparency = standstillText, C.Text, 0.1
+		header.BackgroundColor3 = UI.darken(C.Rage, 0.35)
+	elseif matchText then
+		header.Text, header.TextColor3 = matchText, C.Text
+		header.BackgroundColor3 = matchTint or C.Ink
+		header.BackgroundTransparency = if matchTint then 0.1 else 1
+	else
+		header.Text, header.TextColor3, header.BackgroundTransparency = "🚗 STUCK NEXT TO", C.Accent, 1
+	end
+	-- Nobody beside you and nothing to report: the "pull up beside a car" line says it all.
+	header.Visible = inCard or matchText ~= nil or #neighbors > 0
 
 	refs.chatButton.Visible = not chatBlocked()
 	if chatOpen and chatBlocked() then
@@ -619,39 +731,38 @@ function Jam.refresh()
 	end
 	local chatRemaining = chatWait()
 	if chatRemaining > 0 then
-		refs.chatButton.Text = string.format(if isTouch then "💬\n%ds" else "💬 %ds", math.ceil(chatRemaining))
-		refs.chatButton.BackgroundColor3 = Color3.fromRGB(50, 70, 95)
+		refs.chat.set("💬", string.format("%ds", math.ceil(chatRemaining)), IDLE)
 	else
-		refs.chatButton.Text = if isTouch then "💬\nCHAT" else "💬 CHAT\n[" .. Config.Controls.QuickChat.Name .. "]"
-		refs.chatButton.BackgroundColor3 = C.Blue
+		refs.chat.set("💬", "CHAT", C.Blue)
 	end
 
 	-- Shown off the road too when someone's beside you: you can be splashed there, so you need the window.
 	refs.windowButton.Visible = onRoad or #neighbors > 0
 	if s then
 		local down = s.windowDown ~= false
-		local keyHint = if isTouch then "" else "\n[" .. Config.Controls.Window.Name .. "]"
-		refs.windowButton.Text = (if down then "WINDOW\n⬇ DOWN" else "WINDOW\n⬆ UP") .. keyHint
-		refs.windowButton.BackgroundColor3 = if down then Color3.fromRGB(90, 130, 170) else C.PanelLight
+		-- The icon shows the window's state: ⬇️ rolled down (snacks and balloons can pass), 🔒 up.
+		refs.windowButton.Text = if isTouch then (if down then "⬇️ Window" else "🔒 Window") elseif down then "⬇️ Window down" else "🔒 Window up"
+		refs.windowButton.BackgroundColor3 = if down then WINDOW_DOWN else IDLE
 	end
+	-- One footer button left: it takes the whole width.
+	local both = refs.windowButton.Visible and refs.seekButton.Visible
+	refs.windowButton.Size = UDim2.new(if both then 0.5 else 1, if both then -3 else 0, 1, 0)
+	refs.seekButton.Size = refs.windowButton.Size
+	refs.footer.Visible = refs.windowButton.Visible or refs.seekButton.Visible
 
 	refs.awayButton.Visible = onRoad
 	if s then
-		local keyHint = if isTouch then "" else "\n[" .. Config.Controls.DriveAway.Name .. "]"
 		local rage = hud().state and hud().state.rage or 0
 		-- (Not for a match with someone you blocked: the HUD shows no match, and the server treats your
 		-- press as an ordinary Drive Away while your pass ends it.)
 		if matchState and matchState.userId and not blockedIds[matchState.userId] and not matchState.passed and (matchState.skipIn or 0) <= 0 then
 			-- Matched: Drive Away is a free skip (you both go back in the queue).
-			refs.awayButton.Text = "⏭\nSKIP" .. keyHint
-			refs.awayButton.BackgroundColor3 = Color3.fromRGB(200, 130, 30)
+			refs.away.set("⏭", "SKIP", SKIP)
 		elseif s.escapeReady then
 			-- Boxed in by the traffic wall (s.wall): Drive Away is the way out, and the button says so.
-			refs.awayButton.Text = (if s.wall == "box" then "🚧💨" else "💨") .. "\nDRIVE\nAWAY" .. keyHint
-			refs.awayButton.BackgroundColor3 = Color3.fromRGB(183, 79, 16)
+			refs.away.set(if s.wall == "box" then "🚧" else "💨", "AWAY", AWAY)
 		else
-			refs.awayButton.Text = string.format("💨 %ds\nor %d💢%s", s.escapeIn, s.escapeRageCost, keyHint)
-			refs.awayButton.BackgroundColor3 = if rage >= s.escapeRageCost then Color3.fromRGB(170, 90, 30) else Color3.fromRGB(80, 70, 64)
+			refs.away.set(string.format("%ds", s.escapeIn), string.format("or %d💢", s.escapeRageCost), if rage >= s.escapeRageCost then UI.darken(AWAY, 0.25) else IDLE)
 		end
 	end
 end
@@ -750,9 +861,10 @@ local function showBubble(data)
 		BackgroundColor3 = C.Panel,
 		BackgroundTransparency = 0.1,
 		TextColor3 = color,
+		Font = UI.BodyFont,
 		Parent = gui,
 	})
-	UI.corner(14).Parent = label
+	UI.round().Parent = label
 	UI.stroke(color, 2).Parent = label
 	UI.new("UIPadding", { PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8), Parent = label })
 	gui.Parent = player:FindFirstChildOfClass("PlayerGui") -- BillboardGuis don't render inside a ScreenGui
