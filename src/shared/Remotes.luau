@@ -19,6 +19,11 @@ local FOLDER_NAME = "RoadRageRemotes"
 local EVENTS = { "State", "Standings", "Announce", "Effect", "Honk", "VoiceRage", "ActivateRage", "StartCommute", "JamAction", "JamEvent" }
 local FUNCTIONS = { "BuyItem" }
 
+-- Ride along (RideService): RideAction carries every passenger intent as (action, arg): invite,
+-- accept, decline, leave, drop, emote, here. RideEvent carries invites, reactions and ride notices.
+table.insert(EVENTS, "RideAction")
+table.insert(EVENTS, "RideEvent")
+
 local folder: Instance
 if RunService:IsServer() then
 	folder = ReplicatedStorage:FindFirstChild(FOLDER_NAME) or Instance.new("Folder")

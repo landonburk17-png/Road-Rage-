@@ -125,6 +125,19 @@ Garage.Changed:Connect(function(p) if states[p] and p.Parent==Players then sync(
 Players.PlayerAdded:Connect(join);for _,p in ipairs(Players:GetPlayers()) do task.spawn(join,p) end
 Players.PlayerRemoving:Connect(function(p) save(p);local s=states[p];if s and s.car then s.car:Destroy() end;states[p]=nil end)
 game:BindToClose(function() for p in pairs(states) do save(p) end end)
+-- Ride along (add-on RideService): while the add-on sets the Player attribute RideIn (the driver's
+-- UserId), the player rides as a passenger in a friend's car, so their own car is put away quietly
+-- (no explosion, no respawn). When RideIn is cleared they get a fresh car, which the add-on places
+-- beside the driver. RideSupport tells the add-on this script understands RideIn.
+local function watchRide(p)
+ p:GetAttributeChangedSignal('RideIn'):Connect(function()
+  local s=states[p];if not s then return end
+  if p:GetAttribute('RideIn') then if s.car then local car=s.car;s.car=nil;car:Destroy();sync(p) end
+  else task.delay(1,function() if states[p]==s and p.Parent==Players and not p:GetAttribute('RideIn') and not s.car and s.garageReady then loadCharacter(p) end end) end
+ end)
+end
+Players.PlayerAdded:Connect(watchRide);for _,p in ipairs(Players:GetPlayers()) do watchRide(p) end
+remote:SetAttribute('RideSupport',true)
 local function ability(p,name,target)
  local s=states[p];local a=Config.Abilities[name];if not s or not a or not s.car then return false,'Unavailable' end
  local now=os.clock();if (s.cool[name] or 0)>now then return false,'Cooling down' end

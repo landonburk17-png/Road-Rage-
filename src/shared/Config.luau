@@ -513,6 +513,46 @@ Config.Economy = {
 	MaxStoredReceipts = 50, -- newest cash-pack purchase ids kept in the profile for idempotency
 }
 
+-- 🚗 RIDE ALONG (RideService, RideController): ride as a passenger in a friend's car instead of
+-- driving your own. Your own car is put away while you ride and comes back beside them when you
+-- hop out. The driver drives (passengers can't send drive input); passengers honk, react, quick
+-- chat and talk, and their honks and yelling help fill the DRIVER's rage meter (capped). The car
+-- is one car in the jam: the driver is the one who gets matched, boxed in and sabotaged.
+-- Enabled = false hides it. Needs the host script's RideIn support (RoadRageEvent attribute RideSupport).
+Config.Ride = {
+	Enabled = true,
+	-- Seats, driver included. A party is up to 4, so nothing seats more than MaxSeats.
+	MaxSeats = 4,
+	DefaultSeats = 4,
+	SeatsByBody = { Buggy = 2, Coupe = 2, Taxi = 4, Van = 4, Wagon = 4, Offroad = 4 }, -- CarCatalog bodies
+	SeatsByCar = { Mini = 2, Sport = 2, Tank = 2, Truck = 3, Starter = 4 }, -- the original cars, by CarId
+	-- Who can invite whom (outside the party lobby, where the party itself decides).
+	FriendsOnly = true, -- invites only between Roblox friends or members of the same party
+	InviteSeconds = 20, -- an invite expires after this
+	InviteCooldown = 3, -- seconds between invites from one driver
+	RehopCooldown = 20, -- seconds after hopping out before you can ride again (no hop-in/hop-out teleports)
+	MaxInviteList = 8, -- friends listed under "+ PASSENGER"
+	-- Car loss: the driver's car gone (exploded, swapped, left) for this long ends every ride in it.
+	CarLostGrace = 1.5,
+	-- Rewards. Driving pays the host's $12 per 5 s; a passenger earns the same while the car moves,
+	-- as long as they're actually playing (any input in the last IdleSeconds). The driver gets a
+	-- small carpool bonus per active passenger. Paid in the add-on wallet (the same wallet once
+	-- Config.Economy.Unified is on). Playtime crates count session time, so riding counts there too.
+	PayEvery = 5,
+	PayPerTick = 12,
+	DriverBonusPerRider = 2,
+	PayMinSpeed = 10, -- studs/s: same "the car is moving" bar as the host's driving pay
+	IdleSeconds = 120,
+	-- Passenger honks and yelling go into the driver's rage meter at this share, capped per passenger.
+	RageShare = 0.5,
+	RageSharePerMinute = 20, -- most rage one passenger can add to the driver per minute
+	PassengerHonksPerSecond = 2, -- the whole car's passenger honks share this (one horn)
+	-- Reactions: emoji over the car for players near it (no text, so nothing to filter).
+	Emotes = { "😂", "😡", "😱", "👍", "🔥", "🎉" }, -- all Emoji 6.0 or older
+	EmoteCooldown = 2,
+	EmoteSeconds = 2.5,
+}
+
 Config.Integration = {
 	-- The host game's horn. Honks sent through this RemoteEvent with this action also count as
 	-- Road Rage honks (NPC reactions + rage). Set HornRemoteName = "" to turn it off.

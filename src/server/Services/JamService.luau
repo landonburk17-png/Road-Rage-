@@ -614,7 +614,7 @@ local function quickChat(player: Player, lineId: any)
 	if not line or now < (chatReadyAt[player] or 0) then
 		return -- the HUD shows the countdown (chatIn), so an early line is a stale tap or an exploit
 	end
-	local _, carRoot = VehicleService.getVehicle(player)
+	local _, carRoot = VehicleService.getPresence(player) -- a passenger's bubble sits on the car they ride in
 	if not carRoot then
 		-- The bubble sits on your car (e.g. it just exploded). Nothing goes out, so only the short wait.
 		chatReadyAt[player] = now + JC.QuickChatRetryCooldown
@@ -629,7 +629,7 @@ local function quickChat(player: Player, lineId: any)
 		return
 	end
 	local text = filteredLine(player, line)
-	local _, root = VehicleService.getVehicle(player)
+	local _, root = VehicleService.getPresence(player)
 	if not player.Parent or chatReadyAt[player] ~= spentUntil then
 		-- Left, or Roblox was so slow that a newer line was handled meanwhile: drop this one and
 		-- leave the newer cooldown alone (never two lines less than 10 s apart).
@@ -654,7 +654,7 @@ local function quickChat(player: Player, lineId: any)
 	JamEvent:FireClient(player, "Bubble", payload)
 	for _, other in Players:GetPlayers() do
 		if other ~= player and not isTunedOut(other, player) then
-			local _, otherRoot = VehicleService.getVehicle(other)
+			local _, otherRoot = VehicleService.getPresence(other)
 			if otherRoot and (otherRoot.Position - root.Position).Magnitude <= JC.BubbleRange then
 				-- One thread per listener: an uncached permission check is a web call, and nobody's
 				-- bubble should wait behind everyone else's.
@@ -1446,9 +1446,12 @@ local function scan()
 	local now = os.clock()
 	local cars = {}
 	for _, player in Players:GetPlayers() do
-		local model, root, seat = VehicleService.getVehicle(player)
+		local model = VehicleService.getVehicle(player)
+		-- Passengers (ride along) are next to whoever their car is next to, and never "next to" the
+		-- people in their own car: no buddy cash for sitting in your friend's back seat.
+		local carModel, root, seat = VehicleService.getPresence(player)
 		if root and seat then
-			cars[player] = { position = root.Position, seatCFrame = seat.CFrame }
+			cars[player] = { position = root.Position, seatCFrame = seat.CFrame, car = carModel }
 		end
 		TrafficService.setCourtesy(player, not inCommute(player)) -- racers get no room made for them
 		autoJoin(player, model, now)
@@ -1472,7 +1475,7 @@ local function scan()
 		local list = {}
 		if mine then
 			for other, theirs in cars do
-				if other ~= player then
+				if other ~= player and theirs.car ~= mine.car then
 					local distance = (theirs.position - mine.position).Magnitude
 					-- Someone on the overpass above you isn't "next to" you.
 					local heightGap = math.abs(theirs.position.Y - mine.position.Y)
@@ -1517,6 +1520,7 @@ function JamService.getState(player: Player)
 		end
 		local other = entry.player
 		local record = known[other]
+		local riding = VehicleService.getRideDriver(other) ~= nil -- a passenger: nothing to pass to
 		table.insert(shown, {
 			userId = other.UserId,
 			name = other.DisplayName,
@@ -1526,7 +1530,8 @@ function JamService.getState(player: Player)
 			mic = other:FindFirstChildOfClass("AudioDeviceInput") ~= nil,
 			tunedOut = isTunedOut(player, other),
 			windowDown = windowOpenFor(player, other), -- someone who tuned you out always looks "window up"
-			canPass = (entry.side == "left" or entry.side == "right") and entry.distance <= WC.PassRadius,
+			canPass = not riding and (entry.side == "left" or entry.side == "right") and entry.distance <= WC.PassRadius,
+			riding = riding,
 		})
 	end
 	local readyAt = escapeReadyAt[player] or 0
@@ -1564,6 +1569,7 @@ function JamService.getState(player: Player)
 		wall = TrafficService.getWall(player), -- "box", "pocket" or nil (the traffic wall, Config.Wall)
 		canJoin = TrafficService.getMainRoad() ~= nil
 			and not TrafficService.getTrack(player)
+			and VehicleService.getRideDriver(player) == nil -- passengers ride; HOP OUT is theirs
 			and not inCommute(player),
 	}
 end

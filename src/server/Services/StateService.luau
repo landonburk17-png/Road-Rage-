@@ -15,6 +15,7 @@ local JamService = require(script.Parent:WaitForChild("JamService"))
 local MatchService = require(script.Parent:WaitForChild("MatchService"))
 local RageService = require(script.Parent:WaitForChild("RageService"))
 local SabotageService = require(script.Parent:WaitForChild("SabotageService"))
+local RideService = require(script.Parent:WaitForChild("RideService"))
 local TrafficService = require(script.Parent:WaitForChild("TrafficService"))
 local HostBridge = require(script.Parent.Parent:WaitForChild("HostBridge"))
 
@@ -41,6 +42,7 @@ function StateService.start()
 					revenge = SabotageService.getRevenge(player),
 					cooldowns = SabotageService.getCooldowns(player),
 					hostLinked = HostBridge.isLinked(), -- host registered its hooks (Explode/Nuke usable)
+					ride = RideService.getState(player), -- 🚗 riding along: your car, passengers, invites
 					jam = JamService.getState(player), -- neighbours, Drive Away charge, join button
 					match = MatchService.getState(player), -- looking to chat: queue, match, where they are
 					autoDrive = AutoDriveService.getState(player), -- 🚗 Auto Drive on / off, seconds left
