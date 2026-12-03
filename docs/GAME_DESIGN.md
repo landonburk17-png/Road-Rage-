@@ -178,6 +178,8 @@ Each map is a new `Workspace.RoadRage.Roads.<Road>` with lanes. The traffic syst
 | Party lobby start menu (`Config.Lobby`, `LobbyService`, `LobbyController`): you join into a private garage bay with your car on show; party of up to 4 (invites in server, Roblox Party auto-group, 📨 game invites for friends), READY, emotes, voice only within your party; DRIVE TOGETHER sends the party into the jam (riders in the leader's car; own cars land wherever there's room, so you find each other: `OwnCarsTogether`); `setRideHandler` hook for riding in the leader's car | ✅ Built (2026-12-03), needs Studio test with 2+ players |
 | FTUE tooltips, cosmetics, job titles, more maps | ❌ Backlog |
 | Megaphone | ❌ Backlog (`VOICE_CHAT.md`) |
+| 🎥 Go first person (GTA-style driver's seat camera), second contributor | ❌ Backlog (`docs/PHONE_AND_FIRST_PERSON.md`) |
+| 📱 In-car phone: camera/selfie posts, nearby feed + likes + trending, texts, ride invites, radio, map, garage, rate a driver; no driving penalty | ❌ Backlog (`docs/PHONE_AND_FIRST_PERSON.md`) |
 | CaptureService share prompts, invites, analytics funnel | ❌ Backlog (`VIRAL_PLAYBOOK.md`) |
 
 None of this has run in Studio yet. Run `/playtest` before trusting it.

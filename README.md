@@ -12,6 +12,8 @@ A heavy-traffic, rage-inducing, voice-chat driving game for Roblox, set up as a 
 
 ## Quick start
 
+> **Second contributor?** Start with [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md): setup on your own PC, where to get a place file, and the collaboration rules.
+
 ### Option A: Rojo (recommended)
 1. Install [Rojo](https://rojo.space) (for example `rokit add rojo-rbx/rojo`) and the Rojo Studio plugin.
 2. For the V2 place, run `rojo serve` in this folder. This syncs both driving-game scripts from `host/` and the add-on. For a baseplate or an unrelated driving host, use `rojo serve addon.project.json`.
