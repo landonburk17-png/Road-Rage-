@@ -3,12 +3,13 @@
 
 	Pillar: traffic is the villain. While you sit in a parking lot, a smug cyclist in lycra rides
 	up the edge of your lane, squeezes past your mirror faster than the whole jam is moving and rings
-	the bell at you (🔔, a little rage). Swerve into one and they ragdoll into the street, lie there
-	seeing stars, get back up, shake a fist ("HEY! 😠") and ride on. The 10-second clip: the cyclist
-	dings past, you nudge the wheel, they cartwheel off the bike across the lane, then storm back on.
+	the bell at you (🔔, a little rage). Swerve into one and they ragdoll into the street, lie there a
+	moment seeing stars, then vanish in a cartoon puff of smoke (💨 POOF!). The 10-second clip: the
+	cyclist dings past, you nudge the wheel, they cartwheel off the bike across the lane, then poof.
 
 	Kept cartoonish on purpose (Roblox maturity rating): blocky riders, no blood, nobody gets hurt,
-	they always get back up, and hitting one gives NOTHING (no score, cash, rage or challenge count),
+	they leave in a comic poof (never a body that just disappears), and hitting one gives NOTHING
+	(no score, cash, rage or challenge count),
 	so it's never a reason to hunt them. Only the bell (them annoying you) fills the rage meter.
 
 	How it fits the jam:
@@ -26,8 +27,9 @@
 	by AlignPosition/AlignOrientation (smooth replication, never CFrame-teleported). A hit breaks the
 	rider's welds into ball sockets, cuts the aligns and throws the parts with the car's momentum;
 	server physics does the tumbling, so everyone sees the same fall. Ragdoll parts are light and
-	don't collide with each other. After DownSeconds the ragdoll is removed and a fresh rider stands
-	up beside their bike on the lane, clear of any player car.
+	don't collide with each other. After DownSeconds a puff of smoke swells where the rider lies, the
+	rider and bike fade out over PoofSeconds, and the cyclist is gone (Landon, 2026-12-03: despawn
+	instead of getting back up). A new one may come along later.
 
 	Testing in Studio (Play, on the server): set the attribute CyclistNow (any value) on
 	ReplicatedStorage.RoadRageWorld: a cyclist starts behind every player driving in the jam.
@@ -38,6 +40,7 @@ local PhysicsService = game:GetService("PhysicsService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
 
 local Shared = ReplicatedStorage:WaitForChild("RoadRage")
 local Config = require(Shared:WaitForChild("Config"))
@@ -60,6 +63,7 @@ local MANAGE_INTERVAL = 1
 local BLOCK_CHECK_INTERVAL = 0.5
 local ROOT_HEIGHT = 2.4 -- the bike's root part above the road
 local FACE = "rbxasset://textures/face.png" -- ships with Roblox
+local SMOKE = "rbxasset://textures/particles/smoke_main.dds" -- ships with Roblox
 
 local JERSEYS = {
 	Color3.fromRGB(255, 70, 160),
@@ -127,34 +131,17 @@ local function limb(model: Model, name: string, a: Vector3, b: Vector3, width: n
 	return part
 end
 
--- The rider's pose, in model space. "ride": on the saddle, hands on the bars. "stand": beside the
--- bike on its right, facing back down the road at whoever did it, right fist up (fistSide wiggles it).
-local function pose(kind: string, fistSide: number?)
-	if kind == "ride" then
-		local neck = Vector3.new(0, 4.9, -0.4)
-		return {
-			hips = Vector3.new(0, 3.3, 0.9),
-			neck = neck,
-			head = Vector3.new(0, 5.55, -0.75),
-			shoulders = { neck + Vector3.new(-0.85, -0.15, 0), neck + Vector3.new(0.85, -0.15, 0) },
-			hands = { Vector3.new(-0.8, 3.45, -1.6), Vector3.new(0.8, 3.45, -1.6) },
-			hipJoints = { Vector3.new(-0.4, 3.3, 0.9), Vector3.new(0.4, 3.3, 0.9) },
-			feet = { Vector3.new(-0.45, 1.9, -0.25), Vector3.new(0.45, 1.0, 0.35) },
-			faceBack = false,
-		}
-	end
-	local x = 2
-	local neck = Vector3.new(x, 4.3, 0.3)
-	local wiggle = (fistSide or 1) * 0.35
+-- The rider's pose on the bike, in model space: on the saddle, leaning forward, hands on the bars.
+local function ridePose()
+	local neck = Vector3.new(0, 4.9, -0.4)
 	return {
-		hips = Vector3.new(x, 2.6, 0.3),
+		hips = Vector3.new(0, 3.3, 0.9),
 		neck = neck,
-		head = Vector3.new(x, 4.95, 0.3),
+		head = Vector3.new(0, 5.55, -0.75),
 		shoulders = { neck + Vector3.new(-0.85, -0.15, 0), neck + Vector3.new(0.85, -0.15, 0) },
-		hands = { Vector3.new(x - 1, 2.7, 0.1), Vector3.new(x + 1.1 + wiggle, 5.9, 0.4 - wiggle) },
-		hipJoints = { Vector3.new(x - 0.4, 2.6, 0.3), Vector3.new(x + 0.4, 2.6, 0.3) },
-		feet = { Vector3.new(x - 0.5, 0.05, 0.3), Vector3.new(x + 0.5, 0.05, 0.3) },
-		faceBack = true,
+		hands = { Vector3.new(-0.8, 3.45, -1.6), Vector3.new(0.8, 3.45, -1.6) },
+		hipJoints = { Vector3.new(-0.4, 3.3, 0.9), Vector3.new(0.4, 3.3, 0.9) },
+		feet = { Vector3.new(-0.45, 1.9, -0.25), Vector3.new(0.45, 1.0, 0.35) },
 	}
 end
 
@@ -198,7 +185,7 @@ end
 
 -- Builds the model at groundCFrame (a point on the road, facing down the lane) and rigs it to be
 -- steered. Returns the parts the ragdoll needs.
-local function buildModel(c, groundCFrame: CFrame, kind: string)
+local function buildModel(c, groundCFrame: CFrame)
 	local model = Instance.new("Model")
 	model.Name = "Cyclist"
 	local look = c.look
@@ -238,11 +225,11 @@ local function buildModel(c, groundCFrame: CFrame, kind: string)
 	bike(saddle)
 
 	-- The rider.
-	local p = pose(kind, 1)
+	local p = ridePose()
 	local torso = limb(model, "Torso", p.hips, p.neck, 1.4, look.jersey)
 	local head = newPart(model, "Head", Vector3.new(1.2, 1.2, 1.2), look.skin)
 	head.Shape = Enum.PartType.Ball
-	head.CFrame = CFrame.new(p.head) * (if p.faceBack then CFrame.Angles(0, math.pi, 0) else CFrame.identity)
+	head.CFrame = CFrame.new(p.head)
 	local face = Instance.new("Decal")
 	face.Texture = FACE
 	face.Face = Enum.NormalId.Front
@@ -260,19 +247,8 @@ local function buildModel(c, groundCFrame: CFrame, kind: string)
 	}
 
 	local riderParts = { torso, head, arms[1], arms[2], legs[1], legs[2] }
-	local fistWeld: Weld? = nil
 	for _, part in riderParts do
-		if kind == "stand" and part == arms[2] then
-			-- A Weld (not a WeldConstraint) so the fist can shake by changing C0.
-			local weld = Instance.new("Weld")
-			weld.Part0 = root
-			weld.Part1 = part
-			weld.C0 = root.CFrame:ToObjectSpace(part.CFrame)
-			weld.Parent = part
-			fistWeld = weld
-		else
-			weldTo(root, part)
-		end
+		weldTo(root, part)
 	end
 	-- Where the ragdoll's joints go (model space): { the limb, the point }; everything hangs off the torso.
 	local joints = {
@@ -297,7 +273,7 @@ local function buildModel(c, groundCFrame: CFrame, kind: string)
 	alignOri.RigidityEnabled = true
 	alignOri.Parent = root
 
-	local bubble = addBubble(root, if kind == "stand" then 5.4 else 5.2)
+	local bubble = addBubble(root, 5.2)
 
 	model.PrimaryPart = root
 	model:PivotTo(groundCFrame * root.CFrame) -- root sits ROOT_HEIGHT above the road point
@@ -317,8 +293,6 @@ local function buildModel(c, groundCFrame: CFrame, kind: string)
 	c.riderParts = riderParts
 	c.torso = torso
 	c.joints = joints
-	c.fistWeld = fistWeld
-	c.fistArm = arms[2]
 	c.bubble = bubble
 	c.bubbleUntil = 0
 end
@@ -484,7 +458,7 @@ local function spawnCyclist(lane, s: number)
 		blockCheckAt = 0,
 		dead = false,
 	}
-	buildModel(c, groundCFrame(c), "ride")
+	buildModel(c, groundCFrame(c))
 	table.insert(cyclists, c)
 	return c
 end
@@ -494,7 +468,6 @@ local function knockDown(c, car)
 	local now = os.clock()
 	c.state = "down"
 	c.stateUntil = now + C.DownSeconds
-	c.hitS = c.s
 	c.alignPos.Enabled = false
 	c.alignOri.Enabled = false
 
@@ -573,55 +546,69 @@ local function knockDown(c, car)
 	say(c, "💫 WHOA!", C.DownSeconds)
 end
 
--- Back on their feet beside the bike, on the lane where they landed, clear of every player car.
-local function getUp(c, cars)
-	local landed = c.torso and c.torso.Parent and c.torso.Position or nil
-	local s = c.hitS or c.s
-	if landed then
-		local projected = (LaneMath.project(c.lane.path, landed))
-		s = math.clamp(projected, s - 10, s + 30)
+-- The cartoon exit: a puff of smoke swells where the rider lies while the rider and the bike fade
+-- out, then the cyclist is removed (remove() once PoofSeconds are up). A body that just vanished
+-- would read as something darker; a POOF reads as a cartoon.
+local function poof(c)
+	local now = os.clock()
+	c.state = "poof"
+	c.stateUntil = now + C.PoofSeconds
+	local centre = if c.torso and c.torso.Parent then c.torso.Position else c.root.Position
+
+	local cloud = Instance.new("Model")
+	cloud.Name = "CyclistPoof"
+	local grow = TweenInfo.new(C.PoofSeconds, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+	local first: BasePart? = nil
+	for _ = 1, 5 do
+		local puff = Instance.new("Part")
+		puff.Name = "Puff"
+		puff.Shape = Enum.PartType.Ball
+		puff.Anchored = true
+		puff.CanCollide = false
+		puff.CanTouch = false
+		puff.CanQuery = false
+		puff.Material = Enum.Material.SmoothPlastic
+		puff.Color = Color3.fromRGB(245, 245, 245)
+		puff.Transparency = 0.1
+		puff.Size = Vector3.one * rng:NextNumber(2, 3)
+		puff.Position = centre + Vector3.new(rng:NextNumber(-1.5, 1.5), rng:NextNumber(0, 1.5), rng:NextNumber(-1.5, 1.5))
+		puff.Parent = cloud
+		TweenService:Create(puff, grow, { Size = Vector3.one * rng:NextNumber(6, 8), Transparency = 1 }):Play()
+		first = first or puff
 	end
-	s = math.clamp(s, 5, c.lane.path.length - 20)
-	c.s = s
-	c.lateral = C.Lateral
-	c.targetLateral = C.Lateral
-	c.waitSince = nil
-	c.ghost = false
-	for _ = 1, 12 do
-		-- The bike's line and where the rider stands beside it (2 studs further right).
-		local clear = true
-		for _, lateral in { C.Lateral, C.Lateral + 2 } do
-			local point = groundCFrame(c, lateral).Position + Vector3.new(0, 2.5, 0)
-			for _, car in cars do
-				if (car.root.Position - point).Magnitude < 40 and inCar(car, point, 3) then
-					clear = false
-					break
+	if first then
+		-- A short burst of smoke on top (Enabled for a moment, so it replicates like any property).
+		local smoke = Instance.new("ParticleEmitter")
+		smoke.Texture = SMOKE
+		smoke.Color = ColorSequence.new(Color3.new(1, 1, 1))
+		smoke.Size = NumberSequence.new(2, 6)
+		smoke.Transparency = NumberSequence.new(0.2, 1)
+		smoke.Lifetime = NumberRange.new(0.5, 0.9)
+		smoke.Speed = NumberRange.new(6, 12)
+		smoke.SpreadAngle = Vector2.new(180, 180)
+		smoke.Rate = 80
+		smoke.Parent = first
+		task.delay(0.15, function()
+			smoke.Enabled = false
+		end)
+	end
+	cloud.Parent = folder
+	Debris:AddItem(cloud, C.PoofSeconds + 1.5)
+
+	local fade = TweenInfo.new(C.PoofSeconds * 0.6, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+	for _, list in { c.riderParts, c.bikeParts } do
+		for _, part in list do
+			if part.Parent and part.Transparency < 1 then
+				TweenService:Create(part, fade, { Transparency = 1 }):Play()
+			end
+			for _, child in part:GetChildren() do
+				if child:IsA("Decal") then
+					TweenService:Create(child, fade, { Transparency = 1 }):Play()
 				end
 			end
 		end
-		if clear then
-			break
-		end
-		c.s = math.min(c.s + 4, c.lane.path.length - 20)
 	end
-	if c.model then
-		c.model:Destroy()
-	end
-	buildModel(c, groundCFrame(c), "stand")
-	c.state = "stand"
-	c.stateUntil = os.clock() + C.FistSeconds
-	c.v = 0
-	say(c, "HEY! 😠", C.FistSeconds)
-end
-
-local function rideOn(c)
-	if c.model then
-		c.model:Destroy()
-	end
-	buildModel(c, groundCFrame(c), "ride")
-	c.state = "ride"
-	c.graceUntil = os.clock() + C.GraceSeconds
-	c.v = 0
+	say(c, "💨 POOF!", C.PoofSeconds)
 end
 
 --------------------------------------------------------------------------------------------------
@@ -702,7 +689,7 @@ local function manage(now: number)
 end
 
 --------------------------------------------------------------------------------------------------
--- Every frame: ride, ring, get hit, get up
+-- Every frame: ride, ring, get hit, poof
 --------------------------------------------------------------------------------------------------
 
 local function step(dt: number, now: number)
@@ -724,20 +711,13 @@ local function step(dt: number, now: number)
 
 		if c.state == "down" then
 			if now >= c.stateUntil then
-				getUp(c, cars)
+				poof(c)
 			end
 			continue
 		end
-		if c.state == "stand" then
-			if c.fistWeld and c.fistArm then
-				-- Shake the fist: swap the raised arm between two angles a few times a second.
-				local side = if math.floor(now * 6) % 2 == 0 then 1 else -1
-				local p = pose("stand", side)
-				local armCFrame = between(p.shoulders[2], p.hands[2])
-				c.fistWeld.C0 = CFrame.new(0, -ROOT_HEIGHT, 0) * armCFrame
-			end
+		if c.state == "poof" then
 			if now >= c.stateUntil then
-				rideOn(c)
+				remove(c)
 			end
 			continue
 		end

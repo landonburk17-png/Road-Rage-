@@ -901,8 +901,8 @@ Config.Controls = {
 Config.Cyclists = {
 	-- NPC bicyclists in the jam (CyclistService). Smug lycra villains who ride the right-hand edge of
 	-- a lane, past your mirror, faster than the jam, ringing their bell at you. Swerve into one and
-	-- they ragdoll into the street (a comic tumble, no injuries), then get up, shake a fist and ride
-	-- on. Hitting one gives nothing: no score, no cash, no rage, by design (keeps the game's maturity
+	-- they ragdoll into the street (a comic tumble, no injuries), then vanish in a cartoon puff of
+	-- smoke. Hitting one gives nothing: no score, no cash, no rage, by design (keeps the game's maturity
 	-- rating low and it's not a reason to hunt them). The bell is what fills your rage meter.
 	-- They never take a lane slot, so the traffic wall and jam don't see them.
 	Enabled = true,
@@ -941,9 +941,9 @@ Config.Cyclists = {
 	Up = 26, -- ...and upward
 	Spin = 9, -- rad/s of random tumble
 	RagdollDensity = 0.35, -- light, so a limb never lifts a car
-	DownSeconds = 3.5, -- lying in the street...
-	FistSeconds = 1.8, -- ...then standing, shaking a fist ("HEY!")...
-	GraceSeconds = 3, -- ...and this long riding again before it can be hit again
+	DownSeconds = 2.5, -- lying in the street seeing stars...
+	PoofSeconds = 0.6, -- ...then a puff of smoke swells while rider and bike fade out, and it's gone
+	GraceSeconds = 3, -- a new cyclist can't be knocked down for this long after it starts
 }
 
 Config.Sounds = {
