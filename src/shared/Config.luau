@@ -556,7 +556,7 @@ Config.Collection = {
 	-- Sets: finishing one pays cash once and raises the cash you earn for driving, for good.
 	SetCashReward = 2500,
 	SetDriveBonus = 0.05, -- +5% driving cash per completed set
-	MaxDriveBonus = 0.3,
+	MaxDriveBonus = 0.5, -- up to 10 sets count (11 reach the book since the 2026-12-03 car expansion)
 	-- Daily streak: the first join of each UTC day counts. Missing GraceDays days keeps the streak.
 	Streak = {
 		GraceDays = 1,
@@ -675,6 +675,10 @@ Config.Ride = {
 		Buggy = 2, Coupe = 2, Muscle = 2, Blown = 2, Hotrod = 2, Rocket = 2, Super = 2, Rig = 2,
 		Pickup = 3, Monster = 3, Tow = 3,
 		Taxi = 4, Van = 4, Wagon = 4, Offroad = 4, Hatch = 4, Bus = 4, Limo = 4, Derby = 4, IceCream = 4,
+		-- the 2026-12-03 expansion
+		Bubble = 2, Trike = 2, Roadster = 2, Drift = 2, Widebody = 2, Hyper = 2, Track = 2, Grand = 2, Hover = 2,
+		Tractor = 1, Garbage = 3, Mixer = 3, Dump = 3, Plow = 3, Armored = 2,
+		Cruiser = 4, Ambulance = 4, FireTruck = 4, Camper = 4, Finner = 4, Kei = 4, Pod = 4, SixWheel = 4, LuxSuv = 4,
 	},
 	SeatsByCar = { Mini = 2, Sport = 2, Tank = 2, Truck = 3, Starter = 4 }, -- the original cars, by CarId
 	-- Who can invite whom (outside the party lobby, where the party itself decides).
