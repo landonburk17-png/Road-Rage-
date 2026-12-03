@@ -2,61 +2,97 @@
 
 Collecting cars is the reason to come back. The jam, chat matching, rage and sabotage stay as they are; the collection sits on top and gives every session a goal. Open **GARAGE** on the driving dock to see the collection book.
 
-**Pillars:** *Every rival is a frenemy* (the rare car beside you is one you want, and spotting it fills your book) and *Clip-able in 10 seconds*. **The clip:** a gold Legendary with underglow rolls up window to window in the jam, the "👀 Spotted" toast fires, and the other player's book flips a silhouette into the real car.
+Cars come from two places: **crates** (fast, random) and the **dealership** (the exact car you want, for cash, much slower). **Challenges**, playtime and the daily streak hand out free crates. Better crates are sold for Robux.
+
+**Pillars:** *Every rival is a frenemy* (the rare car beside you is one you want) and *Clip-able in 10 seconds*. **The clip:** someone opens a crate in the jam, "📦 SUN KING · LEGENDARY" pops up over their car, the server gets the announcement, and every neighbour honks.
 
 Switch: `Config.Collection.Enabled` (on by default). Off leaves the six playtime cars and nothing else.
 
 ## The cars
 
-24 cars in 6 sets of 4. Rarity sets the plate colour, the collection score and the road effects: Epic cars have a neon underglow, Legendary cars add a light and sparkles.
+24 cars in 6 sets of 4 (`src/shared/CarCatalog.luau`). Rarity sets the crate odds, the dealership price, the plate colour, the collection score and the road effects: Epic cars have a neon underglow, Legendary cars add a light and sparkles.
 
-| Set | Car | Rarity | How it is earned |
+| Set | Cars |
+|---|---|
+| Rush Hour Regulars | Night Cab (Common), Parcel Rocket (Common), Beige Bean (Common), Short Bus (Uncommon) |
+| Weekend Warriors | Sand Flea (Common), Coastliner (Uncommon), Trailbreaker (Uncommon), Mud King (Rare) |
+| Working Stiffs | Haul Boss (Uncommon), Sweet Tooth (Rare), Tow Rage (Rare), Long Story (Epic) |
+| Street Legends | Slipstream GT (Rare), Brawler (Rare), Flatline (Epic), Apex R (Legendary) |
+| Road Ragers | Demo Derby (Uncommon), Air Horn (Rare), Grudge (Epic), Rage Rocket (Epic) |
+| Golden Hour | Gold Rush (Epic), Chrome Bean (Epic), Sun King (Legendary), Gridlock King (Legendary) |
+
+That is 4 Common, 5 Uncommon, 6 Rare, 6 Epic and 3 Legendary. The host's five original cars (Rust Bucket, Toddler, Road Bully, Menace, Tank) stay in the book under **Originals** and are bought with cash as before.
+
+## Crates
+
+`Config.Collection.Crates`. A tier is either earned by playing or sold for Robux, never both.
+
+| Crate | How you get it | Common | Uncommon | Rare | Epic | Legendary |
+|---|---|---|---|---|---|---|
+| Commuter | Playtime, daily challenges, day 3 of the streak | 60% | 28% | 9% | 2.4% | 0.6% |
+| Rush Hour | Weekly challenges, day 7 of the streak | | 46% | 39% | 12% | 3% |
+| Turbo | Robux | | 35% | 42% | 18% | 5% |
+| Gold | Robux | | | 48% | 39% | 13% |
+
+- Every car of a rarity is equally likely, so with today's catalog a Commuter crate gives each Common 15%, each Uncommon 5.6%, each Rare 1.5%, each Epic 0.4% and each Legendary 0.2%. `CarCatalog.cratePool` works these out; the book shows them and the server rolls on the same list.
+- **Playtime crates:** the first Commuter crate after 3 minutes of total playtime, then one every 15 minutes, at most 8 a day.
+- **Duplicates** pay cash instead (a tenth of the car's dealership price: $400 Common to $10,000 Legendary), so no crate is wasted and it feeds the dealership.
+- **Opening** happens in the book, one crate or up to ten at once. The best pull shows over your car for the players around you, and an Epic or Legendary is announced to the server.
+
+### Roblox's paid random items rules (they apply to Turbo and Gold)
+
+Read on 2026-12-03 at create.roblox.com/docs/production/monetization/paid-random-items. Check it again before changing crates.
+
+- **Odds before purchase.** A Robux crate can only be bought from its DETAILS sheet, which lists every car with its percent, the total per rarity, the duplicate cash table and a note that per-car odds are rounded. The free tiers show the same sheet.
+- **Restricted players.** `PolicyService:GetPolicyInfoForPlayerAsync(player).ArePaidRandomItemsRestricted` is checked on the server. Those players can neither buy nor open Robux crates (the book says so instead of showing a buy button). They keep free crates, challenges and the dealership, so every car stays reachable.
+- **Never sell a crate for cash.** Cash can be bought with Robux, and anything random bought with a currency that Robux can buy counts as a paid random item too.
+- **If you add a pity timer or a luck boost,** the rules ask for its numbers on screen and odds that update while it is active. Neither exists today.
+- In Creator Hub, the experience's Maturity & Compliance questionnaire asks whether the game has paid random items. Answer yes once a Robux crate is on sale.
+
+### Selling the Robux crates
+
+1. Creator Hub → the experience → Monetization → Developer Products: create "Turbo Crate" and "Gold Crate". Suggested prices: 99 and 349 Robux. In the description, say that it contains one random car and that the odds are shown in the game before buying.
+2. Put the two product ids in `Config.Collection.Crates.Tiers.Turbo.productId` and `.Gold.productId`.
+3. Until then the book shows "COMING SOON" (and "TEST BUY" in Studio, `StudioTestPurchases`).
+
+Receipts go through the game's one `ProcessReceipt`: `SabotageService.processReceipt` hands crate products to `GarageService.processReceipt`, which records the purchase id and adds the crate in a single `UpdateAsync`, and only then answers `PurchaseGranted`.
+
+## The dealership
+
+Every crate car also has a cash price (`Config.Collection.Dealership.Price`, or `price` on its catalog row): $4,000 Common, $9,000 Uncommon, $20,000 Rare, $45,000 Epic, $100,000 Legendary. Driving pays about $140 a minute while the car is moving, so that is roughly an hour in the jam for a Common and twenty for a Legendary. Two cars are 25% off each UTC day, the same two for everyone ("is the Flatline on sale today?").
+
+## Challenges
+
+`Config.Collection.Challenges`. Three of each pool are active per UTC day and per week (Monday to Sunday), the same for everyone. Rewards are paid the moment the goal is reached.
+
+| Daily | Reward | Weekly | Reward |
 |---|---|---|---|
-| Rush Hour Regulars | Night Cab | Common | 10 minutes of playtime |
-| | Parcel Rocket | Common | 20 minutes |
-| | Beige Bean | Common | $1,500 cash |
-| | Short Bus | Uncommon | Finish 3 commutes |
-| Weekend Warriors | Sand Flea | Common | 3 minutes |
-| | Coastliner | Uncommon | 30 minutes |
-| | Trailbreaker | Uncommon | 45 minutes |
-| | Mud King | Rare | Daily lot, $9,000 |
-| Working Stiffs | Haul Boss | Uncommon | $3,500 cash |
-| | Sweet Tooth | Rare | Meet 15 chat partners (🔍 Looking to chat; a partner counts once per visit) |
-| | Tow Rage | Rare | Daily lot, $9,500 |
-| | Long Story | Epic | Daily lot, $20,000 |
-| Street Legends | Slipstream GT | Rare | 60 minutes |
-| | Brawler | Rare | $7,500 cash |
-| | Flatline | Epic | Daily lot, $18,000 |
-| | Apex R | Legendary | 10 hours of playtime |
-| Road Ragers | Demo Derby | Uncommon | Land 5 sabotages |
-| | Air Horn | Rare | Honk 1,000 times |
-| | Grudge | Epic | Land 40 sabotages |
-| | Rage Rocket | Epic | 7-day login streak |
-| Golden Hour | Gold Rush | Epic | Spot 12 different cars |
-| | Chrome Bean | Epic | Complete 2 sets |
-| | Sun King | Legendary | Complete 4 sets |
-| | Gridlock King | Legendary | Own 20 cars |
+| Honk 25 times | $300 | Honk 300 times | Rush Hour crate |
+| Meet 2 chat partners | Commuter crate | Meet 10 chat partners | Rush Hour crate |
+| Finish a commute | $400 | Finish 8 commutes | $3,000 |
+| Land 2 sabotages | $400 | Land 15 sabotages | $3,000 |
+| Park next to 2 players' cars | Commuter crate | Park next to 10 players' cars | Rush Hour crate |
+| Play for 20 minutes | Commuter crate | Play for 2 hours | Rush Hour crate |
+| Open 2 crates | $300 | Open 15 crates | $2,500 |
 
-The host's five original cars (Rust Bucket, Toddler, Road Bully, Menace, Tank) stay in the book under **Originals** and are bought with cash as before.
+The counters come from the add-on's services through `GarageService.addStat(player, key)` (`honks`, `chats`, `commutes`, `sabotages`). A chat partner counts once per visit. To add a challenge, add a row with a new `id`.
 
-## Why players come back
+## Other reasons to come back
 
-- **Daily streak.** The first join of each UTC day pays cash ($150 rising to $1,000 on day 7, then repeating) and counts toward the Rage Rocket. Missing one day keeps the streak (`Streak.GraceDays`).
-- **The daily lot.** Four cars are only sold at the lot, which stocks two of them per day, the first at 25% off. It is the same for everyone and changes at 00:00 UTC, so "is the Flatline in today?" is a reason to open the game.
-- **Car spotting.** Stay within 45 studs of another player's collection car for 4 seconds and it is added to your book, with a one-time cash reward ($25 Common to $600 Legendary). Cars you have neither spotted nor can buy today are silhouettes named "???". Twelve spots earn the Gold Rush.
+- **Daily streak.** The first join of each UTC day pays cash ($150 rising to $1,000 on day 7, then repeating), with a Commuter crate on day 3 and a Rush Hour crate on day 7. Missing one day keeps the streak (`Streak.GraceDays`).
+- **Car spotting.** Stay within 45 studs of another player's collection car for 4 seconds: the first time you see a car it pays cash once ($25 Common to $600 Legendary), and every sighting counts for the "park next to" challenges.
 - **Sets.** Finishing a set pays $2,500 once and adds 5% to driving cash for good (30% at most).
-- **Long goals.** Apex R (10 hours), Grudge (40 sabotages), Sun King and Gridlock King take weeks.
 
 ## Showing off
 
-Cars are seen window to window in the jam, so the collection is visible there: a plate over every car shows its name in the rarity colour and the driver's collection score (★), Epic and Legendary cars glow, an Epic or Legendary unlock is announced to the server, and every unlock opens a "NEW CAR" reveal with a spinning model.
+Cars are seen window to window in the jam, so the collection is visible there: a plate over every car shows its name in the rarity colour and the driver's collection score (★), Epic and Legendary cars glow, crate pulls show over the car, and an Epic or Legendary pull is announced to the server.
 
 ## Fairness
 
-- Every car has a free path. Nothing is random: the lot is fixed per day and shown with its price, and there are no crates.
-- `passId` on a catalog row sells that one named car as a game pass (no pass is configured yet). A pass never replaces the free path. Pass cars are never written to the save: ownership is asked from Roblox on every visit (`GetPassOwnershipAsync`), so a free trial or a refunded pass gives the car only while Roblox says the pass is active. A trial car does not count toward sets or collection size.
-- Cars differ in speed and HP the way the originals already do; the jam itself is not a race, and no Legendary is the best at everything.
-- Only the server grants cars: by its own clock and counters, by MarketplaceService for passes, and for cash after the host script has taken the money. The client sends a car id and nothing else.
+- Every crate car can be earned without Robux: free crates from playing, and the dealership for the exact car.
+- Robux crates only change how fast a collection grows. Their odds are on screen before the purchase.
+- **Game-pass exclusives (planned, not built):** Landon wants some cars sold only as game passes, faster and better looking than the rest. A catalog row with `passOnly = true` and a `passId` is in no crate and has no price. Pass cars are never written to the save: ownership is asked from Roblox on every visit (`GetPassOwnershipAsync`), so a free trial or a refunded pass gives the car only while Roblox says the pass is active, and a trial car does not count toward sets or collection size.
+- Only the server grants cars: it rolls the crate, checks the price and takes the cash through the host script. The client sends a tier or a car id and nothing else.
 
 ## How the cars look, and what code can and cannot do
 
@@ -68,27 +104,37 @@ Each body is built from Roblox parts (boxes, wedges, cylinders, balls): 20 body 
 
 ## Add or change a car
 
-- **A new car on an existing body:** add a row to `src/shared/CarCatalog.luau` (id, label, body, set, rarity, colours, finish, speed, hp, and one unlock rule). Keep ids stable after release: owners keep a car when its rule changes.
+- **A new car on an existing body:** add a row to `src/shared/CarCatalog.luau` (id, label, body, set, rarity, colours, finish, speed, hp). Its rarity puts it in the crates and prices it. Adding a car changes the per-car odds of its rarity, which the book recalculates. Keep ids stable after release.
 - **A new body:** write it in `tools/car-preview/designs.js`, add it to `designs`, run the build and the preview.
-- **Numbers** (rarity points, streak cash, lot size and discount, spotting range and rewards, set bonus) are in `Config.Collection`.
+- **Numbers** (crate odds, playtime crates, prices, deals, challenges, streak, spotting, set bonus, rarity points) are in `Config.Collection`.
 
 ## Saving
 
-One record per player in DataStore `RoadRage_Garage_v1` (a separate store in Studio): playtime, owned cars, equipped car, stat counters, spotted cars, paid set rewards and the streak. It is written with `UpdateAsync` and retries, every 60 seconds (10 seconds after a change) and on leave and shutdown. Playtime and counters are credited per server visit, and the owned and spotted lists only grow, so two servers holding the same player for a moment cannot lose or double anything. The daily check-in happens inside the load's `UpdateAsync`, so it counts once per day. The streak cash has its own marker (`streak.paid`), saved right after the cash is handed over, so a player who leaves mid-load is paid on the next join instead of losing the day. If the host's wallet did not load, the garage loads read-only for that visit: no streak day is spent and no reward goes to a wallet that won't be saved. A save that fails to load gives a session-only garage that is never written back. Cash stays in the host's wallet (or the merged one): the garage asks the host to pay rewards through `Garage.Reward`.
+One record per player in DataStore `RoadRage_Garage_v1` (a separate store in Studio): playtime, owned cars, equipped car, counters, unopened crates, crate purchase ids, challenge progress, spotted cars, paid set rewards and the streak. It is written with `UpdateAsync` and retries, every 60 seconds (10 seconds after a change) and on leave and shutdown.
+
+- Playtime, counters and earned crates are credited per server visit, and the owned and spotted lists only grow, so two servers holding the same player for a moment cannot lose or double anything.
+- Opening a crate and recording a crate purchase each happen inside one `UpdateAsync` on the stored record, so a crate cannot be opened twice from two servers and a receipt is granted once.
+- The daily check-in happens inside the load's `UpdateAsync`, so it counts once per day. The streak cash has its own marker (`streak.paid`), saved right after the cash is handed over.
+- If the host's wallet did not load, the garage loads read-only for that visit: nothing is counted, paid, sold or opened. A save that fails to load gives a session-only garage that is never written back.
+- In Studio without API access the record lives in memory, so crates and challenges can be play-tested; nothing is saved.
+- Cash stays in the host's wallet (or the merged one): the garage asks the host to pay rewards through `Garage.Reward`. If the server dies between a crate being opened and its duplicate cash being paid, that cash is lost.
 
 `src/server/Services/GarageLedger.luau` holds the save rules as pure functions; `luau tests/garage-ledger.luau` checks them.
 
 ## What changed in the host scripts
 
-- `ServerScriptService.RoadRage`: buying a collection car with cash (`Garage.priceFor` / `Garage.purchased`), the plate (`Garage.decorate` after `CarRig.attach`), paying collection rewards and showing its notices (`Garage.Reward`, `Garage.Notice`), the set bonus on driving cash (`Garage.drivePay`), the name tag's height over tall bodies (`CarBody.tagHeight`), and telling the garage whether the wallet loaded (`Garage.load(p, joinedAt, walletOk)`).
-- `StarterPlayerScripts.RoadRageClient`: GARAGE opens the collection book directly.
+- `ServerScriptService.RoadRage`: buying a collection car with cash (`Garage.priceFor` / `Garage.purchased`), one `garage` action that forwards the book's requests (`Garage.request`: open a crate, buy a crate, check a pass), the plate (`Garage.decorate` after `CarRig.attach`), paying collection rewards and showing its notices (`Garage.Reward`, `Garage.Notice`), the set bonus on driving cash (`Garage.drivePay`), the name tag's height over tall bodies (`CarBody.tagHeight`), and telling the garage whether the wallet loaded (`Garage.load(p, joinedAt, walletOk)`).
+- `StarterPlayerScripts.RoadRageClient`: GARAGE opens the collection book directly, and the book's requests are passed to the server.
 
 ## Check in Studio
 
-1. Press Play and open GARAGE: six set sections plus Originals, thumbnails fill in, silhouettes for unseen cars, today's lot on top.
-2. Stay three minutes: the Sand Flea reveal pops up. DRIVE IT respawns you in it with a plate over the car.
-3. Buy the Beige Bean ($1,500): two taps, cash goes down, the card turns owned.
-4. With two players (Test → Start, 2 players): park side by side for 4 seconds and check the "Spotted" toast and the card revealing.
-5. Look at an Epic or Legendary (temporarily give a car `minutes = 0`): underglow, sparkles, the gold and chrome finishes.
-6. Daily streak and saving need API access: Game Settings → Security → Enable Studio Access to API Services. Rejoin and check the car, counters and streak are still there.
-7. Game passes need a published test place with a real pass id.
+1. Press Play and open GARAGE: tabs CARS, CRATES and CHALLENGES. CARS shows six set sections plus Originals, with today's deals on top.
+2. Stay three minutes: "Commuter Crate earned" appears. Open it on the CRATES tab and watch the reveal; DRIVE IT respawns you in the car with a plate over it.
+3. On CRATES, tap DETAILS on each tier: every car is listed with its percent and each sheet adds up to 100%.
+4. Tap GET on the Turbo crate, then TEST BUY (Studio only) and open it. Open several at once and check a duplicate pays cash.
+5. On CHALLENGES, honk until a honk challenge finishes (if one is active today) and check the reward arrives.
+6. Give yourself cash and buy a car on CARS: two taps, cash goes down, the card turns owned.
+7. With two players (Test → Start, 2 players): park side by side for 4 seconds for the "Spotted" toast, and open a crate so the other player sees the pull over your car.
+8. Look at an Epic or Legendary: underglow, sparkles, the gold and chrome finishes.
+9. Saving needs API access: Game Settings → Security → Enable Studio Access to API Services. Rejoin and check cars, crates, challenge progress and the streak are still there.
+10. Real Robux crates and game passes need a published place with real product and pass ids.

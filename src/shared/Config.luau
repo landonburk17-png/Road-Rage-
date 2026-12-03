@@ -514,12 +514,13 @@ Config.Economy = {
 }
 
 Config.Collection = {
-	-- Car collecting: rarity, sets, the daily streak, the daily lot, car spotting and the plate over
-	-- every car (docs/GARAGE.md). The cars themselves are in CarCatalog. false = the six playtime cars
-	-- only, with none of the daily or social parts.
+	-- Car collecting (docs/GARAGE.md). Cars come out of crates, or are bought outright at the
+	-- dealership for cash, which takes much longer. Daily and weekly challenges, the daily streak and
+	-- playtime hand out free crates; better crates are sold for Robux. The cars are in CarCatalog.
+	-- false = the six playtime cars only, with none of the crates, challenges or social parts.
 	Enabled = true,
 	RarityPoints = { Common = 1, Uncommon = 2, Rare = 4, Epic = 8, Legendary = 15 }, -- collection score per car
-	AnnounceRank = 4, -- unlocking a car of this rarity rank or above (4 = Epic) is announced to the server
+	AnnounceRank = 4, -- a new car of this rarity rank or above (4 = Epic) is announced to the server
 	-- Sets: finishing one pays cash once and raises the cash you earn for driving, for good.
 	SetCashReward = 2500,
 	SetDriveBonus = 0.05, -- +5% driving cash per completed set
@@ -528,13 +529,80 @@ Config.Collection = {
 	Streak = {
 		GraceDays = 1,
 		Cash = { 150, 200, 250, 300, 400, 500, 1000 }, -- day 1..7, then it repeats
+		Crates = { [3] = "Commuter", [7] = "RushHour" } :: { [number]: string }, -- a free crate on these days of the 7-day cycle
 	},
-	-- The daily lot: which `dealer` cars are for sale today (the same for everyone, changes at 00:00 UTC).
-	Dealer = {
-		Slots = 2,
-		Discount = 0.25, -- off the first car in today's lot
+	-- The dealership: every crate car can also be bought for cash. Driving pays about $140 a minute
+	-- while moving, so a Common is roughly an hour in the jam and a Legendary roughly twenty.
+	-- A CarCatalog row's own `price` wins over this table.
+	Dealership = {
+		Price = { Common = 4000, Uncommon = 9000, Rare = 20000, Epic = 45000, Legendary = 100000 },
+		DailyDeals = 2, -- cars on sale each UTC day (the same for everyone)
+		Discount = 0.25,
 	},
-	-- Car spotting: staying near another player's collection car adds it to your book.
+	--[[ Crates. A tier is EITHER earned by playing (no productId) OR sold for Robux (productId), never
+		both, so "is this a paid random item" has one answer per tier.
+		`odds` is the percent chance of each rarity and must add up to 100; every car of a rarity is
+		equally likely (CarCatalog.cratePool works out the per-car odds the book shows).
+		Roblox's paid random items policy applies to the Robux tiers: the book lists every car with its
+		odds before the purchase, and players for whom PolicyService reports
+		ArePaidRandomItemsRestricted can neither buy nor open them (GarageService).
+		Never sell a crate for cash: cash can be bought with Robux, which would make it a paid random
+		item too. To sell a tier: create a Developer Product in Creator Hub and put its id here. ]]
+	Crates = {
+		Order = { "Commuter", "RushHour", "Turbo", "Gold" },
+		Tiers = {
+			Commuter = { label = "Commuter Crate", color = Color3.fromRGB(150, 164, 186),
+				odds = { Common = 60, Uncommon = 28, Rare = 9, Epic = 2.4, Legendary = 0.6 } },
+			RushHour = { label = "Rush Hour Crate", color = Color3.fromRGB(74, 160, 255),
+				odds = { Uncommon = 46, Rare = 39, Epic = 12, Legendary = 3 } },
+			Turbo = { label = "Turbo Crate", color = Color3.fromRGB(190, 110, 255), productId = 0,
+				odds = { Uncommon = 35, Rare = 42, Epic = 18, Legendary = 5 } },
+			Gold = { label = "Gold Crate", color = Color3.fromRGB(255, 190, 60), productId = 0,
+				odds = { Rare = 48, Epic = 39, Legendary = 13 } },
+		} :: { [string]: { label: string, color: Color3, productId: number?, odds: { [string]: number } } },
+		-- A car you already own comes out as cash instead (a tenth of its dealership price).
+		DuplicateCash = { Common = 400, Uncommon = 900, Rare = 2000, Epic = 4500, Legendary = 10000 },
+		-- Free crates for playing: the first after `First` seconds of total playtime, then one every `Every`.
+		Playtime = { Tier = "Commuter", First = 180, Every = 900, DailyCap = 8 },
+		OpenMax = 10, -- crates opened by one request
+		OpenCooldown = 1.5, -- seconds between a player's open requests
+		RevealSeconds = 5, -- how long the pull shows over the opener's car, for the cars around them
+		RevealDistance = 90, -- studs
+		MaxStoredReceipts = 50, -- newest crate purchase ids kept in the save, so a receipt is granted once
+		StudioTestPurchases = true, -- in Studio only: a Robux tier without a productId can be "bought" for free, to test the flow
+	},
+	--[[ Challenges: `Count` of each pool are active per UTC day / week (weeks start Monday), the same
+		for everyone. `stat` is one of honks, chats, commutes, sabotages, spots (cars of other players
+		you parked next to), crates (opened) or minutes (played). A reward is `cash` or a free crate
+		tier. `id` is saved, so never reuse one for a different challenge. ]]
+	Challenges = {
+		Daily = {
+			Count = 3,
+			Pool = {
+				{ id = "d_honk", stat = "honks", goal = 25, text = "Honk 25 times", cash = 300 },
+				{ id = "d_chat", stat = "chats", goal = 2, text = "Meet 2 chat partners", crate = "Commuter" },
+				{ id = "d_commute", stat = "commutes", goal = 1, text = "Finish a commute", cash = 400 },
+				{ id = "d_sabotage", stat = "sabotages", goal = 2, text = "Land 2 sabotages", cash = 400 },
+				{ id = "d_spot", stat = "spots", goal = 2, text = "Park next to 2 players' cars", crate = "Commuter" },
+				{ id = "d_minutes", stat = "minutes", goal = 20, text = "Play for 20 minutes", crate = "Commuter" },
+				{ id = "d_crates", stat = "crates", goal = 2, text = "Open 2 crates", cash = 300 },
+			},
+		},
+		Weekly = {
+			Count = 3,
+			Pool = {
+				{ id = "w_honk", stat = "honks", goal = 300, text = "Honk 300 times", crate = "RushHour" },
+				{ id = "w_chat", stat = "chats", goal = 10, text = "Meet 10 chat partners", crate = "RushHour" },
+				{ id = "w_commute", stat = "commutes", goal = 8, text = "Finish 8 commutes", cash = 3000 },
+				{ id = "w_sabotage", stat = "sabotages", goal = 15, text = "Land 15 sabotages", cash = 3000 },
+				{ id = "w_spot", stat = "spots", goal = 10, text = "Park next to 10 players' cars", crate = "RushHour" },
+				{ id = "w_minutes", stat = "minutes", goal = 120, text = "Play for 2 hours", crate = "RushHour" },
+				{ id = "w_crates", stat = "crates", goal = 15, text = "Open 15 crates", cash = 2500 },
+			},
+		},
+	} :: { [string]: { Count: number, Pool: { { id: string, stat: string, goal: number, text: string, cash: number?, crate: string? } } } },
+	-- Parking next to another player's collection car: the first time you see a car it pays cash once,
+	-- and every sighting (once per player and car per visit) counts for the "spots" challenges.
 	Spot = {
 		Range = 45, -- studs, about three lanes
 		Seconds = 4, -- how long you have to stay that close
