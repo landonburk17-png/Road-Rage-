@@ -8,6 +8,7 @@ local Config=require(RS:WaitForChild('RoadRageConfig'))
 local Catalog = require(RS:WaitForChild("RoadRage"):WaitForChild("CarCatalog"))
 local CarBody = require(RS.RoadRage:WaitForChild("CarBody"))
 local Garage = require(script.Parent:WaitForChild("RoadRageServer"):WaitForChild("Services"):WaitForChild("GarageService"))
+local CarRig = require(script.Parent.RoadRageServer.Services:WaitForChild("CarRig"))
 local function specFor(id)
 	return Catalog.byId[id] or Config.Cars[id]
 end
@@ -70,18 +71,17 @@ local function spawnCar(p,char)
  local tag=Instance.new('BillboardGui');tag.Size=UDim2.fromOffset(130,30);tag.StudsOffset=Vector3.new(0,3.8,0);tag.MaxDistance=65;tag.AlwaysOnTop=false;tag.Parent=root
  local label=Instance.new('TextLabel');label.Size=UDim2.fromScale(1,1);label.BackgroundTransparency=1;label.Text=p.DisplayName;label.TextColor3=Color3.new(1,1,1);label.TextStrokeTransparency=.35;label.Font=Enum.Font.GothamBold;label.TextSize=14;label.Parent=tag
  local smoke=Instance.new('Smoke');smoke.Enabled=false;smoke.Color=Color3.fromRGB(65,65,68);smoke.Opacity=.28;smoke.Size=2;smoke.RiseVelocity=6;smoke.Parent=root;s.smoke=smoke
- local att=Instance.new('Attachment');att.Parent=root
- local force=Instance.new('VectorForce');force.Attachment0=att;force.RelativeTo=Enum.ActuatorRelativeTo.World;force.ApplyAtCenterOfMass=true;force.Parent=root
- local turn=Instance.new('AngularVelocity');turn.Attachment0=att;turn.RelativeTo=Enum.ActuatorRelativeTo.World;turn.MaxTorque=100000;turn.Parent=root
- -- Arcade chassis uses a low center of mass and planar drive; resets if overturned.
- s.car=m;s.seat=seat;s.force=force;s.turn=turn;s.hp=spec.hp;s.spawned=os.clock();s.lastHit=0;s.lastReward=os.clock();s.input={0,0};s.lastInput=0
+ -- Driving physics (ground rays, rounded nose and tail colliders, drive, steering, boosts): ServerScriptService.RoadRageServer.Services.CarRig
+ CarRig.attach(m,root)
+ s.car=m;s.seat=seat;s.hp=spec.hp;s.spawned=os.clock();s.lastHit=0;s.lastReward=os.clock();s.input={0,0};s.lastInput=0
  root:SetNetworkOwner(nil);hum.JumpPower=0;hum.JumpHeight=0;hum:SetStateEnabled(Enum.HumanoidStateType.Jumping,false);char:PivotTo(origin*CFrame.new(0,2,0));seat:Sit(hum);task.defer(function() if s.car==m and root.Parent then root:SetNetworkOwner(nil) end end)
- root.Touched:Connect(function(hit)
+ local function onHit(hit)
   if s.car~=m or os.clock()-s.spawned<4 or os.clock()-s.lastHit<.7 then return end
   local other=hit:FindFirstAncestorOfClass('Model');if not other or other.Parent~=cars or other==m or not other.PrimaryPart then return end
   local impact=(root.AssemblyLinearVelocity-other.PrimaryPart.AssemblyLinearVelocity).Magnitude
   if impact>22 then s.lastHit=os.clock();s.hp=math.max(0,s.hp-math.floor(impact*.22));remote:FireClient(p,'impact',impact);sync(p);if s.hp==0 then destroyCar(p) end end
- end)
+ end
+ for _,collider in ipairs(CarRig.colliders(root)) do collider.Touched:Connect(onHit) end
  sync(p)
 end
 local function save(p) local s=states[p];if s and s.loaded then pcall(function() DS:UpdateAsync(tostring(p.UserId),function(old) local receipts=old and old.receipts or {};return {cash=s.cash,owned=s.owned,selected=s.legacySelected,receipts=receipts} end) end) end end
@@ -121,7 +121,7 @@ local function ability(p,name,target)
  if name=='Explode' then destroyCar(target)
  elseif name=='Launch' then r:ApplyImpulse(Vector3.new(0,r.AssemblyMass*75,0))
  elseif name=='Brake' then t.braked=now+3
- elseif name=='Spin' then t.spin=now+2
+ elseif name=='Spin' then CarRig.spin(r,2,7)
  elseif name=='EMP' then t.braked=now+5 end
  send(target,p.DisplayName..' used '..name..'!');return true
 end
@@ -167,15 +167,8 @@ Run.Heartbeat:Connect(function(dt)
  local r=s.car.PrimaryPart;local hum=p.Character and p.Character:FindFirstChildOfClass('Humanoid')
  if hum and s.seat.Occupant~=hum then s.seat:Sit(hum) end
  local throttle,steer=0,0;if now-s.lastInput<.6 then throttle,steer=table.unpack(s.input) end
- local v=r.AssemblyLinearVelocity;local forward=r.CFrame.LookVector;local planar=Vector3.new(v.X,0,v.Z);local spec=specFor(s.selected)
- local flat=Vector3.new(forward.X,0,forward.Z);flat=flat.Magnitude>.01 and flat.Unit or Vector3.new(0,0,-1)
- local speed=throttle<0 and spec.speed*.4 or spec.speed;local desired=flat*throttle*speed;if (s.braked or 0)>now then desired=Vector3.zero end
- local groundParams=RaycastParams.new();groundParams.FilterType=Enum.RaycastFilterType.Exclude;groundParams.FilterDescendantsInstances={cars};local grounded=workspace:Raycast(r.Position,Vector3.new(0,-2.4,0),groundParams)~=nil
- local delta=desired-planar;local accel=throttle==0 and 2 or 2.5
- s.force.Force=grounded and delta*r.AssemblyMass*accel or Vector3.zero
- local correction=r.CFrame.UpVector:Cross(Vector3.yAxis)*5
- local yaw=(s.spin or 0)>now and 7 or -steer*1.85*math.clamp(planar.Magnitude/15,0,1)*(throttle<0 and -1 or 1)
- s.turn.AngularVelocity=Vector3.new(correction.X,yaw,correction.Z)
+ local v=r.AssemblyLinearVelocity;local planar=Vector3.new(v.X,0,v.Z);local spec=specFor(s.selected)
+ CarRig.step(r,throttle,steer,spec.speed,(s.braked or 0)>now)
  if s.smoke then s.smoke.Enabled=s.hp<spec.hp*.35 end
  if r.Position.Y< -15 or r.CFrame.UpVector.Y<.15 and math.abs(v.Y)<3 then destroyCar(p)
  elseif now-s.lastReward>=5 then s.lastReward=now;if planar.Magnitude>10 then s.cash+=12;sync(p) end end

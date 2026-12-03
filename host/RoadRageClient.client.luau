@@ -123,7 +123,9 @@ Run:BindToRenderStep('RageChaseCamera',Enum.RenderPriority.Camera.Value+1,functi
  local focus=root.Position+Vector3.new(0,2.4,0)+dir*3
  local distance=cameraMode==1 and 15 or 23;local height=cameraMode==1 and 7 or 14
  local eye=root.Position-dir*distance+Vector3.new(0,height,0)
- local params=RaycastParams.new();params.FilterType=Enum.RaycastFilterType.Exclude;params.FilterDescendantsInstances=p.Character and {vehicles,p.Character} or {vehicles};params.IgnoreWater=true
+ -- The camera passes through cars (players' and NPC traffic): the traffic wall's rear car sits inside the boom.
+ local ignore={vehicles};local addon=workspace:FindFirstChild('RoadRage');local traffic=(addon or workspace):FindFirstChild('TrafficCars');if traffic then table.insert(ignore,traffic) end;if p.Character then table.insert(ignore,p.Character) end
+ local params=RaycastParams.new();params.FilterType=Enum.RaycastFilterType.Exclude;params.FilterDescendantsInstances=ignore;params.IgnoreWater=true
  local hit=workspace:Raycast(focus,eye-focus,params);if hit then eye=hit.Position+hit.Normal*.65 end
  if (eye-focus).Magnitude<1 then eye=focus+Vector3.new(0,3,0) end
  shake*=math.exp(-dt*7);eye+=Vector3.new(math.sin(os.clock()*49),math.cos(os.clock()*57),0)*shake*.18
