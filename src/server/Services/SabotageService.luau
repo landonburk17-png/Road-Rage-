@@ -745,15 +745,24 @@ end
 
 function SabotageService.start()
 	Remotes.func("BuyItem").OnServerInvoke = onBuy
-	if Config.Monetization.OwnProcessReceipt then
+	-- One owner per mode: merged (or OwnProcessReceipt) = this handler; the host script skips its own
+	-- in both cases. Otherwise the host's handler owns it and forwards non-cash-pack products here.
+	if Config.Monetization.OwnProcessReceipt or EC.Unified then
 		MarketplaceService.ProcessReceipt = SabotageService.processReceipt
-	elseif EC.Unified then
-		warn("[RoadRage] Config.Economy.Unified is on but Config.Monetization.OwnProcessReceipt is false - cash packs won't be granted. Turn it on and remove the host's ProcessReceipt.")
-	elseif next(Catalog.ByProductId) ~= nil then
-		-- Products are set up but the host game owns ProcessReceipt. Unless its handler forwards
-		-- unknown products here, buyers are charged and Roblox keeps retrying a receipt nobody grants.
-		warn("[RoadRage] Sabotage items have productIds, but Config.Monetization.OwnProcessReceipt is false. "
-			.. "Make the host ProcessReceipt forward unknown products to SabotageService.processReceipt (see docs/MONETIZATION.md).")
+	end
+	if EC.Unified then
+		-- Host cash packs that weren't copied into CashPacks would be charged and never granted.
+		local hostConfig = ReplicatedStorage:FindFirstChild("RoadRageConfig")
+		local ok, host = pcall(function()
+			return if hostConfig and hostConfig:IsA("ModuleScript") then require(hostConfig) else nil
+		end)
+		if ok and type(host) == "table" and type(host.Products) == "table" then
+			for productId in host.Products do
+				if not EC.CashPacks[productId] then
+					warn("[RoadRage] Cash pack " .. tostring(productId) .. " is in RoadRageConfig.Products but not Config.Economy.CashPacks - copy it over or it can't be granted.")
+				end
+			end
+		end
 	end
 	local function onJoin(player: Player)
 		joinedAt[player] = os.clock()

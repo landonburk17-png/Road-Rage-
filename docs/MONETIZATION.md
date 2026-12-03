@@ -63,10 +63,10 @@ Roblox allows **one** `MarketplaceService.ProcessReceipt` handler per game.
 
 ## Merging the two economies
 Road_Rage_V2 has its own cash, CHAOS menu and ProcessReceipt. The add-on has the prep to replace them with one wallet, one shop and one ProcessReceipt:
-- `Config.Economy.Unified = false` keeps everything as it was. Turn it on only together with the host script edits.
+- `Config.Economy.Unified = false` keeps everything as it was. The host scripts in `host/` already read the switch, so turning it on is the only step (see `docs/ECONOMY_MERGE_HOST_EDITS.md`).
 - The host's `ServerScriptService.RoadRage` uses `ServerScriptService.RoadRageServer.HostBridge` for cash and cars and registers its `destroyCar` with `HostBridge.registerHost`.
 - Each player's `RoadRageV1` save is added to their add-on profile once (1:1, `LegacyCashRate`). It's only read, never written, so turning `Unified` off rolls back to pre-merge balances.
-- Robux cash packs move to `Config.Economy.CashPacks`. The purchase id is saved inside the profile with the new balance, and `PurchaseGranted` is returned only after that save succeeds. Set `OwnProcessReceipt = true` and delete the host's handler.
+- Robux cash packs move to `Config.Economy.CashPacks`. The purchase id is saved inside the profile with the new balance, and `PurchaseGranted` is returned only after that save succeeds. With the switch on, the host script stops installing its `ProcessReceipt` and the add-on owns it. With it off, the host handler forwards every non-cash-pack product to `SabotageService.processReceipt`.
 
 ## Game passes to add next (not built yet)
 

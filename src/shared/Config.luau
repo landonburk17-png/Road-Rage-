@@ -492,7 +492,8 @@ Config.Economy = {
 	--   * old RoadRageV1 saves are migrated once per player (read-only, so rollback is safe)
 	--   * the ported CHAOS items (EMP, Launch, Explode, Nuke) appear in the shop
 	--   * the add-on's own wallet line hides (the host's top-right wallet shows the one balance)
-	-- Also set Config.Monetization.OwnProcessReceipt = true at the same time.
+	-- The host scripts in host/ already read this switch, and with it on the add-on owns
+	-- ProcessReceipt (OwnProcessReceipt can stay false). Fill CashPacks before turning it on.
 	Unified = false,
 	LegacyStoreName = "RoadRageV1", -- the host game's DataStore, keyed by tostring(UserId)
 	LegacyCashRate = 1, -- 1 old $ = this much merged cash
