@@ -134,7 +134,7 @@ function VehicleService.placeOnLane(player: Player, laneCFrame: CFrame, inPlace:
 end
 
 -- Seconds since the server last teleported this player's car (math.huge if never).
--- CommuteService uses it to tell our own teleports apart from an exploiter's.
+-- Lets anti-cheat checks tell our own teleports apart from an exploiter's.
 function VehicleService.secondsSinceTeleport(player: Player): number
 	local at = lastTeleport[player]
 	return if at then os.clock() - at else math.huge

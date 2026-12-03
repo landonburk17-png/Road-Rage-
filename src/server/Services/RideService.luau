@@ -25,14 +25,15 @@
 	Getting in: the party lobby's DRIVE TOGETHER (LobbyService.setRideHandler: members who picked
 	"Ride in <leader>'s car"), or a driver's invite to a friend / party member in the server.
 
-	Rewards: a small carpool drip (Config.Ride.PayPerTick, capped like jam buddy cash) while the car
+	Rewards: passengers aren't "in a car" for JamPayService, so they get a carpool drip of the same
+	size instead (Config.Ride.PayPerTick, capped at MaxCashPerMinute) while the car
 	moves in the jam with its driver at the wheel, for passengers the server saw playing lately
 	(honks, yelling, reactions), plus a small bonus for the driver. Playtime crates count session
 	time, so riding counts there with no extra code.
 
 	Not a way out: someone already in the jam can only hop into a car close by along the road
 	(Config.Ride.InviteMaxGap, no paid obstacle between), never right after being sabotaged or while
-	someone holds revenge on them, and never mid-commute.
+	someone holds revenge on them.
 
 	Pillars: 2 (your frenemies are in your back seat), 3 (the whole car fills one rage meter),
 	4 (four friends screaming as one car hits RAGE MODE), 5 (honks, reactions and quick chat
@@ -84,7 +85,6 @@ local actionLimit = RateLimiter.new(4, 1)
 
 local RideEvent = Remotes.event("RideEvent")
 local Lobby = nil -- LobbyService (the party lobby), if this place has it
-local Commute = nil -- CommuteService, if this place still has the commute race
 local warnedUnsupported = false
 
 local function toast(player: Player, text: string)
@@ -391,12 +391,6 @@ local function whyNot(driver: Player, passenger: Player): string?
 	end
 	if not VehicleService.getVehicle(passenger) then
 		return "🚗 " .. passenger.DisplayName .. " needs to be in their own car first"
-	end
-	if Commute and Commute.getRunInfo then
-		local ok, info = pcall(Commute.getRunInfo, passenger)
-		if ok and typeof(info) == "table" and info.state ~= nil and info.state ~= "none" then
-			return "🚗 Finish the commute first"
-		end
 	end
 	if SabotageService.isInTheLine(passenger, RC.SabotageLockSeconds) then
 		return "🚗 " .. passenger.DisplayName .. " can't hop in with sabotage flying at them"
@@ -835,13 +829,6 @@ function RideService.start()
 	end
 	Remotes.event("RideAction").OnServerEvent:Connect(onAction)
 
-	local commuteModule = script.Parent:FindFirstChild("CommuteService")
-	if commuteModule then
-		local ok, module = pcall(require, commuteModule)
-		if ok and typeof(module) == "table" then
-			Commute = module
-		end
-	end
 	RageService.PassengerActive.Event:Connect(function(passenger: Player)
 		lastActive[passenger] = os.clock()
 	end)

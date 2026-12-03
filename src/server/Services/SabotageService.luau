@@ -24,7 +24,6 @@ local Config = require(Shared:WaitForChild("Config"))
 local LaneMath = require(Shared:WaitForChild("LaneMath"))
 local Remotes = require(Shared:WaitForChild("Remotes"))
 local RateLimiter = require(script.Parent.Parent:WaitForChild("Util"):WaitForChild("RateLimiter"))
-local CommuteService = require(script.Parent:WaitForChild("CommuteService"))
 local DataService = require(script.Parent:WaitForChild("DataService"))
 local RageService = require(script.Parent:WaitForChild("RageService"))
 local TrafficService = require(script.Parent:WaitForChild("TrafficService"))
@@ -109,6 +108,58 @@ local function setCooldown(player: Player, item)
 	cooldowns[player][item.id] = os.clock() + item.cooldown
 end
 
+-- Drivers in the jam, furthest along first: { { player, road, s } }. Measured along the jam road
+-- (TrafficService.jamSpot: every lane of a road shares one distance axis, and a ramp lane beside the
+-- jam counts as the spot level with it), never by world position, because roads curve and cross.
+-- This is what "Leader / Ahead / Behind" targeting means now that there's no commute race.
+local function jamOrder()
+	local list = {}
+	for _, player in Players:GetPlayers() do
+		local road, s = TrafficService.jamSpot(TrafficService.getTrack(player))
+		if road and s then
+			table.insert(list, { player = player, road = road, s = s })
+		end
+	end
+	table.sort(list, function(a, b)
+		return a.s > b.s
+	end)
+	return list
+end
+
+-- The driver furthest along the jam (not `exclude`).
+local function jamLeader(exclude: Player?): Player?
+	for _, entry in jamOrder() do
+		if entry.player ~= exclude then
+			return entry.player
+		end
+	end
+	return nil
+end
+
+-- The nearest driver ahead of (direction 1) or behind (-1) `player` on the same jam road. A buyer who
+-- isn't in the jam gets the leader for "Ahead" and nobody for "Behind", as the old race standings did.
+local function jamNeighbour(player: Player, direction: number): Player?
+	local list = jamOrder()
+	local mine = nil
+	for _, entry in list do
+		if entry.player == player then
+			mine = entry
+			break
+		end
+	end
+	if not mine then
+		return if direction > 0 then jamLeader(player) else nil
+	end
+	local best, bestGap = nil, math.huge
+	for _, entry in list do
+		local gap = (entry.s - mine.s) * direction
+		if entry.player ~= player and entry.road == mine.road and gap >= 0 and gap < bestGap then
+			best, bestGap = entry.player, gap
+		end
+	end
+	return best
+end
+
 local function anyOtherDriver(buyer: Player): Player?
 	local options = {}
 	for _, other in Players:GetPlayers() do
@@ -170,11 +221,11 @@ local function resolveTarget(buyer: Player, target: any): Player?
 		end
 		return Players:GetPlayerByUserId(target)
 	elseif target == "Leader" then
-		return CommuteService.getLeader(buyer) or anyOtherDriver(buyer)
+		return jamLeader(buyer) or anyOtherDriver(buyer)
 	elseif target == "Ahead" then
-		return CommuteService.getAhead(buyer) or anyOtherDriver(buyer)
+		return jamNeighbour(buyer, 1) or anyOtherDriver(buyer)
 	elseif target == "Behind" then
-		return CommuteService.getBehind(buyer) or anyOtherDriver(buyer)
+		return jamNeighbour(buyer, -1) or anyOtherDriver(buyer)
 	end
 	return nil
 end
@@ -346,15 +397,14 @@ function Effects.rushHour(item, _buyer: Player): boolean
 end
 
 function Effects.train(item, buyer: Player): boolean
-	local leader = CommuteService.getLeader(nil)
-	local subject = leader or buyer
-	local track = TrafficService.getTrack(subject)
-	if not track then
+	-- Ahead of whoever is furthest along the jam. If that's the buyer, it drops behind them instead.
+	local subject = jamLeader(nil) or buyer
+	local road, jamS = TrafficService.jamSpot(TrafficService.getTrack(subject))
+	if not road or not jamS then
 		return false
 	end
-	-- If the buyer is leading, the train drops behind them and blocks the chasers.
-	local s = if subject == buyer then track.s - 140 else track.s + item.params.ahead
-	return TrafficService.addTrainCrossing(track.road, s, item.params.duration)
+	local s = if subject == buyer then jamS - 140 else jamS + item.params.ahead
+	return TrafficService.addTrainCrossing(road, s, item.params.duration)
 end
 
 -- Ported CHAOS: blows up the victim's car through the host game's own destroyCar.
@@ -452,7 +502,6 @@ local function execute(buyer: Player, item, target: Player?): (boolean, string)
 		markIncoming(target, now)
 		RageService.add(target, Config.Rage.FromSabotaged, "sabotaged")
 		revenge[target] = { attackerUserId = buyer.UserId, attackerName = buyer.DisplayName, untilTime = now + SC.RevengeWindow }
-		CommuteService.creditSabotage(buyer)
 		DataService.bump(buyer, "sabotagesLanded")
 		DataService.bump(target, "timesSabotaged")
 		Effect:FireClient(target, "Sabotaged", { from = buyer.DisplayName, item = item.name, emoji = item.emoji })
@@ -505,7 +554,7 @@ local function onBuy(player: Player, itemId: any, rawTarget: any, payWith: any)
 			return { ok = false, message = "Robux only" }
 		end
 		if not DataService.spendCash(player, item.cashPrice) then
-			return { ok = false, message = "Not enough cash - finish commutes to earn more" }
+			return { ok = false, message = "Not enough cash - jam pay adds more every minute you play" }
 		end
 		local done, message = execute(player, item, target)
 		if not done then

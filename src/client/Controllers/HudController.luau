@@ -121,6 +121,13 @@ function Hud.feed(text: string, color: Color3?)
 	end)
 end
 
+-- JamController hides the feed on phones while the neighbours panel is open (they share the top).
+function Hud.setFeedHidden(hidden: boolean)
+	if refs.feed then
+		refs.feed.Visible = not hidden
+	end
+end
+
 -- 0..1 loudness from VoiceRageController; the thin yellow bar beside the RAGE button.
 function Hud.setMic(fraction: number)
 	if refs.mic then
@@ -136,16 +143,10 @@ end
 local L = UI.Hud
 local RAGE_IDLE = UI.darken(C.Rage, 0.62)
 
--- The host game's wallet balance arrives on its own remote ("state", cash, ...). We only read it,
--- so the one money pill can show both balances and the host hides its separate wallet.
-local function hostRemote(): RemoteEvent?
-	local name = Config.Integration.HornRemoteName -- the host's one RemoteEvent
-	if name == "" then
-		return nil
-	end
-	local remote = ReplicatedStorage:WaitForChild(name, 10)
-	return if remote and remote:IsA("RemoteEvent") then remote else nil
-end
+-- The host game's script copies its cash balance into this attribute on the local player (it
+-- never leaves this client), so the one money pill can show both balances and the host can hide
+-- its separate wallet. Reading an attribute has no timing race: it is there whenever we look.
+local HOST_CASH = "RoadRageHostCash"
 
 local function walletLabel(order: number, color: Color3, parent: Instance): TextLabel
 	return UI.label({
@@ -190,16 +191,16 @@ local function build()
 	refs.inventory.Font = UI.BodyFont
 	refs.inventory.Visible = true
 
-	-- Kill feed (top right).
+	-- Kill feed (top centre, under the banner slot).
 	refs.feed = UI.new("Frame", {
 		Name = "Feed",
-		AnchorPoint = Vector2.new(1, 0),
+		AnchorPoint = Vector2.new(0.5, 0),
 		Position = L.feed.position,
 		Size = UDim2.fromOffset(L.feed.width, L.feed.entries * 30),
 		BackgroundTransparency = 1,
 		Parent = root,
 	}, {
-		UI.list(Enum.FillDirection.Vertical, 4, { HorizontalAlignment = Enum.HorizontalAlignment.Right }),
+		UI.list(Enum.FillDirection.Vertical, 4, { HorizontalAlignment = Enum.HorizontalAlignment.Center }),
 	})
 
 	-- Banner, toast and the revenge button.
@@ -413,24 +414,33 @@ local FEED_COLORS = {
 function Hud.start(ctx)
 	controllers = ctx
 	build()
+	-- The host game's notices ("HONK!", "<name> honked!", purchases) show as our toasts, so the
+	-- screen has one place for short messages. Its script fires this event instead of its own box:
+	--   Players.LocalPlayer:FindFirstChild("RoadRageToast"):Fire(text)
+	local toastEvent = Instance.new("BindableEvent")
+	toastEvent.Name = "RoadRageToast"
+	toastEvent.Event:Connect(function(text)
+		if typeof(text) == "string" then
+			Hud.toast(text)
+		end
+	end)
+	toastEvent.Parent = player
 
 	Remotes.event("State").OnClientEvent:Connect(function(state)
 		Hud.state = state
 		refresh()
 	end)
 
-	-- Host cash for the money pill (read only).
-	task.spawn(function()
-		local remote = hostRemote()
-		if remote then
-			remote.OnClientEvent:Connect(function(action, cash)
-				if action == "state" and typeof(cash) == "number" and refs.hostCash then
-					refs.hostCash.Text = formatCash(cash)
-					refs.hostCash.Visible = true
-				end
-			end)
+	-- Host cash for the money pill.
+	local function showHostCash()
+		local cash = player:GetAttribute(HOST_CASH)
+		refs.hostCash.Visible = typeof(cash) == "number"
+		if typeof(cash) == "number" then
+			refs.hostCash.Text = formatCash(cash)
 		end
-	end)
+	end
+	player:GetAttributeChangedSignal(HOST_CASH):Connect(showHostCash)
+	showHostCash()
 
 	Remotes.event("Announce").OnClientEvent:Connect(function(message)
 		Hud.feed(message.text, FEED_COLORS[message.kind])

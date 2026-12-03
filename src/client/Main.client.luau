@@ -16,6 +16,7 @@ local ORDER = {
 	"RideController",
 	"JamController",
 	"AutoDriveController",
+	"LobbyController",
 }
 
 local loaded = {}

@@ -640,8 +640,8 @@ end
 -- and the host game's script share one screen, so they all ask here instead of guessing where
 -- the others put things. Computer layout first, phone layout (UI.isTouch) second:
 --
---   wallet + menu bar (left)      banners (top centre)           feed (top right)
---                                                                 neighbours panel (right)
+--   wallet + menu bar (left)      banners, then the feed         👥 button, its panel below
+--                                 (top centre)                   (top right)
 --   steering (phones)             speed pill + AUTO (bottom)      CHAT / AWAY / HONK around RAGE
 --                                                                 gas + brake under them (phones)
 local function buildLayout()
@@ -657,42 +657,53 @@ local function buildLayout()
 	local diagonal = radius * math.sqrt(0.5)
 	local centre = Vector2.new(0.5, 0.5)
 	local clusterLeft = cx - radius - small / 2 -- left edge of HONK
-	local clusterTop = cy - radius - small / 2 -- top edge of AWAY
 	return {
 		margin = margin,
 		rage = { size = big, anchor = centre, position = UDim2.new(1, cx, 1, cy) },
 		honk = { size = small, anchor = centre, position = UDim2.new(1, cx - radius, 1, cy) },
 		away = { size = small, anchor = centre, position = UDim2.new(1, cx, 1, cy - radius) },
 		chat = { size = small, anchor = centre, position = UDim2.new(1, cx - diagonal, 1, cy - diagonal) },
-		-- Neighbours card and quick chat (same slot): above the cluster on computers, beside it on phones.
+		-- The 👥 button (top right) opens and closes the neighbours panel. The panel and quick chat share
+		-- one slot under the button: right below it on computers, and on phones just left of the
+		-- driving buttons (the right edge of a phone is theirs). Computers start open, phones closed.
+		people = {
+			size = if touch then Vector2.new(92, 34) else Vector2.new(108, 40),
+			anchor = Vector2.new(1, 0),
+			position = UDim2.new(1, -margin, 0, if touch then 8 else 12),
+		},
 		panel = if touch
-			then { width = 270, anchor = Vector2.new(1, 0), position = UDim2.new(1, clusterLeft - 12, 0, 104) }
-			else { width = 330, anchor = Vector2.new(1, 1), position = UDim2.new(1, -margin, 1, clusterTop - 14) },
+			then { width = 270, anchor = Vector2.new(1, 0), position = UDim2.new(1, clusterLeft - 12, 0, 50), startOpen = false }
+			else { width = 330, anchor = Vector2.new(1, 0), position = UDim2.new(1, -margin, 0, 12 + 40 + 8), startOpen = true },
 		wallet = { height = if touch then 34 else 40, position = UDim2.fromOffset(margin, if touch then 8 else 12) },
-		-- Top centre: the 🚨 fender bender banner or JOIN THE JAM, and the host game's notices under it.
+		-- Top centre: the 🚨 fender bender banner or JOIN THE JAM, with the kill feed under it. (The host
+		-- game's own notice box, used only without the add-on, sits at `notice`.)
 		top = UDim2.new(0.5, 0, 0, margin),
-		notice = if touch then 56 else 66,
-		feed = { position = UDim2.new(1, -margin, 0, if touch then 8 else 12), entries = if touch then 3 else 5, width = if touch then 280 else 400 },
+		notice = if touch then 48 else 66,
+		feed = { position = UDim2.new(0.5, 0, 0, if touch then 54 else 66), entries = if touch then 2 else 4, width = if touch then 300 else 440 },
 		menu = {
 			tile = if touch then 44 else 56,
 			columns = if touch then 2 else 1,
+			handle = if touch then Vector2.new(30, 40) else Vector2.new(26, 48), -- the collapse tab
+			startOpen = not touch, -- phones start with the menu tucked away (screen space)
 			anchor = if touch then Vector2.new(0, 0) else Vector2.new(0, 0.5),
 			position = if touch then UDim2.fromOffset(margin, 50) else UDim2.new(0, margin, 0.5, 0),
 		},
 		-- Host game pieces: the speed pill (bottom centre), and on phones its pedals and steering.
 		speed = { size = if touch then Vector2.new(210, 48) else Vector2.new(250, 56), anchor = Vector2.new(0.5, 1), position = UDim2.new(0.5, 0, 1, -margin) },
+		-- Phones: AUTO sits just above the steering buttons, so the neighbours panel and quick chat have
+		-- the right side down to the speed pill to themselves.
 		auto = if touch
-			then { size = Vector2.new(130, 34), anchor = Vector2.new(0.5, 1), position = UDim2.new(0.5, 0, 1, -(margin + 48 + 8)) }
+			then { size = Vector2.new(130, 34), anchor = Vector2.new(0, 1), position = UDim2.new(0, margin, 1, -(margin + 80 + 10)) }
 			else { size = Vector2.new(124, 44), anchor = Vector2.new(0, 1), position = UDim2.new(0.5, 125 + 10, 1, -(margin + 6)) },
 		gas = { size = Vector2.new(76, pedalHeight), anchor = Vector2.new(1, 1), position = UDim2.new(1, -margin, 1, -margin) },
 		brake = { size = Vector2.new(72, 72), anchor = Vector2.new(1, 1), position = UDim2.new(1, -(margin + 76 + 10), 1, -margin) },
 		left = { size = Vector2.new(80, 80), anchor = Vector2.new(0, 1), position = UDim2.new(0, margin, 1, -margin) },
 		right = { size = Vector2.new(80, 80), anchor = Vector2.new(0, 1), position = UDim2.new(0, margin + 80 + 12, 1, -margin) },
-		-- Toasts above the speed pill. The revenge pill above the toasts on computers, and on phones in
-		-- the free space between the menu and the steering buttons.
-		toast = UDim2.new(0.5, 0, 1, if touch then -(margin + 48 + 8 + 34 + 10) else -(margin + 56 + 14)),
+		-- Toasts above the speed pill. The revenge pill above the toasts on computers, and on phones
+		-- under the menu (its two columns end at y 206), clear of the toasts.
+		toast = UDim2.new(0.5, 0, 1, if touch then -(margin + 48 + 10) else -(margin + 56 + 14)),
 		revenge = if touch
-			then { anchor = Vector2.new(0, 1), position = UDim2.new(0, margin, 1, -(margin + 80 + 14)) }
+			then { anchor = Vector2.new(0, 0), position = UDim2.fromOffset(margin, 214) }
 			else { anchor = Vector2.new(0.5, 1), position = UDim2.new(0.5, 0, 1, -(margin + 56 + 14 + 44 + 10)) },
 	}
 end

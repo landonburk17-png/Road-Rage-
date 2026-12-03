@@ -1,5 +1,5 @@
 --[[
-	DataService: player save data (cash, tokens, shields, stats) and the best-commute leaderboard.
+	DataService: player save data (cash, tokens, shields, stats).
 
 	When Config.Economy.Unified is on this is also the game's ONE wallet: the host game
 	(Road_Rage_V2) reads and spends cash and car ownership through HostBridge, and each player's
@@ -21,7 +21,6 @@ local Config = require(Shared:WaitForChild("Config"))
 local Remotes = require(Shared:WaitForChild("Remotes"))
 
 local STORE_NAME = "RoadRage_Player_v1"
-local BOARD_NAME = "RoadRage_BestCommute_v1"
 local AUTOSAVE_SECONDS = 120
 local EC = Config.Economy
 
@@ -37,9 +36,6 @@ DataService.CashChanged = cashChanged.Event
 
 local storeOk, store = pcall(function()
 	return DataStoreService:GetDataStore(STORE_NAME)
-end)
-local boardOk, board = pcall(function()
-	return DataStoreService:GetOrderedDataStore(BOARD_NAME)
 end)
 local legacyOk, legacyStore = false, nil
 if EC.Unified then
@@ -60,8 +56,7 @@ local function defaultProfile()
 		cash = Config.Sabotage.StartingCash,
 		shields = Config.Sabotage.StartingShields,
 		tokens = table.clone(Config.Sabotage.StartingTokens),
-		bestCommute = nil,
-		commutes = 0,
+		jamMinutes = 0, -- minutes of jam pay earned (Config.JamPay)
 		sabotagesLanded = 0,
 		timesSabotaged = 0,
 		lastDaily = 0,
@@ -85,14 +80,12 @@ local function reconcile(saved)
 	if type(saved) ~= "table" then
 		return profile
 	end
-	-- Keys this version doesn't know (e.g. written by a newer server) are kept as they are.
+	-- Keys this version doesn't know (written by a newer server, or retired ones such as the old
+	-- commute race's bestCommute / commutes) are kept as they are.
 	for key, value in saved do
-		if profile[key] == nil and key ~= "bestCommute" then
+		if profile[key] == nil then
 			profile[key] = value
 		end
-	end
-	if type(saved.bestCommute) == "number" and saved.bestCommute == saved.bestCommute and saved.bestCommute > 0 then
-		profile.bestCommute = saved.bestCommute
 	end
 	for key, default in defaultProfile() do
 		local value = saved[key]
@@ -113,13 +106,6 @@ local function reconcile(saved)
 	return profile
 end
 
-function DataService.formatTime(seconds: number?): string
-	if not seconds then
-		return "--"
-	end
-	return string.format("%d:%04.1f", math.floor(seconds / 60), seconds % 60)
-end
-
 local function updateLeaderstats(player: Player)
 	local profile = profiles[player]
 	local stats = player:FindFirstChild("leaderstats")
@@ -130,10 +116,6 @@ local function updateLeaderstats(player: Player)
 	if cash and cash:IsA("IntValue") then
 		cash.Value = profile.cash
 	end
-	local best = stats:FindFirstChild("Best")
-	if best and best:IsA("StringValue") then
-		best.Value = DataService.formatTime(profile.bestCommute)
-	end
 end
 
 local function ensureLeaderstats(player: Player)
@@ -143,16 +125,11 @@ local function ensureLeaderstats(player: Player)
 		stats.Name = "leaderstats"
 		stats.Parent = player
 	end
-	-- If your game already shows "Cash" or "Best", ours are skipped rather than duplicated.
+	-- If your game already shows "Cash", ours is skipped rather than duplicated.
 	if not stats:FindFirstChild("Cash") then
 		local cash = Instance.new("IntValue")
 		cash.Name = "Cash"
 		cash.Parent = stats
-	end
-	if not stats:FindFirstChild("Best") then
-		local best = Instance.new("StringValue")
-		best.Name = "Best"
-		best.Parent = stats
 	end
 	updateLeaderstats(player)
 end
@@ -433,51 +410,6 @@ function DataService.bump(player: Player, stat: string)
 	if profile and type(profile[stat]) == "number" then
 		profile[stat] += 1
 	end
-end
-
--- Records a finished commute. Returns true if it's a personal best.
-function DataService.recordCommute(player: Player, seconds: number): boolean
-	local profile = profiles[player]
-	if not profile then
-		return false
-	end
-	profile.commutes += 1
-	if profile.bestCommute and seconds >= profile.bestCommute then
-		return false
-	end
-	profile.bestCommute = seconds
-	updateLeaderstats(player)
-	if boardOk and not unsaveable[player] then
-		task.spawn(function()
-			local ok, err = pcall(function()
-				board:SetAsync(keyFor(player), math.floor(seconds * 100))
-			end)
-			if not ok then
-				warn("[RoadRage] Leaderboard write failed: " .. tostring(err))
-			end
-		end)
-	end
-	return true
-end
-
--- Fastest commutes ever: { { userId = number, seconds = number } } (yields).
-function DataService.getTopCommutes(count: number)
-	local results = {}
-	if not boardOk then
-		return results
-	end
-	local ok, pages = pcall(function()
-		return board:GetSortedAsync(true, count)
-	end)
-	if ok then
-		for _, entry in pages:GetCurrentPage() do
-			local userId = tonumber(string.match(entry.key, "^u_(%d+)$"))
-			if userId then
-				table.insert(results, { userId = userId, seconds = entry.value / 100 })
-			end
-		end
-	end
-	return results
 end
 
 function DataService.saveAsync(player: Player)
