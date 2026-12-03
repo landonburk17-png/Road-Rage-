@@ -366,6 +366,10 @@ local function sendBack(player: Player, track, now: number, message: string?, ta
 		first, s = target.lane, target.s
 	elseif last and now - last.at < CITY.ReturnMemorySeconds then
 		first, s = last.lane, last.s
+		local run = sideRuns[player]
+		if run then
+			s = math.min(s, run.s) -- mid side run: never ahead of that allowance (their last spot may be)
+		end
 	elseif track then
 		local position = (LaneMath.sample(track.lane.path, track.s))
 		local best = math.huge
@@ -489,7 +493,8 @@ local function patrol()
 						road, s = TrafficService.jamSpotAt(root.Position)
 					end
 					if road then
-						checkRun(player, run, road, s, now, false, nil)
+						-- (With a pass from an open gate it only keeps counting: a jump at the gate isn't a skip.)
+						checkRun(player, run, road, s, now, passes[player] == true, nil)
 					else
 						sideRuns[player] = nil
 					end
@@ -502,7 +507,8 @@ local function patrol()
 					-- Back in the jam from a side run: let go only once level with it (SideLaneRelease), so a
 					-- dash along the ramp lane and a swerve back in (or onto the shoulder and back), or a run
 					-- of them, keeps no gain. Meanwhile it moves at the pace of their own lane.
-					if freeToPass(player, run, now) then
+					-- In a pocket the walls bound how far they can go, and moving about in it is fine: let go.
+					if freeToPass(player, run, now) or TrafficService.getWall(player) == "pocket" then
 						sideRuns[player] = nil
 					else
 						checkRun(player, run, road, track.s, now, false, track, track.lane)
@@ -519,7 +525,10 @@ local function patrol()
 			elseif run and passes[player] and road.kind ~= "highway" then
 				-- Through an open gate, but their run stays until the ramp leaves the jam's side: swerving
 				-- back into the jam from the pass zone is still held to it.
-				if not TrafficService.jamSpot(track) then
+				local jamRoad, jamS = TrafficService.jamSpot(track)
+				if jamRoad then
+					checkRun(player, run, jamRoad, jamS, now, true, track) -- keeps counting, never sends back
+				else
 					sideRuns[player] = nil
 				end
 			elseif road.kind ~= "highway" and not passes[player] then
