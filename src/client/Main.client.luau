@@ -13,6 +13,8 @@ local ORDER = {
 	"InputController",
 	"VoiceRageController",
 	"TrafficVisualsController",
+	"WorldController",
+	"AmbientController",
 	"RideController",
 	"JamController",
 	"AutoDriveController",

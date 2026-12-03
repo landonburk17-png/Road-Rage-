@@ -18,6 +18,7 @@ local ORDER = {
 	"DataService",
 	"TrafficService",
 	"CityService",
+	"WorldService",
 	"RageService",
 	"SabotageService",
 	"JamService",
