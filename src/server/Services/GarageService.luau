@@ -169,7 +169,8 @@ local function has(s, id)
 	return s.owned[id] == true or s.pass[id] ~= nil
 end
 
--- The cars that count for sets, score and "own N cars": earned cars plus bought passes (not trials).
+-- The cars that count for score and "own N cars": earned cars plus bought passes (not trials).
+-- Sets skip passOnly cars (GarageLedger.completedSets).
 local function counted(s)
 	if next(s.pass) == nil then return s.owned end
 	local owned = table.clone(s.owned)

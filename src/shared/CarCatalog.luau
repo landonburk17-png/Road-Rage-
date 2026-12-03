@@ -6,6 +6,7 @@
 		price = N       overrides the dealership price for this car
 		passId = N      a game pass of this experience that also unlocks this one named car
 		passOnly = true an exclusive: only its game pass unlocks it. It is in no crate and has no price.
+		                Without a passId it is a candidate: drawn by the preview tool, left out of the game.
 	`cratePool(tier)` lists every car a crate can give with its exact odds; the book shows that list
 	before a crate is bought or opened, and the server rolls on the same list.
 
@@ -43,6 +44,13 @@ local sets: { Set } = {
 	{ id = "Street", label = "Street Legends" },
 	{ id = "Ragers", label = "Road Ragers" },
 	{ id = "Golden", label = "Golden Hour" },
+	-- The "more cars" expansion (2026-12-03)
+	{ id = "NightShift", label = "Night Shift" },
+	{ id = "Retro", label = "Retro Rides" },
+	{ id = "Neon", label = "Neon Nights" },
+	{ id = "Heavy", label = "Heavy Hitters" },
+	{ id = "Future", label = "Future Shock" },
+	{ id = "Showroom", label = "Showroom Exclusives" },
 }
 
 -- width, length and height are filled in from the blueprint below.
@@ -106,6 +114,86 @@ local rows: { any } = {
 		color = rgb(255, 196, 50), accent = rgb(255, 255, 255) },
 	{ id = "GridlockKing", label = "Gridlock King", body = "Limo", set = "Golden", rarity = "Legendary", finish = "Gold", speed = 80, hp = 240,
 		color = rgb(255, 200, 60), accent = rgb(150, 60, 200) },
+	-- Night Shift: the city's working vehicles, sirens and all
+	{ id = "TrashTalk", label = "Trash Talk", body = "Garbage", set = "NightShift", rarity = "Common", speed = 60, hp = 220,
+		color = rgb(46, 140, 80), accent = rgb(235, 235, 225) },
+	{ id = "SpeedTrap", label = "Speed Trap", body = "Cruiser", set = "NightShift", rarity = "Uncommon", speed = 84, hp = 140,
+		color = rgb(20, 24, 38), accent = rgb(70, 140, 255) },
+	{ id = "SirenSong", label = "Siren Song", body = "Ambulance", set = "NightShift", rarity = "Uncommon", speed = 72, hp = 170,
+		color = rgb(220, 40, 40), accent = rgb(255, 200, 40) },
+	{ id = "SpinCycle", label = "Spin Cycle", body = "Mixer", set = "NightShift", rarity = "Rare", speed = 62, hp = 260,
+		color = rgb(245, 130, 30), accent = rgb(240, 240, 235) },
+	{ id = "Undercover", label = "Undercover", body = "Cruiser", set = "NightShift", rarity = "Rare", finish = "Matte", speed = 90, hp = 130,
+		color = rgb(30, 30, 34), accent = rgb(48, 50, 58) },
+	{ id = "HotSeat", label = "Hot Seat", body = "FireTruck", set = "NightShift", rarity = "Epic", speed = 70, hp = 280,
+		color = rgb(205, 30, 30), accent = rgb(255, 210, 60) },
+
+	-- Retro Rides
+	{ id = "BubbleTrouble", label = "Bubble Trouble", body = "Bubble", set = "Retro", rarity = "Common", speed = 70, hp = 80,
+		color = rgb(120, 200, 230), accent = rgb(250, 248, 240) },
+	{ id = "TriHard", label = "Tri-Hard", body = "Trike", set = "Retro", rarity = "Common", speed = 72, hp = 75,
+		color = rgb(250, 200, 60), accent = rgb(250, 248, 240) },
+	{ id = "PeaceWagon", label = "Peace Wagon", body = "Camper", set = "Retro", rarity = "Uncommon", speed = 66, hp = 150,
+		color = rgb(80, 170, 150), accent = rgb(255, 140, 60) },
+	{ id = "Tailfin", label = "Tailfin", body = "Finner", set = "Retro", rarity = "Rare", speed = 90, hp = 140,
+		color = rgb(250, 150, 170), accent = rgb(250, 245, 235) },
+	{ id = "SundayBest", label = "Sunday Best", body = "Roadster", set = "Retro", rarity = "Epic", finish = "Metallic", speed = 98, hp = 95,
+		color = rgb(20, 90, 60), accent = rgb(240, 230, 200) },
+	{ id = "Jukebox", label = "Jukebox", body = "Finner", set = "Retro", rarity = "Legendary", finish = "Pearl", speed = 96, hp = 150,
+		color = rgb(80, 220, 230), accent = rgb(255, 90, 170) },
+
+	-- Neon Nights: tuners
+	{ id = "Lunchbox", label = "Lunchbox", body = "Kei", set = "Neon", rarity = "Common", speed = 74, hp = 95,
+		color = rgb(240, 236, 220), accent = rgb(60, 200, 255) },
+	{ id = "Glowstick", label = "Glowstick", body = "Kei", set = "Neon", rarity = "Uncommon", finish = "Pearl", speed = 78, hp = 95,
+		color = rgb(170, 255, 90), accent = rgb(255, 60, 200) },
+	{ id = "Sideways", label = "Sideways", body = "Drift", set = "Neon", rarity = "Rare", speed = 99, hp = 100,
+		color = rgb(245, 245, 245), accent = rgb(255, 60, 90) },
+	{ id = "Afterburn", label = "Afterburn", body = "Drift", set = "Neon", rarity = "Epic", finish = "Metallic", speed = 102, hp = 100,
+		color = rgb(255, 110, 20), accent = rgb(30, 30, 36) },
+	{ id = "Overboost", label = "Overboost", body = "Widebody", set = "Neon", rarity = "Epic", speed = 103, hp = 110,
+		color = rgb(110, 40, 220), accent = rgb(60, 255, 200) },
+	{ id = "NeonGhost", label = "Neon Ghost", body = "Widebody", set = "Neon", rarity = "Legendary", finish = "Pearl", speed = 105, hp = 110,
+		color = rgb(240, 244, 255), accent = rgb(0, 230, 255) },
+
+	-- Heavy Hitters: slow, huge, nearly unbreakable
+	{ id = "HayFever", label = "Hay Fever", body = "Tractor", set = "Heavy", rarity = "Common", speed = 52, hp = 240,
+		color = rgb(70, 160, 120), accent = rgb(245, 235, 210) },
+	{ id = "DumpsterFire", label = "Dumpster Fire", body = "Dump", set = "Heavy", rarity = "Uncommon", speed = 64, hp = 280,
+		color = rgb(250, 190, 30), accent = rgb(70, 72, 80) },
+	{ id = "PiggyBank", label = "Piggy Bank", body = "Armored", set = "Heavy", rarity = "Rare", speed = 66, hp = 340,
+		color = rgb(70, 90, 80), accent = rgb(200, 170, 90) },
+	{ id = "SnowProblem", label = "Snow Problem", body = "Plow", set = "Heavy", rarity = "Rare", speed = 62, hp = 300,
+		color = rgb(250, 120, 20), accent = rgb(250, 250, 250) },
+	{ id = "SixPack", label = "Six Pack", body = "SixWheel", set = "Heavy", rarity = "Epic", finish = "Matte", speed = 80, hp = 300,
+		color = rgb(190, 170, 120), accent = rgb(40, 40, 44) },
+	{ id = "FortKnocks", label = "Fort Knocks", body = "Armored", set = "Heavy", rarity = "Legendary", finish = "Gold", speed = 72, hp = 400,
+		color = rgb(255, 200, 60), accent = rgb(40, 36, 30) },
+
+	-- Future Shock
+	{ id = "SmartPill", label = "Smart Pill", body = "Pod", set = "Future", rarity = "Common", speed = 76, hp = 90,
+		color = rgb(245, 245, 250), accent = rgb(60, 220, 180) },
+	{ id = "Static", label = "Static", body = "Pod", set = "Future", rarity = "Uncommon", finish = "Pearl", speed = 80, hp = 90,
+		color = rgb(60, 70, 230), accent = rgb(120, 255, 255) },
+	{ id = "FloatPool", label = "Float Pool", body = "Hover", set = "Future", rarity = "Rare", speed = 92, hp = 90,
+		color = rgb(240, 240, 248), accent = rgb(255, 90, 60) },
+	{ id = "ZeroHour", label = "Zero Hour", body = "Hover", set = "Future", rarity = "Epic", finish = "Metallic", speed = 98, hp = 95,
+		color = rgb(20, 22, 30), accent = rgb(255, 40, 120) },
+	{ id = "Voltage", label = "Voltage", body = "Hyper", set = "Future", rarity = "Epic", speed = 104, hp = 85,
+		color = rgb(250, 230, 40), accent = rgb(20, 20, 26) },
+	{ id = "Halo", label = "Halo", body = "Hyper", set = "Future", rarity = "Legendary", finish = "Pearl", speed = 105, hp = 90,
+		color = rgb(250, 250, 255), accent = rgb(255, 200, 60) },
+
+	-- Showroom Exclusives: game-pass candidates, faster than any crate car (Landon's call). They stay
+	-- out of the game until Landon picks them and a pass id is filled in (see the loop below).
+	{ id = "PhantomLane", label = "Phantom Lane", body = "Grand", set = "Showroom", rarity = "Legendary", finish = "Pearl", speed = 110, hp = 120,
+		color = rgb(18, 20, 28), accent = rgb(200, 160, 255), passOnly = true },
+	{ id = "Overlord", label = "Overlord", body = "LuxSuv", set = "Showroom", rarity = "Legendary", finish = "Metallic", speed = 108, hp = 240,
+		color = rgb(240, 240, 236), accent = rgb(200, 170, 100), passOnly = true },
+	{ id = "RedlineZero", label = "Redline Zero", body = "Track", set = "Showroom", rarity = "Legendary", speed = 112, hp = 95,
+		color = rgb(230, 30, 40), accent = rgb(255, 255, 255), passOnly = true },
+	{ id = "Umbra", label = "Umbra", body = "Hyper", set = "Showroom", rarity = "Legendary", finish = "Chrome", speed = 112, hp = 95,
+		color = rgb(210, 218, 230), accent = rgb(150, 80, 255), passOnly = true },
 }
 
 local enabled = Config.Collection.Enabled
@@ -117,6 +205,11 @@ for _, row in rows do
 	assert(not byId[row.id], "Duplicate garage car ID: " .. row.id)
 	assert(rarities[row.rarity], "Unknown rarity on garage car: " .. row.id)
 	row.width, row.length, row.height = blueprint.width, blueprint.length, blueprint.height
+	if row.passOnly and not (row.passId and row.passId > 0) then
+		-- A pass exclusive whose game pass doesn't exist yet: the preview tool draws it, the game
+		-- leaves it out (nothing could unlock it).
+		continue
+	end
 	if enabled then
 		row.minutes = nil -- playtime unlocks belong to the switched-off garage only
 		row.price = if row.passOnly then nil else row.price or Config.Collection.Dealership.Price[row.rarity]
@@ -129,9 +222,17 @@ for _, row in rows do
 	end
 end
 
+-- Only sets with at least one car in the game reach the book (Showroom waits for its first pass).
 local setById: { [string]: Set } = {}
+local liveSets: { Set } = {}
 for _, set in sets do
 	setById[set.id] = set
+	for _, car in cars do
+		if car.set == set.id then
+			table.insert(liveSets, set)
+			break
+		end
+	end
 end
 
 -- Collection score: what the plate over a car and the book's header show.
@@ -207,7 +308,7 @@ return {
 	order = cars,
 	cratePool = cratePool,
 	byId = byId,
-	sets = if enabled then sets else {},
+	sets = if enabled then liveSets else {},
 	setById = setById,
 	rarities = rarities,
 	score = score,

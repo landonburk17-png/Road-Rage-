@@ -206,7 +206,7 @@ function sedan(p) {
 		b.slab('Front bumper', d.bumper, d.w + 0.08, d.sill - 0.06, d.sill + 0.2, zf - 0.1, zf + 0.42)
 		b.slab('Rear bumper', d.bumper, d.w + 0.08, d.sill - 0.06, d.sill + 0.2, zr - 0.42, zr + 0.1)
 	}
-	tailLamps(b, side - 0.72, lampY, zr - (d.tail === 'chamfer' ? 0.03 : 0.0), d.tailW, d.tailH)
+	if (d.tailLamps !== false) tailLamps(b, side - 0.72, lampY, zr - (d.tail === 'chamfer' ? 0.03 : 0.0), d.tailW, d.tailH)
 	b.slab('Number plate', 'white', 1.0, d.sill + 0.26, d.sill + 0.56, zr - 0.02, zr + 0.06)
 	b.tube('Exhaust', 'chrome', 0.4, 0.2, [side - 1.15, d.sill - 0.02, zr - 0.05], 'z')
 	b.d = d
@@ -840,6 +840,13 @@ const designs = {
 	Pickup: pickup, Offroad: offroad, Monster: monster, Tow: tow,
 	Buggy: buggy, Hotrod: () => hotrod(), Rocket: () => hotrod({ rocket: true }),
 	Super: supercar,
+}
+
+// More bodies live in designs-expansion.js; it gets the shared builders so they stay in one place.
+const expansion = require('./designs-expansion')({ Body, axle, sedan, van, truck, pillar, headlamps, tailLamps, GROUND })
+for (const name of Object.keys(expansion)) {
+	if (designs[name]) throw new Error('Body name used twice: ' + name)
+	designs[name] = expansion[name]
 }
 
 function buildAll() {
