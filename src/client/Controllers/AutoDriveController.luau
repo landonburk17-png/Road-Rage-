@@ -77,15 +77,12 @@ local function refresh()
 	if not state then
 		return
 	end
-	local key = if isTouch then "" else "  [" .. AC.Key.Name .. "]"
 	if state.on then
 		local left = state.left or 0
-		local clock = string.format("%d:%02d", left // 60, left % 60)
-		local how = if isTouch then "drive to take over" else "steer or brake to take over"
-		pill.Text = "🚗 AUTO DRIVE ON  " .. clock .. "\n" .. how
+		pill.Text = string.format("🚗 AUTO %d:%02d", left // 60, left % 60)
 		pill.BackgroundColor3 = UI.darken(C.Cash, 0.35)
 	else
-		pill.Text = "🚗 AUTO DRIVE" .. key
+		pill.Text = "🚗 AUTO"
 		pill.BackgroundColor3 = C.PanelLight
 	end
 end
@@ -98,22 +95,36 @@ local function build()
 		Parent = player:WaitForChild("PlayerGui"),
 	})
 	local root = UI.canvas(gui)
-	-- Above the host's dock (360 x 54 at 72 px from the bottom) and below our toast line.
+	-- Beside the host's speed pill on computers, just above it on phones (UI.Hud.auto).
+	local slot = UI.Hud.auto
 	local button = UI.button({
 		Name = "AutoDrive",
 		Text = "",
-		AnchorPoint = Vector2.new(0.5, 1),
-		Position = UDim2.new(0.5, 0, 1, -80),
-		Size = UDim2.fromOffset(if isTouch then 240 else 230, 42),
+		AnchorPoint = slot.anchor,
+		Position = slot.position,
+		Size = UDim2.fromOffset(slot.size.X, slot.size.Y),
 		BackgroundColor3 = C.PanelLight,
 		TextScaled = false,
-		TextSize = 15,
-		TextWrapped = true,
+		TextSize = if isTouch then 15 else 17,
+		TextXAlignment = if isTouch then Enum.TextXAlignment.Center else Enum.TextXAlignment.Left,
 		Font = UI.Font,
 		Visible = false,
 		Parent = root,
 	})
 	button:FindFirstChildOfClass("UICorner").CornerRadius = UDim.new(1, 0)
+	if not isTouch then
+		UI.new("UIPadding", { PaddingLeft = UDim.new(0, 14), Parent = button })
+		UI.chip({
+			Text = AC.Key.Name,
+			AnchorPoint = Vector2.new(1, 0.5),
+			Position = UDim2.new(1, -10, 0.5, 0),
+			BackgroundColor3 = C.Ink,
+			BackgroundTransparency = 0.05,
+			TextColor3 = C.Accent,
+			TextSize = 11,
+			Parent = button,
+		})
+	end
 	button.Activated:Connect(AutoDrive.toggle)
 	pill = button
 end

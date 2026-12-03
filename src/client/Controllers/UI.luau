@@ -482,6 +482,77 @@ function UI.actionButton(opts: { [string]: any }): ActionButton
 	return action :: any
 end
 
+-- Square menu tile (the left menu bar): an action button with rounded-square corners, so menus
+-- read differently from the round driving buttons.
+function UI.tile(opts: { [string]: any }): ActionButton
+	local action = UI.actionButton(opts)
+	action.button:FindFirstChildOfClass("UICorner").CornerRadius = UDim.new(0, UI.Radius.M)
+	local stroke = action.button:FindFirstChildOfClass("UIStroke")
+	if stroke then
+		stroke.Thickness = 2
+	end
+	return action
+end
+
+-- Turns an existing text button (one the host game's script made) into a menu tile in place:
+-- its click handler stays, it gets an icon, a caption and (on keyboards) a key chip.
+function UI.dressTile(button: TextButton, size: number, icon: string, caption: string, key: string?)
+	button.Text = ""
+	button.Size = UDim2.fromOffset(size, size)
+	local corner = button:FindFirstChildOfClass("UICorner") or UI.corner()
+	corner.CornerRadius = UDim.new(0, UI.Radius.M)
+	corner.Parent = button
+	UI.label({
+		Name = "Icon",
+		Text = icon,
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0.1, 0),
+		Size = UDim2.fromScale(0.6, 0.5),
+		Parent = button,
+	})
+	local label = UI.label({
+		Name = "Caption",
+		Text = caption,
+		AnchorPoint = Vector2.new(0.5, 1),
+		Position = UDim2.new(0.5, 0, 0.92, 0),
+		Size = UDim2.fromScale(0.92, 0.24),
+		Parent = button,
+	})
+	UI.textStroke(label, 1.5, 0.35)
+	if key and not UI.isTouch then
+		UI.chip({
+			Name = "Key",
+			Text = key,
+			AnchorPoint = Vector2.new(1, 0),
+			Position = UDim2.new(1, 4, 0, -4),
+			BackgroundColor3 = UI.Colors.Ink,
+			BackgroundTransparency = 0.05,
+			TextColor3 = UI.Colors.Accent,
+			TextSize = 11,
+			ZIndex = 3,
+			Parent = button,
+		})
+	end
+end
+
+-- Liquid fill for a round button: the bottom `fraction` of a full-size overlay is opaque, the rest
+-- see-through. Done with a UIGradient (not a clipped child frame), because Roblox clips children to
+-- a frame's rectangle, not to its rounded corners.
+function UI.fillSequence(fraction: number): NumberSequence
+	local f = math.clamp(fraction, 0, 1)
+	if f <= 0.001 then
+		return NumberSequence.new(1)
+	elseif f >= 0.999 then
+		return NumberSequence.new(0)
+	end
+	return NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0),
+		NumberSequenceKeypoint.new(f, 0),
+		NumberSequenceKeypoint.new(math.min(f + 0.002, 0.999), 1),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+end
+
 -- Progress bar: a dark track with a shaded fill. Returns track, fill.
 function UI.bar(props: { [string]: any }, fillColor: Color3?): (Frame, Frame)
 	local merged = {
@@ -561,6 +632,69 @@ function UI.canvas(screenGui: LayerCollector, name: string?): Frame
 end
 
 -- Dims everything behind a modal; clicks on it call `onClick` (usually close).
+--------------------------------------------------------------------------------------------------
+-- HUD layout
+--------------------------------------------------------------------------------------------------
+
+-- Where each piece of the driving HUD sits, in design pixels on a UI.canvas. Three controllers
+-- and the host game's script share one screen, so they all ask here instead of guessing where
+-- the others put things. Computer layout first, phone layout (UI.isTouch) second:
+--
+--   wallet + menu bar (left)      commute pill (top centre)      feed (top right)
+--                                                                 neighbours panel (right)
+--   steering (phones)             speed pill + AUTO (bottom)      CHAT / AWAY / HONK around RAGE
+--                                                                 gas + brake under them (phones)
+local function buildLayout()
+	local touch = UI.isTouch
+	local margin = if touch then 12 else 16
+	local big = if touch then 84 else 96 -- RAGE
+	local small = if touch then 66 else 72 -- HONK, AWAY, CHAT
+	local radius = if touch then 92 else 104 -- centre of RAGE to the centre of the others
+	local pedalHeight = 100
+	local cx = -(margin + big / 2)
+	-- Phones: the gas and brake pedals take the bottom-right corner, so the cluster sits above them.
+	local cy = if touch then -(margin + pedalHeight + 14 + big / 2) else -(margin + big / 2)
+	local diagonal = radius * math.sqrt(0.5)
+	local centre = Vector2.new(0.5, 0.5)
+	local clusterLeft = cx - radius - small / 2 -- left edge of HONK
+	local clusterTop = cy - radius - small / 2 -- top edge of AWAY
+	return {
+		margin = margin,
+		rage = { size = big, anchor = centre, position = UDim2.new(1, cx, 1, cy) },
+		honk = { size = small, anchor = centre, position = UDim2.new(1, cx - radius, 1, cy) },
+		away = { size = small, anchor = centre, position = UDim2.new(1, cx, 1, cy - radius) },
+		chat = { size = small, anchor = centre, position = UDim2.new(1, cx - diagonal, 1, cy - diagonal) },
+		-- Neighbours card and quick chat (same slot): above the cluster on computers, beside it on phones.
+		panel = if touch
+			then { width = 270, anchor = Vector2.new(1, 0), position = UDim2.new(1, clusterLeft - 12, 0, 104) }
+			else { width = 330, anchor = Vector2.new(1, 1), position = UDim2.new(1, -margin, 1, clusterTop - 14) },
+		wallet = { height = if touch then 34 else 40, position = UDim2.fromOffset(margin, if touch then 8 else 12) },
+		commute = {
+			size = if touch then Vector2.new(250, 46) else Vector2.new(340, 56),
+			position = UDim2.new(0.5, 0, 0, if touch then 8 else 12),
+		},
+		feed = { position = UDim2.new(1, -margin, 0, if touch then 8 else 12), entries = if touch then 3 else 5, width = if touch then 280 else 400 },
+		menu = {
+			tile = if touch then 44 else 56,
+			anchor = if touch then Vector2.new(0, 0) else Vector2.new(0, 0.5),
+			position = if touch then UDim2.fromOffset(margin, 50) else UDim2.new(0, margin, 0.5, 0),
+		},
+		-- Host game pieces: the speed pill (bottom centre), and on phones its pedals and steering.
+		speed = { size = if touch then Vector2.new(210, 48) else Vector2.new(250, 56), anchor = Vector2.new(0.5, 1), position = UDim2.new(0.5, 0, 1, -margin) },
+		auto = if touch
+			then { size = Vector2.new(130, 34), anchor = Vector2.new(0.5, 1), position = UDim2.new(0.5, 0, 1, -(margin + 48 + 8)) }
+			else { size = Vector2.new(124, 44), anchor = Vector2.new(0, 1), position = UDim2.new(0.5, 125 + 10, 1, -(margin + 6)) },
+		gas = { size = Vector2.new(76, pedalHeight), anchor = Vector2.new(1, 1), position = UDim2.new(1, -margin, 1, -margin) },
+		brake = { size = Vector2.new(72, 72), anchor = Vector2.new(1, 1), position = UDim2.new(1, -(margin + 76 + 10), 1, -margin) },
+		left = { size = Vector2.new(80, 80), anchor = Vector2.new(0, 1), position = UDim2.new(0, margin, 1, -margin) },
+		right = { size = Vector2.new(80, 80), anchor = Vector2.new(0, 1), position = UDim2.new(0, margin + 80 + 12, 1, -margin) },
+		-- Toasts and the revenge pill: above the speed pill on computers, under the commute pill on phones.
+		toast = UDim2.new(0.5, 0, 1, if touch then -(margin + 48 + 8 + 34 + 10) else -(margin + 56 + 14)),
+		revenge = if touch then UDim2.new(0.5, 0, 0, 60) else UDim2.new(0.5, 0, 1, -(margin + 56 + 14 + 44 + 10)),
+	}
+end
+UI.Hud = buildLayout()
+
 function UI.backdrop(parent: Instance, onClick: (() -> ())?): TextButton
 	local backdrop = UI.new("TextButton", {
 		Name = "Backdrop",

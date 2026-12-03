@@ -16,12 +16,27 @@ local Input = {}
 local controllers = nil
 local lastHonk = 0
 
+-- The host game's one RemoteEvent, when its horn is wired to ours (Config.Integration).
+local function hostHornRemote(): RemoteEvent?
+	local name = Config.Integration.HornRemoteName
+	local remote = if name ~= "" then ReplicatedStorage:FindFirstChild(name) else nil
+	return if remote and remote:IsA("RemoteEvent") then remote else nil
+end
+
 function Input.honk()
 	if os.clock() - lastHonk < 0.22 then
 		return
 	end
 	lastHonk = os.clock()
-	Remotes.event("Honk"):FireServer()
+	-- With Road_Rage_V2's horn present, the HONK button blows that horn: everyone nearby hears it
+	-- and sees "<name> honked!", and RageService counts it as one of our honks too. So phones need
+	-- only one HONK button, and it does everything H does on a keyboard.
+	local hostRemote = hostHornRemote()
+	if hostRemote then
+		hostRemote:FireServer(Config.Integration.HornAction)
+	else
+		Remotes.event("Honk"):FireServer()
+	end
 end
 
 function Input.rage()
@@ -36,8 +51,7 @@ end
 -- Road_Rage_V2 binds H to its own horn, and RageService already turns that horn into one of our
 -- honks (Config.Integration). Handling H here too would count every press twice.
 local function hostHornOwnsKey(): boolean
-	local name = Config.Integration.HornRemoteName
-	return name ~= "" and Config.Controls.Honk == Enum.KeyCode.H and ReplicatedStorage:FindFirstChild(name) ~= nil
+	return Config.Controls.Honk == Enum.KeyCode.H and hostHornRemote() ~= nil
 end
 
 function Input.start(ctx)

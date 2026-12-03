@@ -116,10 +116,10 @@ remote.OnClientEvent:Connect(function(action,a,b,c,d,progress)
  elseif action=='horn' then local q=Players:GetPlayerByUserId(a);local m=q and getCar(q);local ownCar=getCar(p);if m and ownCar and q~=p and (m.PrimaryPart.Position-ownCar.PrimaryPart.Position).Magnitude<100 then flash(q.DisplayName..' honked!') end end
 end)
 local keys={};local function drive(action,state) keys[action]=state==Enum.UserInputState.Begin or state==Enum.UserInputState.Change;return Enum.ContextActionResult.Sink end
-for _,entry in ipairs({{'Forward',Enum.KeyCode.W,Enum.KeyCode.Up},{'Back',Enum.KeyCode.S,Enum.KeyCode.Down},{'Left',Enum.KeyCode.A,Enum.KeyCode.Left},{'Right',Enum.KeyCode.D,Enum.KeyCode.Right}}) do CAS:BindActionAtPriority(entry[1],drive,true,3000,entry[2],entry[3]);CAS:SetTitle(entry[1],entry[1]) end
+for _,entry in ipairs({{'Forward',Enum.KeyCode.W,Enum.KeyCode.Up},{'Back',Enum.KeyCode.S,Enum.KeyCode.Down},{'Left',Enum.KeyCode.A,Enum.KeyCode.Left},{'Right',Enum.KeyCode.D,Enum.KeyCode.Right}}) do CAS:BindActionAtPriority(entry[1],drive,not UI.isTouch,3000,entry[2],entry[3]);CAS:SetTitle(entry[1],entry[1]) end
 CAS:SetPosition('Forward',UDim2.new(0,70,1,-170));CAS:SetPosition('Back',UDim2.new(0,70,1,-90));CAS:SetPosition('Left',UDim2.new(0,0,1,-90));CAS:SetPosition('Right',UDim2.new(0,140,1,-90))
-CAS:BindAction('RageHorn',function(_,state) if state==Enum.UserInputState.Begin then remote:FireServer('horn');flash('HONK!') end;return Enum.ContextActionResult.Sink end,true,Enum.KeyCode.H);CAS:SetTitle('RageHorn','HONK')
-CAS:BindAction('RageCamera',function(_,state) if state==Enum.UserInputState.Begin then cameraMode=3-cameraMode end;return Enum.ContextActionResult.Sink end,true,Enum.KeyCode.C);CAS:SetTitle('RageCamera','CAM')
+CAS:BindAction('RageHorn',function(_,state) if state==Enum.UserInputState.Begin then remote:FireServer('horn');flash('HONK!') end;return Enum.ContextActionResult.Sink end,not UI.isTouch,Enum.KeyCode.H);CAS:SetTitle('RageHorn','HONK')
+CAS:BindAction('RageCamera',function(_,state) if state==Enum.UserInputState.Begin then cameraMode=3-cameraMode end;return Enum.ContextActionResult.Sink end,not UI.isTouch,Enum.KeyCode.C);CAS:SetTitle('RageCamera','CAM')
 CAS:SetPosition('RageHorn',UDim2.new(1,-95,1,-185));CAS:SetPosition('RageCamera',UDim2.new(1,-160,1,-185))
 CAS:BindActionAtPriority('NoJump',function() return Enum.ContextActionResult.Sink end,false,3000,Enum.PlayerActions.CharacterJump)
 UIS.WindowFocusReleased:Connect(function() table.clear(keys) end)
@@ -141,13 +141,44 @@ Run:BindToRenderStep('RageChaseCamera',Enum.RenderPriority.Camera.Value+1,functi
  shake*=math.exp(-dt*7);eye+=Vector3.new(math.sin(os.clock()*49),math.cos(os.clock()*57),0)*shake*.18
  local goal=CFrame.lookAt(eye,focus);if lastCar~=car or not cameraCF then cameraCF=goal else cameraCF=cameraCF:Lerp(goal,1-math.exp(-dt*9)) end;lastCar=car;cam.CFrame=cameraCF;cam.Focus=CFrame.new(focus);cam.FieldOfView=cam.FieldOfView+((69+math.min(speed/12,8))-cam.FieldOfView)*math.min(dt*5,1)
 end)
--- The canvas (UI.canvas) scales the whole HUD with the screen, so this only decides what shows.
-local shopButton=dock:FindFirstChild('SHOP') or dock:FindFirstChild('CHAOS');if shopButton then shopButton.BackgroundColor3=T.Purple end
-local function responsive()
- hint.Visible=not UIS.TouchEnabled
- -- Phones: the brand panel goes and a smaller dashboard takes its place top left, so the bottom
- -- right is free for the round action buttons.
- if UI.isTouch then header.Visible=false;dash.Position=UDim2.fromOffset(18,16);local s=dash:FindFirstChild('PhoneScale') or Instance.new('UIScale');s.Name='PhoneScale';s.Scale=.7;s.Parent=dash end
+-- Simple layout (UI.Hud, shared with the RoadRage add-on's HUD): the dock becomes the menu bar on
+-- the left, the dashboard a speed pill at the bottom, and the add-on's money pill shows this cash,
+-- so the brand, the wallet and the controls hint step aside. Phones get big gas, brake and steering
+-- buttons instead of ContextActionService's small ones (the add-on's round HONK blows this horn).
+local L=UI.Hud;local tile=L.menu.tile;local addon=require(RS.RoadRage:WaitForChild("Config"))
+header.Visible=false;wallet.Visible=false;hint.Visible=false
+dock.AnchorPoint=L.menu.anchor;dock.Position=L.menu.position;dock.Size=UDim2.fromOffset(tile+12,0);dock.AutomaticSize=Enum.AutomaticSize.Y
+dock:FindFirstChildOfClass('UICorner').CornerRadius=UDim.new(0,UI.Radius.L);UI.padding(6).Parent=dock
+UI.list(Enum.FillDirection.Vertical,UI.isTouch and 4 or 6,{HorizontalAlignment=Enum.HorizontalAlignment.Center}).Parent=dock
+local function openShop() mode=nil;refresh();local open=p:FindFirstChild('RoadRageOpenShop');if open then open:Fire() else flash('Shop is still loading...') end end
+if not unified then button(dock,'SHOP','SHOP',UDim2.fromOffset(tile,tile),UDim2.new(),T.Purple,openShop) end
+if UI.isTouch then button(dock,'CAM','CAM',UDim2.fromOffset(tile,tile),UDim2.new(),steel,function() cameraMode=3-cameraMode end) end
+local menu={{'GARAGE','🚗',steel},{'SHOP','💢',T.Purple,addon.Controls.Shop.Name},{'CHAOS','💥',T.Orange},{'CASH','💵',UI.darken(green,.4)},{'RESET','🔄',steel},{'CAM','🎥',steel}}
+for order,item in ipairs(menu) do local b=dock:FindFirstChild(item[1]);if b then UI.dressTile(b,tile,item[2],item[1],item[4]);b.LayoutOrder=order;b.BackgroundColor3=item[3] end end
+panel.Position=UDim2.new(0,L.margin+tile+24,.5,-187)
+toast.Position=UI.isTouch and UDim2.new(.5,-190,0,60) or UDim2.new(.5,-190,0,134)
+local sp=L.speed.size;local small=UI.isTouch
+dash.AnchorPoint=L.speed.anchor;dash.Position=L.speed.position;dash.Size=UDim2.fromOffset(sp.X,sp.Y);dash:FindFirstChildOfClass('UICorner').CornerRadius=UDim.new(1,0)
+local right=small and 80 or 98;local barWidth=sp.X-right-18
+speedText.Position=UDim2.fromOffset(small and 14 or 18,0);speedText.Size=UDim2.new(0,right-20,1,0);speedText.TextSize=small and 28 or 36;speedText.Font=UI.NumberFont
+local unit=dash:FindFirstChild('Unit');if unit then unit.Position=UDim2.fromOffset(right,small and 6 or 8);unit.Size=UDim2.fromOffset(barWidth,small and 10 or 12);unit.TextSize=small and 9 or 10 end
+carText.Position=UDim2.fromOffset(right,small and 15 or 19);carText.Size=UDim2.fromOffset(barWidth,small and 15 or 18);carText.TextSize=small and 12 or 14;carText.TextTruncate=Enum.TextTruncate.AtEnd
+healthText.Visible=false;healthBg.Position=UDim2.fromOffset(right,small and 33 or 40);healthBg.Size=UDim2.fromOffset(barWidth,5)
+if UI.isTouch then
+ -- Hold to drive: each button keeps its key down until that same touch ends, wherever the finger goes.
+ local function pedal(slot,name,icon,action,color)
+  local a=UI.tile({name=name,icon=icon,caption=name,color=color,size=slot.size.X,anchor=slot.anchor,position=slot.position,parent=root})
+  local b=a.button;b.Size=UDim2.fromOffset(slot.size.X,slot.size.Y);b.AutoButtonColor=false;b.BackgroundTransparency=.15
+  local held=nil
+  b.InputBegan:Connect(function(input)
+   if input.UserInputType~=Enum.UserInputType.Touch and input.UserInputType~=Enum.UserInputType.MouseButton1 then return end
+   held=input;keys[action]=true;b.BackgroundTransparency=0
+   local c;c=input:GetPropertyChangedSignal('UserInputState'):Connect(function()
+    if input.UserInputState==Enum.UserInputState.End or input.UserInputState==Enum.UserInputState.Cancel then c:Disconnect();if held==input then held=nil;keys[action]=false;b.BackgroundTransparency=.15 end end
+   end)
+  end)
+ end
+ pedal(L.gas,'GAS','▲','Forward',UI.darken(green,.35));pedal(L.brake,'BRAKE','▼','Back',UI.darken(red,.3))
+ pedal(L.left,'LEFT','◀','Left',steel);pedal(L.right,'RIGHT','▶','Right',steel)
 end
-responsive()
 remote:FireServer('sync')
