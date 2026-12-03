@@ -180,6 +180,27 @@ assert(not r5.challenges.paid["w143:w_honk"])
 local r6 = Ledger.daily(r5, 1006, 1) -- the load's check-in rolls the day over too
 assert(r6.challenges.day == 1006 and r6.challenges.week == 144 and r6.challenges.dayBase.seconds == 800)
 
+-- Reward crates ride on a mark (the streak's paid day, a challenge's flag): the first write that sets
+-- the mark adds the crate, and a second server sending the same mark adds nothing.
+local m0 = Ledger.checkpoint(nil, "A", { seconds = 10, owned = {}, now = 3600, day = 2000, rules = false }, {})
+local m1 = Ledger.checkpoint(m0, "A", { seconds = 20, owned = {}, now = 3600, day = 2000, rules = false, streakPaid = 2000,
+	marks = { streak = "Commuter", ["d2000:d_chat"] = "Commuter", ["w286:w_honk"] = "RushHour" },
+	challengePaid = { ["d2000:d_chat"] = true, ["w286:w_honk"] = true } }, {})
+assert(Ledger.week(2000) == 286 and m1.crates.Commuter == 2 and m1.crates.RushHour == 1 and m1.streak.paid == 2000)
+local m2 = Ledger.checkpoint(m1, "B", { seconds = 5, owned = {}, now = 3600, day = 2000, rules = false, streakPaid = 2000,
+	marks = { streak = "Commuter", ["d2000:d_chat"] = "Commuter", ["w286:w_honk"] = "RushHour" },
+	challengePaid = { ["d2000:d_chat"] = true, ["w286:w_honk"] = true } }, {})
+assert(m2.crates.Commuter == 2 and m2.crates.RushHour == 1)
+-- A mark without its flag, or for a day that has ended, adds nothing.
+local m3 = Ledger.checkpoint(m2, "B", { seconds = 6, owned = {}, now = 3600, day = 2001, rules = false,
+	marks = { ["d2001:d_spot"] = "Commuter", ["d2000:d_minutes"] = "Commuter" },
+	challengePaid = { ["d2000:d_minutes"] = true } }, {})
+assert(m3.crates.Commuter == 2 and not m3.challenges.paid["d2000:d_minutes"])
+-- The next day's streak crate is a new mark.
+local m4 = Ledger.checkpoint(m3, "B", { seconds = 7, owned = {}, now = 3600, day = 2001, rules = false, streakPaid = 2001,
+	marks = { streak = "RushHour" } }, {})
+assert(m4.crates.RushHour == 2 and m4.streak.paid == 2001)
+
 -- The day's challenges: the same on every server, in pool order, never more than the pool.
 local letters = { { id = "a" }, { id = "b" }, { id = "c" }, { id = "d" }, { id = "e" }, { id = "f" }, { id = "g" } }
 local function ids(list)
@@ -193,4 +214,4 @@ assert(ids(Ledger.challenges(letters, 3, 20425)) == "b,c,g" and ids(Ledger.chall
 assert(ids(Ledger.challenges(letters, 3, 1000)) == "c,e,f" and ids(Ledger.challenges(letters, 3, 20426)) == "a,c,d")
 assert(ids(Ledger.challenges(letters, 10, 5)) == "a,b,c,d,e,f,g")
 assert(#Ledger.challenges(letters, 0, 5) == 0 and #Ledger.challenges({}, 3, 5) == 0)
-print("Garage ledger passed thresholds, retries, overlapping sessions, ownership, selection, older saves, collection rules, streaks, stat counters, crates, receipts and challenges")
+print("Garage ledger passed thresholds, retries, overlapping sessions, ownership, selection, older saves, collection rules, streaks, stat counters, crates, receipts, challenges and reward marks")

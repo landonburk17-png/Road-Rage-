@@ -225,6 +225,8 @@ end
 --[[ One visit's totals folded into the record. `snap` is
 	{ seconds, stats, owned, spotted, setsPaid, streakPaid, selected, selectionTime, now } plus, all optional:
 		gained         crates this visit earned so far, by tier (credited by difference, like stats)
+		marks          reward crates tied to a mark, { [challenge flag or "streak"] = tier }: added only
+		               if the record doesn't hold that mark yet, so two servers can't both grant one
 		challengePaid  flags of challenge rewards this visit handed out
 		day            the UTC day: moves the challenge day / week forward
 		playtime       Config.Collection.Crates.Playtime: grants the playtime crates (needs `day`)
@@ -258,6 +260,11 @@ function Ledger.checkpoint(old, visitId, snap, cars)
 	for id in snap.owned do result.owned[id] = true end
 	for id in snap.spotted or {} do result.spotted[id] = true end
 	for id in snap.setsPaid or {} do result.setsPaid[id] = true end
+	local marks = if type(snap.marks) == "table" then snap.marks else {}
+	-- The streak's crate goes with the day's paid mark: only the write that moves the mark adds it.
+	if marks.streak and count(snap.streakPaid) > result.streak.paid then
+		result.crates[marks.streak] = (result.crates[marks.streak] or 0) + 1
+	end
 	result.streak.paid = math.max(result.streak.paid, count(snap.streakPaid)) -- only moves forward, like streak.day
 	if snap.rules ~= false then
 		Ledger.unlock({
@@ -287,6 +294,10 @@ function Ledger.checkpoint(old, visitId, snap, cars)
 	-- After the rollover, so a reward paid for a day that has ended isn't carried into the new one.
 	for key, on in snap.challengePaid or {} do
 		if on == true and type(key) == "string" and currentFlag(result.challenges, key) then
+			-- A challenge's crate goes with its flag, once.
+			if marks[key] and not result.challenges.paid[key] then
+				result.crates[marks[key]] = (result.crates[marks[key]] or 0) + 1
+			end
 			result.challenges.paid[key] = true
 		end
 	end

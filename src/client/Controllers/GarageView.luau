@@ -81,9 +81,10 @@ local function spanLabel(seconds)
 	return string.format("%dm %02ds", math.floor(seconds / 60), seconds % 60)
 end
 
--- Odds are shown rounded to two decimals, without trailing zeros: 15%, 5.6%, 4.33%.
+-- Odds are shown exactly, without trailing zeros: 15%, 5.6%, 7.6667%. CarCatalog.cratePool works
+-- them out in whole units of 0.0001%, so four decimals lose nothing.
 local function percent(value)
-	local text = string.format("%.2f", value):gsub("0+$", ""):gsub("%.$", "")
+	local text = string.format("%.4f", value):gsub("0+$", ""):gsub("%.$", "")
 	return text .. "%"
 end
 
@@ -209,6 +210,7 @@ local function newOddsSheet(panel, request)
 	local sheet = {}
 	local current, lastState, listed, buyable, buyAt = nil, nil, false, false, 0
 	local robux, robuxRetryAt = {}, {}
+	local cells, yours = {}, nil -- per car: its two labels; `yours` is the "your odds right now" line
 
 	local root = overlay(panel, "Odds", 10, 0)
 	local title = fit(label(root, 18, 9, 400, 27, 18, C.Text), 18)
@@ -249,8 +251,10 @@ local function newOddsSheet(panel, request)
 			groups[rarity] = groups[rarity] or {}
 			table.insert(groups[rarity], item)
 		end
-		line(1, 18, "One crate gives one car. Every car of a rarity is equally likely.", 12, C.Text, UI.BodyFont)
-		local order, cashParts = 1, {}
+		table.clear(cells)
+		line(1, 18, "One crate gives one car. Each car's chance is next to its name.", 12, C.Text, UI.BodyFont)
+		yours = line(2, 18, "", 12, C.Good, UI.BodyFont)
+		local order, cashParts = 2, {}
 		for _, rarity in RARITY_ORDER do
 			local group = groups[rarity]
 			if group then
@@ -262,7 +266,7 @@ local function newOddsSheet(panel, request)
 				label(block, 0, 0, 300, 20, 14, color).Text = string.format("%s   %s", string.upper(rarity), percent(tier.odds[rarity] or 0))
 				local each = label(block, 300, 0, INNER - 300, 20, 11, C.Muted, UI.BodyFont)
 				each.TextXAlignment = Enum.TextXAlignment.Right
-				each.Text = "each car below: " .. percent(group[1].chance)
+				each.Text = if #group == 1 then "1 car" else #group .. " cars"
 				-- Three cars to a row: 3 x 202 + 2 x 10 = 626 of the 632 px.
 				local grid = UI.new("Frame", { Position = UDim2.fromOffset(0, 24), Size = UDim2.fromOffset(INNER, rows * 22),
 					BackgroundTransparency = 1, Parent = block })
@@ -271,19 +275,20 @@ local function newOddsSheet(panel, request)
 				for position, item in group do
 					local cell = UI.new("Frame", { BackgroundColor3 = C.Ink, BorderSizePixel = 0, LayoutOrder = position, Parent = grid },
 						{ UI.corner(5) })
-					local carName = label(cell, 8, 0, 132, 20, 11, C.Text, UI.BodyFont)
+					local carName = label(cell, 8, 0, 102, 20, 11, C.Text, UI.BodyFont)
 					carName.TextTruncate = Enum.TextTruncate.AtEnd
 					carName.Text = item.car.label
-					local chance = label(cell, 144, 0, 50, 20, 11, color)
+					local chance = label(cell, 112, 0, 84, 20, 11, color)
 					chance.TextXAlignment = Enum.TextXAlignment.Right
 					chance.Text = percent(item.chance)
+					cells[item.car.id] = { name = carName, chance = chance, item = item, color = color }
 				end
 				table.insert(cashParts, string.format("%s %s", rarity, money(CRATES.DuplicateCash[rarity] or 0)))
 			end
 		end
-		line(order + 1, 20, "A car you already own is paid out as cash instead:", 12, C.Text, UI.BodyFont)
+		line(order + 1, 20, "A car you already own (marked cash) is paid out as cash instead:", 12, C.Text, UI.BodyFont)
 		fit(line(order + 2, 18, table.concat(cashParts, "   ·   "), 12, C.Cash), 12)
-		line(order + 3, 16, "Per-car odds are rounded to two decimals.", 10, C.Muted, UI.BodyFont)
+		line(order + 3, 16, "The odds are exact, not rounded, and add up to 100%.", 10, C.Muted, UI.BodyFont)
 		line(order + 4, 16, "Every car in this crate is also sold at the dealership for cash (CARS tab).", 10, C.Muted, UI.BodyFont)
 		list.CanvasPosition = Vector2.new(0, 0)
 	end
@@ -309,6 +314,32 @@ local function newOddsSheet(panel, request)
 		local tier = TIERS[current]
 		local count = math.max(0, math.floor(num(state and state.crates and state.crates[current], 0)))
 		have.Text = string.format("You have %d", count)
+		-- Roblox: when an outcome can only be had once, show each player what is left for them. A car
+		-- this player owns turns into its cash payout, so its cell says so and the line on top gives
+		-- the two totals.
+		local owned = state and state.owned
+		local newCar, all = 0, 0
+		for id, cell in cells do
+			local mine = owned ~= nil and owned[id] == true
+			all += cell.item.chance
+			if not mine then newCar += cell.item.chance end
+			cell.name.TextColor3 = if mine then C.Muted else C.Text
+			cell.chance.TextColor3 = if mine then C.Cash else cell.color
+			cell.chance.Text = if mine then percent(cell.item.chance) .. " cash" else percent(cell.item.chance)
+		end
+		if yours then
+			if not owned then
+				yours.Text = ""
+			elseif newCar <= 0 then
+				yours.Text = "Your odds right now: you own every car in this crate, so it pays cash every time."
+			else
+				-- Rounded to the 0.0001% the list is written in, so float dust never shows.
+				local fresh = math.floor(newCar * 10000 + 0.5) / 10000
+				local total = math.floor(all * 10000 + 0.5) / 10000
+				yours.Text = string.format("Your odds right now: a car you don't own %s   ·   cash for one you own %s",
+					percent(fresh), percent(total - fresh))
+			end
+		end
 		buyable = false
 		buy.Visible = false
 		status.TextColor3 = C.Muted
@@ -1380,7 +1411,27 @@ function GarageView.new(gui, legacy, request, onClose)
 		startRender()
 	end
 
+	-- The server's answers to the book's own requests ("Not enough cash", "That crate isn't on sale
+	-- yet") arrive as host notices, and the host's toast is drawn under the book. So the book repeats
+	-- them here, over everything it shows, for as long as the host's toast stays up.
+	local noticeBar = UI.new("TextLabel", { Name = "Notice", AnchorPoint = Vector2.new(0.5, 1),
+		Position = UDim2.new(0.5, 0, 1, -10), Size = UDim2.fromOffset(440, 30), BackgroundColor3 = C.Ink,
+		BorderSizePixel = 0, Font = UI.BodyFont, TextSize = 13, TextColor3 = C.Text, Text = "",
+		Visible = false, ZIndex = 30, Parent = panel }, { UI.corner(8), UI.stroke(C.Warning, 2) })
+	fit(noticeBar, 13)
+	local noticeId = 0
+
 	local view = {}
+	function view.notice(text)
+		if type(text) ~= "string" or text == "" or not panel.Visible then return end
+		noticeId += 1
+		local id = noticeId
+		noticeBar.Text = text
+		noticeBar.Visible = true
+		task.delay(3, function()
+			if id == noticeId then noticeBar.Visible = false end
+		end)
+	end
 	function view.state(legacyCash, legacyOwned, equipped, progress)
 		cash, oldOwned, selected, state, received = legacyCash or 0, legacyOwned or {}, equipped, progress, os.clock()
 		-- The host resends state often (every bump and cash tick): only redraw the book while it's open.
@@ -1420,6 +1471,8 @@ function GarageView.new(gui, legacy, request, onClose)
 		if panel.Visible == visible then return end
 		panel.Visible = visible
 		if not visible then
+			noticeId += 1
+			noticeBar.Visible = false
 			if model then model:Destroy(); model = nil end
 			if enabled then
 				sheet.hide()

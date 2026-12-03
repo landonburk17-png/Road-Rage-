@@ -112,7 +112,11 @@ end
 -- Unopened crates of a tier as this session sees them: what the last write stored, plus what the
 -- visit has earned since that write.
 local function crateCount(s, tierId)
-	return math.max(0, (s.crates[tierId] or 0) + (s.gained[tierId] or 0) - (s.savedGained[tierId] or 0))
+	local total = s.crates[tierId] or 0
+	for _, tier in s.marks do
+		if tier == tierId then total += 1 end
+	end
+	return total
 end
 
 local function money(amount)
@@ -182,13 +186,15 @@ local function settle(player, s, list, title, prefix, now, base)
 		local key = prefix .. challenge.id
 		if not s.challengePaid[key] then
 			if Ledger.progress(challenge, now, base) >= challenge.goal then
-				-- The flag and a crate reward go into the same write (snap.challengePaid, snap.gained).
-				-- Cash is paid now, like the streak's: see the note in Garage.load.
+				-- The flag and a crate reward go into the same write (snap.challengePaid, snap.marks),
+				-- and the record adds the crate only if it didn't hold the flag yet, so two servers
+				-- holding the player can't both hand it over. Cash is paid now, like the streak's:
+				-- see the note in Garage.load.
 				s.challengePaid[key] = true
 				paid = true
 				local tier = challenge.crate and CR.Tiers[challenge.crate]
 				if tier then
-					s.gained[challenge.crate] = (s.gained[challenge.crate] or 0) + 1
+					s.marks[key] = challenge.crate
 					pay(player, 0, string.format("✅ %s challenge: %s. +1 %s", title, challenge.text, tier.label))
 				else
 					local cash = challenge.cash or 0
@@ -281,6 +287,8 @@ end
 
 	Writes are serialised per session, so a final save always includes what an autosave or an open
 	in flight changed. ]]
+local deliver -- defined below, with the crate reveal
+
 local function write(player, s, operation)
 	if not usable(s) then return false, nil, nil end
 	while s.saving do task.wait(0.1) end
@@ -291,7 +299,7 @@ local function write(player, s, operation)
 		selectionTime = s.selectionTime, now = os.time(),
 		stats = table.clone(s.visitStats), spotted = table.clone(s.spotted), setsPaid = table.clone(s.setsPaid),
 		streakPaid = s.streak.paid,
-		gained = table.clone(s.gained), challengePaid = table.clone(s.challengePaid),
+		marks = table.clone(s.marks), challengePaid = table.clone(s.challengePaid),
 		day = day,
 		playtime = if CC.Enabled then CR.Playtime else nil,
 		rules = if CC.Enabled then false else nil,
@@ -327,7 +335,9 @@ local function write(player, s, operation)
 		-- Playtime crates are granted inside the checkpoint, from the record's own total. The count
 		-- for the day says how many this write (or another server's) added without being asked.
 		local earned = if record.crateDay == s.crateDay then record.crateDayCount - s.crateDayCount else record.crateDayCount
-		s.crates, s.savedGained = table.clone(record.crates), snap.gained
+		s.crates = table.clone(record.crates)
+		-- The crates this write carried are in the record now (or it already had their mark).
+		for key in snap.marks do s.marks[key] = nil end
 		s.playCrates, s.crateDay, s.crateDayCount = record.playCrates, record.crateDay, record.crateDayCount
 		local challenges = record.challenges
 		refresh = earned > 0 or challenges.day ~= s.challenges.day or challenges.week ~= s.challenges.week
@@ -341,6 +351,14 @@ local function write(player, s, operation)
 			if currentFlag(key, challenges.day, challenges.week) then flags[key] = true end
 		end
 		s.challengePaid = flags
+		-- An open is shown and its duplicates paid from here, whichever write brings it back: the one
+		-- that made it, or a later one after a write that landed but reported a failure.
+		local visit = record.visits[s.visit]
+		local last = type(visit) == "table" and visit.opened
+		if type(last) == "table" and type(last.seq) == "number" and last.seq > s.openSeq and not s.leftAt then
+			deliver(player, s, last)
+			refresh = true
+		end
 		if earned > 0 and CC.Enabled and not s.leftAt then
 			local tier = CR.Tiers[CR.Playtime.Tier]
 			local label = if tier then tier.label else "Crate"
@@ -430,9 +448,9 @@ function Garage.load(player, joinedAt, walletOk)
 		joined = joinedAt, visit = HttpService:GenerateGUID(false), owned = {}, base = 0, pass = {},
 		stats = {}, visitStats = {}, spotted = {}, setsPaid = {}, streak = { day = 0, count = 0, best = 0, paid = 0 },
 		fresh = {}, near = {}, sighted = {}, setCount = 0,
-		-- Crates: `crates` is what the last write stored, `gained` what this visit has earned so far
-		-- (challenges, the streak) and `savedGained` how much of that the last write carried.
-		crates = {}, gained = {}, savedGained = {}, playCrates = 0, crateDay = 0, crateDayCount = 0,
+		-- Crates: `crates` is what the last write stored; `marks` are reward crates (a challenge flag
+		-- or "streak" -> tier) earned since, which the next write hands to the record.
+		crates = {}, marks = {}, playCrates = 0, crateDay = 0, crateDayCount = 0,
 		challenges = { day = 0, week = 0, dayBase = {}, weekBase = {} }, challengePaid = {},
 		paidOk = false, openSeq = 0,
 	}
@@ -485,8 +503,8 @@ function Garage.load(player, joinedAt, walletOk)
 	-- write that succeeded but reported an error, doesn't lose the day's cash.
 	-- Paying before the mark is stored favours the player: a rejoin on another server inside that
 	-- save's fraction of a second could be paid twice, where claiming first would lose the cash of
-	-- anyone who left during the claim. The streak's crate has no such gap: it is credited by the
-	-- same write that stores the mark.
+	-- anyone who left during the claim. The streak's crate has no such gap: the write that stores the
+	-- mark adds it, and only if the record didn't have the mark yet.
 	if usable(s) and CC.Enabled and s.streak.count > 0 and s.streak.day >= day and s.streak.paid < s.streak.day then
 		s.streak.paid = s.streak.day
 		s.dirty = true
@@ -496,7 +514,7 @@ function Garage.load(player, joinedAt, walletOk)
 		local tierId = CC.Streak.Crates[cycleDay]
 		local tier = tierId and CR.Tiers[tierId]
 		if tier then
-			s.gained[tierId] = (s.gained[tierId] or 0) + 1
+			s.marks.streak = tierId
 			message ..= " and a " .. tier.label
 		end
 		pay(player, cash, message)
@@ -724,6 +742,40 @@ local function reveal(player, car)
 	end
 end
 
+-- Hands a finished open to the player: the result for the book, one payment for the duplicates, the
+-- server announcement and the reveal over the car. Called once per open, by `write`.
+function deliver(player, s, opened)
+	s.openSeq = opened.seq
+	s.opened = { seq = opened.seq, tier = opened.tier, results = opened.results }
+	local tier = CR.Tiers[opened.tier]
+	local label = if tier then tier.label else "crate"
+	local cash, duplicates, best = 0, 0, nil
+	for _, result in opened.results do
+		local car = Catalog.byId[result.id]
+		if result.duplicate then
+			cash += result.cash
+			duplicates += 1
+		elseif car and Catalog.rarities[car.rarity].rank >= CC.AnnounceRank then
+			notice:Fire(nil, string.format("✨ %s pulled the %s %s from a %s!",
+				player.DisplayName, string.upper(car.rarity), car.label, label))
+		end
+		-- The best pull goes over the car; between equals, a new car beats a duplicate.
+		if car then
+			local rank = Catalog.rarities[car.rarity].rank * 2 + (if result.duplicate then 0 else 1)
+			if not best or rank > best.rank then best = { car = car, rank = rank } end
+		end
+	end
+	if duplicates > 0 then
+		-- One payment for the whole batch. A player who left while the write was in flight keeps the
+		-- cars but not this cash: the wallet is the host's, and it is gone with them.
+		pay(player, cash, string.format("♻ %d duplicate%s: +%s", duplicates, if duplicates == 1 then "" else "s", money(cash)))
+	end
+	if best then
+		local shown, err = pcall(reveal, player, best.car)
+		if not shown then warn("[RoadRage] Crate reveal failed: " .. tostring(err)) end
+	end
+end
+
 -- Whether a Robux tier may be bought or opened by this player. Asks PolicyService again when the
 -- check at load failed. Yields.
 local function paidAllowed(player, s)
@@ -747,7 +799,8 @@ local function openCrates(player, s, tierId, tier, amount)
 	end
 	local pool = Catalog.cratePool(tierId)
 	-- The number is used up only by an open that landed. If a write lands but reports a failure, the
-	-- next try carries the same number and Ledger.openOnce hands that open back instead of opening more.
+	-- record still holds that open under this number: the next successful write of any kind delivers
+	-- it (see `write`), and a retry carrying the same number gets it back instead of opening more.
 	local seq = s.openSeq + 1
 	local saved, _, opened = write(player, s, function(record)
 		return Ledger.openOnce(record, s.visit, seq, tierId, amount, rolls, pool, CR.DuplicateCash)
@@ -757,36 +810,7 @@ local function openCrates(player, s, tierId, tier, amount)
 		changed:Fire(player) -- the save had none left (opened on another server): show the real count
 		return "You don't have a " .. tier.label .. " to open."
 	end
-	s.openSeq = seq
-	s.opened = { seq = seq, tier = opened.tier, results = opened.results }
-	local openedTier = CR.Tiers[opened.tier] or tier
-	local cash, duplicates, best = 0, 0, nil
-	for _, result in opened.results do
-		local car = Catalog.byId[result.id]
-		if result.duplicate then
-			cash += result.cash
-			duplicates += 1
-		elseif car and Catalog.rarities[car.rarity].rank >= CC.AnnounceRank then
-			notice:Fire(nil, string.format("✨ %s pulled the %s %s from a %s!",
-				player.DisplayName, string.upper(car.rarity), car.label, openedTier.label))
-		end
-		-- The best pull goes over the car; between equals, a new car beats a duplicate.
-		if car then
-			local rank = Catalog.rarities[car.rarity].rank * 2 + (if result.duplicate then 0 else 1)
-			if not best or rank > best.rank then best = { car = car, rank = rank } end
-		end
-	end
-	if duplicates > 0 then
-		-- One payment for the whole batch. A player who left while the write was in flight keeps the
-		-- cars but not this cash: the wallet is the host's, and it is gone with them.
-		pay(player, cash, string.format("♻ %d duplicate%s: +%s", duplicates, if duplicates == 1 then "" else "s", money(cash)))
-	end
-	if best then
-		local shown, err = pcall(reveal, player, best.car)
-		if not shown then warn("[RoadRage] Crate reveal failed: " .. tostring(err)) end
-	end
-	changed:Fire(player)
-	return nil
+	return nil -- `write` has already delivered it
 end
 
 -- Buys one crate of a Robux tier. The purchase itself is Roblox's prompt; the crate is granted by

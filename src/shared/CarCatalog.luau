@@ -145,8 +145,14 @@ local function score(owned: { [string]: boolean }): number
 	return total
 end
 
--- Every car a crate tier can give, with its chance in percent, best rarity last. The chances add up
--- to 100. A rarity the tier lists must have at least one car, or its share would go nowhere.
+-- Every car a crate tier can give, with its chance in percent, best rarity last.
+--
+-- Roblox wants the odds a player reads to be the odds that are rolled, adding up to exactly 100. So
+-- the chances are worked out in whole units of 0.0001%: a rarity's share is split evenly between its
+-- cars and the few units an uneven split leaves over go to the first cars by id. Every chance then
+-- prints exactly with four decimals and the list always totals 100. A rarity the tier lists must
+-- have at least one car, or its share would go nowhere.
+local UNITS = 10000 -- units per percent
 local pools: { [string]: { CrateEntry } } = {}
 local function cratePool(tierId: string): { CrateEntry }
 	local cached = pools[tierId]
@@ -167,12 +173,18 @@ local function cratePool(tierId: string): { CrateEntry }
 		for rarity, share in tier.odds do
 			local group = byRarity[rarity]
 			assert(group and #group > 0, "Crate " .. tierId .. " lists a rarity with no cars: " .. rarity)
-			total += share
-			for _, car in group do
-				table.insert(pool, { car = car, chance = share / #group })
+			table.sort(group, function(a, b)
+				return a.id < b.id
+			end)
+			local units = math.floor(share * UNITS + 0.5)
+			assert(math.abs(units - share * UNITS) < 1e-6, "Crate odds go to four decimals at most: " .. tierId)
+			total += units
+			local each, extra = units // #group, units % #group
+			for index, car in group do
+				table.insert(pool, { car = car, chance = (each + (if index <= extra then 1 else 0)) / UNITS })
 			end
 		end
-		assert(math.abs(total - 100) < 1e-6, "Crate odds must add up to 100: " .. tierId)
+		assert(total == 100 * UNITS, "Crate odds must add up to 100: " .. tierId)
 		table.sort(pool, function(a, b)
 			local ra, rb = rarities[a.car.rarity].rank, rarities[b.car.rarity].rank
 			if ra ~= rb then
