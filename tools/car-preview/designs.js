@@ -842,6 +842,13 @@ const designs = {
 	Super: supercar,
 }
 
+// More bodies live in designs-expansion.js; it gets the shared builders so they stay in one place.
+const expansion = require('./designs-expansion')({ Body, axle, sedan, van, truck, pillar, headlamps, tailLamps, GROUND })
+for (const name of Object.keys(expansion)) {
+	if (designs[name]) throw new Error('Body name used twice: ' + name)
+	designs[name] = expansion[name]
+}
+
 function buildAll() {
 	const out = {}
 	for (const [name, make] of Object.entries(designs)) out[name] = make()

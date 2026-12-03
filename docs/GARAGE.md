@@ -10,7 +10,7 @@ Switch: `Config.Collection.Enabled` (on by default). Off leaves the six playtime
 
 ## The cars
 
-24 cars in 6 sets of 4 (`src/shared/CarCatalog.luau`). Rarity sets the crate odds, the dealership price, the plate colour, the collection score and the road effects: Epic cars have a neon underglow, Legendary cars add a light and sparkles.
+54 cars in 11 sets, plus 4 game-pass candidates kept out of the game until a pass exists (`src/shared/CarCatalog.luau`). Rarity sets the crate odds, the dealership price, the plate colour, the collection score and the road effects: Epic cars have a neon underglow, Legendary cars add a light and sparkles.
 
 | Set | Cars |
 |---|---|
@@ -20,8 +20,14 @@ Switch: `Config.Collection.Enabled` (on by default). Off leaves the six playtime
 | Street Legends | Slipstream GT (Rare), Brawler (Rare), Flatline (Epic), Apex R (Legendary) |
 | Road Ragers | Demo Derby (Uncommon), Air Horn (Rare), Grudge (Epic), Rage Rocket (Epic) |
 | Golden Hour | Gold Rush (Epic), Chrome Bean (Epic), Sun King (Legendary), Gridlock King (Legendary) |
+| Night Shift | Trash Talk (Common), Speed Trap (Uncommon), Siren Song (Uncommon), Spin Cycle (Rare), Undercover (Rare), Hot Seat (Epic) |
+| Retro Rides | Bubble Trouble (Common), Tri-Hard (Common), Peace Wagon (Uncommon), Tailfin (Rare), Sunday Best (Epic), Jukebox (Legendary) |
+| Neon Nights | Lunchbox (Common), Glowstick (Uncommon), Sideways (Rare), Afterburn (Epic), Overboost (Epic), Neon Ghost (Legendary) |
+| Heavy Hitters | Hay Fever (Common), Dumpster Fire (Uncommon), Piggy Bank (Rare), Plowzilla (Rare), Six Pack (Epic), Fort Knocks (Legendary) |
+| Future Shock | Smart Pill (Common), Static (Uncommon), Float Pool (Rare), Zero Hour (Epic), Voltage (Epic), Halo (Legendary) |
+| Showroom Exclusives (candidates) | Phantom Lane, Overlord, Redline Zero, Eclipse: all Legendary, `passOnly`, speed 108 to 112 (crate cars top out at 105) |
 
-That is 4 Common, 5 Uncommon, 6 Rare, 6 Epic and 3 Legendary. The host's five original cars (Rust Bucket, Toddler, Road Bully, Menace, Tank) stay in the book under **Originals** and are bought with cash as before.
+That is 10 Common, 11 Uncommon, 13 Rare, 13 Epic and 7 Legendary in crates and at the dealership. The Showroom set reaches the book only once one of its cars has a `passId`: a `passOnly` row without one is drawn by the preview tool and left out of the game, and a set with no car in the game is hidden. The host's five original cars (Rust Bucket, Toddler, Road Bully, Menace, Tank) stay in the book under **Originals** and are bought with cash as before.
 
 ## Crates
 
@@ -34,7 +40,7 @@ That is 4 Common, 5 Uncommon, 6 Rare, 6 Epic and 3 Legendary. The host's five or
 | Turbo | Robux | | 35% | 42% | 18% | 5% |
 | Gold | Robux | | | 48% | 39% | 13% |
 
-- Every car of a rarity is equally likely, so with today's catalog a Commuter crate gives each Common 15%, each Uncommon 5.6%, each Rare 1.5%, each Epic 0.4% and each Legendary 0.2%. `CarCatalog.cratePool` works these out; the book shows them and the server rolls on the same list.
+- Every car of a rarity is equally likely, so with today's catalog a Commuter crate gives each Common 6%, each Uncommon about 2.545%, each Rare about 0.692%, each Epic about 0.185% and each Legendary about 0.086% (the book prints the exact four-decimal figures). `CarCatalog.cratePool` works these out; the book shows them and the server rolls on the same list.
 - **Playtime crates:** the first Commuter crate after 3 minutes of total playtime, then one every 15 minutes, at most 8 a day.
 - **Duplicates** pay cash instead (a tenth of the car's dealership price: $400 Common to $10,000 Legendary), so no crate is wasted and it feeds the dealership.
 - **Opening** happens in the book, one crate or up to ten at once. The best pull shows over your car for the players around you, and an Epic or Legendary is announced to the server.
@@ -83,7 +89,7 @@ The counters come from the add-on's services through `GarageService.addStat(play
 
 - **Daily streak.** The first join of each UTC day pays cash ($150 rising to $1,000 on day 7, then repeating), with a Commuter crate on day 3 and a Rush Hour crate on day 7. Missing one day keeps the streak (`Streak.GraceDays`).
 - **Car spotting.** Stay within 45 studs of another player's collection car for 4 seconds: the first time you see a car it pays cash once ($25 Common to $600 Legendary), and every sighting counts for the "park next to" challenges.
-- **Sets.** Finishing a set pays $2,500 once and adds 5% to driving cash for good (30% at most).
+- **Sets.** Finishing a set pays $2,500 once and adds 5% to driving cash for good (50% at most, so 10 of the 11 sets count).
 
 ## Showing off
 
@@ -98,7 +104,7 @@ Cars are seen window to window in the jam, so the collection is visible there: a
 
 ## How the cars look, and what code can and cannot do
 
-Each body is built from Roblox parts (boxes, wedges, cylinders, balls): 20 body styles of 60 to 90 parts each, shared by the 24 cars through paint, accent and finish. They read as chunky, toy-like low-poly cars.
+Each body is built from Roblox parts (boxes, wedges, cylinders, balls): 44 body styles, shared by the cars through paint, accent and finish. The first 20 (`designs.js`, 60 to 90 parts each) read as chunky, toy-like low-poly cars. The 24 added on 2026-12-03 (`designs-expansion.js`, 70 to 150 parts) add spoked wheels with brake calipers, lamp clusters with housings and indicators, rounded edges and open interiors.
 
 - **Designing without Studio.** `tools/car-preview/designs.js` is the source for every body. `node tools/car-preview/build.js` writes `src/shared/CarBlueprints.luau`; `node tools/car-preview/preview.js` renders every catalog car to `tools/car-preview/out/sheet-N.png` (setup once: `cd tools/car-preview && npm install --ignore-scripts`). The preview shows shape and colour. It does not show Roblox lighting, reflections or neon glow.
 - **What parts cannot do:** curved panels, real wheel arches, decals and smooth reflections. Finishes (Gloss, Metallic, Pearl, Chrome, Gold) are `Reflectance` values on SmoothPlastic in `CarBody.luau` and need a look in Studio.
@@ -116,7 +122,7 @@ A body can be a real mesh model instead of parts. `src/shared/CarModels.luau` li
 ## Add or change a car
 
 - **A new car on an existing body:** add a row to `src/shared/CarCatalog.luau` (id, label, body, set, rarity, colours, finish, speed, hp). Its rarity puts it in the crates and prices it. Adding a car changes the per-car odds of its rarity, which the book recalculates. Keep ids stable after release.
-- **A new body:** write it in `tools/car-preview/designs.js`, add it to `designs`, run the build and the preview.
+- **A new body:** write it in `tools/car-preview/designs.js` (or `designs-expansion.js`, which gets the shared builders and detail helpers such as `spokes`, `lampCluster` and `rbox`), add it to the returned table, run the build and the preview. Body names must be unique; the build stops on a duplicate.
 - **Numbers** (crate odds, playtime crates, prices, deals, challenges, streak, spotting, set bonus, rarity points) are in `Config.Collection`.
 
 ## Saving
