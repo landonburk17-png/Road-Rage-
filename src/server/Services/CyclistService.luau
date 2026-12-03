@@ -16,7 +16,7 @@
 	    and the next lane's), so it never takes a lane slot: the IDM traffic, the traffic wall, pockets
 	    and matches don't know it exists. It's a ghost while riding (CanCollide off); only player cars
 	    can knock it over, tested here on the server against each car's bounding box, and only when
-	    the car is closing in on it (MinHitSpeed). It rides round a parked player car (out onto the
+	    the car itself is moving toward it (MinHitSpeed). It rides round a parked player car (out onto the
 	    lane line, or waits and rings, then crosses the lane), so a hit means you swerved into it.
 	  - It stops before roadwork, a train crossing or a paid convoy (TrafficService.canPlaceAt).
 	  - Spawned only on jam roads, behind players who are driving in the jam (never anyone in the
@@ -424,11 +424,13 @@ end
 local function pickWay(c, cars, now: number): number?
 	if wayClear(c, c.targetLateral, cars) then
 		c.waitSince = nil
+		c.ghost = false
 		return c.targetLateral
 	end
 	c.waitSince = c.waitSince or now
 	if now - c.waitSince >= C.WaitSeconds * 2 then
-		return c.targetLateral -- boxed in for good: ride on through (a slow pass can't knock it down)
+		c.ghost = true -- boxed in for good: ride on through the car as a ghost (no hit test)
+		return c.targetLateral
 	end
 	local ways = if now - c.waitSince >= C.WaitSeconds then { NEAR_WAYS, FAR_WAYS } else { NEAR_WAYS }
 	for _, list in ways do
@@ -470,6 +472,7 @@ local function spawnCyclist(lane, s: number)
 		v = 0,
 		lateral = C.Lateral, -- where it rides now (studs right of the lane centre)...
 		targetLateral = C.Lateral, -- ...and where it's steering to
+		ghost = false, -- riding on through a car it was boxed in by: no hit test until the way is clear
 		speed = rng:NextNumber(C.Speed[1], C.Speed[2]),
 		swaySeed = rng:NextNumber(0, 100),
 		state = "ride",
@@ -583,6 +586,7 @@ local function getUp(c, cars)
 	c.lateral = C.Lateral
 	c.targetLateral = C.Lateral
 	c.waitSince = nil
+	c.ghost = false
 	for _ = 1, 12 do
 		-- The bike's line and where the rider stands beside it (2 studs further right).
 		local clear = true
@@ -771,10 +775,13 @@ local function step(dt: number, now: number)
 			if distance > 40 then
 				continue
 			end
-			if now >= c.graceUntil and inCar(car, riderPoint, C.HitMargin) then
-				-- Only a car closing in on the rider knocks them down; one it crawls past just ghosts.
-				local closing = car.root.AssemblyLinearVelocity - ground.LookVector * c.v
-				if closing.Magnitude >= C.MinHitSpeed then
+			if now >= c.graceUntil and not c.ghost and inCar(car, riderPoint, C.HitMargin) then
+				-- Only the car's own motion toward the rider counts (never the rider's speed), so a
+				-- cyclist that meets a parked car just ghosts past it: a hit means you drove into them.
+				local toward = riderPoint - car.root.Position
+				toward = Vector3.new(toward.X, 0, toward.Z)
+				local closing = if toward.Magnitude > 0.1 then car.root.AssemblyLinearVelocity:Dot(toward.Unit) else 0
+				if closing >= C.MinHitSpeed then
 					knockDown(c, car)
 					break
 				end

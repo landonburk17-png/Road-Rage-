@@ -935,7 +935,7 @@ Config.Cyclists = {
 
 	-- Getting hit.
 	HitMargin = 0.5, -- studs added round the car's bounding box
-	MinHitSpeed = 5, -- studs/s the car must be closing on the rider at; slower and the rider just ghosts past
+	MinHitSpeed = 4, -- studs/s the car itself must be moving toward the rider; slower and the rider just ghosts past
 	CarCarry = 0.7, -- share of the car's velocity the rider takes
 	Push = 28, -- studs/s thrown away from the car...
 	Up = 26, -- ...and upward
