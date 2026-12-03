@@ -116,7 +116,7 @@ Config.World = {
 	SpellMinutes = { 3, 7 },
 	WeatherOdds = { Clear = 6, Cloudy = 3, Rain = 2, Storm = 1, Fog = 1 },
 	WeatherFadeSeconds = 20,
-	RainRate = 260, -- rain particles a second on computers (phones and low graphics get a share of it)
+	RainRate = 830, -- rain particles a second on computers (phones and low graphics get a share of it)
 	RainTexture = "rbxasset://textures/particles/smoke_main.dds", -- swap for your own streak image for nicer rain
 	LightningEvery = { 9, 22 }, -- seconds between flashes in a storm
 	-- How each weather looks. cover/density: Clouds; haze/atmosphere: Atmosphere Haze and Density;
