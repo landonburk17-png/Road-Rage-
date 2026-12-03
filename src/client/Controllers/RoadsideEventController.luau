@@ -565,7 +565,8 @@ EVENTS.PoliceChase = function(ctx: Ctx)
 end
 
 -- A cow wandering the shoulder in lazy figure-eights (so it turns smoothly and never stops dead),
--- saying MOO!, its farmer running after it. At 50 s it trots off down the shoulder.
+-- saying MOO!, its farmer running after it. At 30 s it trots off down the shoulder and is off the
+-- far end of the stretch by 52 s (the farmer, 5 s behind, by 57 s), before the event fades out.
 EVENTS.Cow = function(ctx: Ctx)
 	local bessie = cow(ctx.model)
 	local farmer = person(ctx.model, Color3.fromRGB(200, 60, 50), Color3.fromRGB(60, 90, 160), SKIN[ctx.rng:NextInteger(1, #SKIN)], "straw")
@@ -575,8 +576,10 @@ EVENTS.Cow = function(ctx: Ctx)
 	local roadEnd = ctx.path.length
 	local function along(t: number): number
 		local d = ctx.centre + 10 * math.sin(WANDER * t + phase)
-		if t > 50 then
-			d += (t - 50) ^ 2 * 1.4
+		if t > 30 then
+			-- Eases into a gallop (x^1.5 starts at zero speed) and ends 20 past the stretch's end.
+			local x = math.clamp((t - 30) / 22, 0, 1)
+			d += x ^ 1.5 * (roadEnd - ctx.centre + 20)
 		end
 		return d
 	end

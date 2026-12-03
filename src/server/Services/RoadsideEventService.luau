@@ -257,7 +257,8 @@ local function chooseSpot(event, ignoreSlot: number?, quiet: boolean?, anywhere:
 		local road = spot.road
 		-- Keep room ahead for things that leave down the road (the tow truck, the parade).
 		local last = if road.length > 600 then road.length - 300 else road.length
-		local s = math.clamp(spot.s + rng:NextNumber(W.EventAhead[1], W.EventAhead[2]), 0, last)
+		-- At least 100 in, so a still event never sits in the stretch's start fade.
+		local s = math.clamp(spot.s + rng:NextNumber(W.EventAhead[1], W.EventAhead[2]), math.min(100, last), last)
 		local ok = anywhere or apart(road, s, ignoreSlot, quiet)
 		if ok then
 			for probe = s - 120, s + 120, 40 do

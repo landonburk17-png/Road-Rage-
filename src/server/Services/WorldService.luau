@@ -93,11 +93,14 @@ function WorldService.getPhase()
 end
 
 function WorldService.getWeather(): string
+	-- Same check as the clients' (WorldController): a misspelt test override is ignored on both
+	-- sides, so the server never picks events for weather nobody can see.
 	local override = data and data:GetAttribute("WeatherOverride")
-	if typeof(override) == "string" and override ~= "" then
+	if typeof(override) == "string" and W.WeatherLooks[override] then
 		return override
 	end
-	return data and data:GetAttribute("Weather") or "Clear"
+	local weather = data and data:GetAttribute("Weather")
+	return if typeof(weather) == "string" and W.WeatherLooks[weather] then weather else "Clear"
 end
 
 function WorldService.init()
@@ -127,9 +130,14 @@ function WorldService.start()
 	if W.Weather then
 		task.spawn(function()
 			local current = "Clear"
+			local first = true
 			while true do
 				local spell = rng:NextNumber(W.SpellMinutes[1], W.SpellMinutes[2]) * 60
-				-- Clear weather lasts longer at first, so a new server opens on a nice day.
+				-- Clear weather lasts the longest spell at first, so a new server opens on a nice day.
+				if first then
+					spell = W.SpellMinutes[2] * 60
+					first = false
+				end
 				task.wait(spell)
 				current = pickWeather(current)
 				data:SetAttribute("Weather", current)
