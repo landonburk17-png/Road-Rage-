@@ -544,6 +544,10 @@ local function setSeeking(player: Player, on: any)
 		return
 	end
 	local now = os.clock()
+	if on and JamService.isHeld(player) then
+		toast(player, "🔍 Matching starts once you're in traffic")
+		return
+	end
 	if (seeking[player] ~= nil) == on or now - (toggledAt[player] or -math.huge) < MC.SeekToggleCooldown then
 		return
 	end
@@ -557,9 +561,6 @@ local function setSeeking(player: Player, on: any)
 			toast(player, "🔍 Stopped looking. The jam is still full of people, though.")
 		end
 		return
-	end
-	if JamService.isHeld(player) then
-		return -- in the party lobby: matching starts once they're in traffic
 	end
 	if JamService.canSocialise(player) == false then
 		-- No voice and Roblox chat is off for this account: a match would have nobody to talk to.

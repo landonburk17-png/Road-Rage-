@@ -331,8 +331,9 @@ local function joinParty(player: Player, party: Party): boolean
 	if partyOf[player] == party then
 		return true
 	end
-	if #party.members >= LC.MaxParty or driving[party] then
-		return false
+	local current = partyOf[player]
+	if #party.members >= LC.MaxParty or driving[party] or (current and driving[current]) then
+		return false -- nobody switches parties while either one is pulling into traffic
 	end
 	removeFromParty(player)
 	table.insert(party.members, player)
@@ -629,6 +630,10 @@ end
 local function drive(player: Player, solo: boolean)
 	if not inLobby[player] then
 		return
+	end
+	local current = partyOf[player]
+	if current and driving[current] then
+		return -- already on their way with the party
 	end
 	if solo then
 		goSolo(player)

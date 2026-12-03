@@ -1650,13 +1650,13 @@ function JamService.setJoinHold(hold: (Player) -> boolean)
 	joinHold = hold
 end
 
--- Another rule for who can't hear whom: `filter(speaker, listener)` true = listener can't hear the
--- speaker. Applied with the tune-out lists; call refreshVoice when its answer changes.
 -- In the party lobby right now (MatchService leaves them out of matching).
 function JamService.isHeld(player: Player): boolean
 	return held(player)
 end
 
+-- Another rule for who can't hear whom: `filter(speaker, listener)` true = listener can't hear the
+-- speaker. Applied with the tune-out lists; call refreshVoice when its answer changes.
 function JamService.addVoiceFilter(filter: (Player, Player) -> boolean)
 	table.insert(voiceFilters, filter)
 end
