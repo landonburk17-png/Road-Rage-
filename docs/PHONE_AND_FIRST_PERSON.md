@@ -54,8 +54,8 @@ stop-and-go while filming the guy beside them. That's the skill, and that's the 
 post it, and three people in the jam like it before the traffic moves.
 
 Suggested files: `src/client/Controllers/PhoneController.luau` plus `Controllers/Phone/<App>.luau`
-per app, `src/server/Services/PhoneService.luau`, `src/shared/PhoneCatalog.luau` (the apps and preset
-texts), `Config.Phone`, one remote pair `PhoneAction` / `PhoneEvent` carrying `(action, arg)`.
+per app, `src/server/Services/PhoneService.luau`, `src/shared/PhoneCatalog.luau` (the apps, caption
+templates and emoji replies), `Config.Phone`, one remote pair `PhoneAction` / `PhoneEvent` carrying `(action, arg)`.
 
 The phone UI sits in a corner (bottom-left of the screen is free on most layouts; check `UI.Hud`)
 and never covers the road ahead. One button or key (for example P / up on the d-pad) opens it.
@@ -65,13 +65,65 @@ and never covers the road ahead. One button or key (for example P / up on the d-
 | App | What it does | Pillar |
 |---|---|---|
 | 📷 Camera / selfie | Take a photo of the jam, flip to selfie. Ends in a post. | 4, 2 |
-| 📰 Feed | Posts from drivers near you (same server, nearby first), ❤️ likes, one **trending** post per server. | 2, 4 |
-| 💬 Texts / contacts | Message nearby players and people you've met in the jam. | 2, 5 |
-| 🚗 Ride invite | From a contact: "ride with me" (calls into RideService, same rules as the lobby's invite). | 2 |
-| 📻 Radio | Pick a station. Local only. Roblox-made or our own audio only. | 4 |
+| 📰 Feed | The phone's social media and its most important app: auto-drafted moments, NPC accounts, reactions, followers, trending. See "The Feed" below. | 2, 4, 1, 3 |
 | 🗺️ Map | Where you are on the main road, nearby players, the open exits. Read only. | 1 |
+| 📻 Radio | Pick a station. Local only. Roblox-made or our own audio only. | 4 |
 | 🏆 Garage | Your collection at a glance; opens the existing GarageView. | return loop |
 | ⭐ Rate a driver | Rate the player you just sat next to (thumbs up / honk). Feeds the frenemy loop. | 2, 3 |
+| 🚗 Ride invite | From a contact: "ride with me" (calls into RideService, same rules as the lobby's invite). A game notice, not a chat message. | 2 |
+| 💬 Texts / contacts | Typed messages to nearby players and people you've met in the jam. **Build last.** | 2, 5 |
+| 📞 Calls | Voice call a contact anywhere on the map: you hear each other as if you were in the next lane. **Build last, after Texts.** | 2 |
+
+Texts and Calls come last because they are the only apps that are chat under Roblox's rules, so
+they carry age checks and per-pair permission checks. Everything above them works for every player.
+
+### The Feed (the most important app)
+
+The Feed is what keeps players opening the phone. Put the most work here: it must work well, be
+funny, and bring players back. Working name: *HonkGram* (Landon picks the final one).
+
+**The principle: posts write themselves.** Most players will never compose a post, so the game
+notices the funny moments and hands them over ready to post.
+
+Where posts come from:
+
+- **Auto-drafts (the main source).** When something happens to you (water-ballooned, launched by
+  Rage Mode, brake-checked, sabotaged, a cyclist knocked over, stuck behind the UFO or the parade),
+  the phone buzzes: "📸 Post this?" One tap posts it. Ignored drafts expire.
+- **Your own snaps** from the Camera app.
+- **NPC accounts.** The `DriverPersonalities` cast posts too, in character: the Sunday Driver posts
+  "lovely day for a drive 🌞" while blocking your lane, the Brake Checker brags about you. The feed is
+  never empty on a quiet server, and traffic stays the villain on social media too (pillar 1).
+
+What a post is:
+
+- A **moment rebuilt from game data**: who, which cars, where, what happened. Version 1 shows a
+  staged still of the cars in a ViewportFrame; later, a 3-5 second replay of their recorded positions.
+- A **caption the game writes** from catalog templates, with many variations per kind of moment so
+  the jokes don't repeat, plus game hashtags (#LaneChangeCrimes). The captions are where the comedy
+  lives: write lots of them.
+
+What keeps players coming back:
+
+- **Reactions:** ❤️ 😂 💢 🤡, taps only, so they work for every player (no typed comments).
+- **Followers** that persist between sessions, shown on your profile and as a small badge over your
+  car. The rival beside you has 400 followers and you have 12 (pillar 2).
+- **Going viral:** the top post of the hour goes up on the roadside billboards for everyone. That's
+  the 10-second clip (pillar 4). The billboards are built by WorldBuilder, which is off limits during
+  the world rebuild: draw it from phone code or ask Landon.
+- **Notifications:** "Jake 😂'd your post", "You're trending 🔥".
+- **Rewards:** feed challenges count toward free crates ("get 10 likes", "post a sabotage") through
+  `GarageService.addStat`.
+- **Revenge:** a post of someone sabotaging you carries a "😤 Revenge" button that uses the free
+  revenge SabotageService already gives (pillar 3).
+
+Safety: every caption is game-written and there are no typed comments, so the Feed needs no chat
+permission. Anyone can untag themselves from a post about them, reactions and posts are rate-limited,
+and nothing ranks a named player in a mean way. Persisted followers need a DataStore decision with
+Landon.
+
+Build it in steps: (1) phone shell, Feed with auto-drafts, NPC accounts, reactions and notifications
+in one server; (2) replays; (3) followers and rewards; (4) trending billboards and revenge.
 
 ### Platform rules (non-negotiable)
 
@@ -79,24 +131,41 @@ and never covers the road ahead. One button or key (for example P / up on the d-
   can prompt the player to share them. Don't plan on showing one player's real screenshot to other
   players inside the game: check create.roblox.com/docs/reference/engine/classes/CaptureService first.
   The safe design: a feed post is a **moment rebuilt from game data** (who, which car, where, what
-  happened, a caption from presets, maybe a ViewportFrame staging of the cars) that every client
+  happened, a caption the game writes from catalog templates such as "📸 <name> vs the brake
+  checker", maybe a ViewportFrame staging of the cars) that every client
   draws itself, while the real capture stays on the player's device for sharing outside Roblox.
-- **Texts.** Start with preset messages and emoji replies (like jam quick chat in `QuickChat.luau`).
-  Any free text another player sees is filtered on the server with `TextService:FilterStringAsync`
-  (`Enum.TextFilterContext.PrivateChat` for one-to-one), only after checking the pair may chat
-  (`TextChatService:CanUsersDirectChatAsync`, Roblox's chat age checks, blocks). Check the current
-  chat guidelines (create.roblox.com/docs/chat/guidelines) before building free text; Roblox changes
-  these rules often. Captions follow the same rules.
-- **Rate limits on the server** for everything: posts, likes, texts, ratings, invites. Clamp text
+- **Captions are written by the game, never by players.** A caption describes what happened (a
+  game statement, like a kill feed), so every player sees it and it needs no chat permission. A
+  player-typed caption shown to the whole server would be chat.
+- **No new preset lines.** Roblox allows at most 12 presets in the whole game and jam quick chat
+  (`QuickChat.luau`) already uses 10. The phone adds none: Texts are typed, captions are game-written.
+- **Texts are typed, and they are chat.** Roblox counts phones and messaging UIs as chat, so Texts
+  must run on `TextChatService` (for example one private `TextChannel` per conversation, drawn in
+  our own phone UI), which also filters the text. Before opening a conversation, check the pair on
+  the server with `TextChatService:CanUsersDirectChatAsync` (age check, age groups, blocks, privacy
+  settings). A pair that can't chat still gets the contact, emoji reactions (👍 😂 😤), likes and ride
+  invites, but no words. Check the current chat guidelines (create.roblox.com/docs/chat/guidelines)
+  before building; Roblox changes these rules often.
+- **Calls use Roblox voice chat, never our own audio.** A call connects two players' existing voice
+  chat streams with the Audio API (each caller's `AudioDeviceInput` wired to an emitter only the other
+  can hear, the same kind of routing the jam already uses for window muffling and lobby voice). Both
+  players need voice chat enabled (`VoiceChatService:IsVoiceEnabledForUserIdAsync`) and must be
+  allowed to chat (`CanUsersDirectChatAsync`); either can hang up, and blocks end a call. Nothing is
+  recorded, stored, sent through our remotes or played back later. A player without voice sees the
+  call button greyed out with "Text instead". Calling is a deliberate change to the old "no audio"
+  rule below: get Landon's sign-off in the Calls PR, and run the `roblox-compliance` subagent on it.
+- **Rate limits on the server** for everything: posts, likes, texts, ratings, invites, calls. Clamp text
   length. Validate that the target is a real player in the server and, where it matters, really nearby.
-- **No audio.** The phone never records, sends or plays back a player's voice. The radio plays only
-  audio we own or Roblox-made audio.
-- **Fun without voice (pillar 5).** Every phone feature is text, presets, taps and emoji.
+- **No recorded audio.** The phone never records, stores, sends through our remotes or plays back a
+  player's voice. Calls are the only voice feature, and they only route Roblox's live voice chat
+  (above). The radio plays only audio we own or Roblox-made audio.
+- **Fun without voice (pillar 5).** Every phone feature except Calls is text, taps and emoji, and
+  Calls always have Texts (or emoji, for pairs who can't chat) as the non-voice equivalent.
 - **Ratings can't be a griefing tool.** Show a player only aggregate, positive-leaning results
   ("12 drivers rated you a legend"), cap how often one player can rate another, and never shame or
   rank a named player publicly.
 - **Keep it out of the network where you can.** Radio, map and garage are local. Only posts, likes,
-  texts, ratings and invites go through PhoneService.
+  texts, ratings, invites and call setup (ring, answer, hang up) go through PhoneService.
 
 ### Out of scope for now
 
