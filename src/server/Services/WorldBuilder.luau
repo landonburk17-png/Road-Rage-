@@ -441,9 +441,9 @@ PROPS.Warehouse = {
 	build = function(m: Model, base: CFrame)
 		local w, d, h = rng:NextNumber(30, 40), rng:NextNumber(22, 28), rng:NextNumber(14, 18)
 		local colors = { Color3.fromRGB(150, 155, 160), Color3.fromRGB(110, 130, 150), Color3.fromRGB(170, 150, 120) }
-		newPart(m, "Warehouse", Vector3.new(w, h, d), base * CFrame.new(0, h / 2, 0), pick(colors), Enum.Material.CorrugatedSteel)
+		newPart(m, "Warehouse", Vector3.new(w, h, d), base * CFrame.new(0, h / 2, 0), pick(colors), Enum.Material.Metal)
 		detail(newPart(m, "RoofEdge", Vector3.new(w + 1, 1, d + 1), base * CFrame.new(0, h + 0.5, 0), Color3.fromRGB(80, 80, 85), Enum.Material.Metal))
-		detail(newPart(m, "RollDoor", Vector3.new(8, 9, 0.3), base * CFrame.new(w * 0.2, 4.5, -d / 2 - 0.1), Color3.fromRGB(200, 170, 60), Enum.Material.CorrugatedSteel))
+		detail(newPart(m, "RollDoor", Vector3.new(8, 9, 0.3), base * CFrame.new(w * 0.2, 4.5, -d / 2 - 0.1), Color3.fromRGB(200, 170, 60), Enum.Material.DiamondPlate))
 		window(m, base * CFrame.new(-w * 0.2, h - 3, -d / 2 - 0.1), Vector3.new(w * 0.4, 2, 0.3))
 	end,
 }
@@ -455,7 +455,7 @@ PROPS.Containers = {
 		for column = 0, 1 do
 			for level = 0, rng:NextInteger(0, 2) do
 				local cf = base * CFrame.new((column - 0.5) * 8.4, 4.25 + level * 8.5, 0) * CFrame.Angles(0, rng:NextNumber(-0.04, 0.04), 0)
-				newPart(m, "Container", Vector3.new(8, 8.5, 20), cf, pick(PALETTES.Container), Enum.Material.CorrugatedSteel)
+				newPart(m, "Container", Vector3.new(8, 8.5, 20), cf, pick(PALETTES.Container), Enum.Material.CorrodedMetal)
 			end
 		end
 	end,
@@ -867,6 +867,23 @@ end
 -- Build steps
 --------------------------------------------------------------------------------------------------
 
+-- Kinds whose builder errored once: warned about, then skipped, so one broken builder costs only
+-- its own props and never the rest of the world.
+local brokenKinds = {}
+
+local function runBuilder(name: string, build, m: Model, base: CFrame): boolean
+	if brokenKinds[name] then
+		return false
+	end
+	local ok, err = pcall(build, m, base)
+	if not ok then
+		brokenKinds[name] = true
+		warn("[RoadRage] World: the " .. name .. " builder failed, so it's skipped: " .. tostring(err))
+		m:Destroy()
+	end
+	return ok
+end
+
 local function placeProp(kindName: string, x: number, z: number, nearY: number, towards: Vector3, parent: Instance): boolean
 	local kind = PROPS[kindName]
 	if not kind or propCount >= W.MaxProps then
@@ -879,7 +896,9 @@ local function placeProp(kindName: string, x: number, z: number, nearY: number, 
 	local m = newModel(kindName)
 	-- A little random turn so rows don't look stamped, but buildings still face the road.
 	local base = facing(ground, towards) * CFrame.Angles(0, rng:NextNumber(-0.25, 0.25), 0)
-	kind.build(m, base)
+	if not runBuilder(kindName, kind.build, m, base) then
+		return false
+	end
 	if kind.animated then
 		m.ModelStreamingMode = Enum.ModelStreamingMode.Atomic
 	end
@@ -933,7 +952,10 @@ local function buildLandmarks(samples: { Sample }, length: number, half: number,
 						local ground = fits(point.X, point.Z, def.radius, def.height, sample.position.Y, 8)
 						if ground and not nearForeign(ground, def.radius) then
 							local m = newModel(zone.landmark)
-							def.build(m, facing(ground, -sample.right * side))
+							if not runBuilder(zone.landmark, def.build, m, facing(ground, -sample.right * side)) then
+								done = true -- skip this landmark rather than retry it all along the road
+								break
+							end
 							m.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
 							m:SetAttribute("Zone", zone.name)
 							m.Parent = folder
@@ -1581,13 +1603,20 @@ function WorldBuilder.build(data: Instance)
 	local length = road.length
 	local downtownCentre = if downtownMin and downtownMax then (downtownMin + downtownMax) / 2 else nil
 
-	buildLandmarks(samples, length, half, downtownCentre)
-	buildRoadside(road, samples, half)
-	buildTrain(samples, half)
-	extendRiver()
-	buildScatter(road, samples, half, length, downtownMin, downtownMax)
-	buildTerrain(samples)
-	tagDowntownWindows(root)
+	-- Each step on its own: one that errors is reported and the others still build.
+	local function step(name: string, fn, ...)
+		local ok, err = pcall(fn, ...)
+		if not ok then
+			warn("[RoadRage] World: " .. name .. " failed: " .. tostring(err))
+		end
+	end
+	step("landmarks", buildLandmarks, samples, length, half, downtownCentre)
+	step("streetlights and billboards", buildRoadside, road, samples, half)
+	step("rail line", buildTrain, samples, half)
+	step("river", extendRiver)
+	step("scattered props", buildScatter, road, samples, half, length, downtownMin, downtownMax)
+	step("terrain", buildTerrain, samples)
+	step("downtown windows", tagDowntownWindows, root)
 
 	-- Keep what the clients need on the World folder too, in case someone saves the place with it.
 	for _, name in PUBLISHED do
