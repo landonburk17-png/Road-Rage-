@@ -1269,6 +1269,11 @@ local function extendRiver()
 	end
 end
 
+-- Smooth terrain draws a filled block's surface about half a voxel above the block's top. Measured in
+-- Studio on 2026-12-03: FillBlock tops of -2, -1, 0, 0.3, 0.7 and 1 all showed grass 2.0 studs higher,
+-- so a fill topped at the Ground's 0.7 drew grass at 2.7 and buried the 1-stud asphalt.
+local TERRAIN_LIFT = 2
+
 local function buildTerrain(samples: { Sample })
 	if not (W.TerrainHills or W.TerrainGround) then
 		return
@@ -1326,9 +1331,12 @@ local function buildTerrain(samples: { Sample })
 	-- and a grass apron out to the mountains so the land doesn't end at a cliff. Tiles are skipped
 	-- wherever someone else's build is. Only on the demo map: a hand-built map keeps its own ground.
 	local terrainGround = W.TerrainGround and #demoGround > 0
-	-- Level with the old Ground top, 0.3 under the asphalt's top, so props and buildings stand on it
-	-- and the road never shows terrain through it.
-	local topY = groundY
+	-- The grass shows just under the old Ground top (which is 0.3 under the asphalt's top), so props
+	-- and buildings stand on it and the road never shows terrain through it. Smooth terrain draws a
+	-- filled block's surface about TERRAIN_LIFT above the block's top, so every fill is lowered by it:
+	-- `topY` is where the fills stop, `surfaceY` is where the grass shows.
+	local surfaceY = groundY - 0.1
+	local topY = surfaceY - TERRAIN_LIFT
 	local function fillRect(x0: number, x1: number, z0: number, z1: number)
 		if x1 - x0 >= 4 and z1 - z0 >= 4 then
 			terrain:FillBlock(CFrame.new((x0 + x1) / 2, topY - 4, (z0 + z1) / 2), Vector3.new(x1 - x0, 8, z1 - z0), Enum.Material.Grass)
@@ -1367,6 +1375,7 @@ local function buildTerrain(samples: { Sample })
 		end
 		-- The river becomes Terrain water in a channel a little below the banks.
 		terrain.WaterColor = Color3.fromRGB(40, 105, 135)
+		local firstRiver: BasePart? = nil
 		for _, p in (scenery :: Instance):GetChildren() do
 			if p.Name == "River" and p:IsA("BasePart") then
 				local flat = CFrame.fromMatrix(Vector3.new(p.Position.X, 0, p.Position.Z), p.CFrame.RightVector, Vector3.yAxis)
@@ -1374,11 +1383,31 @@ local function buildTerrain(samples: { Sample })
 				terrain:FillBlock(flat + Vector3.new(0, topY - 5.4, 0), Vector3.new(p.Size.X + 4, 6.8, p.Size.Z - 4), Enum.Material.Water)
 				terrain:FillBlock(flat + Vector3.new(0, topY - 9.6, 0), Vector3.new(p.Size.X + 4, 2.4, p.Size.Z), Enum.Material.Mud)
 				p.Transparency = 1
+				firstRiver = firstRiver or p
 				task.wait()
 			end
 		end
+		-- Boats float on RiverY, so it's the water surface as drawn: measured with a ray when there's
+		-- a river, else the fill's top plus the lift.
+		local riverY = topY - 2 + TERRAIN_LIFT
+		local params = RaycastParams.new()
+		params.FilterType = Enum.RaycastFilterType.Include
+		params.FilterDescendantsInstances = { terrain }
+		params.IgnoreWater = false
+		if firstRiver then
+			local at = firstRiver.Position
+			local hit = workspace:Raycast(Vector3.new(at.X, surfaceY + 20, at.Z), Vector3.new(0, -40, 0), params)
+			if hit and hit.Material == Enum.Material.Water then
+				riverY = hit.Position.Y
+			end
+		end
 		if dataFolder then
-			dataFolder:SetAttribute("RiverY", topY - 2)
+			dataFolder:SetAttribute("RiverY", riverY)
+		end
+		-- Guard against the lift changing: if the grass shows at or above the asphalt's top, say so.
+		local probe = workspace:Raycast(Vector3.new(minX + 20, surfaceY + 20, minZ + 20), Vector3.new(0, -40, 0), params)
+		if probe and probe.Material ~= Enum.Material.Water and probe.Position.Y > groundY + 0.25 then
+			warn(string.format("[RoadRage] World: terrain grass shows at y=%.2f, at or above the roads (ground top %.2f). Raise TERRAIN_LIFT in WorldBuilder.", probe.Position.Y, groundY))
 		end
 	end
 	if not W.TerrainHills then
