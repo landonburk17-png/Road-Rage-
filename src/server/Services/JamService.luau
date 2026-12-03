@@ -61,6 +61,8 @@ local MUFFLE_NAME = "RoadRageWindowMuffle"
 local IS_STUDIO = RunService:IsStudio()
 
 local JamService = {}
+-- Fires with (thrower, target) when a water balloon lands. PhoneService offers both a post.
+JamService.Splashed = Instance.new("BindableEvent")
 
 local rng = Random.new()
 local neighbors = {} -- [Player] = { { player, distance, side } } nearest first
@@ -1074,6 +1076,7 @@ local function throwBalloon(player: Player, target: Player, now: number)
 			revengeSeconds = revengeSeconds,
 		})
 		RageService.add(target, WC.BalloonRage, "balloon")
+		JamService.Splashed:Fire(player, target)
 	end)
 end
 

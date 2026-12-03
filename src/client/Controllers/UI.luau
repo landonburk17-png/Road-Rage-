@@ -709,6 +709,22 @@ local function buildLayout()
 		revenge = if touch
 			then { anchor = Vector2.new(0, 0), position = UDim2.fromOffset(margin, 214) }
 			else { anchor = Vector2.new(0.5, 1), position = UDim2.new(0.5, 0, 1, -(margin + 56 + 14 + 44 + 10)) },
+		-- 📱 The phone (PhoneController). Computers: the button in the bottom-left corner and the phone
+		-- beside it, right of the menu bar and its handle (110 design px), so it covers neither the menu
+		-- nor the road ahead. Phones: the steering buttons own the bottom-left corner, so the button sits
+		-- right of AUTO and the phone opens over the menu column, between the wallet and AUTO.
+		-- `compact` = side-by-side cards (still left, caption right) for the smaller phone.
+		phone = if touch
+			then {
+				button = { size = 36, anchor = Vector2.new(0, 1), position = UDim2.new(0, margin + 130 + 8, 1, -(margin + 80 + 10)) },
+				panel = { size = Vector2.new(220, 212), anchor = Vector2.new(0, 0), position = UDim2.fromOffset(margin, 44) },
+				compact = true,
+			}
+			else {
+				button = { size = 56, anchor = Vector2.new(0, 1), position = UDim2.new(0, margin, 1, -margin) },
+				panel = { size = Vector2.new(250, 440), anchor = Vector2.new(0, 1), position = UDim2.new(0, margin + 110, 1, -margin) },
+				compact = false,
+			},
 	}
 end
 UI.Hud = buildLayout()

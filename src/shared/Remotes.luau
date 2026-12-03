@@ -26,6 +26,11 @@ local FUNCTIONS = { "BuyItem" }
 table.insert(EVENTS, "RideAction")
 table.insert(EVENTS, "RideEvent")
 
+-- The in-car phone (PhoneService): PhoneAction carries every phone intent as (action, arg): sync,
+-- post, dismiss, react, untag, delete. PhoneEvent carries posts, drafts, reactions and notifications.
+table.insert(EVENTS, "PhoneAction")
+table.insert(EVENTS, "PhoneEvent")
+
 local folder: Instance
 if RunService:IsServer() then
 	folder = ReplicatedStorage:FindFirstChild(FOLDER_NAME) or Instance.new("Folder")

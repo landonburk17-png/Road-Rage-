@@ -898,6 +898,50 @@ Config.Controls = {
 	GamepadSeek = Enum.KeyCode.ButtonL3,
 }
 
+-- 📱 THE IN-CAR PHONE (PhoneService, PhoneController, content in PhoneCatalog; brief:
+-- docs/PHONE_AND_FIRST_PERSON.md). Holding the phone never changes driving, input or the camera.
+-- Step 1 is the Feed: the game offers you a ready-made post when something happens to you, NPC
+-- drivers post in character, and posts get tap-only reactions. No player-typed text anywhere.
+Config.Phone = {
+	Enabled = true,
+	Key = Enum.KeyCode.P,
+	-- D-pad up is already the shop's (Controls.GamepadShop), so the phone gets the left bumper.
+	GamepadKey = Enum.KeyCode.ButtonL1,
+
+	-- Posts kept per server (the oldest go first) and sent to a phone that just started.
+	MaxPosts = 60,
+	SyncPosts = 40,
+	PostCooldown = 6, -- seconds between one player's posts
+	ActionsPerSecond = 6, -- every PhoneAction, per player (RateLimiter)
+	SyncCooldown = 5, -- seconds between "sync" requests from one phone
+
+	-- Auto-drafts ("📸 Post this?"): one at a time per player, gone if ignored.
+	DraftSeconds = 15,
+	DraftGap = 10, -- seconds between drafts offered to one player, so the phone doesn't buzz nonstop
+	-- Per kind of moment, seconds before the same player is offered that kind again.
+	KindCooldown = { brakeCheck = 45, rageMode = 30, sabotaged = 20, sabotager = 40, splashed = 20, splasher = 40, roadside = 90 },
+	BrakeCheckAhead = 45, -- studs ahead of the car to look for the NPC that brake checked you
+	BrakeCheckWidth = 9, -- studs either side of the car's centreline
+	RageVictimRange = 45, -- studs: NPC cars this close when Rage Mode starts are staged flying in the post
+	EventRange = 220, -- studs from a roadside event's centre to be offered a post about it
+	EventDraftDelay = 6, -- seconds into the event (so you've seen it first)
+
+	-- NPC accounts (the DriverPersonalities cast). The feed is never empty on a quiet server.
+	NpcSeedPosts = 3, -- posted as the server starts
+	NpcPostEvery = { 40, 80 }, -- seconds between NPC posts (random in this range)
+	NpcBragChance = 0.5, -- after an NPC brake checks you, it posts about it
+	NpcFlungChance = 0.35, -- after your Rage Mode launches an NPC, it complains
+	NpcMentionGap = 60, -- seconds between NPC posts that name the same player
+	NpcReactChance = 0.6, -- chance each player post gets an NPC reaction...
+	NpcReactDelay = { 4, 14 }, -- ...this many seconds after it's posted
+	NpcReactsPerPost = 2,
+
+	-- Notifications ("Jake 😂'd your post").
+	HotAt = 5, -- reactions on one post that make it "heating up 🔥" (told once)
+	NotifyGap = 1.5, -- seconds between notifications to one player (extra ones are dropped)
+	ActivityKept = 25, -- notifications listed in the phone's 🔔 tab
+}
+
 Config.Cyclists = {
 	-- NPC bicyclists in the jam (CyclistService). Smug lycra villains who ride the right-hand edge of
 	-- a lane, past your mirror, faster than the jam, ringing their bell at you. Swerve into one and

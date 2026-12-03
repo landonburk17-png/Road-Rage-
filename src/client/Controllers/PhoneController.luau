@@ -1,0 +1,686 @@
+--[[
+	PhoneController: the in-car phone's shell (brief: docs/PHONE_AND_FIRST_PERSON.md, section 2).
+
+	The rule that defines it: no driving penalty. Opening the phone never changes handling, speed,
+	input or the camera. It binds no actions (only listens for its own key, like InputController),
+	never takes the gamepad's UI selection, never touches the mouse or the camera. It sits in a corner
+	(UI.Hud.phone: bottom left on computers, over the menu column on phones) and never covers the road
+	ahead. The only cost is split attention, which is the skill.
+
+	What's here
+	  - The 📱 button (UI.Hud.phone.button), P on a keyboard, LB on a gamepad (Config.Phone).
+	  - The phone: a status bar with the game clock (WorldClock), the home screen of app icons
+	    (PhoneCatalog.Apps), each app's screen and the home bar. Only the Feed (Controllers/Phone/Feed)
+	    works in step 1; the other apps show "coming soon".
+	  - While the phone is closed: the "📸 Post this?" draft pops up where the phone would be (one tap
+	    posts it), notifications show as small banners there, and the button shakes and shows an
+	    unread badge.
+	  - Hidden in the party lobby. On computers it moves up above RideController's ride card while
+	    that's showing, so the two never overlap.
+
+	Network: PhoneEvent (server -> here -> Feed.handle) and PhoneAction intents (Feed). Nothing is
+	sent just for opening or closing the phone.
+]]
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+
+local Shared = ReplicatedStorage:WaitForChild("RoadRage")
+local Config = require(Shared:WaitForChild("Config"))
+local PhoneCatalog = require(Shared:WaitForChild("PhoneCatalog"))
+local Remotes = require(Shared:WaitForChild("Remotes"))
+local WorldClock = require(Shared:WaitForChild("WorldClock"))
+local UI = require(script.Parent:WaitForChild("UI"))
+local Feed = require(script.Parent:WaitForChild("Phone"):WaitForChild("Feed"))
+
+local Phone = {}
+
+local player = Players.LocalPlayer
+local C = UI.Colors
+local PC = Config.Phone
+local SLOT = UI.Hud.phone
+local COMPACT = SLOT.compact
+local BEZEL = if COMPACT then 5 else 7
+local STATUS_HEIGHT = if COMPACT then 14 else 18
+local HOME_BAR = if COMPACT then 12 else 16
+local BANNER_SECONDS = 3.5
+
+local controllers = nil
+local refs = {}
+local isOpen = false
+local app = "Home" -- the screen showing: "Home", or an app id from PhoneCatalog.Apps
+local lift = 0 -- design pixels the phone is raised by (above the ride card)
+local unread = 0
+local bannerQueue = {}
+local bannerBusy = false
+
+--------------------------------------------------------------------------------------------------
+-- Small pieces
+--------------------------------------------------------------------------------------------------
+
+local function clockText(): string
+	local world = ReplicatedStorage:FindFirstChild("RoadRageWorld")
+	local epoch = world and world:GetAttribute("ClockEpoch")
+	local hours
+	if typeof(epoch) == "number" then
+		hours = WorldClock.at(workspace:GetServerTimeNow(), epoch)
+	else
+		local now = os.date("*t")
+		hours = now.hour + now.min / 60
+	end
+	local h = math.floor(hours) % 24
+	local m = math.floor((hours - math.floor(hours)) * 60)
+	return string.format("%d:%02d", (h - 1) % 12 + 1, m)
+end
+
+local function phaseText(): string
+	local world = ReplicatedStorage:FindFirstChild("RoadRageWorld")
+	local epoch = world and world:GetAttribute("ClockEpoch")
+	if typeof(epoch) ~= "number" then
+		return ""
+	end
+	local _, index = WorldClock.at(workspace:GetServerTimeNow(), epoch)
+	local phase = Config.World.DayCycle[index]
+	return if phase then phase.emoji .. " " .. phase.name else ""
+end
+
+local function offsetBy(position: UDim2, dy: number): UDim2
+	return UDim2.new(position.X.Scale, position.X.Offset, position.Y.Scale, position.Y.Offset - dy)
+end
+
+local function hudToast(text: string)
+	local hud = controllers and controllers.HudController
+	if hud and hud.toast then
+		hud.toast(text)
+	end
+end
+
+-- The red count on the 📱 button and the Feed icon ("📸" while a draft is waiting).
+local function refreshBadges()
+	local text = if Feed.hasDraft() then "📸" elseif unread > 0 then tostring(math.min(unread, 99)) else ""
+	refs.badge.Text = text
+	refs.badge.Visible = text ~= "" and not isOpen
+	if refs.feedBadge then
+		refs.feedBadge.Text = text
+		refs.feedBadge.Visible = text ~= ""
+	end
+end
+
+-- A little shake of the button: something happened on the phone.
+local function buzz()
+	local button = refs.button
+	task.spawn(function()
+		for _, angle in { -10, 9, -7, 5, 0 } do
+			TweenService:Create(button, TweenInfo.new(0.06), { Rotation = angle }):Play()
+			task.wait(0.06)
+		end
+	end)
+end
+
+--------------------------------------------------------------------------------------------------
+-- Banners and the draft popup (while the phone is closed)
+--------------------------------------------------------------------------------------------------
+
+local function nextBanner()
+	if bannerBusy or #bannerQueue == 0 then
+		return
+	end
+	bannerBusy = true
+	local text = table.remove(bannerQueue, 1)
+	local banner = UI.label({
+		Name = "Banner",
+		Text = text,
+		TextScaled = false,
+		TextWrapped = true,
+		TextSize = if COMPACT then 12 else 14,
+		Font = UI.BodyFont,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		BackgroundColor3 = C.Panel,
+		BackgroundTransparency = 0.05,
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		LayoutOrder = 1,
+		Parent = refs.popup,
+	})
+	UI.corner(UI.Radius.M).Parent = banner
+	UI.padding(8, 10).Parent = banner
+	UI.stroke(C.Good, 1.5, 0.3).Parent = banner
+	UI.pop(banner, 0.9)
+	buzz()
+	task.delay(BANNER_SECONDS, function()
+		banner:Destroy()
+		bannerBusy = false
+		nextBanner()
+	end)
+end
+
+-- A notification while the phone is closed, or a short toast inside it while it's open.
+local function banner(text: string)
+	if isOpen then
+		local toast = refs.toast
+		toast.Text = text
+		toast.Visible = true
+		UI.pop(toast, 0.9)
+		local id = (refs.toastId or 0) + 1
+		refs.toastId = id
+		task.delay(2.5, function()
+			if refs.toastId == id then
+				toast.Visible = false
+			end
+		end)
+		return
+	end
+	if #bannerQueue >= 3 then
+		table.remove(bannerQueue, 1) -- a flood: only the latest few matter
+	end
+	table.insert(bannerQueue, text)
+	nextBanner()
+end
+
+local function refreshPopup()
+	if isOpen or not refs.gui.Enabled then
+		Feed.clearPopup(refs.popup)
+	elseif Feed.hasDraft() and not refs.popup:FindFirstChild("Draft") then
+		if Feed.renderPopup(refs.popup, SLOT.panel.size.X) then
+			local card = refs.popup:FindFirstChild("Draft")
+			if card then
+				UI.pop(card, 0.85)
+			end
+			buzz()
+		end
+	elseif not Feed.hasDraft() then
+		Feed.clearPopup(refs.popup)
+	end
+	refreshBadges()
+end
+
+--------------------------------------------------------------------------------------------------
+-- Screens
+--------------------------------------------------------------------------------------------------
+
+local function showScreen(which: string)
+	app = which
+	refs.home.Visible = which == "Home"
+	refs.feed.Visible = which == "Feed"
+	refs.soon.Visible = which ~= "Home" and which ~= "Feed"
+	if which == "Feed" and isOpen then
+		Feed.show()
+	else
+		Feed.hide()
+	end
+	if refs.soon.Visible then
+		for _, entry in PhoneCatalog.Apps do
+			if entry.id == which then
+				refs.soonIcon.Text = entry.emoji
+				refs.soonName.Text = entry.name
+				refs.soonBlurb.Text = entry.blurb
+			end
+		end
+	end
+end
+
+local function buildHome(area: Frame, width: number)
+	local home = UI.new("Frame", { Name = "Home", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Parent = area })
+	local gridTop = 0
+	if not COMPACT then
+		-- A lock-screen clock: the game's own time of day.
+		refs.bigClock = UI.label({
+			Text = clockText(),
+			Font = UI.DisplayFont,
+			TextScaled = false,
+			TextSize = 40,
+			Size = UDim2.new(1, 0, 0, 44),
+			Position = UDim2.fromOffset(0, 6),
+			Parent = home,
+		})
+		refs.phase = UI.label({
+			Text = phaseText(),
+			TextScaled = false,
+			TextSize = 13,
+			Font = UI.BodyFont,
+			TextColor3 = C.Muted,
+			Size = UDim2.new(1, 0, 0, 16),
+			Position = UDim2.fromOffset(0, 50),
+			Parent = home,
+		})
+		gridTop = 80
+	end
+	local columns = if COMPACT then 5 else 3
+	local gap = if COMPACT then 4 else 10
+	local cell = math.floor((width - gap * (columns - 1)) / columns)
+	local nameHeight = if COMPACT then 11 else 15
+	local grid = UI.new("Frame", {
+		Name = "Apps",
+		Position = UDim2.fromOffset(0, gridTop),
+		Size = UDim2.new(1, 0, 1, -gridTop),
+		BackgroundTransparency = 1,
+		Parent = home,
+	}, {
+		UI.new("UIGridLayout", {
+			CellSize = UDim2.fromOffset(cell, cell + nameHeight),
+			CellPadding = UDim2.fromOffset(gap, gap),
+			SortOrder = Enum.SortOrder.LayoutOrder,
+			HorizontalAlignment = Enum.HorizontalAlignment.Center,
+		}),
+	})
+	for order, entry in PhoneCatalog.Apps do
+		local slot = UI.new("Frame", { Name = entry.id, BackgroundTransparency = 1, LayoutOrder = order, Parent = grid })
+		local icon = UI.button({
+			Name = "Icon",
+			Text = "",
+			Size = UDim2.fromOffset(cell, cell),
+			BackgroundColor3 = if entry.ready then entry.color else UI.darken(entry.color, 0.35),
+			Parent = slot,
+		})
+		icon:FindFirstChildOfClass("UICorner").CornerRadius = UDim.new(0, math.floor(cell * 0.26))
+		UI.label({
+			Text = entry.emoji,
+			Size = UDim2.fromScale(0.62, 0.62),
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromScale(0.5, 0.5),
+			TextTransparency = if entry.ready then 0 else 0.3,
+			Parent = icon,
+		})
+		UI.label({
+			Text = entry.name,
+			TextScaled = false,
+			TextSize = if COMPACT then 9 else 12,
+			Font = UI.BodyFont,
+			TextColor3 = if entry.ready then C.Text else C.Muted,
+			TextTruncate = Enum.TextTruncate.AtEnd,
+			Position = UDim2.fromOffset(0, cell),
+			Size = UDim2.new(1, 0, 0, nameHeight),
+			Parent = slot,
+		})
+		if entry.id == "Feed" then
+			refs.feedBadge = UI.chip({
+				Text = "",
+				BackgroundColor3 = C.Rage,
+				BackgroundTransparency = 0,
+				AnchorPoint = Vector2.new(1, 0),
+				Position = UDim2.new(1, 4, 0, -4),
+				TextSize = if COMPACT then 9 else 11,
+				Size = UDim2.fromOffset(0, if COMPACT then 14 else 18),
+				Visible = false,
+				ZIndex = 3,
+				Parent = icon,
+			})
+		end
+		icon.Activated:Connect(function()
+			showScreen(entry.id)
+		end)
+	end
+	return home
+end
+
+local function buildComingSoon(area: Frame)
+	local soon = UI.new("Frame", { Name = "ComingSoon", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Visible = false, Parent = area })
+	local back = UI.button({
+		Text = "‹ Home",
+		TextScaled = false,
+		TextSize = if COMPACT then 11 else 13,
+		Size = UDim2.fromOffset(if COMPACT then 56 else 70, if COMPACT then 20 else 24),
+		BackgroundColor3 = C.Steel,
+		Parent = soon,
+	})
+	back.Activated:Connect(function()
+		showScreen("Home")
+	end)
+	refs.soonIcon = UI.label({
+		Text = "",
+		Size = UDim2.fromOffset(if COMPACT then 44 else 72, if COMPACT then 44 else 72),
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, if COMPACT then 24 else 60),
+		Parent = soon,
+	})
+	refs.soonName = UI.label({
+		Text = "",
+		Font = UI.DisplayFont,
+		TextScaled = false,
+		TextSize = if COMPACT then 16 else 24,
+		Size = UDim2.new(1, 0, 0, if COMPACT then 18 else 28),
+		Position = UDim2.fromOffset(0, if COMPACT then 70 else 140),
+		Parent = soon,
+	})
+	refs.soonBlurb = UI.label({
+		Text = "",
+		TextScaled = false,
+		TextWrapped = true,
+		TextSize = if COMPACT then 11 else 14,
+		Font = UI.BodyFont,
+		TextColor3 = C.Muted,
+		Size = UDim2.new(1, -12, 0, if COMPACT then 28 else 40),
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, if COMPACT then 90 else 172),
+		Parent = soon,
+	})
+	UI.chip({
+		Text = "🚧 Coming soon",
+		TextSize = if COMPACT then 11 else 13,
+		BackgroundColor3 = C.Accent,
+		BackgroundTransparency = 0,
+		TextColor3 = C.Ink,
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, if COMPACT then 122 else 222),
+		Size = UDim2.fromOffset(0, if COMPACT then 18 else 24),
+		Parent = soon,
+	})
+	return soon
+end
+
+--------------------------------------------------------------------------------------------------
+-- Open / close
+--------------------------------------------------------------------------------------------------
+
+function Phone.isOpen(): boolean
+	return isOpen
+end
+
+function Phone.open(which: string?)
+	if not refs.gui or not refs.gui.Enabled then
+		return
+	end
+	isOpen = true
+	refs.phone.Visible = true
+	UI.pop(refs.phone, 0.9)
+	-- A waiting draft opens straight on the Feed, where it's pinned on top.
+	showScreen(which or (if Feed.hasDraft() then "Feed" else app))
+	refreshPopup()
+end
+
+function Phone.close()
+	isOpen = false
+	if refs.phone then
+		refs.phone.Visible = false
+		refs.toast.Visible = false
+		Feed.hide()
+		refreshPopup()
+	end
+end
+
+function Phone.toggle()
+	if isOpen then
+		Phone.close()
+	else
+		Phone.open()
+	end
+end
+
+--------------------------------------------------------------------------------------------------
+-- Build
+--------------------------------------------------------------------------------------------------
+
+local function build()
+	local gui = UI.new("ScreenGui", {
+		Name = "RoadRagePhone",
+		ResetOnSpawn = false,
+		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+		DisplayOrder = 6, -- over the HUD and the splash overlay (5), under the shop (25) and the lobby (30)
+		Parent = player:WaitForChild("PlayerGui"),
+	})
+	refs.gui = gui
+	local root = UI.canvas(gui, "PhoneCanvas")
+	refs.canvasScale = root:FindFirstChild("ScreenScale")
+
+	-- The 📱 button
+	local b = SLOT.button
+	local action = UI.actionButton({
+		name = "PhoneButton",
+		icon = "📱",
+		caption = if COMPACT then "" else "PHONE",
+		key = PC.Key.Name,
+		size = b.size,
+		anchor = b.anchor,
+		position = b.position,
+		color = C.Steel,
+		parent = root,
+	})
+	refs.button = action.button
+	if COMPACT then
+		action.icon.Size = UDim2.fromScale(0.72, 0.72)
+		action.icon.Position = UDim2.fromScale(0.5, 0.14)
+	end
+	action.button.Activated:Connect(Phone.toggle)
+	refs.badge = UI.chip({
+		Name = "Badge",
+		Text = "",
+		BackgroundColor3 = C.Rage,
+		BackgroundTransparency = 0,
+		AnchorPoint = Vector2.new(0, 0),
+		Position = UDim2.new(0, -4, 0, -4),
+		Size = UDim2.fromOffset(0, if COMPACT then 14 else 18),
+		TextSize = if COMPACT then 9 else 11,
+		Visible = false,
+		ZIndex = 4,
+		Parent = action.button,
+	})
+
+	-- The phone
+	local p = SLOT.panel
+	local phone = UI.new("Frame", {
+		Name = "Phone",
+		Size = UDim2.fromOffset(p.size.X, p.size.Y),
+		AnchorPoint = p.anchor,
+		Position = p.position,
+		BackgroundColor3 = C.Ink,
+		BorderSizePixel = 0,
+		Visible = false,
+		Parent = root,
+	}, { UI.corner(UI.Radius.XL + 4) })
+	UI.stroke(C.Steel, 3, 0).Parent = phone
+	refs.phone = phone
+	local screen = UI.new("Frame", {
+		Name = "Screen",
+		Position = UDim2.fromOffset(BEZEL, BEZEL),
+		Size = UDim2.new(1, -2 * BEZEL, 1, -2 * BEZEL),
+		-- White under the gradient: a UIGradient multiplies the background colour, so the gradient's
+		-- own colours are what shows.
+		BackgroundColor3 = Color3.new(1, 1, 1),
+		BorderSizePixel = 0,
+		ClipsDescendants = true,
+		Parent = phone,
+	}, { UI.corner(UI.Radius.L), UI.gradient(UI.lighten(C.Panel, 0.08), UI.darken(C.Panel, 0.25)) })
+
+	-- Status bar: the game clock, a notch, and a close button for touch screens.
+	local status = UI.new("Frame", { Name = "Status", Size = UDim2.new(1, 0, 0, STATUS_HEIGHT), BackgroundTransparency = 1, Parent = screen })
+	refs.clock = UI.label({
+		Text = clockText(),
+		TextScaled = false,
+		TextSize = if COMPACT then 10 else 12,
+		Font = UI.Font,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		Position = UDim2.fromOffset(10, 0),
+		Size = UDim2.new(0.35, 0, 1, 0),
+		Parent = status,
+	})
+	UI.new("Frame", {
+		Name = "Notch",
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, 2),
+		Size = UDim2.fromOffset(if COMPACT then 44 else 64, STATUS_HEIGHT - 6),
+		BackgroundColor3 = C.Ink,
+		BorderSizePixel = 0,
+		Parent = status,
+	}, { UI.round() })
+	UI.label({
+		Text = "📶🔋",
+		TextScaled = false,
+		TextSize = if COMPACT then 9 else 11,
+		TextXAlignment = Enum.TextXAlignment.Right,
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, -(STATUS_HEIGHT + 8), 0, 0),
+		Size = UDim2.new(0.3, 0, 1, 0),
+		Parent = status,
+	})
+	local close = UI.new("TextButton", {
+		Name = "Close",
+		Text = "✕",
+		Font = UI.Font,
+		TextSize = if COMPACT then 11 else 13,
+		TextColor3 = C.Muted,
+		BackgroundTransparency = 1,
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, -4, 0, 0),
+		Size = UDim2.fromOffset(STATUS_HEIGHT + 2, STATUS_HEIGHT),
+		Parent = status,
+	})
+	close.Activated:Connect(Phone.close)
+
+	-- The app area between the status bar and the home bar.
+	local padding = if COMPACT then 5 else 7
+	local area = UI.new("Frame", {
+		Name = "Apps",
+		Position = UDim2.fromOffset(padding, STATUS_HEIGHT + 2),
+		Size = UDim2.new(1, -2 * padding, 1, -(STATUS_HEIGHT + 2 + HOME_BAR)),
+		BackgroundTransparency = 1,
+		Parent = screen,
+	})
+	local areaWidth = p.size.X - 2 * BEZEL - 2 * padding
+	refs.home = buildHome(area, areaWidth)
+	refs.feed = UI.new("Frame", { Name = "Feed", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Visible = false, Parent = area })
+	refs.soon = buildComingSoon(area)
+
+	-- Home bar: back to the home screen.
+	local homeBar = UI.new("TextButton", {
+		Name = "HomeBar",
+		Text = "",
+		AutoButtonColor = false,
+		BackgroundTransparency = 1,
+		AnchorPoint = Vector2.new(0.5, 1),
+		Position = UDim2.fromScale(0.5, 1),
+		Size = UDim2.new(0.6, 0, 0, HOME_BAR),
+		Parent = screen,
+	})
+	UI.new("Frame", {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.new(0.6, 0, 0, 4),
+		BackgroundColor3 = C.Muted,
+		BorderSizePixel = 0,
+		Parent = homeBar,
+	}, { UI.round() })
+	homeBar.Activated:Connect(function()
+		showScreen("Home")
+	end)
+
+	-- A toast inside the phone (notices, and notifications while it's open).
+	refs.toast = UI.chip({
+		Name = "Toast",
+		Text = "",
+		TextWrapped = true,
+		TextSize = if COMPACT then 10 else 12,
+		Font = UI.BodyFont,
+		BackgroundColor3 = C.Ink,
+		BackgroundTransparency = 0.05,
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, STATUS_HEIGHT + 4),
+		Size = UDim2.fromOffset(0, 0),
+		AutomaticSize = Enum.AutomaticSize.XY,
+		Visible = false,
+		ZIndex = 10,
+		Parent = screen,
+	})
+	UI.new("UISizeConstraint", { MaxSize = Vector2.new(areaWidth, math.huge), Parent = refs.toast })
+
+	-- Where the draft and banners pop up while the phone is closed: the phone's own spot.
+	refs.popup = UI.new("Frame", {
+		Name = "Popup",
+		AnchorPoint = p.anchor,
+		Position = p.position,
+		Size = UDim2.fromOffset(p.size.X, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		BackgroundTransparency = 1,
+		Parent = root,
+	}, { UI.list(Enum.FillDirection.Vertical, 6, { VerticalAlignment = Enum.VerticalAlignment.Bottom }) })
+
+	Feed.build(refs.feed, areaWidth, {
+		compact = COMPACT,
+		draftChanged = refreshPopup,
+		badge = function(count: number)
+			unread = count
+			refreshBadges()
+		end,
+		banner = banner,
+		toast = function(text: string)
+			if isOpen then
+				banner(text)
+			else
+				hudToast(text)
+			end
+		end,
+	})
+end
+
+-- Every few tenths of a second: hide in the party lobby, keep clear of the ride card, tick the clock.
+local function watch()
+	local baseButton, basePanel = SLOT.button.position, SLOT.panel.position
+	while true do
+		local state = controllers.HudController and controllers.HudController.state
+		local lobby = controllers.LobbyController
+		local inLobby = (state and state.lobby and state.lobby.inLobby == true)
+			or (lobby ~= nil and lobby.isShowing ~= nil and lobby.isShowing() == true)
+		if refs.gui.Enabled == inLobby then
+			refs.gui.Enabled = not inLobby
+			if inLobby then
+				Phone.close()
+			else
+				refreshPopup()
+			end
+		end
+
+		-- Computers: RideController's card shares the bottom-left corner.
+		local raise = 0
+		if not COMPACT then
+			local rideGui = player.PlayerGui:FindFirstChild("RoadRageRide")
+			local card = rideGui and rideGui:FindFirstChild("RideCard", true)
+			local scale = refs.canvasScale and refs.canvasScale.Scale or 1
+			if card and card:IsA("GuiObject") and card.Visible and rideGui.Enabled then
+				raise = math.ceil(card.AbsoluteSize.Y / math.max(scale, 0.01)) + 10
+			end
+		end
+		if raise ~= lift then
+			lift = raise
+			refs.button.Position = offsetBy(baseButton, lift)
+			refs.phone.Position = offsetBy(basePanel, lift)
+			refs.popup.Position = offsetBy(basePanel, lift)
+		end
+
+		if isOpen then
+			refs.clock.Text = clockText()
+			if refs.bigClock and app == "Home" then
+				refs.bigClock.Text = refs.clock.Text
+				refs.phase.Text = phaseText()
+			end
+		end
+		task.wait(0.4)
+	end
+end
+
+function Phone.start(ctx)
+	controllers = ctx
+	if not PC.Enabled then
+		return
+	end
+	build()
+	Remotes.event("PhoneEvent").OnClientEvent:Connect(function(kind: any, data: any)
+		if typeof(kind) == "string" then
+			Feed.handle(kind, data)
+		end
+	end)
+	Remotes.event("PhoneAction"):FireServer("sync")
+
+	-- Its own key only. Holding the phone never changes how the car drives.
+	UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
+		if gameProcessed then
+			return -- typing in chat, a focused text box...
+		end
+		if input.KeyCode == PC.Key or input.KeyCode == PC.GamepadKey then
+			Phone.toggle()
+		end
+	end)
+	task.spawn(watch)
+end
+
+return Phone
