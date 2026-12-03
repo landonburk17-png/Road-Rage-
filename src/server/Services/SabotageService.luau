@@ -417,6 +417,15 @@ function Effects.train(item, buyer: Player): boolean
 		return false
 	end
 	local s = if subject == buyer then jamS - 140 else jamS + item.params.ahead
+	if road.loop then
+		-- On a loop someone is always "ahead" of the leader (just past the lap line): never drop the
+		-- crossing on a driver. Refused, so the purchase comes back as a token.
+		for _, entry in jamOrder() do
+			if entry.road == road and math.abs(LaneMath.delta(road, entry.s, s)) < 30 then
+				return false
+			end
+		end
+	end
 	return TrafficService.addTrainCrossing(road, s, item.params.duration)
 end
 
