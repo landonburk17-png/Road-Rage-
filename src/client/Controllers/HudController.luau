@@ -225,12 +225,23 @@ local function build()
 		Parent = root,
 	})
 	refs.start:FindFirstChildOfClass("UICorner").CornerRadius = UDim.new(1, 0)
+	if isTouch then
+		-- Phones: the button lives inside the commute card (where the race position shows once you're
+		-- racing), so it never sits on top of the jam panels in the middle of a small screen.
+		refs.start.Text = "🚗 START"
+		refs.start.TextSize = 18
+		refs.start.AnchorPoint = Vector2.new(1, 0)
+		refs.start.Position = UDim2.new(1, -10, 0, 9)
+		refs.start.Size = UDim2.fromOffset(118, 34)
+		refs.start.Parent = commute
+	end
 	refs.start.Activated:Connect(function()
 		Remotes.event("StartCommute"):FireServer()
 	end)
 
 	-- Rage meter (left edge): a gauge that heats from amber to red and pulses when Rage Mode is ready.
-	local rageHeight = if isTouch then 220 else 300
+	-- Shorter on phones so it clears the host's dashboard (top left there) and the drive buttons.
+	local rageHeight = if isTouch then 190 else 300
 	local rage = UI.glass({
 		Name = "Rage",
 		AnchorPoint = Vector2.new(0, 0.5),
@@ -288,7 +299,7 @@ local function build()
 	local wallet = UI.glass({
 		Name = "Wallet",
 		AnchorPoint = Vector2.new(1, 0),
-		Position = UDim2.new(1, -18, 0, 88),
+		Position = UDim2.new(1, -18, 0, 84),
 		Size = UDim2.fromOffset(176, 34),
 		Parent = root,
 	}, C.Cash)
@@ -398,7 +409,9 @@ local function build()
 
 	-- Action buttons, stacked on the right edge so they stay clear of the bottom-corner
 	-- dashboards and mobile controls most driving games already have. Bigger on touch screens.
-	local size = if isTouch then 92 else 68
+	-- Phones: 76 design px (about 65 pt on screen), so both columns fit between the wallets and the
+	-- bottom edge. JamController's column uses the same numbers.
+	local size = if isTouch then 76 else 68
 	local keys = Config.Controls
 	local function action(icon: string, caption: string, key: Enum.KeyCode, color: Color3, slot: number, callback: () -> ())
 		local a = UI.actionButton({
@@ -408,8 +421,7 @@ local function build()
 			color = color,
 			size = size,
 			anchor = Vector2.new(1, 0.5),
-			-- Centred a little higher on phones so slot 3 (SHOP) stays on a short landscape screen.
-			position = UDim2.new(1, -12, if isTouch then 0.5 else 0.6, (slot - 2) * (size + 10)),
+			position = UDim2.new(1, -12, 0.6, (slot - 2) * (size + 10)),
 			parent = root,
 		})
 		a.button.Activated:Connect(callback)

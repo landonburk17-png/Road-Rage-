@@ -222,8 +222,7 @@ local function actionButton(root: GuiObject, icon: string, caption: string, key:
 		color = color,
 		size = size,
 		anchor = Vector2.new(1, 0.5),
-		-- Centred a little higher on phones so slot 3 stays on a short landscape screen.
-		position = UDim2.new(1, -(22 + size), if isTouch then 0.5 else 0.6, (slot - 2) * (size + 10)),
+		position = UDim2.new(1, -(22 + size), 0.6, (slot - 2) * (size + 10)),
 		parent = root,
 	})
 	a.button.Activated:Connect(callback)
@@ -240,7 +239,7 @@ local function build()
 	refs.gui = gui
 	local root = UI.canvas(gui)
 	local keys = Config.Controls
-	local size = if isTouch then 92 else 68
+	local size = if isTouch then 76 else 68 -- same as HudController's column
 
 	refs.chat = actionButton(root, "💬", "CHAT", keys.QuickChat, C.Blue, 1, size, Jam.toggleChat)
 	refs.chatButton = refs.chat.button
