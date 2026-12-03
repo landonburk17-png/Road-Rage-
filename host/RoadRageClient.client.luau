@@ -96,9 +96,27 @@ refresh=function()
 end
 button(panel,'Close','X',UDim2.fromOffset(32,30),UDim2.new(1,-42,0,10),steel,function() mode=nil;refresh() end)
 for i,name in ipairs({'GARAGE',unified and 'SHOP' or 'CHAOS','CASH','RESET'}) do button(dock,name,name,UDim2.fromOffset(82,36),UDim2.fromOffset(8+(i-1)*87,9),(name=='CHAOS' or name=='SHOP') and Color3.fromRGB(146,67,40) or steel,function() if name=='RESET' then remote:FireServer('reset') elseif name=='SHOP' then mode=nil;refresh();local open=p:FindFirstChild('RoadRageOpenShop');if open then open:Fire() else flash('Shop is still loading...') end else if mode==name or (name=='GARAGE' and mode=='CAR PREVIEW') then mode=nil else mode=name end;refresh() end end) end
+-- Server notices (streak, crates, challenges). The party lobby switches this HUD off, and the first
+-- ones arrive right at join, so they wait here and show when the HUD is back. The book repeats a
+-- notice over its own pages, because the toast is drawn underneath it.
+local heldNotices,lastNotice,lastNoticeAt={},nil,0
+local function notice(t)
+ if type(t)~='string' then return end
+ if not gui.Enabled then if #heldNotices<4 then table.insert(heldNotices,t) end;return end
+ lastNotice,lastNoticeAt=t,os.clock();flash(t);garage.notice(t)
+end
+gui:GetPropertyChangedSignal('Enabled'):Connect(function()
+ if not gui.Enabled then
+  -- One that was cut off by the lobby opening is shown again afterwards.
+  if lastNotice and os.clock()-lastNoticeAt<3 and #heldNotices<4 then table.insert(heldNotices,lastNotice) end
+  lastNotice=nil;return
+ end
+ local list=heldNotices;heldNotices={}
+ for i,t in ipairs(list) do task.delay(.5+(i-1)*3.2,notice,t) end
+end)
 remote.OnClientEvent:Connect(function(action,a,b,c,d,progress)
  if action=='state' then garage.state(a,b,c,progress);cash,owned,selected,hp=a,b,c,d;cashText.Text='$'..tostring(math.floor(cash));local spec=Catalog.byId[selected] or cfg.Cars[selected];local fraction=math.clamp(hp/spec.hp,0,1);carText.Text=string.upper(spec.label);healthText.Text='INTEGRITY  '..math.floor(fraction*100)..'%';healthBar.Size=UDim2.fromScale(fraction,1);healthBar.BackgroundColor3=fraction>.35 and green or red
- elseif action=='notice' then flash(a);garage.notice(a)
+ elseif action=='notice' then notice(a)
  elseif action=='impact' then shake=math.clamp(a*.025,0,2.5)
  elseif action=='nuke' then alert.Visible=true;task.spawn(function() for t=a,1,-1 do countdown.Text=string.format('%02d',t);task.wait(1) end;alert.Visible=false;shake=2 end)
  elseif action=='horn' then local q=Players:GetPlayerByUserId(a);local m=q and getCar(q);local ownCar=getCar(p);if m and ownCar and q~=p and (m.PrimaryPart.Position-ownCar.PrimaryPart.Position).Magnitude<100 then flash(q.DisplayName..' honked!') end end

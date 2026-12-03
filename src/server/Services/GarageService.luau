@@ -607,6 +607,11 @@ function Garage.snapshot(player)
 	-- which can be driven but aren't part of the collection.
 	-- temporary: nothing is being saved (a failed load, or Studio's in-memory record).
 	local snapshot = { seconds = s.base + elapsed(s), owned = counted(s), temporary = not s.real }
+	-- A crate treats only saved cars as duplicates; a bought game-pass car is owned but not saved. The
+	-- odds sheet reads this list, so each player's odds match what the roll will do.
+	if next(s.pass) ~= nil then
+		snapshot.earned = s.owned
+	end
 	for id, kind in s.pass do
 		if kind == "trial" and not s.owned[id] then
 			snapshot.trial = snapshot.trial or {}

@@ -655,7 +655,13 @@ Config.Ride = {
 	-- Seats, driver included. A party is up to 4, so nothing seats more than MaxSeats.
 	MaxSeats = 4,
 	DefaultSeats = 4,
-	SeatsByBody = { Buggy = 2, Coupe = 2, Taxi = 4, Van = 4, Wagon = 4, Offroad = 4 }, -- CarCatalog bodies
+	-- CarCatalog bodies. A body that isn't listed seats DefaultSeats, so list every two-seater and
+	-- single-cab truck when a body is added.
+	SeatsByBody = {
+		Buggy = 2, Coupe = 2, Muscle = 2, Blown = 2, Hotrod = 2, Rocket = 2, Super = 2, Rig = 2,
+		Pickup = 3, Monster = 3, Tow = 3,
+		Taxi = 4, Van = 4, Wagon = 4, Offroad = 4, Hatch = 4, Bus = 4, Limo = 4, Derby = 4, IceCream = 4,
+	},
 	SeatsByCar = { Mini = 2, Sport = 2, Tank = 2, Truck = 3, Starter = 4 }, -- the original cars, by CarId
 	-- Who can invite whom (outside the party lobby, where the party itself decides).
 	FriendsOnly = true, -- invites only between Roblox friends or members of the same party

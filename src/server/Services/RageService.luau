@@ -167,6 +167,7 @@ local function onPassengerHonk(player: Player, driver: Player)
 	playSound(root, if clown then Config.Sounds.ClownHorn else Config.Sounds.Horn)
 	showHonk(root, clown)
 	shareRage(player, driver, RC.FromHonk)
+	GarageService.addStat(player, "honks", 1) -- a passenger's honks count for their own challenges
 	TrafficService.onHonk(driver)
 	RageService.Honked:Fire(driver)
 end

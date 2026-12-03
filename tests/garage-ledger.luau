@@ -191,11 +191,16 @@ local m2 = Ledger.checkpoint(m1, "B", { seconds = 5, owned = {}, now = 3600, day
 	marks = { streak = "Commuter", ["d2000:d_chat"] = "Commuter", ["w286:w_honk"] = "RushHour" },
 	challengePaid = { ["d2000:d_chat"] = true, ["w286:w_honk"] = true } }, {})
 assert(m2.crates.Commuter == 2 and m2.crates.RushHour == 1)
--- A mark without its flag, or for a day that has ended, adds nothing.
+-- A crate earned just before midnight and saved after it still arrives, once: it is credited against
+-- the record's own day before the rollover. A mark without its flag adds nothing.
 local m3 = Ledger.checkpoint(m2, "B", { seconds = 6, owned = {}, now = 3600, day = 2001, rules = false,
 	marks = { ["d2001:d_spot"] = "Commuter", ["d2000:d_minutes"] = "Commuter" },
 	challengePaid = { ["d2000:d_minutes"] = true } }, {})
-assert(m3.crates.Commuter == 2 and not m3.challenges.paid["d2000:d_minutes"])
+assert(m3.crates.Commuter == 3 and m3.challenges.day == 2001 and not m3.challenges.paid["d2000:d_minutes"])
+-- The same mark again, from this or another server: the record has moved on, so nothing is added.
+local m3b = Ledger.checkpoint(m3, "A", { seconds = 21, owned = {}, now = 3600, day = 2001, rules = false,
+	marks = { ["d2000:d_minutes"] = "Commuter" }, challengePaid = { ["d2000:d_minutes"] = true } }, {})
+assert(m3b.crates.Commuter == 3)
 -- The next day's streak crate is a new mark.
 local m4 = Ledger.checkpoint(m3, "B", { seconds = 7, owned = {}, now = 3600, day = 2001, rules = false, streakPaid = 2001,
 	marks = { streak = "RushHour" } }, {})
