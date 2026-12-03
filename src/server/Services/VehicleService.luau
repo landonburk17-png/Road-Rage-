@@ -11,6 +11,7 @@ local RunService = game:GetService("RunService")
 local Shared = ReplicatedStorage:WaitForChild("RoadRage")
 local Config = require(Shared:WaitForChild("Config"))
 local Remotes = require(Shared:WaitForChild("Remotes"))
+local CarRig = require(script.Parent:WaitForChild("CarRig"))
 
 local VehicleService = {}
 
@@ -123,8 +124,9 @@ local pushes = {} -- [Player] = { perSecond, untilTime }
 local pauseCount = setmetatable({}, { __mode = "k" }) -- [Constraint] = active pauses
 local physicsLoop = nil
 
--- Arcade rigs hold their speed with VectorForce/LinearVelocity and their heading with
+-- Other arcade rigs hold their speed with VectorForce/LinearVelocity and their heading with
 -- AngularVelocity. Pause those briefly so a push or spin isn't instantly cancelled out.
+-- (Not used for Road_Rage_V2's own cars: CarRig takes boosts and spins as inputs instead.)
 local function pauseConstraints(model: Model, classNames: { string }, duration: number)
 	local paused = {}
 	for _, inst in model:GetDescendants() do
@@ -185,6 +187,17 @@ function VehicleService.applyServerPhysics(player: Player, kind: string, params)
 	end
 	params = params or {}
 	local now = os.clock()
+	-- Road_Rage_V2's own cars (CarRig): boosts and spins are inputs to the rig, so the engine keeps
+	-- running. Pausing its drive force cut the engine for the whole of Rage Mode (audit H1).
+	if CarRig.get(root) then
+		if kind == "push" then
+			return CarRig.boost(root, params.boost or 90, params.duration or 1.6)
+		elseif kind == "spin" then
+			root.AssemblyLinearVelocity *= 0.6
+			local yawRate = Config.CarRig.SpinYaw * (if math.random() < 0.5 then -1 else 1)
+			return CarRig.spin(root, params.spinDuration or 1.2, yawRate)
+		end
+	end
 	if kind == "spin" then
 		pauseConstraints(model, { "AngularVelocity" }, params.spinDuration or 1.2)
 		root.AssemblyLinearVelocity *= 0.6

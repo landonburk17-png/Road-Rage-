@@ -50,6 +50,7 @@ local DriverPersonalities = require(Shared:WaitForChild("DriverPersonalities"))
 local LaneMath = require(Shared:WaitForChild("LaneMath"))
 local RoadNetwork = require(script.Parent:WaitForChild("RoadNetwork"))
 local VehicleService = require(script.Parent:WaitForChild("VehicleService"))
+local CarRig = require(script.Parent:WaitForChild("CarRig"))
 
 local TC = Config.Traffic
 local JC = Config.Jam
@@ -3557,10 +3558,34 @@ function TrafficService.init()
 	carsFolder = folder
 end
 
+-- CarRig found a player's car beached (on an NPC's roof, or hung up off the ground and stopped): put
+-- it back on its lane where it is, with the NPCs on that spot cleared. Never onto roadwork, a train
+-- crossing or a paid convoy car (canPlaceAt): then it tries a little further back. Off the lanes
+-- (no track) nothing happens and RESET is still there.
+local function unstick(model: Model)
+	local driverId = model:GetAttribute("DriverId")
+	local player = if typeof(driverId) == "number" then Players:GetPlayerByUserId(driverId) else nil
+	local track = player and tracks[player]
+	if not track or VehicleService.getVehicle(player) ~= model then
+		return
+	end
+	local lane = track.lane
+	local pocket = Config.CarRig.UnstickPocket
+	for _, back in { 0, pocket, pocket * 2 } do
+		local s = track.s - back
+		if s > 10 and TrafficService.canPlaceAt(lane, s, pocket) then
+			TrafficService.clearSpot(lane, s, pocket)
+			VehicleService.placeOnLane(player, LaneMath.cframeAt(lane.path, s))
+			return
+		end
+	end
+end
+
 function TrafficService.start()
 	if #roads == 0 then
 		return
 	end
+	CarRig.setStuckHandler(unstick)
 	local step = 1 / TC.SimHz
 	local simAcc, trackAcc, manageAcc, wallAcc, debugAcc = 0, 0, 0, 0, 0
 	RunService.Heartbeat:Connect(function(dt)
