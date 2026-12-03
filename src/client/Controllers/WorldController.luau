@@ -46,6 +46,7 @@ local TAGS = {
 	Spin = "RoadRageSpin",
 	Blink = "RoadRageBlink",
 	NPC = "RoadRageNPC",
+	Wet = "RoadRageWet", -- planned streets and car parks (WorldKit): asphalt outside DemoScenery
 }
 
 local data: Instance? = nil
@@ -540,8 +541,10 @@ local function applyGrade(hours: number)
 	end
 end
 
-local function applyWet(p: Instance)
-	if not (p:IsA("BasePart") and p.Name == "Asphalt") then
+-- `tagged`: the part carries RoadRageWet, so it is wet-weather asphalt whatever it is called. The
+-- demo roads are found by name instead (DemoMapBuilder's parts carry no tag).
+local function applyWet(p: Instance, tagged: boolean?)
+	if not (p:IsA("BasePart") and (tagged or p.Name == "Asphalt")) then
 		return
 	end
 	if wet then
@@ -568,6 +571,10 @@ local function setWet(state: boolean)
 		for _, p in scenery:GetChildren() do
 			applyWet(p)
 		end
+	end
+	-- The planned town's streets and car parks (World.Streets / World.Parcels) darken with the roads.
+	for _, p in CollectionService:GetTagged(TAGS.Wet) do
+		applyWet(p, true)
 	end
 end
 
@@ -654,6 +661,14 @@ function WorldController.start()
 		local targetName = weatherName()
 		local fadeStart = os.clock() - W.WeatherFadeSeconds
 
+		-- Wet asphalt that streams in while it rains gets wet too; one that leaves is forgotten.
+		watchTag(TAGS.Wet, function(p)
+			if wet then
+				applyWet(p, true)
+			end
+		end, function(p)
+			wetLook[p] = nil
+		end)
 		watchTag(TAGS.Glow, function(p)
 			if isNight then
 				applyGlow(p)

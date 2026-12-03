@@ -27,6 +27,20 @@
 	    "looking to chat" players together. Everything works in lane distance (s, one axis shared by
 	    every lane of a road: see RoadNetwork), never world axes, so it follows whatever shape the
 	    road takes.
+	  - Loop roads (road.loop, lane.path.loop: the main road is a ring). The frames, see LaneMath:
+	      * STORED s is canonical, in [0, L): car.s, track.s, lastJamSpots.s, blocker.s, a bubble
+	        window's `from`, box.refS. Writers are LaneMath.project / wrap, and spawnCar / fillSlot /
+	        pickSpawn (which wrap).
+	      * Unwrapped on purpose, never stored as a position and never compared raw with a canonical
+	        s: blocker.sEnd (= s + length), a window's `to`, every box-frame value inside buildBox /
+	        updateWalls, clearUpTo / partLane ranges, the output of LaneMath.near, alias entries' .s.
+	      * car.toOffset is a small signed delta.
+	      * Never subtract or compare two lane distances raw: use LaneMath.delta / ahead / near /
+	        inSpan, or predS / ghostS / spanNear / inWindow below. The one exception: a car and its
+	        own leader / leaderB / follower entry, before it advances (buildOccupancy lists what is
+	        near the seam again one lap on and one lap back, so those are already in the car's frame).
+	      * Occupancy lists hold alias entries (entry.alias): read them, never act on them.
+	    On a road that isn't a loop every helper is plain arithmetic, so open roads are untouched.
 	  - Downtown (roads with Kind Ramp or Street): lighter traffic with its own budget
 	    (Config.City), only while a driver is near, and never part of the jam (no stop-and-go cap, no
 	    fender bender). At the end of a lane a car carries on along lane.links: it turns round the
@@ -95,6 +109,42 @@ local PLAYER_HALF_WIDTH = 3.5
 -- A player more than this far off their lane's centre (or out on the shoulder) is driving along that
 -- side of it: cars making room for them never pull that way (lineOf, partSideFor).
 local EDGE_LINE = 3.5
+-- Loop lanes: occupancy entries this near the seam are also listed one lap on / back (buildOccupancy).
+local SEAM_ALIAS = math.max(300, AHEAD_WINDOW)
+
+-- Where a player is now (track.s is as old as the last updateTracks), canonical.
+local function predS(track, now: number): number
+	return LaneMath.wrap(track.lane.path, track.s + track.v * (now - track.at))
+end
+
+-- Where a lane-changing car is in the lane it's moving to, canonical (the s its ghost is sorted by).
+local function ghostS(car): number
+	return LaneMath.wrap(car.toLane.path, car.s + car.toOffset)
+end
+
+-- A blocker's stretch in the anchor's frame. blocker.s is canonical, blocker.sEnd = s + length (may pass L).
+local function spanNear(ring, anchor: number, blocker): (number, number)
+	if not ring.loop then
+		return blocker.s, blocker.sEnd
+	end
+	local bs = LaneMath.near(ring, anchor, blocker.s)
+	return bs, bs + (blocker.sEnd - blocker.s)
+end
+
+-- Is s inside bubble window w ({from, to}, to may pass L on a loop), widened by margin?
+local function inWindow(ring, w, s: number, margin: number): boolean
+	return LaneMath.inSpan(ring, s, w[1] - margin, w[2] + margin)
+end
+
+local function waveLengthOf(road): number
+	local length = road.waveLength
+	if not length then
+		-- A ring must hold a whole number of waves, or the stop-and-go pattern tears at the seam.
+		length = if road.loop then road.length / math.max(1, math.round(road.length / JC.WaveLength)) else JC.WaveLength
+		road.waveLength = length
+	end
+	return length
+end
 
 local TrafficService = {}
 
@@ -102,11 +152,13 @@ local TrafficService = {}
 TrafficService.BrakeChecked = Instance.new("BindableEvent")
 
 local rng = Random.new()
-local roads = {} -- { { name, lanes = { lane }, length } }
+local roads = {} -- { { name, lanes = { lane }, length, loop (true on a ring: s is canonical in [0, length)) } }
 local mainRoad = nil
 local cars = {} -- see spawnCar for the fields of a car
-local tracks = {} -- [Player] = { player, model, road, lane, s, v, length, at }
-local blockers = {} -- { { id, road, laneIndex (nil = all lanes), s, sEnd, untilTime, kind, parts } }
+local tracks = {} -- [Player] = { player, model, road, lane, s, v, length, at } (s canonical; "now" is predS)
+-- { { id, road, laneIndex (nil = all lanes), s, sEnd, untilTime, kind, parts } }
+-- On a loop s is canonical and sEnd = s + length, so sEnd may pass L: read a stretch through spanNear.
+local blockers = {}
 local sirens = {} -- [Player] = os.clock() time the siren ends
 local drifting = {} -- [Player] = { road, line, since, centredSince }: how long they've been heading for one lane line
 local densityMultiplier, densityUntil = 1, 0
@@ -133,6 +185,12 @@ local hardCap = MAX_CARS_HARD -- forced spawns (paid convoys) only stop here; ra
 local groupCount = { highway = 0, downtown = 0 }
 local GROUP_CAP = { highway = MAX_CARS, downtown = CITY.MaxCars }
 local signalBlockers = {} -- ["<road>@<s>"] = blocker: red lights and closed gates (setSignal)
+-- Garage doors (the "Garage doors" section near the end of this file; numbers in Config.City.Garages).
+local GARAGES = CITY.Garages
+local garageDoors = {} -- [id] = { lane, s, door, start, p0, p1, p2, length }: a garage's OUT door and the street lane it feeds
+local garageDoorCount = 0
+local downtownReserve = 0 -- downtown slots the random top-up leaves free for garage cars (setDowntownReserve)
+local nextMergeRecycle = 0 -- os.clock() before which no on-ramp merge looks for a far jam car to retire again
 
 local function newId(): number
 	nextId += 1
@@ -161,7 +219,9 @@ local function loadRoads()
 			hasCity = true
 		end
 	end
-	hardCap = math.max(TC.MaxCarsHard, MAX_CARS + (if hasCity then CITY.MaxCars else 0) + 10)
+	-- (Garage cars may take downtown a few over its cap, so the forced-spawn ceiling rises with them.)
+	local garageExtra = if hasCity and GARAGES.Enabled then GARAGES.ExtraCars else 0
+	hardCap = math.max(TC.MaxCarsHard, MAX_CARS + (if hasCity then CITY.MaxCars else 0) + garageExtra + 10)
 end
 
 local function loadTemplates()
@@ -387,13 +447,16 @@ end
 -- Spawning
 --------------------------------------------------------------------------------------------------
 
-local function spawnCar(lane, s: number, personality, force: boolean?)
+-- opts (optional, garage doors only): extraCap = how far over its group's cap this spawn may go;
+-- start = where the car appears instead of on the lane (a CFrame on the surface it stands on).
+local function spawnCar(lane, s: number, personality, force: boolean?, opts)
+	s = LaneMath.wrap(lane.path, s) -- every spawner comes through here: car.s is stored canonical
 	local group = groupOf(lane.road)
 	if force then
 		if groupCount.highway + groupCount.downtown >= hardCap then
 			return nil
 		end
-	elseif groupCount[group] >= GROUP_CAP[group] then
+	elseif groupCount[group] >= GROUP_CAP[group] + (if opts and opts.extraCap then opts.extraCap else 0) then
 		return nil
 	end
 	personality = personality or DriverPersonalities.pick(rng)
@@ -404,7 +467,7 @@ local function spawnCar(lane, s: number, personality, force: boolean?)
 	local alignPosition, alignOrientation = rigCar(model, body, personality)
 	local _, extents = model:GetBoundingBox() -- aligned with the body (rigCar set the PrimaryPart)
 	local width = math.min(extents.X, extents.Z)
-	local cframe = LaneMath.cframeAt(lane.path, s, 0, height)
+	local cframe = if opts and opts.start then opts.start * CFrame.new(0, height, 0) else LaneMath.cframeAt(lane.path, s, 0, height)
 	model:PivotTo(cframe)
 	alignPosition.Position = cframe.Position
 	alignOrientation.CFrame = cframe
@@ -558,7 +621,7 @@ local function buildOccupancy(now: number)
 			car.leader, car.leaderB, car.follower = nil, nil, nil
 			table.insert(occupancy[car.lane], { s = car.s, v = car.v, length = car.length, car = car })
 			if car.toLane then
-				table.insert(occupancy[car.toLane], { s = car.s + car.toOffset, v = car.v, length = car.length, car = car, ghost = true })
+				table.insert(occupancy[car.toLane], { s = ghostS(car), v = car.v, length = car.length, car = car, ghost = true })
 			end
 		end
 	end
@@ -569,7 +632,7 @@ local function buildOccupancy(now: number)
 		-- brake-checks for a car that's beside the lane.
 		if not track.shoulder or walled[player] then
 			table.insert(occupancy[track.lane], {
-				s = track.s + track.v * (now - track.at),
+				s = predS(track, now),
 				v = track.v,
 				length = track.length,
 				player = player,
@@ -582,14 +645,36 @@ local function buildOccupancy(now: number)
 		local length = math.max(2, blocker.sEnd - blocker.s)
 		for _, lane in blocker.road.lanes do
 			if blocker.laneIndex == nil or blocker.laneIndex == lane.index then
-				table.insert(occupancy[lane], { s = blocker.s + length / 2, v = 0, length = length, blocker = blocker })
+				table.insert(occupancy[lane], { s = LaneMath.wrap(lane.path, blocker.s + length / 2), v = 0, length = length, blocker = blocker })
 			end
 		end
 	end
-	for _, list in occupancy do
+	for lane, sorted in occupancy do
+		local list = sorted
 		table.sort(list, function(a, b)
 			return a.s < b.s
 		end)
+		if lane.path.loop and #list > 0 then
+			-- A ring: list what's near the seam again one lap back (front of the list) and one lap on
+			-- (end of it), so leader = list[i + 1], follower = list[i - 1] and neighbours() see across
+			-- the seam with plain subtraction. Still sorted: tails < 0 <= real < L <= heads.
+			local L = lane.path.length
+			local R = math.min(SEAM_ALIAS, L / 2)
+			local out = {}
+			for _, e in list do
+				if e.s + e.length / 2 > L - R then
+					table.insert(out, { s = e.s - L, v = e.v, length = e.length, car = e.car, player = e.player, blocker = e.blocker, ghost = e.ghost, alias = true })
+				end
+			end
+			table.move(list, 1, #list, #out + 1, out)
+			for _, e in list do
+				if e.s - e.length / 2 < R then
+					table.insert(out, { s = e.s + L, v = e.v, length = e.length, car = e.car, player = e.player, blocker = e.blocker, ghost = e.ghost, alias = true })
+				end
+			end
+			list = out
+			occupancy[lane] = out -- (an existing key: legal during traversal)
+		end
 		-- A closed stretch is one entry sorted by its middle, so anything inside its first half (a train
 		-- crossing, a convoy truck, a player dropped in) sorts before it. The cars queued at its barrier
 		-- must still stop for the barrier: a closure that starts before the next entry does leads them.
@@ -602,7 +687,8 @@ local function buildOccupancy(now: number)
 		end
 		for i, entry in list do
 			local car = entry.car
-			if car then
+			-- (An alias is a copy for others to read: the car is linked from its real entry only.)
+			if car and not entry.alias then
 				local ahead = list[i + 1]
 				if ahead and ahead.blocker and ahead.blocker == car.passSignal then
 					-- Too close to stop when the light turned amber: it carries on through. Unless it
@@ -614,6 +700,9 @@ local function buildOccupancy(now: number)
 					else
 						ahead = list[i + 2]
 					end
+				end
+				if ahead and ahead.alias and ahead.car == car then
+					ahead = nil -- alone on the ring: the next thing ahead is itself, a lap on
 				end
 				if closures then
 					for _, closure in closures do
@@ -627,7 +716,11 @@ local function buildOccupancy(now: number)
 					car.leaderB = ahead
 				else
 					car.leader = ahead
-					car.follower = list[i - 1]
+					local behind = list[i - 1]
+					if behind and behind.alias and behind.car == car then
+						behind = nil
+					end
+					car.follower = behind
 				end
 			end
 		end
@@ -679,7 +772,7 @@ end
 local function startLaneChange(car, target, now: number)
 	local sTarget = LaneMath.project(target.path, car.alignPos.Position)
 	car.toLane = target
-	car.toOffset = sTarget - car.s
+	car.toOffset = LaneMath.delta(target.path, car.s, sTarget) -- a small signed step, also across the seam
 	car.changeT = 0
 	car.changeDuration = TC.LaneChangeDuration * (if car.personality.politeness < 0.2 then 0.6 else 1)
 	setBlinker(car, if target.index < car.lane.index then -1 else 1)
@@ -690,7 +783,9 @@ local function startLaneChange(car, target, now: number)
 	end
 end
 
-local function considerLaneChange(car, occupancy, now: number)
+-- lap: simStep calls this after the car has advanced. car.leader was listed in the frame the car had
+-- before that, so in the step it crosses a loop's seam its s is one lap (`lap`) behind that frame.
+local function considerLaneChange(car, occupancy, now: number, lap: number)
 	if car.escort or car.toLane or now < car.noLaneChangeUntil or now < car.crashedUntil or now < car.stallUntil or now < car.partedUntil or now < car.squeezeUntil then
 		return
 	end
@@ -706,9 +801,10 @@ local function considerLaneChange(car, occupancy, now: number)
 	end
 	local index = car.lane.index
 	local leader = car.leader
-	local blocked = leader ~= nil and leader.blocker ~= nil and (leader.s - leader.length / 2 - car.s) < 150
+	local sFrame = car.s + lap -- the frame its leader was listed in (car.s itself except on the seam step)
+	local blocked = leader ~= nil and leader.blocker ~= nil and (leader.s - leader.length / 2 - sFrame) < 150
 	local forced = blocked or now < car.wantsOutUntil
-	local currentAccel = accelBehind(car, leader, car.desired, car.s)
+	local currentAccel = accelBehind(car, leader, car.desired, sFrame)
 	local safeDecel = 4 + (1 - p.politeness) * 26 -- rude drivers accept making you slam the brakes
 	local keep = if p.keepLane then resolveKeepLane(p.keepLane, #lanes) else nil
 
@@ -762,7 +858,7 @@ end
 local function trackAlongside(car, now: number)
 	for _, track in tracks do
 		if track.road == car.lane.road and math.abs(track.lane.index - car.lane.index) == 1 then
-			local ds = (track.s + track.v * (now - track.at)) - car.s
+			local ds = LaneMath.delta(car.lane.path, car.s, predS(track, now))
 			if ds > -car.length and ds < 25 then
 				return track
 			end
@@ -868,6 +964,8 @@ end
 -- Whoever opened it can't get past them, and their wall isn't theirs to open. When the opener is in
 -- that lane, "ahead" means in front of their nose: a player level with them (two narrow cars side by
 -- side in one lane) isn't in their way.
+-- fromS and toS are one frame (toS = fromS + a length), so on a loop toS may pass L. The returned toS is
+-- in fromS's frame too: compare it with other distances only after bringing them there (LaneMath.near).
 local function clearUpTo(lane, fromS: number, toS: number, owner: Player?, now: number): number
 	local own = if owner then tracks[owner] else nil
 	local inLane = own ~= nil and own.lane == lane
@@ -875,7 +973,7 @@ local function clearUpTo(lane, fromS: number, toS: number, owner: Player?, now: 
 	for player, track in tracks do
 		-- (A player out on the shoulder is only in the lane while they're walled in there: buildOccupancy.)
 		if player ~= owner and track.lane == lane and (not track.shoulder or walled[player]) then
-			local s = track.s + track.v * (now - track.at)
+			local s = LaneMath.near(lane.path, fromS, predS(track, now))
 			local rear = s - (track.length or 15) / 2
 			if (if inLane then rear > nose else s > fromS) then
 				toS = math.min(toS, rear - 2)
@@ -885,7 +983,8 @@ local function clearUpTo(lane, fromS: number, toS: number, owner: Player?, now: 
 	local ownBox = if owner then walled[owner] else nil
 	for _, car in cars do
 		if not car.dead and not car.flung and otherWall(car, ownBox, now) then
-			local s = if car.lane == lane then car.s elseif car.toLane == lane then car.s + car.toOffset else nil
+			local raw = if car.lane == lane then car.s elseif car.toLane == lane then ghostS(car) else nil
+			local s = raw and LaneMath.near(lane.path, fromS, raw)
 			if s then
 				local rear = s - car.length / 2
 				if (if inLane then rear > nose else s > fromS) then
@@ -907,7 +1006,7 @@ local function sideBusy(car, side: number, owner: Player?, now: number): boolean
 		-- room is being made for too: pulling over into them would shove them into the barrier.
 		for _, track in tracks do
 			if track.shoulder and track.lane == car.lane and track.lateral * side > 0 then
-				local ds = track.s + track.v * (now - track.at) - car.s
+				local ds = LaneMath.delta(car.lane.path, car.s, predS(track, now))
 				if math.abs(ds) < (car.length + (track.length or 15)) / 2 + 4 then
 					return true
 				end
@@ -918,20 +1017,18 @@ local function sideBusy(car, side: number, owner: Player?, now: number): boolean
 	for player, track in tracks do
 		-- (Not a player out on that lane's far shoulder: they're nowhere near this car.)
 		if player ~= owner and track.lane == lane and not track.shoulder then
-			local ds = track.s + track.v * (now - track.at) - car.s
+			local ds = LaneMath.delta(car.lane.path, car.s, predS(track, now))
 			if math.abs(ds) < (car.length + (track.length or 15)) / 2 + 4 then
 				return true
 			end
 		end
 	end
 	for _, blocker in blockers do
-		if
-			blocker.road == lane.road
-			and blocker.laneIndex == lane.index
-			and car.s > blocker.s - car.length - SIDE_LOOKAHEAD
-			and car.s < blocker.sEnd + car.length
-		then
-			return true
+		if blocker.road == lane.road and blocker.laneIndex == lane.index then
+			local cs = LaneMath.near(lane.path, blocker.s, car.s) -- the car in the roadwork's frame
+			if cs > blocker.s - car.length - SIDE_LOOKAHEAD and cs < blocker.sEnd + car.length then
+				return true
+			end
 		end
 	end
 	return false
@@ -1035,13 +1132,14 @@ local function applySirens(now: number)
 	for player, untilTime in sirens do
 		local track = tracks[player]
 		if track and now < untilTime then
-			local trackS = track.s + track.v * (now - track.at)
+			local trackS = predS(track, now)
 			-- Up to the next player in the lane, never the cars right in front of or behind another player,
 			-- and another box's side column leans in instead of pulling over (squeezable).
 			local reach = clearUpTo(track.lane, trackS, trackS + TC.SirenRange, player, now) - trackS
 			local ownBox = walled[player]
 			local line = lineOf(track, track.lane)
 			local reached = {}
+			local sOf = {} -- [car] = its s in the siren's frame (past the seam on a loop: more than L)
 			for _, car in cars do
 				if
 					not car.dead
@@ -1050,14 +1148,16 @@ local function applySirens(now: number)
 					and (car.lane == track.lane or car.toLane == track.lane)
 					and not otherWall(car, ownBox, now)
 				then
-					local ds = car.s - trackS
+					local cs = LaneMath.near(track.lane.path, trackS, car.s)
+					local ds = cs - trackS
 					if ds > 0 and ds < reach then
 						table.insert(reached, car)
+						sOf[car] = cs
 					end
 				end
 			end
 			table.sort(reached, function(a, b)
-				return a.s < b.s
+				return sOf[a] < sOf[b] -- nearest first, also when the reach runs through the seam
 			end)
 			-- A side column in the way leans toward its box: the rest pull over that same way, so the
 			-- siren gets one straight way past on the far side, or the siren's reach ends at the column
@@ -1136,10 +1236,10 @@ local function applyCourtesy(now: number)
 		if not target then
 			continue
 		end
-		local s = track.s + track.v * (now - track.at) -- every lane of a road shares one distance axis
+		local s = predS(track, now) -- every lane of a road shares one distance axis
 		for _, car in cars do
 			if not car.dead and not car.flung and not car.pinned and not car.escort and car.lane == target and not car.toLane and now >= car.partedUntil then
-				local ds = car.s - s
+				local ds = LaneMath.delta(car.lane.path, s, car.s)
 				local level = (car.length + track.length) / 2 + 2
 				if ds > -(level + JC.YieldBehind) and ds < level then
 					local expires = now + JC.YieldSeconds
@@ -1185,9 +1285,11 @@ end
 local function targetCFrame(car, now: number): CFrame
 	local cframe
 	local turn = car.turn
-	if turn and car.s < turn.endS then
+	-- (How far the corner still has to run, by the short way: a turn may end just past a loop's seam.)
+	local turnLeft = if turn then LaneMath.delta(car.lane.path, car.s, turn.endS) else 0
+	if turn and turnLeft > 0 then
 		-- Rounding a corner (handOff): follow the curve onto the new lane, facing along it.
-		local t = math.clamp(1 - (turn.endS - car.s) / turn.length, 0, 1)
+		local t = math.clamp(1 - turnLeft / turn.length, 0, 1)
 		local point, tangent = curvePoint(turn.p0, turn.p1, turn.p2, t)
 		if tangent.Magnitude < 1e-3 then
 			tangent = turn.p2 - turn.p0
@@ -1197,7 +1299,7 @@ local function targetCFrame(car, now: number): CFrame
 	else
 		cframe = LaneMath.cframeAt(car.lane.path, car.s, car.lateral, car.height)
 		if car.toLane then
-			local other = LaneMath.cframeAt(car.toLane.path, car.s + car.toOffset, car.lateral, car.height)
+			local other = LaneMath.cframeAt(car.toLane.path, ghostS(car), car.lateral, car.height)
 			local t = math.clamp(car.changeT / car.changeDuration, 0, 1)
 			local smooth = t * t * (3 - 2 * t)
 			cframe = cframe:Lerp(other, smooth) * CFrame.Angles(0, math.sin(t * math.pi) * 0.12 * -car.blinker, 0)
@@ -1214,7 +1316,8 @@ end
 -- backwards up the road, so traffic bunches, stops, then creeps forward. Squaring it makes the
 -- slow part of each cycle last longer than the fast part, which is how real jams feel.
 local function waveCap(car, now: number): number
-	local phase = car.s / JC.WaveLength + now / JC.WavePeriod + car.lane.index * JC.LanePhaseOffset
+	-- (waveLengthOf: Config.Jam.WaveLength, rounded on a loop so a whole number of waves fits the lap.)
+	local phase = car.s / waveLengthOf(car.lane.road) + now / JC.WavePeriod + car.lane.index * JC.LanePhaseOffset
 	local k = 0.5 + 0.5 * math.sin(phase * TWO_PI)
 	return JC.CrawlMin + (JC.CrawlMax - JC.CrawlMin) * k * k
 end
@@ -1262,7 +1365,8 @@ local function escortAccel(car, escort, now: number, natural: number): number
 	local box = escort.box
 	local refV = math.max(0, box.refV)
 	local refS = box.refS + box.refV * (now - box.at)
-	local err = refS + escort.offset - car.s -- + = behind its slot
+	-- (box.refS is canonical and the offset may carry the slot over the seam: the short way round.)
+	local err = LaneMath.delta(car.lane.path, car.s, refS + escort.offset) -- + = behind its slot
 	local band = WC.Band
 	local e = if err > band then err - band elseif err < -band then err + band else 0
 	local target
@@ -1316,7 +1420,7 @@ local function squeezing(car, now: number): boolean
 			if
 				track
 				and track.road == car.lane.road
-				and track.s + track.v * (now - track.at) - (track.length or 15) / 2 > car.s + car.length / 2
+				and LaneMath.near(car.lane.path, car.s, predS(track, now)) - (track.length or 15) / 2 > car.s + car.length / 2
 			then
 				waitingFor[player] = nil
 			end
@@ -1353,7 +1457,7 @@ local function escortLateral(car, escort, now: number): number
 	if steer then
 		local track = tracks[steer]
 		if track and track.lateral and track.lane == car.lane then
-			local ds = car.s - (track.s + track.v * (now - track.at))
+			local ds = LaneMath.delta(car.lane.path, predS(track, now), car.s)
 			if math.abs(ds) < (car.length + track.length) / 2 - WC.LevelSlack then
 				return car.lateral
 			end
@@ -1403,6 +1507,9 @@ end
 -- unless it's rolling up to a stopped car (or a red light) close enough to end up stopped in that room.
 local function landingClear(car, link, now: number, tight: boolean, reach: number?): boolean
 	local lane = link.lane
+	-- Everything below is in link.toS's frame: an on-ramp may land a car just short of a loop's seam,
+	-- with the cars it must wait for just past it.
+	local path = lane.path
 	local back = if link.corner then Config.Map.TurnRadius * 2 else 0 -- a turning car lands behind toS
 	local from, to = link.toS - back - car.length / 2, link.toS + car.length / 2
 	local roomTo = link.toS + (reach or car.length / 2) -- the far end of the room it needs
@@ -1420,17 +1527,19 @@ local function landingClear(car, link, now: number, tight: boolean, reach: numbe
 	end
 	for _, blocker in blockers do
 		if blocker.road == lane.road and (blocker.laneIndex == nil or blocker.laneIndex == lane.index) then
-			if blocker.kind ~= "Signal" and blocker.s - car.length < roomTo and blocker.sEnd + car.length > from then
+			local bs, be = spanNear(path, link.toS, blocker)
+			if blocker.kind ~= "Signal" and bs - car.length < roomTo and be + car.length > from then
 				return false
 			end
-			if reach and blocker.s > link.toS then
-				queueAt = math.min(queueAt, blocker.s)
+			if reach and bs > link.toS then
+				queueAt = math.min(queueAt, bs)
 			end
 		end
 	end
 	for _, other in cars do
 		if other ~= car and not other.dead and not other.flung then
-			local s = if other.lane == lane then other.s elseif other.toLane == lane then other.s + other.toOffset else nil
+			local raw = if other.lane == lane then other.s elseif other.toLane == lane then ghostS(other) else nil
+			local s = raw and LaneMath.near(path, link.toS, raw)
 			if s then
 				if s + other.length / 2 + margin > from and s - other.length / 2 - margin < to then
 					local leaving = reach ~= nil
@@ -1449,7 +1558,7 @@ local function landingClear(car, link, now: number, tight: boolean, reach: numbe
 	end
 	for _, track in tracks do
 		if track.lane == lane then
-			local s = track.s + track.v * (now - track.at)
+			local s = LaneMath.near(path, link.toS, predS(track, now))
 			local front, rear = s + track.length / 2, s - track.length / 2
 			if front + 30 > from and rear - 6 < roomTo then
 				return false
@@ -1467,7 +1576,8 @@ local function landingClear(car, link, now: number, tight: boolean, reach: numbe
 	local tail = queueAt
 	for _, other in cars do
 		if other ~= car and not other.dead and not other.flung and other.v >= QUEUE_SPEED then
-			local s = if other.lane == lane then other.s elseif other.toLane == lane then other.s + other.toOffset else nil
+			local raw = if other.lane == lane then other.s elseif other.toLane == lane then ghostS(other) else nil
+			local s = raw and LaneMath.near(path, link.toS, raw)
 			if s and s > link.toS and s - other.length / 2 < queueAt then
 				tail -= other.length + other.personality.minGap
 			end
@@ -1475,7 +1585,7 @@ local function landingClear(car, link, now: number, tight: boolean, reach: numbe
 	end
 	for _, track in tracks do
 		if track.lane == lane and math.abs(track.v) >= QUEUE_SPEED then
-			local s = track.s + track.v * (now - track.at)
+			local s = LaneMath.near(path, link.toS, predS(track, now))
 			if s > link.toS and s - track.length / 2 < queueAt then
 				tail -= track.length + 6
 			end
@@ -1502,7 +1612,7 @@ local function letIn(car, link, now: number)
 			and not other.toLane
 			and not other.turn
 		then
-			local front = other.s + other.length / 2
+			local front = LaneMath.near(link.lane.path, link.toS, other.s) + other.length / 2
 			if front + 6 <= zoneFrom and front > zoneFrom - 60 and front > bestFront then
 				best, bestFront = other, front
 			end
@@ -1534,7 +1644,7 @@ end
 -- Returns (studs to brake for, or nil), (speed cap, or nil), (speed of what it brakes for: 0 for an
 -- invisible stop line, or the speed of the car ahead over a junction it's following).
 local function approachLink(car, now: number, occupancy): (number?, number?, number)
-	local cap = if car.turn and car.s < car.turn.endS then CITY.TurnSpeed else nil
+	local cap = if car.turn and LaneMath.delta(car.lane.path, car.s, car.turn.endS) > 0 then CITY.TurnSpeed else nil
 	local links = car.lane.links
 	if not links or #links == 0 or car.toLane then
 		return nil, cap, 0
@@ -1619,11 +1729,11 @@ local function handOff(car)
 		local p2 = (LaneMath.sample(link.lane.path, link.toS))
 		local length = curveLength(here, link.corner, p2)
 		car.turn = { p0 = here, p1 = link.corner, p2 = p2, length = length, endS = link.toS }
-		car.s = link.toS - length + overshoot
+		car.s = LaneMath.wrap(link.lane.path, link.toS - length + overshoot) -- (a corner landing just past a loop's seam starts before it)
 		car.lateral = 0
 	else
 		car.turn = nil
-		car.s = link.toS + overshoot
+		car.s = LaneMath.wrap(link.lane.path, link.toS + overshoot)
 		local centre, forward = LaneMath.sample(link.lane.path, car.s)
 		local right = forward:Cross(Vector3.yAxis)
 		car.lateral = if right.Magnitude > 1e-3 then (here - centre):Dot(right.Unit) else 0
@@ -1634,13 +1744,68 @@ local function handOff(car)
 	end
 end
 
+-- Retires the ambient car of a budget that is farthest from every player, if it is far enough away
+-- that nobody sees it go (Config.Wall.RecycleMinDistance). No compact(): safe inside simStep's loop.
+local function retireFarCar(now: number, group: string): boolean
+	local victim, victimDistance = nil, WC.RecycleMinDistance
+	for _, car in cars do
+		if car.group == group and not car.dead and not car.flung and not car.pinned and not car.escort and now >= car.holdUntil then
+			local nearest = math.huge
+			for _, track in tracks do
+				if track.road == car.lane.road then
+					nearest = math.min(nearest, math.abs(LaneMath.delta(car.lane.path, car.s, predS(track, now))))
+				end
+			end
+			if nearest > victimDistance then
+				victim, victimDistance = car, nearest
+			end
+		end
+	end
+	if not victim then
+		return false
+	end
+	despawn(victim)
+	return true
+end
+
+-- Garages put more cars on the on-ramps, and every merge takes the jam one over its budget, which
+-- leaves wall slots unfilled (fillSlot gives up over the cap). So with garages feeding, a car about
+-- to merge into a full jam first retires a far jam car (Garages.RecycleOnMerge). True = wait here.
+-- It never waits for ever: if nothing far can go (every jam car is near a player), it merges after
+-- three merge waits, as it always did, rather than backing the ramp up into downtown.
+local function mergeMustWait(car, link, now: number): boolean
+	if garageDoorCount == 0 or not (GARAGES.Enabled and GARAGES.RecycleOnMerge) then
+		return false
+	end
+	if car.group == "highway" or groupOf(link.lane.road) ~= "highway" then
+		return false
+	end
+	if groupCount.highway < GROUP_CAP.highway then
+		car.capWaitSince = nil
+		return false
+	end
+	car.capWaitSince = car.capWaitSince or now
+	if now >= nextMergeRecycle then
+		nextMergeRecycle = now + 1 -- the search walks every car: once a second is plenty
+		if retireFarCar(now, "highway") then
+			car.capWaitSince = nil
+			return false
+		end
+	end
+	if now - car.capWaitSince >= CITY.MergeWaitSeconds * 3 then
+		car.capWaitSince = nil
+		return false
+	end
+	return true
+end
+
 -- Is this player in the car's lane, within one car length of it? A parted car waits for them.
 local function besideInLane(car, player: Player?, now: number): boolean
 	local escaper = if player then tracks[player] else nil
 	if not escaper or escaper.lane ~= car.lane then
 		return false
 	end
-	return math.abs((escaper.s + escaper.v * (now - escaper.at)) - car.s) < car.length
+	return math.abs(LaneMath.delta(car.lane.path, car.s, predS(escaper, now))) < car.length
 end
 
 local function simStep(dt: number, now: number)
@@ -1745,7 +1910,8 @@ local function simStep(dt: number, now: number)
 
 		local accel = accelBehind(car, car.leader, desired, car.s)
 		if car.toLane then
-			accel = math.min(accel, accelBehind(car, car.leaderB, desired, car.s + car.toOffset))
+			-- (ghostS: the very s its ghost was sorted by, so leaderB is in that frame.)
+			accel = math.min(accel, accelBehind(car, car.leaderB, desired, ghostS(car)))
 		end
 		if hold then
 			accel = math.min(accel, idm(p, car.v, desired, hold, car.v - holdV))
@@ -1764,13 +1930,17 @@ local function simStep(dt: number, now: number)
 			accel = math.clamp(accel, -TC.HardBrakeDecel, p.accel)
 		end
 		car.v = math.max(0, car.v + accel * dt)
-		car.s += car.v * dt
+		local moved = car.s + car.v * dt
+		car.s = LaneMath.wrap(car.lane.path, moved)
+		local lap = moved - car.s -- 0, or one lap in the step it crosses a loop's seam (considerLaneChange)
 
 		if car.toLane then
 			car.changeT += dt
 			if car.changeT >= car.changeDuration then
+				local landed = car.s + car.toOffset
 				car.lane = car.toLane
-				car.s += car.toOffset
+				car.s = LaneMath.wrap(car.lane.path, landed)
+				lap += landed - car.s
 				car.toLane = nil
 				car.toOffset = 0
 				car.link = nil -- picked for the old lane's end
@@ -1794,22 +1964,26 @@ local function simStep(dt: number, now: number)
 				if merging and car.leader and not car.leader.blocker then
 					-- An on-ramp queue merges in order: never past the car ahead of it.
 				elseif landingClear(car, link, now, true) then
-					handOff(car) -- on to the next road
+					if mergeMustWait(car, link, now) then
+						car.v = 0 -- the jam is full: wait for a far car to be retired (mergeMustWait)
+					else
+						handOff(car) -- on to the next road
+					end
 				else
 					car.v = 0 -- the way on filled up at the last moment: wait for it here
 				end
 			end
-		elseif car.s >= car.lane.path.length - 3 then
-			despawn(car) -- the road ends here
+		elseif not car.lane.path.loop and car.s >= car.lane.path.length - 3 then
+			despawn(car) -- the road ends here (a loop has no end: the car wrapped at the seam above)
 			continue
 		end
-		if car.turn and car.s >= car.turn.endS then
+		if car.turn and LaneMath.delta(car.lane.path, car.s, car.turn.endS) <= 0 then
 			car.turn = nil
 		end
 
 		if now >= car.nextDecision then
 			car.nextDecision = now + rng:NextNumber(TC.DecisionIntervalMin, TC.DecisionIntervalMax)
-			considerLaneChange(car, occupancy, now)
+			considerLaneChange(car, occupancy, now, lap)
 		end
 
 		-- Pull over to the right when a siren is behind and there's no lane to escape into.
@@ -1882,8 +2056,10 @@ local function updateTracks(now: number)
 				-- unboxed. The chain lasts as long as you stay on the shoulder, whatever your wall is
 				-- doing. A shoulder track only counts as a car in the lane while it's walled in there
 				-- (buildOccupancy), and cars pulling over never pull onto it (sideBusy).
-				local s, distance = LaneMath.project(last.lane.path, root.Position)
-				if distance <= Config.Map.LaneWidth / 2 + WC.ShoulderReach and s > 0.5 and s < last.lane.path.length - 0.5 then
+				local path = last.lane.path
+				local s, distance = LaneMath.project(path, root.Position)
+				-- (Not past the ends of an open road. A loop has none: s = 0 is just the seam.)
+				if distance <= Config.Map.LaneWidth / 2 + WC.ShoulderReach and (path.loop or (s > 0.5 and s < path.length - 0.5)) then
 					best = { road = last.road, lane = last.lane, s = s, distance = distance, shoulder = true }
 				end
 			end
@@ -1942,7 +2118,8 @@ local function downtownActive(): boolean
 	return false
 end
 
--- Which stretches of a road need traffic right now. A highway keeps the jam around each driver on it
+-- Which stretches of a road need traffic right now ({ from, to } each; on a loop `from` is canonical
+-- and `to` = from + width may pass L: read them through inWindow / LaneMath.inSpan). A highway keeps the jam around each driver on it
 -- (and beside drivers on a ramp or downtown street nearby, so it doesn't vanish next to them).
 -- Downtown roads have traffic along their whole length while downtown is active (downtownActive).
 local function windowsFor(road, now: number, cityActive: boolean)
@@ -1953,9 +2130,15 @@ local function windowsFor(road, now: number, cityActive: boolean)
 	end
 	for _, track in tracks do
 		if track.road == road then
-			local s = track.s + track.v * (now - track.at)
+			local s = predS(track, now)
 			if highway then
-				table.insert(windows, { s - BEHIND_WINDOW, s + AHEAD_WINDOW })
+				local from, to = s - BEHIND_WINDOW, s + AHEAD_WINDOW
+				if road.loop then
+					-- A ring's window is { from canonical, to = from + width }: `to` may pass L.
+					from = LaneMath.wrap(road, from)
+					to = from + BEHIND_WINDOW + AHEAD_WINDOW
+				end
+				table.insert(windows, { from, to })
 			end
 			table.insert(playerS, s)
 		elseif track.position then
@@ -1971,7 +2154,12 @@ local function windowsFor(road, now: number, cityActive: boolean)
 			-- sharing its asphalt, they see as far ahead as from inside the jam.
 			if highway and track.road.kind ~= "highway" and distance < CITY.HighwayViewRadius then
 				local ahead = if distance < Config.Map.LaneWidth * 2.5 then AHEAD_WINDOW else BEHIND_WINDOW
-				table.insert(windows, { s - BEHIND_WINDOW, s + ahead })
+				local from, to = s - BEHIND_WINDOW, s + ahead
+				if road.loop then
+					from = LaneMath.wrap(road, from)
+					to = from + BEHIND_WINDOW + ahead
+				end
+				table.insert(windows, { from, to })
 			end
 			if distance < MIN_SPAWN_GAP then
 				table.insert(playerS, s) -- right beside this road: no cars pop into existence next to them
@@ -1995,13 +2183,29 @@ local function windowsFor(road, now: number, cityActive: boolean)
 			table.insert(merged, { w[1], w[2] })
 		end
 	end
+	if road.loop then
+		local L = road.length
+		-- Only the last window can run round the seam into the first (an earlier one that passed L
+		-- would have merged everything after it).
+		while #merged > 1 and merged[#merged][2] >= merged[1][1] + L do
+			local first = table.remove(merged, 1)
+			merged[#merged][2] = math.max(merged[#merged][2], first[2] + L)
+		end
+		-- Windows that cover the whole lap: one request for the ring, with no far edge to spawn at.
+		for _, w in merged do
+			if w[2] - w[1] >= L then
+				merged = { { 0, L, whole = true } }
+				break
+			end
+		end
+	end
 	return { windows = merged, playerS = playerS }
 end
 
 local function countIn(lane, from: number, to: number): number
 	local count = 0
 	for _, car in cars do
-		if not car.dead and not car.flung and car.lane == lane and car.s >= from and car.s <= to then
+		if not car.dead and not car.flung and car.lane == lane and LaneMath.inSpan(lane.path, car.s, from, to) then
 			count += 1
 		end
 	end
@@ -2011,20 +2215,21 @@ end
 local function spotClear(lane, s: number, radius: number, now: number): boolean
 	for _, car in cars do
 		if not car.dead and not car.flung then
-			local carS = if car.lane == lane then car.s elseif car.toLane == lane then car.s + car.toOffset else nil
-			if carS and math.abs(carS - s) < radius then
+			local carS = if car.lane == lane then car.s elseif car.toLane == lane then ghostS(car) else nil
+			if carS and math.abs(LaneMath.delta(lane.path, s, carS)) < radius then
 				return false
 			end
 		end
 	end
 	for _, track in tracks do
-		if track.lane == lane and math.abs(track.s + track.v * (now - track.at) - s) < radius then
+		if track.lane == lane and math.abs(LaneMath.delta(lane.path, s, predS(track, now))) < radius then
 			return false
 		end
 	end
 	for _, blocker in blockers do
 		if blocker.road == lane.road and (blocker.laneIndex == nil or blocker.laneIndex == lane.index) then
-			if s > blocker.s - 40 and s < blocker.sEnd + 20 then
+			local sb = LaneMath.near(lane.path, blocker.s, s) -- the spot in the closure's frame
+			if sb > blocker.s - 40 and sb < blocker.sEnd + 20 then
 				return false
 			end
 		end
@@ -2034,12 +2239,13 @@ end
 
 local function pickSpawn(request, now: number): number?
 	for attempt = 1, 6 do
-		-- First tries: the far edge of the bubble, so cars appear out of sight.
-		local from = if attempt <= 3 then math.max(request.from, request.to - 150) else request.from
-		local s = rng:NextNumber(from, request.to)
+		-- First tries: the far edge of the bubble, so cars appear out of sight. (Not when the windows
+		-- cover a whole ring, request.ring: there is no far edge.)
+		local from = if attempt <= 3 and not request.ring then math.max(request.from, request.to - 150) else request.from
+		local s = LaneMath.wrap(request.lane.path, rng:NextNumber(from, request.to))
 		local farFromPlayers = true
 		for _, playerS in request.playerS do
-			if math.abs(playerS - s) < MIN_SPAWN_GAP then
+			if math.abs(LaneMath.delta(request.lane.path, s, playerS)) < MIN_SPAWN_GAP then
 				farFromPlayers = false
 				break
 			end
@@ -2112,12 +2318,13 @@ end
 
 -- How far from refS (dir 1 = ahead, -1 = behind) the first thing in `lane` is that a wall car can't
 -- be taken from or driven through: another player, a paid convoy car, a crashed car, roadwork or a
--- train. WC.CaptureRange if there's nothing that close.
+-- train. WC.CaptureRange if there's nothing that close. (refS may be a box-frame value: on a loop
+-- everything is measured from it the short way round.)
 local function obstacleDistance(lane, refS: number, dir: number, now: number, inBox, skipClosures: boolean?): number
 	local best = WC.CaptureRange
 	for _, track in tracks do
 		if track.lane == lane and not inBox[track.player] then
-			local d = (track.s + track.v * (now - track.at) - refS) * dir
+			local d = LaneMath.delta(lane.path, refS, predS(track, now)) * dir
 			if d >= 0 and d < best then
 				best = d
 			end
@@ -2125,9 +2332,9 @@ local function obstacleDistance(lane, refS: number, dir: number, now: number, in
 	end
 	for _, car in cars do
 		if not car.dead and not car.flung and (car.pinned or now < car.crashedUntil) then
-			local carS = if car.lane == lane then car.s elseif car.toLane == lane then car.s + car.toOffset else nil
+			local carS = if car.lane == lane then car.s elseif car.toLane == lane then ghostS(car) else nil
 			if carS then
-				local d = (carS - refS) * dir
+				local d = LaneMath.delta(lane.path, refS, carS) * dir
 				if d >= 0 and d < best then
 					best = d
 				end
@@ -2136,7 +2343,8 @@ local function obstacleDistance(lane, refS: number, dir: number, now: number, in
 	end
 	for _, blocker in blockers do
 		if not skipClosures and blocker.road == lane.road and (blocker.laneIndex == nil or blocker.laneIndex == lane.index) then
-			local d = if refS >= blocker.s and refS <= blocker.sEnd then 0 elseif dir > 0 then blocker.s - refS else refS - blocker.sEnd
+			local bs, be = spanNear(lane.path, refS, blocker)
+			local d = if refS >= bs and refS <= be then 0 elseif dir > 0 then bs - refS else refS - be
 			if d >= 0 and d < best then
 				best = d
 			end
@@ -2149,25 +2357,10 @@ end
 -- nobody sees it go. Walls are the game; empty road at the far end of a bubble isn't. Only a car from
 -- the same budget (groupCount) makes room: retiring a downtown car never frees a place in the jam.
 local function recycleFarCar(now: number, group: string): boolean
-	local victim, victimDistance = nil, WC.RecycleMinDistance
-	for _, car in cars do
-		if car.group == group and not car.dead and not car.flung and not car.pinned and not car.escort and now >= car.holdUntil then
-			local nearest = math.huge
-			for _, track in tracks do
-				if track.road == car.lane.road then
-					nearest = math.min(nearest, math.abs(track.s + track.v * (now - track.at) - car.s))
-				end
-			end
-			if nearest > victimDistance then
-				victim, victimDistance = car, nearest
-			end
-		end
-	end
-	if not victim then
+	if not retireFarCar(now, group) then
 		recycleFailedPass = wallPass
 		return false
 	end
-	despawn(victim)
 	compact()
 	return true
 end
@@ -2176,6 +2369,7 @@ end
 -- and drives up into it on a later pass. Never with `force`: the headroom above MaxCars belongs to
 -- paid convoys. At most FillPerPass spawns per pass for the whole server.
 local function fillSlot(lane, s: number, now: number)
+	s = LaneMath.wrap(lane.path, s) -- callers pass box-frame values (a slot just over a loop's seam)
 	if not WC.FillEmptySlots or fillsThisPass >= WC.FillPerPass then
 		return
 	end
@@ -2188,11 +2382,11 @@ local function fillSlot(lane, s: number, now: number)
 	if groupCount[group] >= cap and (groupCount[group] > cap or recycleFailedPass == wallPass) then
 		return
 	end
-	if s < 10 or s > lane.path.length - 40 then
-		return
+	if not lane.path.loop and (s < 10 or s > lane.path.length - 40) then
+		return -- too near the end of an open road (a loop has no ends)
 	end
 	for _, track in tracks do
-		if track.road == lane.road and math.abs(track.s + track.v * (now - track.at) - s) < MIN_SPAWN_GAP then
+		if track.road == lane.road and math.abs(LaneMath.delta(lane.path, s, predS(track, now))) < MIN_SPAWN_GAP then
 			return
 		end
 	end
@@ -2224,7 +2418,7 @@ local function nearestInLane(lane, refS: number, dir: number, now: number, used,
 	local best, bestDistance = nil, limit
 	for _, car in cars do
 		if car.lane == lane and wallCandidate(car, now, used, key) then
-			local d = (car.s - refS) * dir
+			local d = LaneMath.delta(lane.path, refS, car.s) * dir
 			local kept = car.escortKey == key and car.escortRole == role and car.escortPass == wallPass - 1
 			local minD = if kept or refLength <= 0 then 0 else (car.length + refLength) / 2 - WC.LevelSlack
 			if d > minD and d < bestDistance then
@@ -2243,19 +2437,19 @@ end
 local function laneClosedAhead(lane, s: number, startsAhead: boolean): boolean
 	local range = WC.BlockedLookahead
 	for _, blocker in blockers do
-		if
-			blocker.road == lane.road
-			and blocker.laneIndex == lane.index
-			and blocker.sEnd > s
-			and blocker.s - s < range
-			and (blocker.s > s or not startsAhead)
-		then
-			return true
+		if blocker.road == lane.road and blocker.laneIndex == lane.index then
+			local bs, be = spanNear(lane.path, s, blocker)
+			if be > s and bs - s < range and (bs > s or not startsAhead) then
+				return true
+			end
 		end
 	end
 	for _, car in cars do
-		if car.pinned and not car.dead and not car.flung and car.lane == lane and car.s > s and car.s - s < range then
-			return true
+		if car.pinned and not car.dead and not car.flung and car.lane == lane then
+			local d = LaneMath.delta(lane.path, s, car.s)
+			if d > 0 and d < range then
+				return true
+			end
 		end
 	end
 	return false
@@ -2283,6 +2477,15 @@ end
 -- and rear), so a parked or AFK player never holds up the lanes beside them.
 local function buildBox(group, now: number, used, idle: boolean)
 	local road = group[1].track.road
+	-- A loop: bring the whole group into one frame (the first member's), so a pocket over the seam is
+	-- one stretch. From here on every distance in this function (c, the refs, top / bottom, fills) is
+	-- in that box frame: it may be < 0 or >= L, and meets cars, tracks and blockers only through
+	-- LaneMath.delta / near / spanNear. Only box.refS is stored, wrapped.
+	local path = road.lanes[1].path
+	local anchor = group[1].s
+	for _, member in group do
+		member.s = LaneMath.near(path, anchor, member.s)
+	end
 	local laneCount = #road.lanes
 	local lo, hi, maxLength = math.huge, -math.huge, 0
 	local first, last = group[1], group[1] -- the members furthest back and furthest ahead
@@ -2312,7 +2515,7 @@ local function buildBox(group, now: number, used, idle: boolean)
 	local box = {
 		key = key,
 		road = road,
-		refS = c,
+		refS = LaneMath.wrap(path, c), -- stored, so canonical (escortAccel takes the short way to each slot)
 		refV = (first.v + last.v) / 2, -- how fast c moves, so slots stay put between passes
 		at = now,
 		aliveUntil = now + WC.Interval * 3, -- wall cars let go by themselves if passes stop
@@ -2395,12 +2598,12 @@ local function buildBox(group, now: number, used, idle: boolean)
 				pocket
 				and not idle
 				and now >= standstillUntil
-				and c + offset - front.s > WC.Band * 2
+				and LaneMath.delta(lane.path, front.s, c + offset) > WC.Band * 2
 			then
 				local flushSpeed = math.max(0, box.refV) + WC.FlushSpeed
 				for _, car in cars do
 					if car.lane == lane and not car.dead and not car.flung and not car.pinned and not car.escort then
-						local ds = car.s - front.s
+						local ds = LaneMath.delta(lane.path, front.s, car.s)
 						if ds > 0 and ds < WC.FlushRange then
 							car.flushUntil = now + WC.Interval * 2.5
 							car.flushSpeed = flushSpeed
@@ -2441,11 +2644,12 @@ local function buildBox(group, now: number, used, idle: boolean)
 		local clippedBottom, clippedTop = false, false
 		for _, blocker in blockers do
 			if blocker.kind ~= "Signal" and blocker.road == lane.road and (blocker.laneIndex == nil or blocker.laneIndex == lane.index) then
-				if blocker.sEnd <= c and blocker.sEnd > bottom - WC.ColumnClearance then
-					bottom = math.max(bottom, blocker.sEnd + WC.ColumnGap)
+				local bs, be = spanNear(lane.path, c, blocker) -- the closure in the box's frame
+				if be <= c and be > bottom - WC.ColumnClearance then
+					bottom = math.max(bottom, be + WC.ColumnGap)
 					clippedBottom = true
-				elseif blocker.s >= c and blocker.s < top + WC.ColumnClearance then
-					top = math.min(top, blocker.s - WC.ColumnGap)
+				elseif bs >= c and bs < top + WC.ColumnClearance then
+					top = math.min(top, bs - WC.ColumnGap)
 					clippedTop = true
 				end
 			end
@@ -2468,11 +2672,14 @@ local function buildBox(group, now: number, used, idle: boolean)
 		local role = if side < 0 then "left" else "right"
 		local list = {}
 		for _, car in cars do
-			if car.lane == lane and car.s > below and car.s < above and math.abs(car.s - centre) < WC.CaptureRange and wallCandidate(car, now, used, key) then
-				-- The cars already in this column keep their places unless a much closer one turns up,
-				-- so a truck at the tail doesn't get swapped out and shift every slot back a car.
-				local keep = car.escortKey == key and car.escortRole == role and car.escortPass == wallPass - 1
-				table.insert(list, { car = car, rank = math.abs(car.s - centre) - (if keep then WC.ColumnKeepBonus else 0) })
+			if car.lane == lane then
+				local s = LaneMath.near(lane.path, centre, car.s) -- the car in the box's frame
+				if s > below and s < above and math.abs(s - centre) < WC.CaptureRange and wallCandidate(car, now, used, key) then
+					-- The cars already in this column keep their places unless a much closer one turns up,
+					-- so a truck at the tail doesn't get swapped out and shift every slot back a car.
+					local keep = car.escortKey == key and car.escortRole == role and car.escortPass == wallPass - 1
+					table.insert(list, { car = car, s = s, rank = math.abs(s - centre) - (if keep then WC.ColumnKeepBonus else 0) })
+				end
 			end
 		end
 		table.sort(list, function(a, b)
@@ -2486,7 +2693,7 @@ local function buildBox(group, now: number, used, idle: boolean)
 				break
 			end
 			if not (clippedTop and clippedBottom and covered + WC.ColumnGap + entry.car.length > top - bottom) then
-				table.insert(picked, entry.car)
+				table.insert(picked, entry) -- (the entry, not the car: its s is in the box's frame)
 				covered += entry.car.length + WC.ColumnGap
 			end
 		end
@@ -2497,7 +2704,8 @@ local function buildBox(group, now: number, used, idle: boolean)
 				return a.s < b.s
 			end)
 			local edge = bottom
-			for _, car in picked do
+			for _, entry in picked do
+				local car = entry.car
 				local slotS = edge + car.length / 2
 				assignEscort(car, box, slotS - c, nil, -side * WC.ColumnLean, -side, used, role)
 				edge = slotS + car.length / 2 + WC.ColumnGap
@@ -2508,7 +2716,8 @@ local function buildBox(group, now: number, used, idle: boolean)
 				return a.s > b.s
 			end)
 			local edge = top
-			for _, car in picked do
+			for _, entry in picked do
+				local car = entry.car
 				local slotS = edge - car.length / 2
 				assignEscort(car, box, slotS - c, nil, -side * WC.ColumnLean, -side, used, role)
 				edge = slotS - car.length / 2 - WC.ColumnGap
@@ -2569,7 +2778,7 @@ local function updateWalls(now: number)
 		local standstill = now < standstillUntil
 		local members = {}
 		for player, track in tracks do
-			local s = track.s + track.v * (now - track.at)
+			local s = predS(track, now)
 			-- Idle time (a fender bender doesn't count: everyone is stopped then).
 			if math.abs(track.v) < WC.IdleSpeed and not standstill then
 				idleSince[player] = idleSince[player] or now
@@ -2608,7 +2817,7 @@ local function updateWalls(now: number)
 				then
 					local keyA = pocketKey[a.player]
 					local shared = keyA ~= nil and keyA == pocketKey[b.player]
-					local gap = math.abs(a.s - b.s)
+					local gap = math.abs(LaneMath.delta(a.track.lane.path, a.s, b.s))
 					if gap <= (if shared then APART_RANGE else TOGETHER_RANGE) and pocketAllowed(a.player, b.player) then
 						local idA, idB = a.player.UserId, b.player.UserId
 						table.insert(candidates, { i = i, j = j, gap = gap, shared = shared, lowId = math.min(idA, idB), highId = math.max(idA, idB) })
@@ -2650,7 +2859,15 @@ local function updateWalls(now: number)
 		for _, pair in candidates do
 			local ra, rb = find(pair.i), find(pair.j)
 			if ra ~= rb then
-				local low, high = math.min(lowS[ra], lowS[rb]), math.max(highS[ra], highS[rb])
+				-- On a loop a group is unwrapped into one frame: every member of a root, and that root's
+				-- lowS / highS, share it. Two groups meeting over the seam are a whole number of laps
+				-- apart (an exact count: no floating-point residue on the ordinary merges).
+				local path = members[pair.i].track.lane.path
+				local shift = 0 -- laps to add to ra's group so it sits in rb's frame
+				if path.loop then
+					shift = math.round((members[pair.j].s - members[pair.i].s) / path.length) * path.length
+				end
+				local low, high = math.min(lowS[ra] + shift, lowS[rb]), math.max(highS[ra] + shift, highS[rb])
 				local same = keyOf[ra] ~= false and keyOf[ra] == keyOf[rb]
 				local limit = if same then APART_RANGE else TOGETHER_RANGE
 				local key = if same then keyOf[ra] else false
@@ -2672,6 +2889,11 @@ local function updateWalls(now: number)
 					ok = not keptApart(members, inGroup[ra], inGroup[rb])
 				end
 				if ok then
+					if shift ~= 0 then
+						for _, x in inGroup[ra] do
+							members[x].s += shift
+						end
+					end
 					parentOf[ra] = rb
 					lowS[rb], highS[rb] = low, high
 					keyOf[rb] = key
@@ -2764,7 +2986,7 @@ local function manage(now: number)
 		if not car.dead and not car.flung and not car.pinned and now >= car.holdUntil then
 			local inside = false
 			for _, w in bubbles[car.lane.road].windows do
-				if car.s >= w[1] - 60 and car.s <= w[2] + 60 then
+				if inWindow(car.lane.road, w, car.s, 60) then
 					inside = true
 					break
 				end
@@ -2778,7 +3000,8 @@ local function manage(now: number)
 	-- 2) How many cars does each stretch of lane want? Highways (the jam) and downtown each scale to
 	-- their own budget, and the jam is topped up first, so downtown never thins the jam out.
 	local highways = { budget = GROUP_CAP.highway, wanted = 0, requests = {} }
-	local downtown = { budget = GROUP_CAP.downtown, wanted = 0, requests = {} }
+	-- (Less the slots kept for garage cars, so they replace mid-street pop-ins instead of adding to them.)
+	local downtown = { budget = math.max(0, GROUP_CAP.downtown - downtownReserve), wanted = 0, requests = {} }
 	for _, road in roads do
 		-- Nothing ever appears past an exit gate: the exit stays empty until it opens for someone.
 		if road.gateS then
@@ -2789,8 +3012,10 @@ local function manage(now: number)
 		local bubble = bubbles[road]
 		for _, lane in road.lanes do
 			for _, w in bubble.windows do
-				local from = math.max(5, w[1])
-				local to = math.min(lane.linkFrom - 30, w[2]) -- never inside a turn or a merge
+				-- (A loop lane has no ends and no links: its window is used as it is, and `to` may pass L.)
+				local loop = lane.path.loop
+				local from = if loop then w[1] else math.max(5, w[1])
+				local to = if loop then w[2] else math.min(lane.linkFrom - 30, w[2]) -- never inside a turn or a merge
 				if to > from then
 					local wanted = (to - from) / spacing * multiplier
 					group.wanted += wanted
@@ -2805,6 +3030,7 @@ local function manage(now: number)
 						countTo = if whole then lane.path.length else to,
 						wanted = wanted,
 						playerS = bubble.playerS,
+						ring = w.whole, -- the windows cover a whole loop (windowsFor): pickSpawn has no far edge
 					})
 				end
 			end
@@ -2818,6 +3044,9 @@ local function manage(now: number)
 		for _, request in group.requests do
 			if spawned >= TC.SpawnPerTick then
 				return
+			end
+			if group == downtown and downtownReserve > 0 and groupCount.downtown >= group.budget then
+				break -- the rest of downtown's budget is the garages'
 			end
 			if countIn(request.lane, request.countFrom, request.countTo) < math.floor(request.wanted * scale) then
 				local s = pickSpawn(request, now)
@@ -2900,7 +3129,7 @@ function TrafficService.trafficSpeedAt(lane, s: number, radius: number): number
 	local cap = TrafficService.crawlSpeedAt(lane, s)
 	local total, count = 0, 0
 	for _, car in cars do
-		if not car.dead and not car.flung and car.lane == lane and math.abs(car.s - s) <= radius then
+		if not car.dead and not car.flung and car.lane == lane and math.abs(LaneMath.delta(lane.path, s, car.s)) <= radius then
 			total += car.v
 			count += 1
 		end
@@ -2922,12 +3151,13 @@ function TrafficService.isSpotClear(lane, s: number, radius: number): boolean
 	return spotClear(lane, s, radius, os.clock())
 end
 
--- Removes NPC cars near distance s in a lane (e.g. before teleporting a player there).
+-- Removes NPC cars near distance s in a lane (e.g. before teleporting a player there). On a loop s
+-- may be unwrapped (a spot plus an offset): cars are measured from it the short way round.
 function TrafficService.clearSpot(lane, s: number, radius: number)
 	for _, car in cars do
 		if not car.dead and not car.flung then
-			local carS = if car.lane == lane then car.s elseif car.toLane == lane then car.s + car.toOffset else nil
-			if carS and math.abs(carS - s) < radius then
+			local carS = if car.lane == lane then car.s elseif car.toLane == lane then ghostS(car) else nil
+			if carS and math.abs(LaneMath.delta(lane.path, s, carS)) < radius then
 				despawn(car)
 			end
 		end
@@ -2955,8 +3185,9 @@ function TrafficService.spawnConvoy(target: Player, personalityId: string, count
 		local base = track.s + (opts.distance or 70)
 		TrafficService.clearSpot(lane, base + (count - 1) * spacing / 2, count * spacing / 2 + 20)
 		for i = 1, count do
-			local s = base + (i - 1) * spacing
-			if s < lane.path.length - 40 then
+			local s = LaneMath.wrap(lane.path, base + (i - 1) * spacing)
+			-- (Not off the end of an open road. A loop has none: the convoy carries on past the seam.)
+			if lane.path.loop or s < lane.path.length - 40 then
 				local car = spawnCar(lane, s, personality, true)
 				if car then
 					any = true
@@ -3004,8 +3235,10 @@ function TrafficService.addConstruction(target: Player, length: number, duration
 		return false
 	end
 	local lane = track.lane
-	local s0 = track.s + 90
-	if s0 + length > lane.path.length - 20 then
+	-- The blocker is { s = s0 (canonical), sEnd = s0 + length }: on a loop the cones run on through the
+	-- seam (sEnd may pass L; cframeAt takes any s round the ring), so it is never refused for the seam.
+	local s0 = LaneMath.wrap(lane.path, track.s + 90)
+	if not lane.path.loop and s0 + length > lane.path.length - 20 then
 		return false
 	end
 	local laneWidth = Config.Map.LaneWidth
@@ -3014,7 +3247,8 @@ function TrafficService.addConstruction(target: Player, length: number, duration
 	-- edges, so the cars beside it clear them even while they make room for someone.
 	local edge = laneWidth / 2 - WC.RoadworkFenceInset
 	for _, other in tracks do
-		if other.road == track.road and other.s > s0 - 15 and other.s < s0 + length + 5 then
+		local otherS = LaneMath.near(lane.path, s0, other.s) -- the other player in the roadwork's frame
+		if other.road == track.road and otherS > s0 - 15 and otherS < s0 + length + 5 then
 			if other.lane == lane then
 				return false -- they'd be fenced in (a player on the shoulder beside it counts too)
 			end
@@ -3098,7 +3332,7 @@ local function trainClearance(road, s: number, centre: Vector3, across: Vector3,
 				for k = 0, pieces do
 					local t = k / pieces
 					local laneS = cum[i] + (cum[i + 1] - cum[i]) * t
-					if other ~= road or math.abs(laneS - s) > 40 then
+					if other ~= road or math.abs(LaneMath.delta(lane.path, s, laneS)) > 40 then
 						local offset = a:Lerp(b, t) - centre
 						if offset.Y > -8 and offset.Y < 16 then -- a car there would meet the train's body
 							local flat = Vector3.new(offset.X, 0, offset.Z)
@@ -3126,7 +3360,10 @@ function TrafficService.addTrainCrossing(road, s: number, duration: number): boo
 	end
 	-- The train runs across open ground beside the jam only: never downtown, on a bridge, raised
 	-- road, overpass or in a tunnel. Returning false refunds a purchased Freight Train as a token.
-	if road.kind ~= "highway" or RoadNetwork.featureAt(road, s) ~= nil or s < 30 or s > road.length - 30 then
+	-- (Not within 30 studs of an open road's ends. A loop has none, and callers may pass a spot plus an
+	-- offset there, so s is taken round the ring first.)
+	s = LaneMath.wrap(road, s)
+	if road.kind ~= "highway" or RoadNetwork.featureAt(road, s) ~= nil or (not road.loop and (s < 30 or s > road.length - 30)) then
 		return false
 	end
 	local firstLane, lastLane = road.lanes[1], road.lanes[#road.lanes]
@@ -3189,12 +3426,13 @@ function TrafficService.addTrainCrossing(road, s: number, duration: number): boo
 	TweenService:Create(train, TweenInfo.new(duration, Enum.EasingStyle.Linear), {
 		CFrame = facing * CFrame.new(0, 7, -(trainLength / 2 + roadWidth / 2)),
 	}):Play()
+	local from = LaneMath.wrap(road, s - 10) -- a blocker's s is stored canonical; its sEnd is s + length
 	table.insert(blockers, {
 		id = newId(),
 		road = road,
 		laneIndex = nil,
-		s = s - 10,
-		sEnd = s + 10,
+		s = from,
+		sEnd = if road.loop then from + 20 else s + 10,
 		untilTime = os.clock() + duration,
 		kind = "Train",
 		parts = { folder },
@@ -3262,7 +3500,7 @@ function TrafficService.onHonk(player: Player)
 		-- Wall cars other than a front wall hold their slots, so they can't yield, spite or brake check.
 		local holding = car.escort and not car.escort.front
 		if not car.dead and not car.flung and not holding and (car.lane == track.lane or car.toLane == track.lane) then
-			local gap = car.s - track.s
+			local gap = LaneMath.delta(track.lane.path, track.s, car.s)
 			if gap > 0 and gap < TC.HonkReactionRange then
 				local reaction = car.personality.honkReaction
 				if reaction == "yield" then
@@ -3324,7 +3562,9 @@ function TrafficService.openEscape(player: Player, duration: number, dryRun: boo
 		return 0, 0, 0, nil
 	end
 	local now = os.clock()
-	local trackS = track.s + track.v * (now - track.at)
+	local path = track.lane.path
+	local trackS = predS(track, now)
+	local sOf = {} -- [car] = its s in the player's frame (past the seam on a loop: more than L)
 	-- Up to the next player in the lane (you can't get past them anyway), and never the cars right in
 	-- front of or behind another player: their wall doesn't open because you're leaving.
 	local reach = clearUpTo(track.lane, trackS, trackS + JC.EscapeRange, player, now) - trackS
@@ -3334,14 +3574,16 @@ function TrafficService.openEscape(player: Player, duration: number, dryRun: boo
 	local ahead = {}
 	for _, car in cars do
 		if not car.dead and not car.flung and not car.pinned and car.lane == track.lane and not car.toLane and not otherWall(car, ownBox, now) then
-			local ds = car.s - trackS
+			local cs = LaneMath.near(path, trackS, car.s)
+			local ds = cs - trackS
 			if ds > 0 and ds < reach then
 				table.insert(ahead, car)
+				sOf[car] = cs
 			end
 		end
 	end
 	table.sort(ahead, function(a, b)
-		return a.s < b.s
+		return sOf[a] < sOf[b] -- nearest first, also when the opening runs through the seam
 	end)
 	-- How each car makes way, nearest first: edge lanes onto the shoulder, middle lanes alternately left
 	-- and right, away from a player or roadwork beside it and from the side the player drives along
@@ -3353,7 +3595,7 @@ function TrafficService.openEscape(player: Player, duration: number, dryRun: boo
 	local lean, count = openingLean(ahead, ownBox, line, player, now)
 	if count < #ahead then
 		local car = ahead[count + 1]
-		reach = car.s - car.length / 2 - 2 - trackS
+		reach = sOf[car] - car.length / 2 - 2 - trackS
 		why = "player"
 	end
 	local moves = {}
@@ -3375,7 +3617,7 @@ function TrafficService.openEscape(player: Player, duration: number, dryRun: boo
 				side = 0
 			end
 			if side == 0 then
-				reach = car.s - car.length / 2 - 2 - trackS
+				reach = sOf[car] - car.length / 2 - 2 - trackS
 				why = "stuck"
 				break
 			end
@@ -3437,19 +3679,21 @@ end
 
 -- Can a player's car be dropped at distance s in this lane? Not inside a roadwork zone or train
 -- crossing (anchored cones and gates), and not where a paid sabotage convoy car would have to be
--- deleted to make room. Ordinary NPCs don't count: the caller clears those (clearSpot).
+-- deleted to make room. Ordinary NPCs don't count: the caller clears those (clearSpot). On a loop s
+-- may be unwrapped (a spot plus an offset).
 function TrafficService.canPlaceAt(lane, s: number, radius: number): boolean
 	for _, blocker in blockers do
 		if blocker.kind ~= "Signal" and blocker.road == lane.road and (blocker.laneIndex == nil or blocker.laneIndex == lane.index) then
-			if s > blocker.s - 40 and s < blocker.sEnd + 20 then
+			local r = LaneMath.near(lane.path, blocker.s, s) -- the spot in the closure's frame
+			if r > blocker.s - 40 and r < blocker.sEnd + 20 then
 				return false
 			end
 		end
 	end
 	for _, car in cars do
 		if not car.dead and not car.flung and car.pinned then
-			local carS = if car.lane == lane then car.s elseif car.toLane == lane then car.s + car.toOffset else nil
-			if carS and math.abs(carS - s) < radius then
+			local carS = if car.lane == lane then car.s elseif car.toLane == lane then ghostS(car) else nil
+			if carS and math.abs(LaneMath.delta(lane.path, s, carS)) < radius then
 				return false
 			end
 		end
@@ -3458,17 +3702,28 @@ function TrafficService.canPlaceAt(lane, s: number, radius: number): boolean
 end
 
 -- Is there a paid obstacle (roadwork, a train crossing, or a pinned sabotage convoy) on this road
--- between two distances? MatchService won't shuffle a player past one.
+-- between two distances? MatchService won't shuffle a player past one. On a loop that is the shorter
+-- way round from s1 to s2 (s2 may be unwrapped, e.g. a spot plus an offset).
 function TrafficService.paidObstacleBetween(road, s1: number, s2: number): boolean
-	local from, to = math.min(s1, s2), math.max(s1, s2)
+	if not road then
+		return false -- (as before: nothing is on a road that isn't there)
+	end
+	local a, b = s1, LaneMath.near(road, s1, s2) -- on a loop: the shorter way from s1 to s2
+	local from, to = math.min(a, b), math.max(a, b)
 	for _, blocker in blockers do
-		if blocker.kind ~= "Signal" and blocker.road == road and blocker.sEnd > from and blocker.s < to then
-			return true
+		if blocker.kind ~= "Signal" and blocker.road == road then
+			local bs, be = spanNear(road, from, blocker)
+			if be > from and bs < to then
+				return true
+			end
 		end
 	end
 	for _, car in cars do
-		if not car.dead and not car.flung and car.pinned and car.lane.road == road and car.s > from and car.s < to then
-			return true
+		if not car.dead and not car.flung and car.pinned and car.lane.road == road then
+			local cs = LaneMath.near(road, from, car.s)
+			if cs > from and cs < to then
+				return true
+			end
 		end
 	end
 	return false
@@ -3483,6 +3738,8 @@ end
 -- player in the lane (and the car right behind them), and another box's side column leans toward its
 -- box instead of pulling aside (squeezable). Returns how many cars make way. Paid sabotage convoys
 -- (pinned) don't move.
+-- fromS and toS are one frame: on a loop the stretch may leave [0, L) (toS past L, or fromS below 0),
+-- so callers must NOT wrap toS. Cars are brought into fromS's frame here.
 function TrafficService.partLane(lane, fromS: number, toS: number, duration: number, owner: Player?, side: number?): number
 	local now = os.clock()
 	local count = 0
@@ -3495,22 +3752,18 @@ function TrafficService.partLane(lane, fromS: number, toS: number, duration: num
 		return 0
 	end
 	local stretch = {}
+	local sOf = {} -- [car] = its s in fromS's frame
 	for _, car in cars do
-		if
-			not car.dead
-			and not car.flung
-			and not car.pinned
-			and car.lane == lane
-			and not car.toLane
-			and car.s > fromS
-			and car.s < toS
-			and not otherWall(car, ownBox, now)
-		then
-			table.insert(stretch, car)
+		if not car.dead and not car.flung and not car.pinned and car.lane == lane and not car.toLane then
+			local cs = LaneMath.near(lane.path, fromS, car.s)
+			if cs > fromS and cs < toS and not otherWall(car, ownBox, now) then
+				table.insert(stretch, car)
+				sOf[car] = cs
+			end
 		end
 	end
 	table.sort(stretch, function(a, b)
-		return a.s < b.s
+		return sOf[a] < sOf[b]
 	end)
 	-- Past another box's side column the cars lean toward that box instead of pulling aside, so the
 	-- owner gets one straight way past on the far side; when they can't, the stretch ends at the column.
@@ -3566,11 +3819,11 @@ function TrafficService.paceAhead(player: Player, range: number, speed: number, 
 		return 0
 	end
 	local now = os.clock()
-	local trackS = track.s + track.v * (now - track.at)
+	local trackS = predS(track, now)
 	local count = 0
 	for _, car in cars do
 		if not car.dead and not car.flung and not car.pinned and car.lane == track.lane then
-			local ds = car.s - trackS
+			local ds = LaneMath.delta(track.lane.path, trackS, car.s)
 			if ds > 0 and ds < range then
 				car.paceUntil = now + duration
 				car.paceSpeed = speed
@@ -3598,6 +3851,9 @@ function TrafficService.setSignal(road, s: number, state: (boolean | string)?)
 	if not road then
 		return
 	end
+	if road.loop then
+		s = LaneMath.wrap(road, s) -- one key (and one stop line) per spot, whichever lap the caller counted
+	end
 	local key = road.name .. "@" .. string.format("%.1f", s)
 	local blocker = signalBlockers[key]
 	local stop = state == true or state == "red" or state == "amber"
@@ -3609,10 +3865,13 @@ function TrafficService.setSignal(road, s: number, state: (boolean | string)?)
 			for _, car in cars do
 				-- (Whoever's rear is still short of the line: a long bus already half over it carries on
 				-- too, instead of stopping dead across the junction.)
-				if not car.dead and not car.flung and car.lane.road == road and car.s - car.length / 2 < s then
-					local room = s - (car.s + car.length / 2)
-					if room < car.v * car.v / (2 * car.personality.decel) + 2 then
-						car.passSignal = blocker
+				if not car.dead and not car.flung and car.lane.road == road then
+					local cs = LaneMath.near(car.lane.path, s, car.s) -- the car in the stop line's frame
+					if cs - car.length / 2 < s then
+						local room = s - (cs + car.length / 2)
+						if room < car.v * car.v / (2 * car.personality.decel) + 2 then
+							car.passSignal = blocker
+						end
 					end
 				end
 			end
@@ -3637,24 +3896,31 @@ function TrafficService.prefillAround(road, s: number, radius: number, keepLane,
 	local others = {}
 	for player, track in tracks do
 		if player ~= joiner and track.road == road then
-			table.insert(others, { lane = track.lane, s = track.s + track.v * (now - track.at) })
+			table.insert(others, { lane = track.lane, s = predS(track, now) })
 		end
 	end
 	local function inFrontOfSomeone(lane, at: number): boolean
 		for _, other in others do
-			if other.lane == lane and at > other.s and at - other.s < MIN_SPAWN_GAP then
-				return true
+			if other.lane == lane then
+				local d = LaneMath.delta(lane.path, other.s, at)
+				if d > 0 and d < MIN_SPAWN_GAP then
+					return true
+				end
 			end
 		end
 		return false
 	end
 	for _, lane in road.lanes do
-		local to = math.min(lane.path.length - 40, s + radius)
-		local at = math.max(10, s - radius) + rng:NextNumber(0, SPACING * 0.5)
+		-- `at` walks one frame from s - radius to s + radius. An open road stops it short of its ends; on
+		-- a loop it runs on through the seam and each spot is wrapped as it is used (`spot`).
+		local loop = lane.path.loop
+		local to = if loop then s + radius else math.min(lane.path.length - 40, s + radius)
+		local at = (if loop then s - radius else math.max(10, s - radius)) + rng:NextNumber(0, SPACING * 0.5)
 		while at < to do
-			local pocket = lane == keepLane and math.abs(at - keepS) < JC.JoinPocket
-			if not pocket and not inFrontOfSomeone(lane, at) and spotClear(lane, at, SPAWN_RADIUS, now) then
-				local car = spawnCar(lane, at)
+			local spot = LaneMath.wrap(lane.path, at)
+			local pocket = lane == keepLane and math.abs(LaneMath.delta(lane.path, keepS, at)) < JC.JoinPocket
+			if not pocket and not inFrontOfSomeone(lane, spot) and spotClear(lane, spot, SPAWN_RADIUS, now) then
+				local car = spawnCar(lane, spot)
 				if not car then
 					return count -- hit the car cap
 				end
@@ -3685,14 +3951,17 @@ function TrafficService.findClearSpotAhead(player: Player, distance: number): CF
 	end
 	for step = 0, 8 do
 		for _, lane in lanes do
-			local s = track.s + distance + step * 20 -- shared distance axis (see spawnConvoy)
-			if s < lane.path.length - 60 and spotClear(lane, s, 28, now) then
+			local s = LaneMath.wrap(lane.path, track.s + distance + step * 20) -- shared distance axis (see spawnConvoy)
+			if (lane.path.loop or s < lane.path.length - 60) and spotClear(lane, s, 28, now) then
 				return LaneMath.cframeAt(lane.path, s)
 			end
 		end
 	end
-	local s = math.min(track.s + distance, track.lane.path.length - 60)
-	if s <= track.s then
+	-- (An open road: never past its end, and nowhere at all once the player is that near it. A loop
+	-- has no end, so an Airlift is never shortened or refused for the seam.)
+	local path = track.lane.path
+	local s = if path.loop then LaneMath.wrap(path, track.s + distance) else math.min(track.s + distance, path.length - 60)
+	if not path.loop and s <= track.s then
 		return nil
 	end
 	TrafficService.clearSpot(track.lane, s, 30)
@@ -3749,6 +4018,193 @@ function TrafficService.addPocketFilter(filter: (Player, Player) -> boolean)
 end
 
 --------------------------------------------------------------------------------------------------
+-- Garage doors: NPC cars that drive out of a parking garage onto a downtown street
+-- (ParkadeService registers the doors and keeps the rhythm; numbers in Config.City.Garages)
+--------------------------------------------------------------------------------------------------
+-- A door is a CFrame at a garage's OUT opening, LookVector out at the street. A car appears
+-- DoorDepth inside it (behind the garage's curtain), drives a curve out over the apron and the kerb,
+-- and joins the street lane as a right turn, on the same corner path a car turning at a junction
+-- follows (car.turn), so from its first step it is an ordinary lane car that others queue behind.
+-- Street lanes only: never the highway, a ramp, a gated road or any loop lane. Street lanes are open
+-- paths, so the lane distances below are plain numbers (no seam to mind).
+
+local DOOR_PROBE = 26 -- studs out from the door where the street's near lane is looked for
+local DOOR_LANDING = 22 -- studs along the lane, past the door's axis, where the turn ends
+local DOOR_KERB = 0.6 -- the car starts this far above lane height (sidewalk level) and comes down in the turn
+local DOOR_CAR_LENGTH = 16 -- room kept for the car before its body is picked (garages send no trucks or buses)
+
+-- A personality whose body fits through the door.
+local function garagePersonality()
+	for _ = 1, 8 do
+		local personality = DriverPersonalities.pick(rng)
+		if personality.body ~= "Truck" and personality.body ~= "Bus" then
+			return personality
+		end
+	end
+	return nil
+end
+
+-- Registers a garage's OUT door. False (with one warning) if no street lane fits: the lane must be
+-- within LaneReach, run to the door's right (a right turn out, so it never crosses oncoming
+-- traffic), and leave room for the turn before the lane's own junction.
+function TrafficService.addDoor(id: string, door: CFrame): boolean
+	if typeof(id) ~= "string" or typeof(door) ~= "CFrame" then
+		return false
+	end
+	local out = door.LookVector * Vector3.new(1, 0, 1)
+	if out.Magnitude < 1e-3 then
+		warn("[RoadRage] Garage door " .. id .. " doesn't face a street")
+		return false
+	end
+	out = out.Unit
+	local probe = door.Position + out * DOOR_PROBE
+	local bestLane, bestS, bestDistance = nil, 0, GARAGES.LaneReach
+	for _, road in roads do
+		-- Never a gated road, a jam road or a loop, whatever its kind says.
+		if road.kind == "street" and not road.gateS and not jamRoads[road] and not road.loop then
+			for _, lane in road.lanes do
+				local s, distance = LaneMath.project(lane.path, probe)
+				if distance < bestDistance then
+					local _, forward = LaneMath.sample(lane.path, s)
+					if forward:Dot(door.RightVector) > 0.9 then
+						bestLane, bestS, bestDistance = lane, s, distance
+					end
+				end
+			end
+		end
+	end
+	if not bestLane then
+		warn("[RoadRage] Garage door " .. id .. " has no street lane to turn right onto within reach")
+		return false
+	end
+	local landS = bestS + DOOR_LANDING
+	if landS <= 20 or landS >= bestLane.linkFrom - 40 then
+		warn("[RoadRage] Garage door " .. id .. " is too close to the end of " .. bestLane.road.name)
+		return false
+	end
+	local centre = (LaneMath.sample(bestLane.path, bestS))
+	local p2 = (LaneMath.sample(bestLane.path, landS))
+	-- The curve: from inside the garage, toward where the door's axis meets the lane centre, onto the
+	-- lane. The first two points are at sidewalk height, so the car comes down off the kerb as it turns.
+	local y = centre.Y + DOOR_KERB
+	local reach = math.max(4, (centre - door.Position):Dot(out))
+	local p0 = door.Position - out * GARAGES.DoorDepth
+	p0 = Vector3.new(p0.X, y, p0.Z)
+	local p1 = door.Position + out * reach
+	p1 = Vector3.new(p1.X, y, p1.Z)
+	if not garageDoors[id] then
+		garageDoorCount += 1
+	end
+	garageDoors[id] = {
+		lane = bestLane,
+		s = landS,
+		door = door,
+		start = CFrame.lookAt(p0, p0 + out),
+		p0 = p0,
+		p1 = p1,
+		p2 = p2,
+		length = curveLength(p0, p1, p2),
+	}
+	return true
+end
+
+-- Sends one car out of a registered door, if it can leave without anyone seeing a pop or having to
+-- brake for it. Returns false and why not. Never forced: a refused car simply leaves later.
+function TrafficService.spawnFromDoor(id: string): (boolean, string?)
+	local entry = garageDoors[id]
+	if not entry then
+		return false, "no such door"
+	end
+	if not GARAGES.Enabled then
+		return false, "garages are off"
+	end
+	if groupCount.downtown >= GROUP_CAP.downtown + GARAGES.ExtraCars then
+		return false, "downtown is full"
+	end
+	if groupCount.highway >= GROUP_CAP.highway + GARAGES.HighwaySlack then
+		return false, "the jam is over its budget"
+	end
+	if not downtownActive() then
+		return false, "nobody is near downtown"
+	end
+	local now = os.clock()
+	local lane, s = entry.lane, entry.s
+	if s <= 20 or s >= lane.linkFrom - 40 then
+		return false, "no room on the lane"
+	end
+	-- The stretch of lane the car takes: its curve is laid along the lane behind the landing (that is
+	-- where its car.s runs while it turns), plus a car and a margin at each end.
+	local from = s - entry.length - DOOR_CAR_LENGTH - GARAGES.LandingMargin
+	local to = s + DOOR_CAR_LENGTH + GARAGES.LandingMargin
+	for _, other in cars do
+		if not other.dead and not other.flung then
+			local at = if other.lane == lane then other.s elseif other.toLane == lane then ghostS(other) else nil
+			if at then
+				local front, rear = at + other.length / 2, at - other.length / 2
+				if front > from and rear < to then
+					return false, "a car is passing"
+				end
+				-- Nor into a queue (a red light ahead, a jammed ramp): it would sit half out of the door.
+				if other.v < QUEUE_SPEED and front > from - GARAGES.QueueClear and rear < to + GARAGES.QueueClear then
+					return false, "the street is queued"
+				end
+			end
+		end
+	end
+	for _, blocker in blockers do
+		if blocker.road == lane.road and (blocker.laneIndex == nil or blocker.laneIndex == lane.index) then
+			if blocker.s < to and blocker.sEnd > from then
+				return false, "the lane is closed"
+			end
+		end
+	end
+	-- Players: the same room landingClear gives them in the lane (more in front of them), and nobody
+	-- within PlayerClear of the door itself, on a lane or off one (a car parked on the apron).
+	for _, track in tracks do
+		if track.lane == lane then
+			local at = predS(track, now)
+			if at + track.length / 2 + 30 > from and at - track.length / 2 - 6 < to then
+				return false, "a player is in the lane"
+			end
+		end
+	end
+	for _, player in Players:GetPlayers() do
+		local _, root = VehicleService.getVehicle(player)
+		if root and (root.Position - entry.door.Position).Magnitude < GARAGES.PlayerClear then
+			return false, "a player is at the door"
+		end
+	end
+	local personality = garagePersonality()
+	if not personality then
+		return false, "no car fits the door"
+	end
+	local car = spawnCar(lane, s, personality, false, { extraCap = GARAGES.ExtraCars, start = entry.start })
+	if not car then
+		return false, "downtown is full"
+	end
+	-- From here it is a car rounding a corner onto the lane (targetCFrame, approachLink's TurnSpeed cap).
+	car.turn = { p0 = entry.p0, p1 = entry.p1, p2 = entry.p2, length = entry.length, endS = s }
+	car.s = s - entry.length
+	car.v = math.min(4, car.desired)
+	car.holdUntil = now + 3
+	car.noLaneChangeUntil = now + 6 -- it finishes leaving before it thinks about anything else
+	if not personality.ghostBlinker then
+		setBlinker(car, 1) -- right; cleared like any turn's once it is on the lane (linkBlink)
+		car.linkBlink = true
+	end
+	return true, nil
+end
+
+-- How many of downtown's slots the random top-up leaves free (manage), so garage cars take the place
+-- of cars popping in mid-street. 0 = as before. ParkadeService sets it once a door is registered.
+function TrafficService.setDowntownReserve(slots: number)
+	if typeof(slots) ~= "number" or slots ~= slots then
+		return
+	end
+	downtownReserve = math.clamp(math.floor(slots), 0, GROUP_CAP.downtown)
+end
+
+--------------------------------------------------------------------------------------------------
 -- Lifecycle
 --------------------------------------------------------------------------------------------------
 
@@ -3780,11 +4236,36 @@ local function unstick(model: Model)
 	local lane = track.lane
 	local pocket = Config.CarRig.UnstickPocket
 	for _, back in { 0, pocket, pocket * 2 } do
-		local s = track.s - back
-		if s > 10 and TrafficService.canPlaceAt(lane, s, pocket) then
+		local s = LaneMath.wrap(lane.path, track.s - back)
+		if (lane.path.loop or s > 10) and TrafficService.canPlaceAt(lane, s, pocket) then
 			TrafficService.clearSpot(lane, s, pocket)
 			VehicleService.placeOnLane(player, LaneMath.cframeAt(lane.path, s), back == 0)
 			return
+		end
+	end
+end
+
+-- Config.DebugSeamChecks: once a second, warn about anything a loop's seam got wrong: a car whose
+-- stored s left [0, L), a car that is its own leader or follower, or a wall car a lap away from its slot.
+local function seamChecks(now: number)
+	for _, car in cars do
+		if car.dead or car.flung or not car.lane.path.loop then
+			continue
+		end
+		local L = car.lane.path.length
+		if car.s < 0 or car.s >= L then
+			warn(string.format("[RoadRage] seam check: car %d has s = %.2f outside [0, %.2f)", car.id, car.s, L))
+		end
+		if (car.leader and car.leader.car == car) or (car.follower and car.follower.car == car) then
+			warn(string.format("[RoadRage] seam check: car %d (s = %.1f) is its own leader or follower", car.id, car.s))
+		end
+		local escort = car.escort
+		if escort and now < escort.box.aliveUntil then
+			local box = escort.box
+			local err = LaneMath.delta(car.lane.path, car.s, box.refS + box.refV * (now - box.at) + escort.offset)
+			if math.abs(err) > 2 * WC.CaptureRange then
+				warn(string.format("[RoadRage] seam check: wall car %d is %.1f studs from its slot", car.id, err))
+			end
 		end
 	end
 end
@@ -3795,7 +4276,7 @@ function TrafficService.start()
 	end
 	CarRig.setStuckHandler(unstick)
 	local step = 1 / TC.SimHz
-	local simAcc, trackAcc, manageAcc, wallAcc, debugAcc = 0, 0, 0, 0, 0
+	local simAcc, trackAcc, manageAcc, wallAcc, debugAcc, seamAcc = 0, 0, 0, 0, 0, 0
 	RunService.Heartbeat:Connect(function(dt)
 		local now = os.clock()
 		trackAcc += dt
@@ -3819,6 +4300,13 @@ function TrafficService.start()
 			simStep(step, now)
 		end
 		compact()
+		if Config.DebugSeamChecks then
+			seamAcc += dt
+			if seamAcc >= 1 then
+				seamAcc = 0
+				seamChecks(now)
+			end
+		end
 		if Config.Debug then
 			debugAcc += dt
 			if debugAcc >= 5 then

@@ -19,6 +19,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("RoadRage")
 local Config = require(Shared:WaitForChild("Config"))
+local LaneMath = require(Shared:WaitForChild("LaneMath")) -- movement on a loop road is measured the short way round
 local Remotes = require(Shared:WaitForChild("Remotes"))
 local AutoDriveService = require(script.Parent:WaitForChild("AutoDriveService"))
 local DataService = require(script.Parent:WaitForChild("DataService"))
@@ -90,13 +91,15 @@ local function tick(now: number)
 		local hasCar = VehicleService.getVehicle(player) ~= nil
 		local track = TrafficService.getTrack(player)
 		-- Driving yourself counts as playing; Auto Drive crawling for you doesn't.
+		-- (delta, not a raw difference: parked on a loop's seam, s flickers between 0 and a whole lap,
+		-- which would otherwise read as driving and pay someone who is AFK.)
 		if track and not AutoDriveService.isOn(player) then
-			if e.lastRoad == track.road and e.lastS and math.abs(track.s - e.lastS) >= PC.MoveStuds then
+			if e.lastRoad == track.road and e.lastS and math.abs(LaneMath.delta(track.road, e.lastS, track.s)) >= PC.MoveStuds then
 				e.lastActive = now
 			end
 		end
 		if track then
-			if e.lastRoad ~= track.road or not e.lastS or math.abs(track.s - e.lastS) >= PC.MoveStuds then
+			if e.lastRoad ~= track.road or not e.lastS or math.abs(LaneMath.delta(track.road, e.lastS, track.s)) >= PC.MoveStuds then
 				e.lastS, e.lastRoad = track.s, track.road
 			end
 		else

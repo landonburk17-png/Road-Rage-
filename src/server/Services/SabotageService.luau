@@ -115,6 +115,9 @@ end
 -- (TrafficService.jamSpot: every lane of a road shares one distance axis, and a ramp lane beside the
 -- jam counts as the spot level with it), never by world position, because roads curve and cross.
 -- This is what "Leader / Ahead / Behind" targeting means now that there's no commute race.
+-- On a loop main road distance starts again at the lap line (s = 0), so the order is "furthest
+-- round this lap": the Leader is whoever is closest to finishing the lap, and the title passes
+-- to the next driver the moment the leader crosses the line.
 local function jamOrder()
 	local list = {}
 	for _, player in Players:GetPlayers() do
@@ -141,6 +144,9 @@ end
 
 -- The nearest driver ahead of (direction 1) or behind (-1) `player` on the same jam road. A buyer who
 -- isn't in the jam gets the leader for "Ahead" and nobody for "Behind", as the old race standings did.
+-- On a loop everyone is both ahead and behind: Ahead is the first driver met going forward round the
+-- ring (across the lap line if need be), Behind the first going backward. Two drivers alone on a loop
+-- are each other's Ahead and Behind.
 local function jamNeighbour(player: Player, direction: number): Player?
 	local list = jamOrder()
 	local mine = nil
@@ -155,9 +161,14 @@ local function jamNeighbour(player: Player, direction: number): Player?
 	end
 	local best, bestGap = nil, math.huge
 	for _, entry in list do
-		local gap = (entry.s - mine.s) * direction
-		if entry.player ~= player and entry.road == mine.road and gap >= 0 and gap < bestGap then
-			best, bestGap = entry.player, gap
+		if entry.player ~= player and entry.road == mine.road then
+			-- (ahead, not delta: the nearest driver forward may be more than half a lap away)
+			local gap = if direction > 0
+				then LaneMath.ahead(mine.road, mine.s, entry.s)
+				else LaneMath.ahead(mine.road, entry.s, mine.s)
+			if gap >= 0 and gap < bestGap then
+				best, bestGap = entry.player, gap
+			end
 		end
 	end
 	return best
@@ -295,7 +306,8 @@ local function validate(buyer: Player, item, rawTarget: any, skipCooldown: boole
 		end
 		if item.effect == "swap" then
 			local mine = TrafficService.getTrack(buyer)
-			if not mine or mine.road ~= targetTrack.road or targetTrack.s <= mine.s then
+			-- (delta: on a loop "ahead" is by the short way round, so it holds across the lap line)
+			if not mine or mine.road ~= targetTrack.road or LaneMath.delta(mine.lane.path, mine.s, targetTrack.s) <= 0 then
 				return false, "Car Swap only works on someone ahead of you on the road", nil
 			end
 		end
@@ -407,6 +419,15 @@ function Effects.train(item, buyer: Player): boolean
 		return false
 	end
 	local s = if subject == buyer then jamS - 140 else jamS + item.params.ahead
+	if road.loop then
+		-- On a loop someone is always "ahead" of the leader (just past the lap line): never drop the
+		-- crossing on a driver. Refused, so the purchase comes back as a token.
+		for _, entry in jamOrder() do
+			if entry.road == road and math.abs(LaneMath.delta(road, entry.s, s)) < 30 then
+				return false
+			end
+		end
+	end
 	return TrafficService.addTrainCrossing(road, s, item.params.duration)
 end
 

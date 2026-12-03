@@ -384,7 +384,9 @@ local FAR_WAYS = { -C.Lateral, -C.Lateral - 1.8 }
 local function wayClear(c, lateral: number, cars): boolean
 	local length = c.lane.path.length
 	for _, ahead in { 0, C.LookAhead / 3, C.LookAhead * 2 / 3, C.LookAhead } do
-		local point = LaneMath.cframeAt(c.lane.path, math.min(c.s + ahead, length), lateral, 2.5).Position
+		-- (On a loop the look-ahead runs on past the lap line: cframeAt takes it round the ring.)
+		local sAhead = if c.lane.path.loop then c.s + ahead else math.min(c.s + ahead, length)
+		local point = LaneMath.cframeAt(c.lane.path, sAhead, lateral, 2.5).Position
 		for _, car in cars do
 			if (car.root.Position - point).Magnitude < 40 and inCar(car, point, C.AvoidMargin) then
 				return false
@@ -618,8 +620,11 @@ end
 local function spawnBehind(driver): boolean
 	local track = driver.track
 	local road = track.road
-	local s = track.s - rng:NextNumber(C.SpawnBehind[1], C.SpawnBehind[2])
-	if s < 20 then
+	-- On a loop "behind" a driver just past the lap line is before it, and there are no road ends
+	-- to stay clear of.
+	local path = track.lane.path
+	local s = LaneMath.wrap(path, track.s - rng:NextNumber(C.SpawnBehind[1], C.SpawnBehind[2]))
+	if not path.loop and s < 20 then
 		return false
 	end
 	local index = track.lane.index
@@ -627,7 +632,7 @@ local function spawnBehind(driver): boolean
 		index += if rng:NextNumber() < 0.5 then -1 else 1
 	end
 	local lane = road.lanes[math.clamp(index, 1, #road.lanes)]
-	if not lane or s > lane.path.length - 40 or not TrafficService.canPlaceAt(lane, s, 10) then
+	if not lane or (not lane.path.loop and s > lane.path.length - 40) or not TrafficService.canPlaceAt(lane, s, 10) then
 		return false
 	end
 	-- canPlaceAt ignores player cars: never start inside one (two players nose to tail).
@@ -644,17 +649,18 @@ end
 local function manage(now: number)
 	local drivers = jamDrivers()
 
-	-- Clean-up: only riders (never mid-fall), once nobody in the jam is near or the road ends.
+	-- Clean-up: only riders (never mid-fall), once nobody in the jam is near or the road ends
+	-- (a loop never ends: its riders go round, and "near" is by the short way round).
 	for _, c in cyclists do
 		if not c.dead and c.state == "ride" then
 			local nearest = math.huge
 			for _, driver in drivers do
 				if driver.track.road == c.lane.road then
-					nearest = math.min(nearest, math.abs(driver.track.s - c.s))
+					nearest = math.min(nearest, math.abs(LaneMath.delta(c.lane.path, c.s, driver.track.s)))
 				end
 			end
 			local old = now - c.born > C.MaxLife and nearest > 60
-			if nearest > C.DespawnRange or old or c.s > c.lane.path.length - 15 then
+			if nearest > C.DespawnRange or old or (not c.lane.path.loop and c.s > c.lane.path.length - 15) then
 				remove(c)
 			end
 		end
@@ -675,7 +681,11 @@ local function manage(now: number)
 		if now >= (nextSpawn[player] or 0) then
 			local near = false
 			for _, c in cyclists do
-				if not c.dead and c.lane.road == driver.track.road and math.abs(c.s - driver.track.s) <= C.NearRange then
+				if
+					not c.dead
+					and c.lane.road == driver.track.road
+					and math.abs(LaneMath.delta(c.lane.path, c.s, driver.track.s)) <= C.NearRange
+				then
 					near = true
 					break
 				end
@@ -740,7 +750,9 @@ local function step(dt: number, now: number)
 		else
 			c.v = math.max(target, c.v - C.Accel * 2 * dt)
 		end
-		c.s = math.min(c.s + c.v * dt, c.lane.path.length - 1)
+		-- (A loop rider carries on round the ring; on an open road it stops a stud short of the end.)
+		local path = c.lane.path
+		c.s = if path.loop then LaneMath.wrap(path, c.s + c.v * dt) else math.min(c.s + c.v * dt, path.length - 1)
 		local steer = math.clamp(c.targetLateral - c.lateral, -C.SteerSpeed * dt, C.SteerSpeed * dt)
 		c.lateral += steer
 		local lateral = c.lateral + math.sin(now * 1.3 + c.swaySeed) * C.Sway

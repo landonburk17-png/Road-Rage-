@@ -46,6 +46,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("RoadRage")
 local Config = require(Shared:WaitForChild("Config"))
+local LaneMath = require(Shared:WaitForChild("LaneMath")) -- "close by" on a loop road is the short way round
 local CarCatalog = require(Shared:WaitForChild("CarCatalog"))
 local CarBody = require(Shared:WaitForChild("CarBody")) -- tagHeight: where the labels over a car sit
 local Remotes = require(Shared:WaitForChild("Remotes"))
@@ -406,7 +407,9 @@ local function whyNot(driver: Player, passenger: Player): string?
 	if mine then
 		local road, s = TrafficService.jamSpot(mine)
 		local driverRoad, driverS = TrafficService.jamSpot(TrafficService.getTrack(driver))
-		if road and (road ~= driverRoad or not s or not driverS or math.abs(driverS - s) > RC.InviteMaxGap) then
+		-- (delta: on a loop two cars either side of the seam are beside each other, not a lap apart.)
+		local d = if road and road == driverRoad and s and driverS then LaneMath.delta(road, s, driverS) else nil
+		if road and (d == nil or math.abs(d) > RC.InviteMaxGap) then
 			return "🚗 " .. driver.DisplayName .. " is too far away. Pull up beside each other first"
 		end
 		if road and s and driverS and TrafficService.paidObstacleBetween(road, math.min(s, driverS), math.max(s, driverS)) then

@@ -115,10 +115,22 @@ local function centreAt(road, s: number): (Vector3, Vector3)
 	return (a.Position + b.Position) / 2, a.RightVector
 end
 
+-- The stretch of road an event uses. A ring has no ends to stop at: the stretch runs through the
+-- seam, so its bounds may be < 0 or >= road.length (cframeAt / positionAt take any s round the
+-- ring). Capped under half a lap so a short ring's stretch never meets its own other end.
+local function stretchBounds(road, s: number): (number, number)
+	local reach = W.EventReach
+	if road.loop then
+		reach = math.min(reach, road.length / 2 - STEP)
+		return s - reach, s + reach
+	end
+	return math.max(0, s - reach), math.min(road.length, s + reach)
+end
+
 -- Centreline points every 40 studs over the stretch an event may use (s +/- EventReach).
 local function stretchPoints(road, s: number): { Vector3 }
 	local list = {}
-	local at, to = math.max(0, s - W.EventReach), math.min(road.length, s + W.EventReach)
+	local at, to = stretchBounds(road, s)
 	while at <= to do
 		table.insert(list, (centreAt(road, at)))
 		at += 40
@@ -144,7 +156,8 @@ end
 -- Config says) and never run side by side (in the world: both roads plus a gap).
 local function clashes(road, s: number, mine: { Vector3 }, other): boolean
 	local gap = math.max(W.EventApart, 2 * W.EventReach + 40)
-	if other.road == road and math.abs(other.s - s) < gap then
+	-- The short way round on a loop: two events either side of the seam are close, not a lap apart.
+	if other.road == road and math.abs(LaneMath.delta(road, other.s, s)) < gap then
 		return true
 	end
 	local margin = 2 * (roadHalf(road)) + 60
@@ -198,8 +211,7 @@ local function shoulderClear(road, s: number, side: number): boolean
 	local half, shoulder = roadHalf(road)
 	local lateral = side * (half - shoulder / 2)
 	local reach = Config.Map.LaneWidth / 2 + 6
-	local from = math.max(0, s - W.EventReach)
-	local to = math.min(road.length, s + W.EventReach)
+	local from, to = stretchBounds(road, s)
 	local at = from
 	while at <= to do
 		local centre, right = centreAt(road, at)
@@ -226,7 +238,7 @@ local function shoulderOccupied(road, s: number, side: number): boolean
 	local edge = half - shoulder - 3
 	for _, player in Players:GetPlayers() do
 		local track = TrafficService.getTrack(player)
-		if track and track.road == road and track.position and math.abs(track.s - s) <= W.EventReach then
+		if track and track.road == road and track.position and math.abs(LaneMath.delta(road, s, track.s)) <= W.EventReach then
 			local centre, right = centreAt(road, track.s)
 			if (track.position - centre):Dot(right) * side > edge then
 				return true
@@ -243,7 +255,8 @@ local function openSky(road, s: number): boolean
 end
 
 -- A centre and side for the event: ahead of a random player, not in a tunnel, not too near the
--- road's end, apart from other running events, and meeting the event's shoulder / sky needs.
+-- road's end (a loop has no end: there the spot is simply that far ahead, through the seam if
+-- need be), apart from other running events, and meeting the event's shoulder / sky needs.
 -- `quiet` also avoids recently used areas (the timed slots); `anywhere` skips the apart test
 -- (the EventNow test hook, which then replaces whatever runs near the spot).
 local function chooseSpot(event, ignoreSlot: number?, quiet: boolean?, anywhere: boolean?): (any, number?, number?)
@@ -255,14 +268,21 @@ local function chooseSpot(event, ignoreSlot: number?, quiet: boolean?, anywhere:
 		local index = rng:NextInteger(1, #spots)
 		local spot = spots[index]
 		local road = spot.road
-		-- Keep room ahead for things that leave down the road (the tow truck, the parade).
-		local last = if road.length > 600 then road.length - 300 else road.length
-		-- At least 100 in, so a still event never sits in the stretch's start fade.
-		local s = math.clamp(spot.s + rng:NextNumber(W.EventAhead[1], W.EventAhead[2]), math.min(100, last), last)
+		local ahead = rng:NextNumber(W.EventAhead[1], W.EventAhead[2])
+		local s
+		if road.loop then
+			-- A ring always has road ahead and behind: never steer an event away from the seam.
+			s = LaneMath.wrap(road, spot.s + ahead)
+		else
+			-- Keep room ahead for things that leave down the road (the tow truck, the parade).
+			local last = if road.length > 600 then road.length - 300 else road.length
+			-- At least 100 in, so a still event never sits in the stretch's start fade.
+			s = math.clamp(spot.s + ahead, math.min(100, last), last)
+		end
 		local ok = anywhere or apart(road, s, ignoreSlot, quiet)
 		if ok then
 			for probe = s - 120, s + 120, 40 do
-				if RoadNetwork.featureAt(road, math.clamp(probe, 0, road.length)) == "tunnel" then
+				if RoadNetwork.featureAt(road, if road.loop then probe else math.clamp(probe, 0, road.length)) == "tunnel" then
 					ok = false
 					break
 				end
@@ -298,11 +318,11 @@ local function round(x: number): number
 	return math.floor(x * 10 + 0.5) / 10
 end
 
--- The road's centreline (the middle of its outer lanes) from s - reach to s + reach.
+-- The road's centreline (the middle of its outer lanes) from s - reach to s + reach. On a loop it
+-- is one continuous polyline through the seam, so devices need to know nothing about the ring.
 local function pathAround(road, s: number)
 	local first, last = road.lanes[1], road.lanes[#road.lanes]
-	local from = math.max(0, s - W.EventReach)
-	local to = math.min(road.length, s + W.EventReach)
+	local from, to = stretchBounds(road, s)
 	local points = {}
 	local at = from
 	while true do
@@ -352,7 +372,10 @@ local function balloonSpots(road, s: number): { number }
 			if math.abs(offset - W.TrainOffset) < 25 then
 				offset += 50
 			end
-			local d = math.clamp(s + (i - 2.5) * 90 + rng:NextNumber(-30, 30), 0, road.length)
+			local d = s + (i - 2.5) * 90 + rng:NextNumber(-30, 30)
+			if not road.loop then
+				d = math.clamp(d, 0, road.length) -- a ring carries on through the seam instead
+			end
 			local centre, right = centreAt(road, d)
 			local point = centre + right * side * (half + offset)
 			local clear = true
