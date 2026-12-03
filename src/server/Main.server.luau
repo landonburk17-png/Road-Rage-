@@ -23,6 +23,7 @@ local ORDER = {
 	"TrafficService",
 	"CityService",
 	"WorldService",
+	"ParkadeService", -- needs TrafficService (the garage doors) and waits for WorldService's scenery
 	"RageService",
 	"SabotageService",
 	"JamService",

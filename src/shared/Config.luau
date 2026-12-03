@@ -89,6 +89,24 @@ Config.City = {
 	BuildingHeight = { 30, 150 }, -- studs, min and max
 	SidewalkWidth = 8,
 	RampShoulder = 4, -- studs of shoulder on each side of a ramp lane
+
+	-- Parking garages (WorldPlan specials, built by WorldVenues; ParkadeService feeds NPC cars out of
+	-- their doors). Cars only ever come out onto a downtown street lane, never the highway, a ramp or
+	-- a gated road, and they drain to the on-ramps like the rest of downtown.
+	Garages = {
+		Enabled = true, -- false: garages are scenery only and downtown spawns as before
+		Interval = { 8, 16 }, -- seconds between cars from one door
+		Reserve = 6, -- downtown slots the random top-up leaves for garages
+		ExtraCars = 4, -- allowance over City.MaxCars; loadRoads adds it to hardCap
+		HighwaySlack = 4, -- no garage car while the highway is this far over Jam.MaxCars
+		RecycleOnMerge = true, -- an on-ramp merge at the highway cap retires a far highway car first
+		DoorDepth = 24, -- studs inside the OUT door where a car starts (nothing may stand in that bay)
+		LaneReach = 40, -- a door further than this from a street lane feeds nothing
+		LandingMargin = 6, -- free studs beyond the car at each end of where it joins the lane
+		QueueClear = 40, -- no car leaves into a queue this close to its landing
+		PlayerClear = 45, -- ...or with a player this close to the door
+		ArmSeconds = 4, -- how long the boom arm stays up (ParkadeController)
+	},
 }
 
 Config.World = {
@@ -144,7 +162,8 @@ Config.World = {
 	Step = 13, -- studs between rows of scenery candidates along the road
 	FillSpacing = 70, -- studs between candidates for the open land between roads
 	FillOdds = 0.35, -- share of those that get something (land far from the road is sparser)
-	MaxProps = 1500, -- hard cap on scattered props (about 4 parts each)
+	MaxProps = 1000, -- hard cap on scattered props (was 1500: houses, shops and lots are planned parcels now, not scatter)
+	PartBudget = 6500, -- BaseParts in the whole World folder: the scatter stops here, and the build warns above it
 	StreetlightSpacing = 96, -- studs between highway streetlights (they alternate sides)
 	BillboardSpacing = 520, -- studs between roadside billboards
 	BillboardSeconds = 9, -- how long each billboard joke stays up before it flips
@@ -157,6 +176,48 @@ Config.World = {
 	HillCount = 28,
 	MountainCount = 9,
 	KeepClear = 60, -- terrain and landmarks never go within this many studs of a part that isn't ours (RageCity, the lobby...)
+
+	-- The planned town (shared/WorldPlan: streets, frontages and specials; WorldParcels lays them out,
+	-- WorldBuildings / WorldVenues build each parcel from WorldKit parts). Scenery only: none of these
+	-- streets is a RoadNetwork road, so nothing drives on them and no player can reach them.
+	-- Heights are studs above the ground top; every other length is studs on the ground.
+	Plan = {
+		Enabled = true, -- false: scatter only (trees where houses and shops used to be)
+		Seed = 4051, -- its own generator, so changing the plan never reshuffles the scatter
+		MaxParts = 3000, -- streets and parcels together; past it the fill drops lot cars, yard trees, driveway cars, then houses
+		LeanAt = { 0.9, 0.94, 0.97, 1 }, -- shares of MaxParts where each of those four is dropped (streets and one-off places never are)
+		LocalWidth = 24, -- asphalt width by street class (WorldPlan.Classes)
+		CollectorWidth = 28,
+		RuralWidth = 22,
+		SidewalkWidth = 5,
+		CollectorSidewalk = 6,
+		StreetTop = 0.3, -- asphalt top
+		SidewalkTop = 0.55,
+		BulbRadius = 20, -- the asphalt circle at a dead end (its kerb ring is 5 wider)
+		Verge = 33, -- least studs from an at-grade jam barrier to street asphalt running beside it
+		PerpClear = 60, -- no street end or bulb edge closer than this to an at-grade jam barrier
+		RiverClear = 18, -- street centrelines keep this far from the river channel
+		UnderpassClear = 14, -- headroom a street needs under a raised deck...
+		UnderpassSlide = 24, -- ...and how far along the highway it may slide to find a gap between pillars
+		HouseLot = 44, -- lot width along the street
+		HouseDepth = 56,
+		HouseSetback = 16, -- facade behind the lot line
+		Vacancy = 0.1, -- share of house lots left empty (a tree or a pocket park)
+		CommercialDepth = 100,
+		LotGap = 8, -- between commercial lots (houses share fences, so none)
+		StallWidth = 10, -- parking stalls (paint only)
+		StallDepth = 18,
+		AisleWidth = 20,
+		CarFill = { 0.35, 0.6 }, -- share of a lot's stalls with a parked car (min, max)
+		MaxParkedCars = 200, -- across the whole plan (2 parts each)
+		StreetLampEvery = 3, -- house lots per street lamp
+		EdgeShops = 6, -- storefronts on downtown's outer edge, in total
+		WindowGlow = 0.7, -- share of windows lit at night; lower it to 0.5 if the dusk switch hitches on a phone
+		PaintPixelsPerStud = 6, -- stall lines and arrows are one SurfaceGui per pad, not parts
+		PaintDistance = 450, -- studs: paint isn't drawn from further away
+		PaintAsParts = false, -- true: thin parts instead (costs parts; for a device that draws the paint badly)
+		SignDistance = 380, -- studs: shop, pylon and street signs aren't drawn from further away
+	},
 
 	-- Graphics (WorldController, each device). Post effects are added to Lighting only when the place
 	-- doesn't already have one of that kind, so a hand-tuned place keeps its own.

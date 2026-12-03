@@ -12,6 +12,10 @@
 
 	A prop's `kind` must have a builder in WorldBuilder (PROPS table). Weights are relative.
 	To add a zone: add an entry here; to add a prop kind: add a builder and use it in a zone.
+	Houses, shops, gas stations and parking lots are not props any more: they are planned parcels
+	(shared/WorldPlan, built by WorldBuildings / WorldVenues), so a zone's props are what grows or
+	stands between them. ShopNames, Text.GasPrice and the House / Roof / Shop / ParkedCar palettes
+	stay here: WorldPlan reads them.
 	Text shown in game must use emoji from Emoji 12.0 or older (Roblox draws newer ones as nothing).
 ]]
 
@@ -40,12 +44,12 @@ local WorldCatalog = {}
 
 WorldCatalog.Zones = {
 	{
-		name = "Maple Grove", -- suburbs where the jam starts
+		name = "Maple Grove", -- suburbs where the jam starts (the houses are WorldPlan's streets)
 		from = 0,
 		to = 0.14,
-		density = 0.55,
+		density = 0.45,
 		landmark = "WaterTower",
-		props = { { kind = "House", weight = 6 }, { kind = "Tree", weight = 6 }, { kind = "Bush", weight = 2 } },
+		props = { { kind = "Tree", weight = 6 }, { kind = "Bush", weight = 2 } },
 	},
 	{
 		name = "Honkworks Industrial",
@@ -66,20 +70,15 @@ WorldCatalog.Zones = {
 		to = 0.36,
 		density = 0.35,
 		landmark = "Stadium",
-		props = { { kind = "Tree", weight = 4 }, { kind = "ParkingLot", weight = 2 }, { kind = "Bush", weight = 2 } },
+		props = { { kind = "Tree", weight = 4 }, { kind = "Bush", weight = 2 } },
 	},
 	{
-		name = "Merge Mile", -- shops and drive-thrus
+		name = "Merge Mile", -- shops and drive-thrus (WorldPlan's frontage roads); the scatter only plants between them
 		from = 0.36,
 		to = 0.5,
-		density = 0.5,
+		density = 0.35,
 		landmark = "DonutShop",
-		props = {
-			{ kind = "Shop", weight = 5 },
-			{ kind = "GasStation", weight = 1 },
-			{ kind = "Tree", weight = 3 },
-			{ kind = "ParkingLot", weight = 1 },
-		},
+		props = { { kind = "Tree", weight = 3 }, { kind = "Bush", weight = 2 } },
 	},
 	{
 		name = "Riverside",
@@ -87,7 +86,7 @@ WorldCatalog.Zones = {
 		to = 0.7,
 		density = 0.5,
 		landmark = "FerrisWheel",
-		props = { { kind = "Tree", weight = 7 }, { kind = "Bush", weight = 3 }, { kind = "House", weight = 1 } },
+		props = { { kind = "Tree", weight = 7 }, { kind = "Bush", weight = 3 } },
 	},
 	{
 		name = "Slowpoke Farms",
@@ -114,10 +113,11 @@ WorldCatalog.Zones = {
 } :: { Zone }
 
 -- The zones of a main road that is a loop (WorldBuilder picks by road.loop). The City loop adds a
--- tail to the old road (a tunnel, a second river bridge and the descent onto the start), so the
--- shares move: the pines of Bottleneck Hills must stay round the tunnel and the farms take the
--- second bridge. Each entry is the same-named zone above (props, density, landmark) with a new
--- stretch, so a zone is still tuned in one place. Zones itself is untouched: open roads use it.
+-- tail to the old road (a tunnel, a climb to a second river bridge and the descent onto the start),
+-- so the shares move. The first seven are the same-named zones above (props, density, landmark) on
+-- the same land as before, so every landmark stays where the planned town (shared/WorldPlan) expects
+-- it: the plan's streets and lots were laid out round these pivots, and a landmark that moves lands
+-- on a street. Zones itself is for open roads.
 local function loopZone(name: string, from: number, to: number, keepLandmark: boolean): Zone
 	for _, zone in WorldCatalog.Zones do
 		if zone.name == name then
@@ -135,16 +135,32 @@ local function loopZone(name: string, from: number, to: number, keepLandmark: bo
 end
 
 WorldCatalog.LoopZones = {
-	loopZone("Maple Grove", 0, 0.12, true), -- from the lap line
-	loopZone("Honkworks Industrial", 0.12, 0.225, true),
-	loopZone("Gridlock Stadium", 0.225, 0.31, true),
-	loopZone("Merge Mile", 0.31, 0.435, true),
-	loopZone("Riverside", 0.435, 0.69, true), -- up to the first bridge
-	loopZone("Bottleneck Hills", 0.69, 0.815, true), -- the tunnel
-	loopZone("Slowpoke Farms", 0.815, 0.925, true), -- the climb and the second bridge
+	loopZone("Maple Grove", 0, 0.1215, true), -- from the lap line, up the west side
+	loopZone("Honkworks Industrial", 0.1215, 0.2254, true),
+	loopZone("Gridlock Stadium", 0.2254, 0.3122, true), -- the north side
+	loopZone("Merge Mile", 0.3122, 0.4337, true), -- the east side and the south side
+	loopZone("Riverside", 0.4337, 0.6072, true), -- the climb, up to the first bridge
+	loopZone("Slowpoke Farms", 0.6072, 0.71, true), -- the first bridge and the land beyond the river
+	loopZone("Bottleneck Hills", 0.71, 0.815, true), -- the tunnel: the pines stay round it
+	-- Only on the loop: the land inside its tail, along the climb to the second bridge. No landmark:
+	-- the drive-in cinema (a WorldPlan special) is what you look at here.
+	{
+		name = "Starlite Flats",
+		from = 0.815,
+		to = 0.93,
+		density = 0.4,
+		landmark = nil,
+		props = {
+			{ kind = "Tree", weight = 4 },
+			{ kind = "Pine", weight = 2 },
+			{ kind = "Bush", weight = 3 },
+			{ kind = "Field", weight = 2 },
+			{ kind = "Rock", weight = 1 },
+		},
+	},
 	-- Maple Grove again: it straddles the seam, so the suburbs run unbroken through the lap line.
 	-- No landmark here, or there would be two water towers.
-	loopZone("Maple Grove", 0.925, 1, false),
+	loopZone("Maple Grove", 0.93, 1, false),
 } :: { Zone }
 
 -- Roadside billboards and the stadium screen cycle through these. Fictional brands only.

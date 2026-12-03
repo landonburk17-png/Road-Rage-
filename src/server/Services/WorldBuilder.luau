@@ -4,36 +4,54 @@
 	the server). Everything goes in Workspace.RoadRage.World.
 
 	What it builds, in this order (big things first, so they get the room they need):
-	  1. A landmark per zone (WorldCatalog.Zones, or LoopZones when the main road is a loop): water tower, factory, stadium, donut shop, Ferris
-	     wheel, wind farm, the ROAD RAGE CITY sign on the hill.
+	  0. The plan's land is reserved (WorldParcels.reserve, from shared/WorldPlan): the planned
+	     town's streets, rows of lots and one-off places. Nothing is built yet; from here on `fits`
+	     keeps everything below off that land.
+	  1. A landmark per zone (WorldCatalog.Zones, or LoopZones when the main road is a loop): water
+	     tower, factory, stadium, donut shop, Ferris wheel, wind farm, the ROAD RAGE CITY sign on the
+	     hill. A zone with no landmark gets none.
 	  2. Streetlights and billboards along the main road.
 	  3. A commuter rail line beside the longest free stretch of the jam (AmbientController runs the
 	     trains on it).
-	  4. Props scattered in a band along the road, themed by zone, then sparser props on the open land
-	     between roads.
-	  5. The demo river, carried across the whole map, then Terrain hills and far mountains round the
-	     edge.
+	  4. The demo river, carried across the whole map.
+	  5. The planned town (WorldParcels.fill): scenery streets into World.Streets; shops with their
+	     car parks, houses on lots, the parking garages, the drive-in, the marina and the lots that
+	     belong to a landmark into World.Parcels. Houses, shops, gas stations and parking lots are
+	     never scattered any more: they only exist where the plan puts them.
+	  6. Props scattered in a band along the road, themed by zone (trees, bushes, rocks, warehouses,
+	     fields...), then sparser props on the open land between roads (World.Scenery).
+	  7. Terrain ground, hills and far mountains round the edge.
 
 	It works on any map, not only the demo one: a spot is used only when a ray down from the sky
 	lands on the ground (Terrain, or a big flat part like the demo Ground or a baseplate) and nothing
 	else (roads, walls, buildings, other props, RageCity, the lobby) is inside the prop's footprint.
-	Terrain and landmarks also keep Config.World.KeepClear studs from any part that isn't ours.
+	Terrain and landmarks also keep Config.World.KeepClear studs from any part that isn't ours. The
+	plan is only for the City loop (WorldPlan.Maps); any other map gets steps 1 to 4, 6 and 7.
 
-	Moving and glowing things are tagged for the clients (WorldController / AmbientController), which
-	animate them locally so nothing moving is sent over the network:
+	Moving and glowing things are tagged for the clients (WorldController / AmbientController /
+	ParkadeController), which animate them locally so nothing moving is sent over the network:
 	  RoadRageGlow       turns Neon at night (windows, lamp heads, signs); attribute NightColor
 	  RoadRageLamp       a streetlight head: the closest ones also get a real light at night
 	  RoadRageBillboard  a SurfaceGui TextLabel that cycles WorldCatalog.BillboardJokes
 	  RoadRageSpin       a Model that turns round its pivot (attributes Axis "Y"/"Z", Speed rad/s);
 	                     parts named Gondola stay upright
 	  RoadRageBlink      a red aviation light that blinks
+	  RoadRageWet        planned asphalt (streets, car parks) that darkens in the rain (WorldKit)
+	  RoadRageGarage / RoadRageGarageDoor   a parking garage and its OUT door (WorldVenues;
+	                     ParkadeService feeds NPC cars out of the door)
 	Data the clients need without every part streamed in goes on ReplicatedStorage.RoadRageWorld as
 	attributes: TrainPath ("x,y,z;x,y,z;..."), RiverA / RiverB / RiverWidth / RiverY, DowntownMin /
 	DowntownMax, MapMin / MapMax (the box round every road) and Sidewalks ("x,y,z,x,y,z;..." segments).
 
-	Part budget: about 4 parts per prop, Config.World.MaxProps props, plus about 300 for landmarks.
-	Small details have CanCollide, CanQuery and CastShadow off; landmarks that must always show on
-	the skyline are Persistent models, everything else streams normally.
+	Part budget (Config.World): the plan is capped by Plan.MaxParts (about 2,600 parts as planned),
+	the scatter by MaxProps props (2 to 4 parts each), landmarks and roadside furniture are about
+	500, and the scatter also stops when the whole World folder reaches PartBudget. The build prints
+	the count and warns when it is over. Small details have CanCollide, CanQuery and CastShadow off;
+	landmarks that must always show on the skyline are Persistent models, everything else streams
+	normally.
+
+	WorldParcels (and what it requires: WorldBuildings, WorldVenues, WorldKit) must never require
+	this module, TrafficService or CityService: TrafficService requires this one.
 ]]
 
 local CollectionService = game:GetService("CollectionService")
@@ -44,6 +62,7 @@ local Shared = ReplicatedStorage:WaitForChild("RoadRage")
 local Config = require(Shared:WaitForChild("Config"))
 local WorldCatalog = require(Shared:WaitForChild("WorldCatalog"))
 local RoadNetwork = require(script.Parent:WaitForChild("RoadNetwork"))
+local WorldParcels = require(script.Parent:WaitForChild("WorldParcels"))
 
 local WorldBuilder = {}
 
@@ -79,6 +98,8 @@ local rayParams = RaycastParams.new()
 local overlapParams = OverlapParams.new()
 local propCount = 0
 local sinceYield = 0
+local scatterFull = false -- the World folder reached Config.World.PartBudget: no more scattered props
+local PART_CHECK_EVERY = 50 -- props between two counts of the folder's parts (a count walks every instance)
 
 --------------------------------------------------------------------------------------------------
 -- Part helpers
@@ -333,6 +354,11 @@ local function fits(x: number, z: number, r: number, height: number, nearY: numb
 	if ownClash(x, z, r) then
 		return nil
 	end
+	-- Land the plan has reserved for a street or a parcel (false until WorldParcels.reserve has run).
+	-- Landmarks, billboards, the rail line and the scatter all come through here, so all stay off it.
+	if WorldParcels.contains(x, z, r) then
+		return nil
+	end
 	local ground = groundAt(x, z, nearY)
 	if not ground then
 		return nil
@@ -420,24 +446,6 @@ PROPS.Rock = {
 	end,
 }
 
-PROPS.House = {
-	radius = 13,
-	height = 20,
-	build = function(m: Model, base: CFrame)
-		local w, d, h = rng:NextNumber(16, 21), rng:NextNumber(14, 17), rng:NextNumber(9, 11)
-		local wall = pick(PALETTES.House)
-		newPart(m, "House", Vector3.new(w, h, d), base * CFrame.new(0, h / 2, 0), wall, Enum.Material.Plastic)
-		gable(m, base * CFrame.new(0, h, 0), w - 0.1, d + 1.2, pick(PALETTES.Roof))
-		detail(newPart(m, "Door", Vector3.new(3, 6, 0.3), base * CFrame.new(-w * 0.2, 3, -d / 2 - 0.1), Color3.fromRGB(110, 70, 50), Enum.Material.Wood))
-		window(m, base * CFrame.new(w * 0.22, h * 0.55, -d / 2 - 0.1), Vector3.new(4, 3, 0.3))
-		window(m, base * CFrame.new(-w * 0.2, h * 0.8, -d / 2 - 0.1), Vector3.new(3, 1.6, 0.3))
-		if rng:NextNumber() < 0.5 then
-			-- Tall enough to clear the roof's slope (the ridge is up to h + 9.1).
-			detail(newPart(m, "Chimney", Vector3.new(2, 10, 2), base * CFrame.new(w * 0.3, h + 5, d * 0.15), Color3.fromRGB(150, 80, 65), Enum.Material.Brick))
-		end
-	end,
-}
-
 PROPS.Warehouse = {
 	radius = 22,
 	height = 22,
@@ -475,63 +483,6 @@ PROPS.Smokestack = {
 		if rng:NextNumber() < 0.6 then
 			smokeAt(stack, Vector3.new(h / 2, 0, 0), 4) -- the cylinder's X axis points up
 		end
-	end,
-}
-
-PROPS.ParkingLot = {
-	radius = 19,
-	height = 6,
-	build = function(m: Model, base: CFrame)
-		detail(newPart(m, "Lot", Vector3.new(34, 0.4, 26), base * CFrame.new(0, 0.2, 0), Color3.fromRGB(60, 60, 64), Enum.Material.Asphalt))
-		for row = -1, 1, 2 do
-			for slot = 0, 4 do
-				if rng:NextNumber() < 0.65 then
-					local cf = base * CFrame.new(-13 + slot * 6.5, 1.3, row * 7) * CFrame.Angles(0, rng:NextNumber(-0.06, 0.06), 0)
-					local color = pick(PALETTES.ParkedCar)
-					detail(newPart(m, "ParkedCar", Vector3.new(4.6, 1.8, 9), cf, color))
-					detail(newPart(m, "Cabin", Vector3.new(4, 1.4, 4.5), cf * CFrame.new(0, 1.5, 0.5), Color3.fromRGB(40, 50, 60), Enum.Material.Glass))
-				end
-			end
-		end
-	end,
-}
-
-PROPS.Shop = {
-	radius = 15,
-	height = 16,
-	build = function(m: Model, base: CFrame)
-		local w, d, h = rng:NextNumber(22, 26), rng:NextNumber(14, 17), rng:NextNumber(9, 12)
-		local accent = pick(PALETTES.Shop)
-		newPart(m, "Shop", Vector3.new(w, h, d), base * CFrame.new(0, h / 2, 0), Color3.fromRGB(230, 226, 215), Enum.Material.Concrete)
-		detail(newPart(m, "Awning", Vector3.new(w - 2, 0.6, 3), base * CFrame.new(0, h * 0.55, -d / 2 - 1.4) * CFrame.Angles(math.rad(-15), 0, 0), accent))
-		window(m, base * CFrame.new(0, h * 0.3, -d / 2 - 0.1), Vector3.new(w - 6, h * 0.35, 0.3))
-		local board = newPart(m, "Sign", Vector3.new(w - 4, 3.2, 0.6), base * CFrame.new(0, h + 1.4, -d / 2 + 0.6), accent)
-		detail(board)
-		signText(board, Enum.NormalId.Front, pick(WorldCatalog.ShopNames))
-	end,
-}
-
-PROPS.GasStation = {
-	radius = 21,
-	height = 22,
-	build = function(m: Model, base: CFrame)
-		local canopy = newPart(m, "Canopy", Vector3.new(26, 1.6, 16), base * CFrame.new(0, 12, -4), WHITE)
-		glow(detail(newPart(m, "CanopyLight", Vector3.new(24, 0.3, 14), base * CFrame.new(0, 11.05, -4), Color3.fromRGB(230, 230, 225))), Color3.fromRGB(255, 250, 230))
-		canopy.CastShadow = true
-		for _, x in { -10, 10 } do
-			for _, z in { -9, 1 } do
-				detail(newPart(m, "Post", Vector3.new(1, 11.2, 1), base * CFrame.new(x, 5.6, z), WHITE))
-			end
-		end
-		for _, x in { -5, 5 } do
-			detail(newPart(m, "Pump", Vector3.new(2, 4, 1.4), base * CFrame.new(x, 2, -4), Color3.fromRGB(220, 50, 50)))
-		end
-		newPart(m, "Store", Vector3.new(16, 9, 10), base * CFrame.new(0, 4.5, 10), Color3.fromRGB(220, 215, 205), Enum.Material.Concrete)
-		window(m, base * CFrame.new(0, 3.5, 4.9), Vector3.new(10, 3.5, 0.3))
-		detail(newPart(m, "SignPole", Vector3.new(1, 18, 1), base * CFrame.new(15, 9, -12), STEEL, Enum.Material.Metal))
-		local board = detail(newPart(m, "PriceSign", Vector3.new(8, 5, 0.6), base * CFrame.new(15, 19, -12), Color3.fromRGB(30, 60, 140)))
-		signText(board :: BasePart, Enum.NormalId.Front, WorldCatalog.Text.GasPrice)
-		signText(board :: BasePart, Enum.NormalId.Back, WorldCatalog.Text.GasPrice)
 	end,
 }
 
@@ -890,9 +841,19 @@ local function runBuilder(name: string, build, m: Model, base: CFrame): boolean
 	return ok
 end
 
+local function countParts(root: Instance): number
+	local count = 0
+	for _, d in root:GetDescendants() do
+		if d:IsA("BasePart") then
+			count += 1
+		end
+	end
+	return count
+end
+
 local function placeProp(kindName: string, x: number, z: number, nearY: number, towards: Vector3, parent: Instance): boolean
 	local kind = PROPS[kindName]
-	if not kind or propCount >= W.MaxProps then
+	if not kind or propCount >= W.MaxProps or scatterFull then
 		return false
 	end
 	local ground = fits(x, z, kind.radius, kind.height, nearY)
@@ -911,6 +872,11 @@ local function placeProp(kindName: string, x: number, z: number, nearY: number, 
 	m.Parent = parent
 	remember(ground.X, ground.Z, kind.radius)
 	propCount += 1
+	-- The whole world shares one part budget (phones): once the folder is full the scatter stops,
+	-- whatever MaxProps still allows. The planned town is built before the scatter and has its own cap.
+	if propCount % PART_CHECK_EVERY == 0 and worldFolder and countParts(worldFolder) >= W.PartBudget then
+		scatterFull = true
+	end
 	yieldSometimes()
 	return true
 end
@@ -1213,7 +1179,7 @@ local function buildScatter(road, samples: { Sample }, half: number, length: num
 	shuffle(fill)
 	local bandCap = math.floor(W.MaxProps * 0.72)
 	for _, candidate in band do
-		if propCount >= bandCap then
+		if propCount >= bandCap or scatterFull then
 			break
 		end
 		if not insideBox(candidate.point, downtownMin, downtownMax) then
@@ -1221,16 +1187,11 @@ local function buildScatter(road, samples: { Sample }, half: number, length: num
 		end
 	end
 	for _, candidate in fill do
-		if propCount >= W.MaxProps then
+		if propCount >= W.MaxProps or scatterFull then
 			break
 		end
 		if not insideBox(candidate.point, downtownMin, downtownMax) then
-			-- Far from the road, big flat things read best: trees, fields, pines, rocks.
-			local kindName = weightedKind(candidate.zone)
-			if kindName == "Shop" or kindName == "GasStation" or kindName == "ParkingLot" then
-				kindName = "Tree"
-			end
-			placeProp(kindName, candidate.point.X, candidate.point.Z, candidate.y, candidate.towards, folder)
+			placeProp(weightedKind(candidate.zone), candidate.point.X, candidate.point.Z, candidate.y, candidate.towards, folder)
 		end
 	end
 end
@@ -1552,10 +1513,12 @@ function WorldBuilder.hideInBox(cframe: CFrame, size: Vector3, seconds: number)
 	end
 	-- A pivot and extents test over our own props, not a spatial query: most of their parts are
 	-- details with CanQuery off, which queries never return. Landmarks and the rail line are too big
-	-- to hide, so only props and roadside furniture (Scenery / Roadside) are.
+	-- to hide, so only props, roadside furniture and planned parcels (Scenery / Roadside / Parcels)
+	-- are. Never "Streets": a street is one model hundreds of studs long, so its box would hide the
+	-- whole street for a train crossing one end of it (and flat asphalt is nothing to drive through).
 	local inverse = cframe:Inverse()
 	local models = {}
-	for _, name in { "Scenery", "Roadside" } do
+	for _, name in { "Scenery", "Roadside", "Parcels" } do
 		local f = worldFolder:FindFirstChild(name)
 		if f then
 			for _, m in f:GetChildren() do
@@ -1613,6 +1576,32 @@ function WorldBuilder.hideInBox(cframe: CFrame, size: Vector3, seconds: number)
 	end)
 end
 
+-- The top of the ground the plan is laid on: the demo's Ground tiles if there are any (they sit
+-- under the asphalt's top, so the road's own height is not it), else where a ray lands just past
+-- the main road's shoulder. The same answer buildTerrain reaches for the demo map.
+local function groundTop(root: Instance, samples: { Sample }, half: number): number
+	local scenery = root:FindFirstChild("DemoScenery")
+	if scenery then
+		for _, p in scenery:GetChildren() do
+			if p.Name == "Ground" and p:IsA("BasePart") then
+				return p.Position.Y + p.Size.Y / 2
+			end
+		end
+	end
+	for _, sample in samples do
+		if sample.feature == nil then
+			for _, side in { 1, -1 } do
+				local point = sample.position + sample.right * side * (half + 40)
+				local hit = groundAt(point.X, point.Z, sample.position.Y)
+				if hit then
+					return hit.Y
+				end
+			end
+		end
+	end
+	return samples[1].position.Y - 0.3
+end
+
 local PUBLISHED = { "TrainPath", "RiverA", "RiverB", "RiverWidth", "RiverY" }
 
 function WorldBuilder.build(data: Instance)
@@ -1636,6 +1625,9 @@ function WorldBuilder.build(data: Instance)
 	local started = os.clock()
 	sinceYield = os.clock()
 	rng = Random.new(W.Seed)
+	propCount = 0
+	scatterFull = false
+	placed = {}
 	local folder = Instance.new("Folder")
 	folder.Name = "World"
 	folder.Parent = root
@@ -1682,10 +1674,32 @@ function WorldBuilder.build(data: Instance)
 			warn("[RoadRage] World: " .. name .. " failed: " .. tostring(err))
 		end
 	end
+	-- What the planned town (WorldParcels) needs to see of this build. It gets functions, not this
+	-- module: it must not require WorldBuilder (TrafficService requires us, and we require it).
+	local ctx = {
+		W = W,
+		worldFolder = folder,
+		dataFolder = data,
+		groundY = groundTop(root, samples, half),
+		groundAt = groundAt,
+		boxBlocked = boxBlocked,
+		ownClash = ownClash,
+		remember = remember,
+		nearForeign = nearForeign,
+		yieldSometimes = yieldSometimes,
+		rayParams = rayParams,
+		mainRoad = road,
+		samples = samples,
+		half = half,
+	}
+	-- The plan takes its land before the landmarks look for theirs (they keep off it through `fits`),
+	-- but is built after the river, which it must see to keep its streets out of the water.
+	step("plan", WorldParcels.reserve, ctx)
 	step("landmarks", buildLandmarks, samples, length, half, downtownCentre, zones)
 	step("streetlights and billboards", buildRoadside, road, samples, half)
 	step("rail line", buildTrain, samples, half)
 	step("river", extendRiver)
+	step("parcels", WorldParcels.fill, ctx)
 	step("scattered props", buildScatter, road, samples, half, length, downtownMin, downtownMax, zones)
 	step("terrain", buildTerrain, samples)
 	step("downtown windows", tagDowntownWindows, root)
@@ -1694,7 +1708,11 @@ function WorldBuilder.build(data: Instance)
 	for _, name in PUBLISHED do
 		folder:SetAttribute(name, data:GetAttribute(name))
 	end
-	print(string.format("[RoadRage] World built: %d props, %d parts in %.1f s", propCount, #folder:GetDescendants(), os.clock() - started))
+	local parts = countParts(folder)
+	print(string.format("[RoadRage] World built: %d props, %d parts (%d instances) in %.1f s", propCount, parts, #folder:GetDescendants(), os.clock() - started))
+	if parts > W.PartBudget then
+		warn(string.format("[RoadRage] World: %d parts, over PartBudget (%d)", parts, W.PartBudget))
+	end
 end
 
 return WorldBuilder

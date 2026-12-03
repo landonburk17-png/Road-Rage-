@@ -185,6 +185,12 @@ local hardCap = MAX_CARS_HARD -- forced spawns (paid convoys) only stop here; ra
 local groupCount = { highway = 0, downtown = 0 }
 local GROUP_CAP = { highway = MAX_CARS, downtown = CITY.MaxCars }
 local signalBlockers = {} -- ["<road>@<s>"] = blocker: red lights and closed gates (setSignal)
+-- Garage doors (the "Garage doors" section near the end of this file; numbers in Config.City.Garages).
+local GARAGES = CITY.Garages
+local garageDoors = {} -- [id] = { lane, s, door, start, p0, p1, p2, length }: a garage's OUT door and the street lane it feeds
+local garageDoorCount = 0
+local downtownReserve = 0 -- downtown slots the random top-up leaves free for garage cars (setDowntownReserve)
+local nextMergeRecycle = 0 -- os.clock() before which no on-ramp merge looks for a far jam car to retire again
 
 local function newId(): number
 	nextId += 1
@@ -213,7 +219,9 @@ local function loadRoads()
 			hasCity = true
 		end
 	end
-	hardCap = math.max(TC.MaxCarsHard, MAX_CARS + (if hasCity then CITY.MaxCars else 0) + 10)
+	-- (Garage cars may take downtown a few over its cap, so the forced-spawn ceiling rises with them.)
+	local garageExtra = if hasCity and GARAGES.Enabled then GARAGES.ExtraCars else 0
+	hardCap = math.max(TC.MaxCarsHard, MAX_CARS + (if hasCity then CITY.MaxCars else 0) + garageExtra + 10)
 end
 
 local function loadTemplates()
@@ -439,14 +447,16 @@ end
 -- Spawning
 --------------------------------------------------------------------------------------------------
 
-local function spawnCar(lane, s: number, personality, force: boolean?)
+-- opts (optional, garage doors only): extraCap = how far over its group's cap this spawn may go;
+-- start = where the car appears instead of on the lane (a CFrame on the surface it stands on).
+local function spawnCar(lane, s: number, personality, force: boolean?, opts)
 	s = LaneMath.wrap(lane.path, s) -- every spawner comes through here: car.s is stored canonical
 	local group = groupOf(lane.road)
 	if force then
 		if groupCount.highway + groupCount.downtown >= hardCap then
 			return nil
 		end
-	elseif groupCount[group] >= GROUP_CAP[group] then
+	elseif groupCount[group] >= GROUP_CAP[group] + (if opts and opts.extraCap then opts.extraCap else 0) then
 		return nil
 	end
 	personality = personality or DriverPersonalities.pick(rng)
@@ -457,7 +467,7 @@ local function spawnCar(lane, s: number, personality, force: boolean?)
 	local alignPosition, alignOrientation = rigCar(model, body, personality)
 	local _, extents = model:GetBoundingBox() -- aligned with the body (rigCar set the PrimaryPart)
 	local width = math.min(extents.X, extents.Z)
-	local cframe = LaneMath.cframeAt(lane.path, s, 0, height)
+	local cframe = if opts and opts.start then opts.start * CFrame.new(0, height, 0) else LaneMath.cframeAt(lane.path, s, 0, height)
 	model:PivotTo(cframe)
 	alignPosition.Position = cframe.Position
 	alignOrientation.CFrame = cframe
@@ -1734,6 +1744,61 @@ local function handOff(car)
 	end
 end
 
+-- Retires the ambient car of a budget that is farthest from every player, if it is far enough away
+-- that nobody sees it go (Config.Wall.RecycleMinDistance). No compact(): safe inside simStep's loop.
+local function retireFarCar(now: number, group: string): boolean
+	local victim, victimDistance = nil, WC.RecycleMinDistance
+	for _, car in cars do
+		if car.group == group and not car.dead and not car.flung and not car.pinned and not car.escort and now >= car.holdUntil then
+			local nearest = math.huge
+			for _, track in tracks do
+				if track.road == car.lane.road then
+					nearest = math.min(nearest, math.abs(LaneMath.delta(car.lane.path, car.s, predS(track, now))))
+				end
+			end
+			if nearest > victimDistance then
+				victim, victimDistance = car, nearest
+			end
+		end
+	end
+	if not victim then
+		return false
+	end
+	despawn(victim)
+	return true
+end
+
+-- Garages put more cars on the on-ramps, and every merge takes the jam one over its budget, which
+-- leaves wall slots unfilled (fillSlot gives up over the cap). So with garages feeding, a car about
+-- to merge into a full jam first retires a far jam car (Garages.RecycleOnMerge). True = wait here.
+-- It never waits for ever: if nothing far can go (every jam car is near a player), it merges after
+-- three merge waits, as it always did, rather than backing the ramp up into downtown.
+local function mergeMustWait(car, link, now: number): boolean
+	if garageDoorCount == 0 or not (GARAGES.Enabled and GARAGES.RecycleOnMerge) then
+		return false
+	end
+	if car.group == "highway" or groupOf(link.lane.road) ~= "highway" then
+		return false
+	end
+	if groupCount.highway < GROUP_CAP.highway then
+		car.capWaitSince = nil
+		return false
+	end
+	car.capWaitSince = car.capWaitSince or now
+	if now >= nextMergeRecycle then
+		nextMergeRecycle = now + 1 -- the search walks every car: once a second is plenty
+		if retireFarCar(now, "highway") then
+			car.capWaitSince = nil
+			return false
+		end
+	end
+	if now - car.capWaitSince >= CITY.MergeWaitSeconds * 3 then
+		car.capWaitSince = nil
+		return false
+	end
+	return true
+end
+
 -- Is this player in the car's lane, within one car length of it? A parted car waits for them.
 local function besideInLane(car, player: Player?, now: number): boolean
 	local escaper = if player then tracks[player] else nil
@@ -1899,7 +1964,11 @@ local function simStep(dt: number, now: number)
 				if merging and car.leader and not car.leader.blocker then
 					-- An on-ramp queue merges in order: never past the car ahead of it.
 				elseif landingClear(car, link, now, true) then
-					handOff(car) -- on to the next road
+					if mergeMustWait(car, link, now) then
+						car.v = 0 -- the jam is full: wait for a far car to be retired (mergeMustWait)
+					else
+						handOff(car) -- on to the next road
+					end
 				else
 					car.v = 0 -- the way on filled up at the last moment: wait for it here
 				end
@@ -2288,25 +2357,10 @@ end
 -- nobody sees it go. Walls are the game; empty road at the far end of a bubble isn't. Only a car from
 -- the same budget (groupCount) makes room: retiring a downtown car never frees a place in the jam.
 local function recycleFarCar(now: number, group: string): boolean
-	local victim, victimDistance = nil, WC.RecycleMinDistance
-	for _, car in cars do
-		if car.group == group and not car.dead and not car.flung and not car.pinned and not car.escort and now >= car.holdUntil then
-			local nearest = math.huge
-			for _, track in tracks do
-				if track.road == car.lane.road then
-					nearest = math.min(nearest, math.abs(LaneMath.delta(car.lane.path, car.s, predS(track, now))))
-				end
-			end
-			if nearest > victimDistance then
-				victim, victimDistance = car, nearest
-			end
-		end
-	end
-	if not victim then
+	if not retireFarCar(now, group) then
 		recycleFailedPass = wallPass
 		return false
 	end
-	despawn(victim)
 	compact()
 	return true
 end
@@ -2946,7 +3000,8 @@ local function manage(now: number)
 	-- 2) How many cars does each stretch of lane want? Highways (the jam) and downtown each scale to
 	-- their own budget, and the jam is topped up first, so downtown never thins the jam out.
 	local highways = { budget = GROUP_CAP.highway, wanted = 0, requests = {} }
-	local downtown = { budget = GROUP_CAP.downtown, wanted = 0, requests = {} }
+	-- (Less the slots kept for garage cars, so they replace mid-street pop-ins instead of adding to them.)
+	local downtown = { budget = math.max(0, GROUP_CAP.downtown - downtownReserve), wanted = 0, requests = {} }
 	for _, road in roads do
 		-- Nothing ever appears past an exit gate: the exit stays empty until it opens for someone.
 		if road.gateS then
@@ -2989,6 +3044,9 @@ local function manage(now: number)
 		for _, request in group.requests do
 			if spawned >= TC.SpawnPerTick then
 				return
+			end
+			if group == downtown and downtownReserve > 0 and groupCount.downtown >= group.budget then
+				break -- the rest of downtown's budget is the garages'
 			end
 			if countIn(request.lane, request.countFrom, request.countTo) < math.floor(request.wanted * scale) then
 				local s = pickSpawn(request, now)
@@ -3957,6 +4015,193 @@ end
 -- them blocked. Called once, at start-up.
 function TrafficService.addPocketFilter(filter: (Player, Player) -> boolean)
 	table.insert(pocketFilters, filter)
+end
+
+--------------------------------------------------------------------------------------------------
+-- Garage doors: NPC cars that drive out of a parking garage onto a downtown street
+-- (ParkadeService registers the doors and keeps the rhythm; numbers in Config.City.Garages)
+--------------------------------------------------------------------------------------------------
+-- A door is a CFrame at a garage's OUT opening, LookVector out at the street. A car appears
+-- DoorDepth inside it (behind the garage's curtain), drives a curve out over the apron and the kerb,
+-- and joins the street lane as a right turn, on the same corner path a car turning at a junction
+-- follows (car.turn), so from its first step it is an ordinary lane car that others queue behind.
+-- Street lanes only: never the highway, a ramp, a gated road or any loop lane. Street lanes are open
+-- paths, so the lane distances below are plain numbers (no seam to mind).
+
+local DOOR_PROBE = 26 -- studs out from the door where the street's near lane is looked for
+local DOOR_LANDING = 22 -- studs along the lane, past the door's axis, where the turn ends
+local DOOR_KERB = 0.6 -- the car starts this far above lane height (sidewalk level) and comes down in the turn
+local DOOR_CAR_LENGTH = 16 -- room kept for the car before its body is picked (garages send no trucks or buses)
+
+-- A personality whose body fits through the door.
+local function garagePersonality()
+	for _ = 1, 8 do
+		local personality = DriverPersonalities.pick(rng)
+		if personality.body ~= "Truck" and personality.body ~= "Bus" then
+			return personality
+		end
+	end
+	return nil
+end
+
+-- Registers a garage's OUT door. False (with one warning) if no street lane fits: the lane must be
+-- within LaneReach, run to the door's right (a right turn out, so it never crosses oncoming
+-- traffic), and leave room for the turn before the lane's own junction.
+function TrafficService.addDoor(id: string, door: CFrame): boolean
+	if typeof(id) ~= "string" or typeof(door) ~= "CFrame" then
+		return false
+	end
+	local out = door.LookVector * Vector3.new(1, 0, 1)
+	if out.Magnitude < 1e-3 then
+		warn("[RoadRage] Garage door " .. id .. " doesn't face a street")
+		return false
+	end
+	out = out.Unit
+	local probe = door.Position + out * DOOR_PROBE
+	local bestLane, bestS, bestDistance = nil, 0, GARAGES.LaneReach
+	for _, road in roads do
+		-- Never a gated road, a jam road or a loop, whatever its kind says.
+		if road.kind == "street" and not road.gateS and not jamRoads[road] and not road.loop then
+			for _, lane in road.lanes do
+				local s, distance = LaneMath.project(lane.path, probe)
+				if distance < bestDistance then
+					local _, forward = LaneMath.sample(lane.path, s)
+					if forward:Dot(door.RightVector) > 0.9 then
+						bestLane, bestS, bestDistance = lane, s, distance
+					end
+				end
+			end
+		end
+	end
+	if not bestLane then
+		warn("[RoadRage] Garage door " .. id .. " has no street lane to turn right onto within reach")
+		return false
+	end
+	local landS = bestS + DOOR_LANDING
+	if landS <= 20 or landS >= bestLane.linkFrom - 40 then
+		warn("[RoadRage] Garage door " .. id .. " is too close to the end of " .. bestLane.road.name)
+		return false
+	end
+	local centre = (LaneMath.sample(bestLane.path, bestS))
+	local p2 = (LaneMath.sample(bestLane.path, landS))
+	-- The curve: from inside the garage, toward where the door's axis meets the lane centre, onto the
+	-- lane. The first two points are at sidewalk height, so the car comes down off the kerb as it turns.
+	local y = centre.Y + DOOR_KERB
+	local reach = math.max(4, (centre - door.Position):Dot(out))
+	local p0 = door.Position - out * GARAGES.DoorDepth
+	p0 = Vector3.new(p0.X, y, p0.Z)
+	local p1 = door.Position + out * reach
+	p1 = Vector3.new(p1.X, y, p1.Z)
+	if not garageDoors[id] then
+		garageDoorCount += 1
+	end
+	garageDoors[id] = {
+		lane = bestLane,
+		s = landS,
+		door = door,
+		start = CFrame.lookAt(p0, p0 + out),
+		p0 = p0,
+		p1 = p1,
+		p2 = p2,
+		length = curveLength(p0, p1, p2),
+	}
+	return true
+end
+
+-- Sends one car out of a registered door, if it can leave without anyone seeing a pop or having to
+-- brake for it. Returns false and why not. Never forced: a refused car simply leaves later.
+function TrafficService.spawnFromDoor(id: string): (boolean, string?)
+	local entry = garageDoors[id]
+	if not entry then
+		return false, "no such door"
+	end
+	if not GARAGES.Enabled then
+		return false, "garages are off"
+	end
+	if groupCount.downtown >= GROUP_CAP.downtown + GARAGES.ExtraCars then
+		return false, "downtown is full"
+	end
+	if groupCount.highway >= GROUP_CAP.highway + GARAGES.HighwaySlack then
+		return false, "the jam is over its budget"
+	end
+	if not downtownActive() then
+		return false, "nobody is near downtown"
+	end
+	local now = os.clock()
+	local lane, s = entry.lane, entry.s
+	if s <= 20 or s >= lane.linkFrom - 40 then
+		return false, "no room on the lane"
+	end
+	-- The stretch of lane the car takes: its curve is laid along the lane behind the landing (that is
+	-- where its car.s runs while it turns), plus a car and a margin at each end.
+	local from = s - entry.length - DOOR_CAR_LENGTH - GARAGES.LandingMargin
+	local to = s + DOOR_CAR_LENGTH + GARAGES.LandingMargin
+	for _, other in cars do
+		if not other.dead and not other.flung then
+			local at = if other.lane == lane then other.s elseif other.toLane == lane then ghostS(other) else nil
+			if at then
+				local front, rear = at + other.length / 2, at - other.length / 2
+				if front > from and rear < to then
+					return false, "a car is passing"
+				end
+				-- Nor into a queue (a red light ahead, a jammed ramp): it would sit half out of the door.
+				if other.v < QUEUE_SPEED and front > from - GARAGES.QueueClear and rear < to + GARAGES.QueueClear then
+					return false, "the street is queued"
+				end
+			end
+		end
+	end
+	for _, blocker in blockers do
+		if blocker.road == lane.road and (blocker.laneIndex == nil or blocker.laneIndex == lane.index) then
+			if blocker.s < to and blocker.sEnd > from then
+				return false, "the lane is closed"
+			end
+		end
+	end
+	-- Players: the same room landingClear gives them in the lane (more in front of them), and nobody
+	-- within PlayerClear of the door itself, on a lane or off one (a car parked on the apron).
+	for _, track in tracks do
+		if track.lane == lane then
+			local at = predS(track, now)
+			if at + track.length / 2 + 30 > from and at - track.length / 2 - 6 < to then
+				return false, "a player is in the lane"
+			end
+		end
+	end
+	for _, player in Players:GetPlayers() do
+		local _, root = VehicleService.getVehicle(player)
+		if root and (root.Position - entry.door.Position).Magnitude < GARAGES.PlayerClear then
+			return false, "a player is at the door"
+		end
+	end
+	local personality = garagePersonality()
+	if not personality then
+		return false, "no car fits the door"
+	end
+	local car = spawnCar(lane, s, personality, false, { extraCap = GARAGES.ExtraCars, start = entry.start })
+	if not car then
+		return false, "downtown is full"
+	end
+	-- From here it is a car rounding a corner onto the lane (targetCFrame, approachLink's TurnSpeed cap).
+	car.turn = { p0 = entry.p0, p1 = entry.p1, p2 = entry.p2, length = entry.length, endS = s }
+	car.s = s - entry.length
+	car.v = math.min(4, car.desired)
+	car.holdUntil = now + 3
+	car.noLaneChangeUntil = now + 6 -- it finishes leaving before it thinks about anything else
+	if not personality.ghostBlinker then
+		setBlinker(car, 1) -- right; cleared like any turn's once it is on the lane (linkBlink)
+		car.linkBlink = true
+	end
+	return true, nil
+end
+
+-- How many of downtown's slots the random top-up leaves free (manage), so garage cars take the place
+-- of cars popping in mid-street. 0 = as before. ParkadeService sets it once a door is registered.
+function TrafficService.setDowntownReserve(slots: number)
+	if typeof(slots) ~= "number" or slots ~= slots then
+		return
+	end
+	downtownReserve = math.clamp(math.floor(slots), 0, GROUP_CAP.downtown)
 end
 
 --------------------------------------------------------------------------------------------------
