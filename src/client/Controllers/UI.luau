@@ -640,8 +640,8 @@ end
 -- and the host game's script share one screen, so they all ask here instead of guessing where
 -- the others put things. Computer layout first, phone layout (UI.isTouch) second:
 --
---   wallet + menu bar (left)      banners, then the feed         👥 button, its panel below
---                                 (top centre)                   (top right)
+--   wallet + menu bar (left)      banners, then the feed         quick chat (top right)
+--                                 (top centre)                   👥 button + panel (right edge; phones top right)
 --   steering (phones)             speed pill + AUTO (bottom)      CHAT / AWAY / HONK around RAGE
 --                                                                 gas + brake under them (phones)
 local function buildLayout()
@@ -649,12 +649,12 @@ local function buildLayout()
 	local margin = if touch then 12 else 16
 	local big = if touch then 84 else 96 -- RAGE
 	local small = if touch then 66 else 72 -- HONK, AWAY, CHAT
-	local radius = if touch then 92 else 104 -- centre of RAGE to the centre of the others
+	local radius = if touch then 106 else 124 -- centre of RAGE to the centre of the others (room for captions and key chips)
 	local pedalHeight = 100
 	local cx = -(margin + big / 2)
 	-- Phones: the gas and brake pedals take the bottom-right corner, so the cluster sits above them.
 	local cy = if touch then -(margin + pedalHeight + 14 + big / 2) else -(margin + big / 2)
-	local diagonal = radius * math.sqrt(0.5)
+	local diagonal = radius * 1.1 * math.sqrt(0.5) -- CHAT sits a little further out, so it clears HONK and AWAY
 	local centre = Vector2.new(0.5, 0.5)
 	local clusterLeft = cx - radius - small / 2 -- left edge of HONK
 	return {
@@ -673,6 +673,11 @@ local function buildLayout()
 		panel = if touch
 			then { width = 270, anchor = Vector2.new(1, 0), position = UDim2.new(1, clusterLeft - 12, 0, 50), startOpen = false }
 			else { width = 330, anchor = Vector2.new(1, 0.5), position = UDim2.new(1, -(margin + 108 + 10), 0.5, 0), startOpen = true },
+		-- Quick chat: top right on computers, out of the way of the 👥 panel and the player's HUD
+		-- (Landon). Phones keep it in the panel's slot.
+		quickChat = if touch
+			then { anchor = Vector2.new(1, 0), position = UDim2.new(1, clusterLeft - 12, 0, 50) }
+			else { anchor = Vector2.new(1, 0), position = UDim2.new(1, -margin, 0, margin) },
 		wallet = { height = if touch then 34 else 40, position = UDim2.fromOffset(margin, if touch then 8 else 12) },
 		-- Top centre: the 🚨 fender bender banner or JOIN THE JAM, with the kill feed under it. (The host
 		-- game's own notice box, used only without the add-on, sits at `notice`.)
