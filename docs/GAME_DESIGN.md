@@ -161,7 +161,7 @@ Each map is a new `Workspace.RoadRage.Roads.<Road>` with lanes. The traffic syst
 | Developer Products created and IDs filled in | ❌ You do this in Creator Hub |
 | Horn/siren/train sound IDs | ❌ Fill in `Config.Sounds` |
 | Player garage, six collection bodies, playtime unlocks and optional game passes | Built; needs Studio driving and live pass tests. See [garage settings](GARAGE.md). |
-| Party lobby start menu (`Config.Lobby`, `LobbyService`, `LobbyController`): you join into a private garage bay with your car on show; party of up to 4 (invites in server, Roblox Party auto-group, 📨 game invites for friends), READY, emotes, voice only within your party; DRIVE TOGETHER pulls the party into the jam side by side; `setRideHandler` hook for riding in the leader's car | ✅ Built (2026-12-03), needs Studio test with 2+ players |
+| Party lobby start menu (`Config.Lobby`, `LobbyService`, `LobbyController`): you join into a private garage bay with your car on show; party of up to 4 (invites in server, Roblox Party auto-group, 📨 game invites for friends), READY, emotes, voice only within your party; DRIVE TOGETHER sends the party into the jam (riders in the leader's car; own cars land wherever there's room, so you find each other: `OwnCarsTogether`); `setRideHandler` hook for riding in the leader's car | ✅ Built (2026-12-03), needs Studio test with 2+ players |
 | FTUE tooltips, cosmetics, job titles, more maps | ❌ Backlog |
 | Megaphone | ❌ Backlog (`VOICE_CHAT.md`) |
 | CaptureService share prompts, invites, analytics funnel | ❌ Backlog (`VIRAL_PLAYBOOK.md`) |

@@ -298,7 +298,7 @@ local function showInvite(data)
 		Parent = card,
 	})
 	text({
-		Text = if showing then "Your car moves to their garage" else "They'll pull in beside you",
+		Text = if showing then "Your car moves to their garage" else "Join their party",
 		TextSize = S.sub,
 		TextColor3 = C.Muted,
 		Position = UDim2.new(0, (if isTouch then 42 else 56), 0, if isTouch then 26 else 36),
@@ -687,7 +687,10 @@ local function drawButtons(state)
 		end
 		if state.canRide then
 			rideButton.Visible = true
-			rideButton.Text = if mine.ride then "🚗 Riding in " .. name .. "'s car" else "🚙 Driving my own car"
+			rideButton.Text = if mine.ride
+				then "🚗 Riding in " .. name .. "'s car"
+				elseif LC.OwnCarsTogether then "🚙 Driving my own car"
+				else "🚙 Own car: you'll have to find them"
 			rideAction = function()
 				send("ride", not mine.ride)
 			end
