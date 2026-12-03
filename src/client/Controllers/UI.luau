@@ -640,8 +640,8 @@ end
 -- and the host game's script share one screen, so they all ask here instead of guessing where
 -- the others put things. Computer layout first, phone layout (UI.isTouch) second:
 --
---   wallet + menu bar (left)      banners, then the feed         👥 button, its panel below
---                                 (top centre)                   (top right)
+--   wallet + menu bar (left)      banners, then the feed         quick chat (top right)
+--                                 (top centre)                   👥 button + panel (right edge; phones top right)
 --   steering (phones)             speed pill + AUTO (bottom)      CHAT / AWAY / HONK around RAGE
 --                                                                 gas + brake under them (phones)
 local function buildLayout()
@@ -649,12 +649,12 @@ local function buildLayout()
 	local margin = if touch then 12 else 16
 	local big = if touch then 84 else 96 -- RAGE
 	local small = if touch then 66 else 72 -- HONK, AWAY, CHAT
-	local radius = if touch then 92 else 104 -- centre of RAGE to the centre of the others
+	local radius = if touch then 106 else 124 -- centre of RAGE to the centre of the others (room for captions and key chips)
 	local pedalHeight = 100
 	local cx = -(margin + big / 2)
 	-- Phones: the gas and brake pedals take the bottom-right corner, so the cluster sits above them.
 	local cy = if touch then -(margin + pedalHeight + 14 + big / 2) else -(margin + big / 2)
-	local diagonal = radius * math.sqrt(0.5)
+	local diagonal = radius * 1.1 * math.sqrt(0.5) -- CHAT sits a little further out, so it clears HONK and AWAY
 	local centre = Vector2.new(0.5, 0.5)
 	local clusterLeft = cx - radius - small / 2 -- left edge of HONK
 	return {
