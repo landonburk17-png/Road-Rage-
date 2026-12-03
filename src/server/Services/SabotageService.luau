@@ -36,6 +36,8 @@ local EC = Config.Economy
 local NEW_PLAYER_PROTECTION = if RunService:IsStudio() then 5 else SC.NewPlayerProtection
 
 local SabotageService = {}
+-- Fires with (attacker, victim, itemId) when a sabotage lands on a player. PhoneService offers both a post.
+SabotageService.Landed = Instance.new("BindableEvent")
 
 local cooldowns = {} -- [Player] = { [itemId] = os.clock() time it's usable again }
 local incoming = {} -- [Player] = { os.clock() times sabotages landed on them }
@@ -507,6 +509,7 @@ local function execute(buyer: Player, item, target: Player?): (boolean, string)
 		GarageService.addStat(buyer, "sabotages", 1)
 		DataService.bump(target, "timesSabotaged")
 		Effect:FireClient(target, "Sabotaged", { from = buyer.DisplayName, item = item.name, emoji = item.emoji })
+		SabotageService.Landed:Fire(buyer, target, item.id)
 		announce("sabotage", string.format("%s %s hit %s with %s!", item.emoji, buyer.DisplayName, target.DisplayName, item.name), {
 			attackerId = buyer.UserId,
 			targetId = target.UserId,

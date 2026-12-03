@@ -34,6 +34,7 @@ local ORDER = {
 	"RoadsideEventService",
 	"CyclistService",
 	"StateService",
+	"PhoneService",
 }
 
 local services = {}

@@ -898,6 +898,67 @@ Config.Controls = {
 	GamepadSeek = Enum.KeyCode.ButtonL3,
 }
 
+-- 📱 THE IN-CAR PHONE (PhoneService, PhoneController, content in PhoneCatalog; brief:
+-- docs/PHONE_AND_FIRST_PERSON.md). Holding the phone never changes driving, input or the camera.
+-- Step 1 is the Feed: the game offers you a ready-made post when something happens to you, NPC
+-- drivers post in character, and posts get tap-only reactions. No player-typed text anywhere.
+Config.Phone = {
+	Enabled = true,
+	Key = Enum.KeyCode.P,
+	-- D-pad up is already the shop's (Controls.GamepadShop), so the phone gets the left bumper. While
+	-- a "📸 Post this?" pops up beside the closed phone, the bumper posts it (one press, like a tap).
+	GamepadKey = Enum.KeyCode.ButtonL1,
+
+	-- Posts kept per server (the oldest go first) and sent to a phone that just started.
+	MaxPosts = 60,
+	SyncPosts = 40,
+	PostCooldown = 6, -- seconds between one player's posts
+	ActionsPerSecond = 6, -- every PhoneAction, per player (RateLimiter)
+	ReactsPerSecond = 4, -- reaction taps, per player (RateLimiter)
+	ReactionFlush = 0.5, -- seconds: new reaction counts go out to phones at most this often per post
+	SyncCooldown = 5, -- seconds between "sync" requests from one phone
+
+	-- Auto-drafts ("📸 Post this?"): one at a time per player, gone if ignored.
+	DraftSeconds = 15,
+	DraftGap = 10, -- seconds between drafts offered to one player, so the phone doesn't buzz nonstop
+	-- Per kind of moment, seconds before the same player is offered that kind again.
+	KindCooldown = { brakeCheck = 45, rageMode = 30, sabotaged = 20, sabotager = 40, splashed = 20, splasher = 40, roadside = 90 },
+	DefaultKindCooldown = 30, -- for a kind of moment missing from KindCooldown
+	CaptionMemory = 4, -- the last few captions of a moment aren't picked again
+	BrakeCheckAhead = 45, -- studs ahead of the car to look for the NPC that brake checked you
+	BrakeCheckWidth = 9, -- studs either side of the car's centreline
+	BrakeCheckHeight = 12, -- studs above or below (an overpass isn't "ahead")
+	RageVictimRange = 45, -- studs: NPC cars this close when Rage Mode starts are staged flying in the post
+	EventRange = 220, -- studs from a roadside event's centre to be offered a post about it
+	EventDraftDelay = 6, -- seconds into the event (so you've seen it first)
+
+	-- NPC accounts (the DriverPersonalities cast). The feed is never empty on a quiet server.
+	NpcSeedPosts = 3, -- posted as the server starts...
+	NpcSeedSpacing = { 50, 90 }, -- ...back-dated this many seconds apart
+	NpcPostEvery = { 40, 80 }, -- seconds between NPC posts (random in this range)
+	NpcBragChance = 0.5, -- after an NPC brake checks you, it posts about it...
+	NpcBragDelay = { 4, 9 }, -- ...this many seconds later
+	NpcFlungChance = 0.35, -- after your Rage Mode launches an NPC, it complains...
+	NpcFlungDelay = { 6, 11 }, -- ...this many seconds later
+	NpcMentionGap = 60, -- seconds between NPC posts that name the same player
+	-- Seconds a player who was just named in a post stays out of other players' posts (they read
+	-- "someone"), so nobody gets piled on by a run of posts about them.
+	TagGap = 60,
+	NpcReactChance = 0.6, -- chance each player post gets an NPC reaction...
+	NpcReactDelay = { 4, 14 }, -- ...this many seconds after it's posted
+	NpcReactsPerPost = 2,
+
+	-- Notifications ("Jake 😂'd your post").
+	HotAt = 5, -- reactions from players (NPCs don't count) that make a post "heating up 🔥" (told once)
+	ActivityKept = 25, -- notifications listed in the phone's 🔔 tab
+	BannerSeconds = 3.5, -- a notification banner beside the closed phone (every one also goes to the 🔔 list)
+	BannersQueued = 3, -- banners waiting their turn; older ones only go to the 🔔 list
+	ToastSeconds = 2.5, -- a short message inside the open phone
+	PostRetrySeconds = 4, -- POST becomes tappable again if the server hasn't answered by then
+	DeleteConfirmSeconds = 3, -- the second tap on 🗑️ Delete must come within this
+	StillsPerFrame = 1, -- ViewportFrame stills built per frame (each is a few hundred parts)
+}
+
 Config.Cyclists = {
 	-- NPC bicyclists in the jam (CyclistService). Smug lycra villains who ride the right-hand edge of
 	-- a lane, past your mirror, faster than the jam, ringing their bell at you. Swerve into one and

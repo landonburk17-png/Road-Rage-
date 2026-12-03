@@ -29,6 +29,8 @@ RageService.Honked = Instance.new("BindableEvent")
 -- Fires with (passenger) when a ride-along passenger honks or yells: RideService counts it as
 -- playing (passenger pay needs activity the server saw, not a client "still here" ping).
 RageService.PassengerActive = Instance.new("BindableEvent")
+-- Fires with (player) when a player goes into Rage Mode. PhoneService offers them a post about it.
+RageService.RageMode = Instance.new("BindableEvent")
 
 local rage = {} -- [Player] = 0..Max
 local ready = {} -- [Player] = true when Rage Mode can be triggered
@@ -238,6 +240,7 @@ local function onActivate(player: Player)
 		serverPhysics = serverPhysics,
 	})
 	Announce:FireAllClients({ kind = "rage", text = "🤬 " .. player.DisplayName .. " is in RAGE MODE!" })
+	RageService.RageMode:Fire(player)
 
 	local glow = Instance.new("Highlight")
 	glow.FillColor = Color3.fromRGB(255, 40, 20)
