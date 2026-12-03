@@ -458,7 +458,8 @@ PROPS.Containers = {
 		for column = 0, 1 do
 			for level = 0, rng:NextInteger(0, 2) do
 				local cf = base * CFrame.new((column - 0.5) * 8.4, 4.25 + level * 8.5, 0) * CFrame.Angles(0, rng:NextNumber(-0.04, 0.04), 0)
-				newPart(m, "Container", Vector3.new(8, 8.5, 20), cf, pick(PALETTES.Container), Enum.Material.CorrodedMetal)
+				-- Plain Metal: CorrodedMetal's rust pattern read as camouflage in Studio.
+				newPart(m, "Container", Vector3.new(8, 8.5, 20), cf, pick(PALETTES.Container), Enum.Material.Metal)
 			end
 		end
 	end,

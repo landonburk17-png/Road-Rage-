@@ -145,8 +145,10 @@ local function makeLampLight(p: BasePart): Instance
 	local light = Instance.new("SpotLight")
 	light.Face = Enum.NormalId.Bottom
 	light.Angle = 110
-	light.Range = 42
-	light.Brightness = 2.2
+	-- The lamp heads are 22 studs up: at range 42 and brightness 2.2 the road under them stayed dark
+	-- (checked in Studio, 2026-12-03), so the cone reaches the ground with light to spare.
+	light.Range = 60
+	light.Brightness = 5
 	light.Color = Color3.fromRGB(255, 214, 160)
 	light.Shadows = false
 	light.Parent = p
@@ -157,8 +159,8 @@ local function makeHeadlight(p: BasePart): Instance
 	local light = Instance.new("SpotLight")
 	light.Face = Enum.NormalId.Front
 	light.Angle = 60
-	light.Range = 34
-	light.Brightness = 1.6
+	light.Range = 48
+	light.Brightness = 3.5
 	light.Color = Color3.fromRGB(255, 244, 214)
 	light.Shadows = false
 	light.Parent = p
@@ -240,18 +242,21 @@ local function ensureRain()
 	p.CanQuery = false
 	p.CanTouch = false
 	p.Transparency = 1
-	p.Size = Vector3.new(110, 1, 110)
+	-- Tuned by eye in Studio (2026-12-03): the old wide, fast, faint rain was nearly invisible. A
+	-- smaller box just ahead of the camera, slower drops that live longer, and NEGATIVE Squash: with
+	-- VelocityParallel a positive Squash drew the streaks sideways.
+	p.Size = Vector3.new(60, 1, 60)
 	local emitter = Instance.new("ParticleEmitter")
 	emitter.Texture = W.RainTexture
 	emitter.EmissionDirection = Enum.NormalId.Bottom
-	emitter.Speed = NumberRange.new(95, 115)
-	emitter.Lifetime = NumberRange.new(0.7, 0.9)
-	emitter.Size = NumberSequence.new(0.18)
-	emitter.Squash = NumberSequence.new(2.6)
+	emitter.Speed = NumberRange.new(70, 80)
+	emitter.Lifetime = NumberRange.new(1, 1.2)
+	emitter.Size = NumberSequence.new(0.26)
+	emitter.Squash = NumberSequence.new(-4)
 	emitter.Orientation = Enum.ParticleOrientation.VelocityParallel
-	emitter.Transparency = NumberSequence.new(0.35)
-	emitter.Color = ColorSequence.new(Color3.fromRGB(190, 205, 225))
-	emitter.LightEmission = 0.2
+	emitter.Transparency = NumberSequence.new(0.2)
+	emitter.Color = ColorSequence.new(Color3.fromRGB(225, 232, 245))
+	emitter.LightEmission = 0.5
 	emitter.LightInfluence = 0.6
 	emitter.Acceleration = Vector3.new(4, 0, 0)
 	emitter.Rate = 0
@@ -802,7 +807,7 @@ function WorldController.start()
 			end
 			if rainPart and rainEmitter then
 				local cf = camera.CFrame
-				local ahead = Vector3.new(cf.LookVector.X, 0, cf.LookVector.Z) * 20
+				local ahead = Vector3.new(cf.LookVector.X, 0, cf.LookVector.Z) * 25
 				rainPart.CFrame = CFrame.new(cf.Position + ahead + Vector3.new(0, 45, 0))
 				rainEmitter.Rate = if underRoof then 0 else W.RainRate * look.rain * quality()
 				if rainSound then
