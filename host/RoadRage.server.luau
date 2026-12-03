@@ -151,7 +151,7 @@ local function ability(p,name,target)
  elseif name=='EMP' then t.braked=now+5 end
  send(target,p.DisplayName..' used '..name..'!');return true
 end
-remote.OnServerEvent:Connect(function(p,action,a,b)
+remote.OnServerEvent:Connect(function(p,action,a,b,c)
  local s=states[p];if not s then return end
  if action=='input' then if (s.nextInput or 0)>os.clock() then return end;s.nextInput=os.clock()+.025;if type(a)=='number' and type(b)=='number' and a==a and b==b then s.input={math.clamp(a,-1,1),math.clamp(b,-1,1)};s.lastInput=os.clock() end;return end
  if action=='sync' then if (s.syncAt or 0)<=os.clock() then s.syncAt=os.clock()+1;sync(p) end;return end
@@ -180,6 +180,10 @@ remote.OnServerEvent:Connect(function(p,action,a,b)
 	end
  elseif action == "carPass" and type(a) == "string" and s.garageReady then
 	local message = Garage.checkPass(p, a)
+	if message and p.Parent == Players then send(p, message) end
+ elseif action == "garage" and type(a) == "string" and s.garageReady then
+	-- Crates (open / buy) and passes: the garage checks and rate-limits every argument itself.
+	local message = Garage.request(p, a, b, c)
 	if message and p.Parent == Players then send(p, message) end
  elseif action=='ability' and unified then send(p,'Chaos abilities moved to the SHOP')
  elseif action=='ability' and type(a)=='string' then local spec=Config.Abilities[a];if spec and s.cash>=spec.price then local target=type(b)=='number' and Players:GetPlayerByUserId(b) or nil;local ok,msg=ability(p,a,target);if ok then s.cash-=spec.price else send(p,msg) end else send(p,'Not enough cash') end

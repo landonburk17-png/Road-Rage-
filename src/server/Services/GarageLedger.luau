@@ -86,14 +86,12 @@ function Ledger.playCrates(seconds, rule)
 	return 1 + (seconds - rule.First) // rule.Every
 end
 
--- What the challenges count, as lifetime totals. A challenge's progress is one of these minus its
--- value when the day (or week) started.
-local COUNTER_KEYS = { "honks", "chats", "commutes", "sabotages", "spots", "crates" }
+-- What the challenges count, as lifetime totals: every stat counter plus total playtime. A
+-- challenge's progress is one of these minus its value when the day (or week) started. Taking all
+-- the counters means a new kind of challenge needs no change here.
 local function lifetime(record)
-	local out = { seconds = record.seconds }
-	for _, key in COUNTER_KEYS do
-		out[key] = record.stats[key] or 0
-	end
+	local out = table.clone(record.stats)
+	out.seconds = record.seconds
 	return out
 end
 
@@ -200,6 +198,7 @@ end
 
 -- The daily check-in. `today` is the UTC day number (os.time() // 86400). Returns the new record and
 -- whether today was newly counted. A gap of up to 1 + grace days keeps the streak going.
+-- It also starts the challenge day (and week), so a fresh session can judge today's challenges at once.
 function Ledger.daily(old, today, grace)
 	local result = Ledger.read(old)
 	Ledger.rollover(result, today)
@@ -390,17 +389,21 @@ function Ledger.purchase(record, purchaseId, tierId, now, maxReceipts)
 end
 
 -- `amount` entries of `pool`, chosen by `seed` alone and returned in pool order: every server picks
--- the same challenges for the same day. A small Lehmer generator instead of Random keeps this pure
--- (its products stay far below 2^53, so the arithmetic is exact everywhere).
+-- the same challenges for the same day. Plain arithmetic instead of Random keeps this pure, and
+-- every product stays below 2^53, so it is exact everywhere.
 function Ledger.challenges(pool, amount, seed)
-	local MODULUS = 2147483647
-	local state = count(math.abs(seed)) % (MODULUS - 1) + 1
-	local function step()
-		state = (state * 48271) % MODULUS
-		return state
+	-- Neighbouring seeds (today and tomorrow) must not give neighbouring picks, which a linear
+	-- generator alone would: square the seed a few times first.
+	local MIX = 94906249 -- a prime whose square still fits in a double
+	local mixed = count(math.abs(seed)) % MIX
+	for round = 1, 3 do
+		mixed = (mixed * mixed + round * 7919 + 1) % MIX
 	end
-	for _ = 1, 4 do
-		step() -- neighbouring seeds (tomorrow) start close together: stir them apart first
+	local MODULUS = 2147483647
+	local state = mixed % (MODULUS - 1) + 1
+	local function step()
+		state = (state * 48271) % MODULUS -- Lehmer generator
+		return state
 	end
 	local total = #pool
 	local order = table.create(total)

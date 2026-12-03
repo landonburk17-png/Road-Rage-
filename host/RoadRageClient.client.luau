@@ -65,8 +65,8 @@ local function add(top,detail,action,fn,order)
  return d
 end
 local refresh
-local garage = GarageView.new(gui, cfg.Cars, function(action, id)
-	remote:FireServer(action, id)
+local garage = GarageView.new(gui, cfg.Cars, function(action, ...)
+	remote:FireServer(action, ...)
 end, function()
 	mode = nil
 	refresh()

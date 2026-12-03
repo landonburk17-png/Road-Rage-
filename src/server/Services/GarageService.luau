@@ -1,36 +1,63 @@
 --[[ The car collection behind the host's GARAGE button (design: docs/GARAGE.md).
 
-	One DataStore record per player tracks playtime, owned cars, the equipped car, lifetime stat
-	counters, spotted cars and the daily streak. The host's cash, products and receipts stay in their
-	own stores; this module never touches the wallet. When something here pays cash (the daily
-	streak, a spotted car, a finished set) it fires `Garage.Reward` and the host script pays it into
-	whichever wallet is live (its own, or the merged one).
+	Cars come out of crates or are bought outright at the cash dealership. Free crates are earned by
+	playing (playtime, the daily streak, daily and weekly challenges); the better tiers are sold for
+	Robux. One DataStore record per player holds playtime, owned cars, the equipped car, lifetime
+	counters, spotted cars, the streak, unopened crates, crate receipts and the challenge period.
 
-	Only the server grants cars: by its own clock, its own counters (`Garage.addStat`, called by the
-	add-on services), MarketplaceService for passes, and `Garage.purchased` after the host has taken
-	the cash. Clients send a car id and nothing else.
+	How the pieces stay honest:
+	  * Every write is GarageLedger.checkpoint (this visit's totals, credited by difference) plus at
+	    most one operation (open crates, record a Robux receipt) inside ONE UpdateAsync, see `write`.
+	    The transform can run more than once, so it has no side effects and every random roll is made
+	    before it is called. What comes out is paid or shown only after the write succeeded.
+	  * The server decides everything. Clients send `Garage.request(player, what, a, b)` with a tier or
+	    car id and a count; odds, prices, rewards and what a crate gives never come from a client.
+	  * Robux crates are paid random items: the book shows every car's odds before a purchase, and
+	    players PolicyService reports as restricted can neither buy nor open them. A crate is never
+	    sold for cash, because cash can be bought with Robux.
+	  * The host's cash, products and receipts stay in their own stores; this module never touches the
+	    wallet. When something here pays cash (the streak, a challenge, a duplicate car, a spotted
+	    car, a finished set) it fires `Garage.Reward` and the host script pays it into whichever
+	    wallet is live. Crate receipts reach `Garage.processReceipt` through the game's one
+	    ProcessReceipt (SabotageService.processReceipt forwards them).
+	  * A session whose save (or the host's wallet) didn't load is read-only: nothing is paid, counted,
+	    opened, sold or saved. In Studio a failed load becomes an in-memory record instead, so crates,
+	    challenges and purchases can be play-tested without API access.
 
 	The host script requires this module before the add-on boots, so it must not require services
-	that need the road or traffic (Config, CarCatalog, CarBody and GarageLedger only). ]]
+	that need the road or traffic (Config, CarCatalog, CarBody, GarageLedger and the RateLimiter
+	helper only). ]]
 local DataStoreService = game:GetService("DataStoreService")
+local Debris = game:GetService("Debris")
 local HttpService = game:GetService("HttpService")
 local Marketplace = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
+local PolicyService = game:GetService("PolicyService")
 local RS = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local CarBody = require(RS.RoadRage.CarBody)
 local Catalog = require(RS.RoadRage.CarCatalog)
 local Config = require(RS.RoadRage.Config)
 local Ledger = require(script.Parent.GarageLedger)
+local RateLimiter = require(script.Parent.Parent:WaitForChild("Util"):WaitForChild("RateLimiter"))
 
 local CC = Config.Collection
-local STAT_KEYS = { honks = true, chats = true, commutes = true, sabotages = true }
+local CR = CC.Crates
+-- What Garage.addStat counts: the `stat` names of Config.Collection.Challenges. `spots` is added by
+-- car spotting below; `crates` (opened) is counted by Ledger.open inside the save, never from here.
+local STAT_KEYS = { honks = true, chats = true, rages = true, sabotages = true, spots = true, crates = true }
 local DAY = 86400
+-- Garage.request: a burst of 8, then 2 a second. The host's own limiter (4 actions a second) sits in
+-- front of this; opening crates has its own cooldown on top (Crates.OpenCooldown).
+local REQUEST_BURST, REQUEST_WINDOW = 8, 4
 
 local Garage = {}
 local sessions = {}
 local started = false
 local studio = RunService:IsStudio()
+local rng = Random.new() -- crate rolls: server side, drawn before the save's transform runs
+local requestLimit = RateLimiter.new(REQUEST_BURST, REQUEST_WINDOW)
+local receiptsInFlight = {} -- [userId_purchaseId] = true while that receipt is being written
 local store
 local ok, result = pcall(function()
 	return DataStoreService:GetDataStore(if studio then "RoadRage_Garage_Studio_v1" else "RoadRage_Garage_v1")
@@ -69,6 +96,25 @@ local function totals(s)
 	return out
 end
 
+-- The same plus total playtime: what challenge progress is measured on (Ledger.progress).
+local function lifetime(s)
+	local out = totals(s)
+	out.seconds = s.base + elapsed(s)
+	return out
+end
+
+-- Whether this session may earn, pay, open and buy. A save that didn't load can't remember any of
+-- it. `sandbox` is Studio's in-memory record (no API access), which stands in for the store.
+local function usable(s)
+	return s.real or s.sandbox ~= nil
+end
+
+-- Unopened crates of a tier as this session sees them: what the last write stored, plus what the
+-- visit has earned since that write.
+local function crateCount(s, tierId)
+	return math.max(0, (s.crates[tierId] or 0) + (s.gained[tierId] or 0) - (s.savedGained[tierId] or 0))
+end
+
 local function money(amount)
 	return "$" .. tostring(amount):reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", "")
 end
@@ -81,29 +127,34 @@ local function pay(player, amount, message)
 	end
 end
 
--- Today's lot: which dealer cars are for sale and at what price. The same on every server, because
--- it is seeded by the UTC day.
-local lotDay, lot = -1, {}
-local function dealerLot()
+-- Today's deals: a few dealership cars at a discount. The same on every server, because the pick is
+-- seeded by the UTC day. Every priced car is for sale every day; these are just cheaper today.
+local dealDay, deals = -1, {}
+local function dailyDeals()
 	local day = today()
-	if day ~= lotDay then
-		lotDay, lot = day, {}
-		local pool = {}
+	if day ~= dealDay then
+		dealDay, deals = day, {}
+		local priced = {}
 		for _, car in Catalog.order do
-			if car.dealer and car.price then table.insert(pool, car) end
+			if car.price then table.insert(priced, car) end
 		end
-		local random = Random.new(day * 7919 + 17)
-		for i = #pool, 2, -1 do
-			local j = random:NextInteger(1, i)
-			pool[i], pool[j] = pool[j], pool[i]
-		end
-		for i = 1, math.min(CC.Dealer.Slots, #pool) do
-			local car = pool[i]
-			local price = if i == 1 then math.floor(car.price * (1 - CC.Dealer.Discount) / 50 + 0.5) * 50 else car.price
-			lot[car.id] = price
+		for _, car in Ledger.challenges(priced, CC.Dealership.DailyDeals, day * 7919 + 17) do
+			deals[car.id] = math.floor(car.price * (1 - CC.Dealership.Discount) / 50 + 0.5) * 50
 		end
 	end
-	return lot
+	return deals
+end
+
+-- The challenges that are active today and this week: the same for everyone, picked by the date.
+local challengeDay, dailyChallenges, weeklyChallenges = -1, {}, {}
+local function activeChallenges()
+	local day = today()
+	if day ~= challengeDay then
+		challengeDay = day
+		dailyChallenges = Ledger.challenges(CC.Challenges.Daily.Pool, CC.Challenges.Daily.Count, day)
+		weeklyChallenges = Ledger.challenges(CC.Challenges.Weekly.Pool, CC.Challenges.Weekly.Count, Ledger.week(day))
+	end
+	return dailyChallenges, weeklyChallenges
 end
 
 -- Game-pass cars are never written to the save: Roblox says pass benefits must come from a live
@@ -123,67 +174,147 @@ local function counted(s)
 	return owned
 end
 
--- Re-runs every unlock rule for a session, announces what was earned and pays finished sets.
-local function evaluate(player, s, quiet)
-	local seconds = s.base + elapsed(s)
-	local view = {
-		seconds = seconds, owned = counted(s), stats = totals(s), spotted = s.spotted, streakBest = s.streak.best,
-	}
-	local fresh = Ledger.unlock(view, Catalog.order)
-	for _, id in fresh do s.owned[id] = true end
-	local nextGoal = nil
-	for _, car in Catalog.order do
-		if not view.owned[car.id] and car.minutes then
-			nextGoal = math.min(nextGoal or math.huge, car.minutes * 60)
+-- Pays every challenge of `list` whose goal is reached and that this period hasn't paid yet.
+-- Returns whether one was paid, and the total playtime at which the next "minutes" challenge is due.
+local function settle(player, s, list, title, prefix, now, base)
+	local paid, due = false, nil
+	for _, challenge in list do
+		local key = prefix .. challenge.id
+		if not s.challengePaid[key] then
+			if Ledger.progress(challenge, now, base) >= challenge.goal then
+				-- The flag and a crate reward go into the same write (snap.challengePaid, snap.gained).
+				-- Cash is paid now, like the streak's: see the note in Garage.load.
+				s.challengePaid[key] = true
+				paid = true
+				local tier = challenge.crate and CR.Tiers[challenge.crate]
+				if tier then
+					s.gained[challenge.crate] = (s.gained[challenge.crate] or 0) + 1
+					pay(player, 0, string.format("✅ %s challenge: %s. +1 %s", title, challenge.text, tier.label))
+				else
+					local cash = challenge.cash or 0
+					pay(player, cash, string.format("✅ %s challenge: %s. +%s", title, challenge.text, money(cash)))
+				end
+			elseif challenge.stat == "minutes" then
+				due = math.min(due or math.huge, (base.seconds or 0) + challenge.goal * 60)
+			end
 		end
 	end
-	s.nextGoal, s.recheck = nextGoal, false
+	return paid, due
+end
+
+-- Re-checks what a session has earned: finished sets and challenges (collection on), or the six
+-- playtime cars (collection off). Pays and announces it. Returns true when the client needs new state.
+local function evaluate(player, s)
+	local seconds = s.base + elapsed(s)
+	local owned = counted(s)
+	local fresh, nextGoal = {}, nil
+	if not CC.Enabled then
+		-- With the collection on there are no rule cars: they come from crates and the dealership.
+		fresh = Ledger.unlock({
+			seconds = seconds, owned = owned, stats = totals(s), spotted = s.spotted, streakBest = s.streak.best,
+		}, Catalog.order)
+		for _, id in fresh do s.owned[id] = true end
+		for _, car in Catalog.order do
+			if not owned[car.id] and car.minutes then
+				nextGoal = math.min(nextGoal or math.huge, car.minutes * 60)
+			end
+		end
+	end
 	-- Sets only exist with the collection on: with it off the catalog is six cars, and a "set" of one
 	-- would count as complete.
-	local setsDone = if CC.Enabled then Ledger.completedSets(view.owned, Catalog.order) else {}
-	local paidSet = false
+	local setsDone = if CC.Enabled then Ledger.completedSets(owned, Catalog.order) else {}
+	local paid = false
 	for setId in setsDone do
 		if not s.setsPaid[setId] then
 			s.setsPaid[setId] = true
-			paidSet = true
+			paid = true
 			local set = Catalog.setById[setId]
 			-- No cash on a save that didn't load: it can't remember the payment, so it would pay every visit.
-			pay(player, if s.real then CC.SetCashReward else 0, string.format("🏆 Set complete: %s! +%s and +%d%% driving cash",
+			pay(player, if usable(s) then CC.SetCashReward else 0, string.format("🏆 Set complete: %s! +%s and +%d%% driving cash",
 				if set then set.label else setId, money(CC.SetCashReward), math.floor(CC.SetDriveBonus * 100 + 0.5)))
 		end
 	end
 	s.setCount = 0
 	for _ in setsDone do s.setCount += 1 end
-	if #fresh == 0 and not paidSet then return false end
+	if CC.Enabled and usable(s) then
+		local day = today()
+		if s.challenges.day < day then
+			-- The save is still on an earlier day. The next write rolls it over and sets the new
+			-- starting counters; until then nothing can be judged (the autosave picks this up).
+			s.dirty = true
+		elseif s.challenges.day == day then
+			local now = lifetime(s)
+			local daily, weekly = activeChallenges()
+			local paidDaily, dueDaily = settle(player, s, daily, "Daily", "d" .. day .. ":", now, s.challenges.dayBase)
+			local paidWeekly, dueWeekly = false, nil
+			if s.challenges.week == Ledger.week(day) then
+				paidWeekly, dueWeekly = settle(player, s, weekly, "Weekly", "w" .. s.challenges.week .. ":", now, s.challenges.weekBase)
+			end
+			paid = paid or paidDaily or paidWeekly
+			if dueDaily or dueWeekly then
+				nextGoal = math.min(dueDaily or math.huge, dueWeekly or math.huge)
+			end
+		end
+	end
+	s.nextGoal, s.recheck = nextGoal, false
+	if #fresh == 0 and not paid then return false end
 	s.dirty = true
 	for _, id in fresh do
-		local car = Catalog.byId[id]
 		table.insert(s.fresh, id)
-		if not quiet and car and (Catalog.rarities[car.rarity].rank >= CC.AnnounceRank) and CC.Enabled then
-			notice:Fire(nil, string.format("✨ %s unlocked the %s %s!", player.DisplayName, string.upper(car.rarity), car.label))
-		end
 	end
 	return true
 end
 
-local function save(player, s)
-	if not s.real then return end
-	-- Serialize snapshots so a final save always includes changes made during an autosave.
+-- True for a challenge flag ("d<day>:<id>" / "w<week>:<id>") of the given day or week.
+local function currentFlag(key, day, week)
+	local kind, period = string.match(key, "^([dw])(%d+):")
+	return kind ~= nil and tonumber(period) == (if kind == "d" then day else week)
+end
+
+--[[ The one way anything is written: this visit's checkpoint plus, optionally, one `operation(record)`
+	(open crates, record a purchase) in the same UpdateAsync. Returns (saved, record, operation result).
+
+	UpdateAsync may call the transform several times, and `retry` calls UpdateAsync again after an
+	error, so the transform is pure: `operation` must only change the record it is given, must not
+	yield, and must give the same answer for the same record (random rolls are made by the caller).
+	Its result counts only when `saved` is true.
+
+	Writes are serialised per session, so a final save always includes what an autosave or an open
+	in flight changed. ]]
+local function write(player, s, operation)
+	if not usable(s) then return false, nil, nil end
 	while s.saving do task.wait(0.1) end
 	s.saving = true
+	local day = today()
 	local snap = {
 		seconds = elapsed(s), owned = table.clone(s.owned), selected = s.selected,
 		selectionTime = s.selectionTime, now = os.time(),
 		stats = table.clone(s.visitStats), spotted = table.clone(s.spotted), setsPaid = table.clone(s.setsPaid),
 		streakPaid = s.streak.paid,
+		gained = table.clone(s.gained), challengePaid = table.clone(s.challengePaid),
+		day = day,
+		playtime = if CC.Enabled then CR.Playtime else nil,
+		rules = if CC.Enabled then false else nil,
 	}
 	s.dirty = false
-	local saved, record = retry(function()
-		return store:UpdateAsync(tostring(player.UserId), function(old)
-			return Ledger.checkpoint(old, s.visit, snap, Catalog.order)
+	local outcome = nil
+	local function transform(old)
+		local record = Ledger.checkpoint(old, s.visit, snap, Catalog.order)
+		outcome = if operation then operation(record) else nil
+		return record
+	end
+	local saved, record
+	if s.sandbox then
+		saved, record = pcall(transform, s.sandbox)
+		if saved then s.sandbox = record end
+	else
+		saved, record = retry(function()
+			return store:UpdateAsync(tostring(player.UserId), transform)
 		end)
-	end)
-	if saved and record then
+	end
+	saved = saved and type(record) == "table"
+	local refresh = false
+	if saved then
 		-- Rebase on what is now stored, keeping whatever was earned while the write was in flight.
 		s.base = record.seconds - snap.seconds
 		for key, total in record.stats do
@@ -193,12 +324,47 @@ local function save(player, s)
 		for id in record.spotted do s.spotted[id] = true end
 		for id in record.setsPaid do s.setsPaid[id] = true end
 		s.streak.paid = math.max(s.streak.paid, record.streak.paid)
+		-- Playtime crates are granted inside the checkpoint, from the record's own total. The count
+		-- for the day says how many this write (or another server's) added without being asked.
+		local earned = if record.crateDay == s.crateDay then record.crateDayCount - s.crateDayCount else record.crateDayCount
+		s.crates, s.savedGained = table.clone(record.crates), snap.gained
+		s.playCrates, s.crateDay, s.crateDayCount = record.playCrates, record.crateDay, record.crateDayCount
+		local challenges = record.challenges
+		refresh = earned > 0 or challenges.day ~= s.challenges.day or challenges.week ~= s.challenges.week
+		s.challenges = {
+			day = challenges.day, week = challenges.week,
+			dayBase = table.clone(challenges.dayBase), weekBase = table.clone(challenges.weekBase),
+		}
+		-- Paid flags are a union; the ones from a day or week that has ended are no use any more.
+		local flags = table.clone(challenges.paid)
+		for key in s.challengePaid do
+			if currentFlag(key, challenges.day, challenges.week) then flags[key] = true end
+		end
+		s.challengePaid = flags
+		if earned > 0 and CC.Enabled and not s.leftAt then
+			local tier = CR.Tiers[CR.Playtime.Tier]
+			local label = if tier then tier.label else "Crate"
+			notice:Fire(player, if earned == 1
+				then string.format("📦 %s earned! Open it in the GARAGE.", label)
+				else string.format("📦 %d %ss earned! Open them in the GARAGE.", earned, label))
+		end
 	else
 		s.dirty = true
 		warn("[RoadRage] Garage checkpoint failed for " .. player.UserId)
 	end
 	s.saving = false
-	if not s.leftAt and evaluate(player, s) then changed:Fire(player) end
+	if not s.leftAt then
+		local earnedMore = evaluate(player, s)
+		if earnedMore or refresh then changed:Fire(player) end
+	end
+	if saved then
+		return true, record, outcome
+	end
+	return false, nil, nil
+end
+
+local function save(player, s)
+	write(player, s, nil)
 end
 
 local function grant(player, s, id)
@@ -233,20 +399,49 @@ local function restorePass(player, s, car, quiet)
 	return checked, kind ~= nil
 end
 
+-- Paid random items (the Robux crate tiers) are not allowed for every player: Roblox's PolicyService
+-- says who. Unknown counts as "not allowed", except in Studio, where a failed call must not block
+-- testing. A failed check is asked again the next time the player wants a paid tier.
+local function checkPolicy(player, s)
+	if s.policyKnown then return s.paidOk end
+	if s.policyChecking then
+		while s.policyChecking do task.wait(0.1) end
+		return s.paidOk
+	end
+	s.policyChecking = true
+	local checked, info = retry(function()
+		return PolicyService:GetPolicyInfoForPlayerAsync(player)
+	end)
+	s.policyChecking = nil
+	if checked and type(info) == "table" then
+		s.policyKnown = true
+		s.paidOk = info.ArePaidRandomItemsRestricted == false -- anything but a clear "not restricted" is a no
+	else
+		s.policyKnown = studio
+		s.paidOk = studio
+	end
+	return s.paidOk
+end
+
 -- walletOk = false: the host's wallet didn't load, so cash paid this visit would be thrown away.
 -- The garage then loads read-only: nothing is counted, paid or saved, and the player keeps their cars.
 function Garage.load(player, joinedAt, walletOk)
 	local s = {
 		joined = joinedAt, visit = HttpService:GenerateGUID(false), owned = {}, base = 0, pass = {},
 		stats = {}, visitStats = {}, spotted = {}, setsPaid = {}, streak = { day = 0, count = 0, best = 0, paid = 0 },
-		fresh = {}, near = {}, setCount = 0,
+		fresh = {}, near = {}, sighted = {}, setCount = 0,
+		-- Crates: `crates` is what the last write stored, `gained` what this visit has earned so far
+		-- (challenges, the streak) and `savedGained` how much of that the last write carried.
+		crates = {}, gained = {}, savedGained = {}, playCrates = 0, crateDay = 0, crateDayCount = 0,
+		challenges = { day = 0, week = 0, dayBase = {}, weekBase = {} }, challengePaid = {},
+		paidOk = false, openSeq = 0,
 	}
 	sessions[player] = s
 	local success, data, day = false, nil, today()
 	if store then
 		if CC.Enabled and walletOk ~= false then
-			-- The load is also the daily check-in, done inside one UpdateAsync so two servers can't
-			-- both count the same day.
+			-- The load is also the daily check-in (and starts the challenge day), done inside one
+			-- UpdateAsync so two servers can't both count the same day.
 			success, data = retry(function()
 				return store:UpdateAsync(tostring(player.UserId), function(old)
 					return (Ledger.daily(old, day, CC.Streak.GraceDays))
@@ -260,25 +455,55 @@ function Garage.load(player, joinedAt, walletOk)
 		if sessions[player] == s then sessions[player] = nil end
 		return nil
 	end
+	if not success and studio and walletOk ~= false then
+		-- Studio without DataStore access (an unpublished place, or API access switched off): keep
+		-- the record in memory so crates, challenges and purchases can be play-tested. `write`
+		-- applies the same transforms to it; nothing is saved, and the book says "session-only".
+		s.sandbox = if CC.Enabled then (Ledger.daily(nil, day, CC.Streak.GraceDays)) else Ledger.read(nil)
+		data = s.sandbox
+	end
 	local record = Ledger.read(data)
 	s.base, s.owned, s.selected = record.seconds, record.owned, record.selected
 	s.stats, s.spotted, s.setsPaid, s.streak = record.stats, record.spotted, record.setsPaid, record.streak
+	s.crates = record.crates
+	s.playCrates, s.crateDay, s.crateDayCount = record.playCrates, record.crateDay, record.crateDayCount
+	s.challenges = {
+		day = record.challenges.day, week = record.challenges.week,
+		dayBase = record.challenges.dayBase, weekBase = record.challenges.weekBase,
+	}
+	s.challengePaid = record.challenges.paid
 	s.ready, s.real = true, success and walletOk ~= false
+	if CC.Enabled then
+		s.policyRetryAt = os.clock() + 30
+		task.spawn(function()
+			checkPolicy(player, s)
+			if sessions[player] == s and not s.leftAt then changed:Fire(player) end
+		end)
+	end
 	-- Today's streak cash is paid when today is counted and not yet marked paid. The mark is stored
 	-- separately (and saved straight away), so leaving while the check-in was being written, or a
 	-- write that succeeded but reported an error, doesn't lose the day's cash.
 	-- Paying before the mark is stored favours the player: a rejoin on another server inside that
 	-- save's fraction of a second could be paid twice, where claiming first would lose the cash of
-	-- anyone who left during the claim.
-	if s.real and CC.Enabled and s.streak.count > 0 and s.streak.day >= day and s.streak.paid < s.streak.day then
+	-- anyone who left during the claim. The streak's crate has no such gap: it is credited by the
+	-- same write that stores the mark.
+	if usable(s) and CC.Enabled and s.streak.count > 0 and s.streak.day >= day and s.streak.paid < s.streak.day then
 		s.streak.paid = s.streak.day
 		s.dirty = true
-		local cash = CC.Streak.Cash[(s.streak.count - 1) % #CC.Streak.Cash + 1]
-		pay(player, cash, string.format("🔥 Day %d streak! +%s", s.streak.count, money(cash)))
+		local cycleDay = (s.streak.count - 1) % #CC.Streak.Cash + 1
+		local cash = CC.Streak.Cash[cycleDay]
+		local message = string.format("🔥 Day %d streak! +%s", s.streak.count, money(cash))
+		local tierId = CC.Streak.Crates[cycleDay]
+		local tier = tierId and CR.Tiers[tierId]
+		if tier then
+			s.gained[tierId] = (s.gained[tierId] or 0) + 1
+			message ..= " and a " .. tier.label
+		end
+		pay(player, cash, message)
 		s.lastSave = os.clock()
 		task.spawn(save, player, s)
 	end
-	evaluate(player, s, true)
+	evaluate(player, s)
 	-- Passes are checked live on every visit. The equipped car's pass is checked before returning,
 	-- so the host can spawn the player straight back into it.
 	for _, car in Catalog.order do
@@ -309,15 +534,15 @@ function Garage.equip(player, id)
 	return true
 end
 
--- The cash price of a car the player could buy right now, or nil (owned, not a cash car, or a
--- dealer car that isn't in today's lot). The host takes the cash, then calls Garage.purchased.
+-- The dealership's cash price of a car the player could buy right now (today's deal price when it
+-- is on sale), or nil (owned, or a car without a price: a pass exclusive). Every priced car is for
+-- sale every day. The host takes the cash, then calls Garage.purchased.
 function Garage.priceFor(player, id)
 	local s, car = sessions[player], Catalog.byId[id]
 	if not s or not s.ready or s.leftAt or not car or s.owned[id] or s.pass[id] == "owned" or not car.price then return nil end
 	-- A garage that didn't load can't keep the car, so it doesn't sell one (Studio may, for testing).
-	if not s.real and not studio then return nil end
-	if car.dealer then return dealerLot()[id] end
-	return car.price
+	if not usable(s) and not studio then return nil end
+	return dailyDeals()[id] or car.price
 end
 
 function Garage.purchased(player, id)
@@ -328,7 +553,8 @@ end
 -- Counts something the player did (see STAT_KEYS). Called by the add-on services, server side only.
 function Garage.addStat(player, key, amount)
 	local s = sessions[player]
-	if not s or not s.ready or s.leftAt or not STAT_KEYS[key] then return end
+	-- Nothing is counted on a save that didn't load: it couldn't be kept, and it must not pay.
+	if not s or not s.ready or s.leftAt or not usable(s) or not STAT_KEYS[key] then return end
 	s.visitStats[key] = (s.visitStats[key] or 0) + (amount or 1)
 	s.dirty, s.recheck = true, true
 end
@@ -340,11 +566,28 @@ function Garage.drivePay(player, amount)
 	return math.floor(amount * (1 + math.min(CC.MaxDriveBonus, s.setCount * CC.SetDriveBonus)) + 0.5)
 end
 
+-- One list of challenges for the book: { { id, text, goal, progress, done, cash, crate } }.
+-- live = false while the save is still on an earlier day or week (the next write starts the new one).
+local function challengeRows(s, list, prefix, now, base, live)
+	local rows = {}
+	for _, challenge in list do
+		local done = s.challengePaid[prefix .. challenge.id] == true
+		table.insert(rows, {
+			id = challenge.id, text = challenge.text, goal = challenge.goal,
+			progress = if done then challenge.goal elseif live then Ledger.progress(challenge, now, base) else 0,
+			done = done, cash = challenge.cash, crate = challenge.crate,
+		})
+	end
+	return rows
+end
+
+-- What the book shows, sent to the client by the host with every state message.
 function Garage.snapshot(player)
 	local s = sessions[player]
 	if not s or not s.ready then return nil end
 	-- `owned` is what counts (earned cars and bought passes); `trial` lists pass cars on a free trial,
 	-- which can be driven but aren't part of the collection.
+	-- temporary: nothing is being saved (a failed load, or Studio's in-memory record).
 	local snapshot = { seconds = s.base + elapsed(s), owned = counted(s), temporary = not s.real }
 	for id, kind in s.pass do
 		if kind == "trial" and not s.owned[id] then
@@ -353,13 +596,34 @@ function Garage.snapshot(player)
 		end
 	end
 	if CC.Enabled then
+		local day, clock = today(), os.time()
+		local week = Ledger.week(day)
 		snapshot.stats = totals(s)
 		snapshot.spotted = s.spotted
 		snapshot.streak = s.streak.count
-		snapshot.lot = dealerLot()
-		snapshot.lotEnds = (today() + 1) * DAY - os.time() -- seconds until the lot changes
-		snapshot.fresh = s.fresh -- cars unlocked this visit, for the "new car" reveal
+		snapshot.fresh = s.fresh -- cars bought or unlocked by a pass this visit, for the "new car" reveal
 		snapshot.bonus = math.min(CC.MaxDriveBonus, s.setCount * CC.SetDriveBonus)
+		snapshot.deals = dailyDeals()
+		snapshot.dayEnds = (day + 1) * DAY - clock -- seconds until 00:00 UTC: new deals and daily challenges
+		snapshot.weekEnds = ((week + 1) * 7 - 3) * DAY - clock -- seconds until Monday 00:00 UTC
+		snapshot.crates = {}
+		for _, tierId in CR.Order do
+			snapshot.crates[tierId] = crateCount(s, tierId)
+		end
+		-- nil while Roblox hasn't answered yet: the book then says it is still checking.
+		snapshot.paidCrates = if s.policyKnown then s.paidOk == true else nil
+		snapshot.nextCrate = {
+			seconds = CR.Playtime.First + s.playCrates * CR.Playtime.Every, -- total playtime at the next one
+			today = if s.crateDay == day then s.crateDayCount else 0,
+			cap = CR.Playtime.DailyCap,
+		}
+		local now = lifetime(s)
+		local daily, weekly = activeChallenges()
+		snapshot.challenges = {
+			daily = challengeRows(s, daily, "d" .. day .. ":", now, s.challenges.dayBase, s.challenges.day == day),
+			weekly = challengeRows(s, weekly, "w" .. week .. ":", now, s.challenges.weekBase, s.challenges.week == week),
+		}
+		snapshot.opened = s.opened -- the latest crate open of this visit: { seq, tier, results }
 	end
 	return snapshot
 end
@@ -415,9 +679,237 @@ function Garage.checkPass(player, id)
 	end
 end
 
--- Car spotting: everyone who has stayed within range of another player's collection car for a few
--- seconds gets it in their book, with a one-time cash reward. World distance is fine here: nobody
--- is placed or matched by it.
+-- Shows a crate pull over the opener's car for the cars around them: "📦 SUN KING" in its rarity
+-- colour with the rarity underneath, above the collection plate. Seen window to window in the jam.
+local function reveal(player, car)
+	local folder = workspace:FindFirstChild("RageCars")
+	if not folder then return end
+	for _, model in folder:GetChildren() do
+		local root = model:IsA("Model") and model.PrimaryPart
+		if root and model:GetAttribute("DriverId") == player.UserId then
+			local old = root:FindFirstChild("CrateReveal")
+			if old then old:Destroy() end
+			local color = Catalog.rarities[car.rarity].color
+			local gui = Instance.new("BillboardGui")
+			gui.Name = "CrateReveal"
+			-- Anchored where the name tag and the plate are, and tall enough that its two lines (the
+			-- top 46 px) sit above the plate's text whatever the distance: see Garage.decorate.
+			gui.Size = UDim2.fromOffset(280, 170)
+			gui.StudsOffset = Vector3.new(0, CarBody.tagHeight(Catalog.byId[model:GetAttribute("CarId")]), 0)
+			gui.MaxDistance = CR.RevealDistance
+			gui.AlwaysOnTop = true -- five seconds of showing off, even with a truck in the way
+			gui.LightInfluence = 0
+			local name = Instance.new("TextLabel")
+			name.Size = UDim2.new(1, 0, 0, 28)
+			name.BackgroundTransparency = 1
+			name.Font = Enum.Font.GothamBlack
+			name.TextSize = 22
+			name.TextStrokeTransparency = 0.2
+			name.TextColor3 = color
+			name.Text = "📦 " .. string.upper(car.label)
+			name.Parent = gui
+			local rarity = Instance.new("TextLabel")
+			rarity.Size = UDim2.new(1, 0, 0, 18)
+			rarity.Position = UDim2.fromOffset(0, 28)
+			rarity.BackgroundTransparency = 1
+			rarity.Font = Enum.Font.GothamBold
+			rarity.TextSize = 13
+			rarity.TextStrokeTransparency = 0.3
+			rarity.TextColor3 = color
+			rarity.Text = string.upper(car.rarity)
+			rarity.Parent = gui
+			gui.Parent = root
+			Debris:AddItem(gui, CR.RevealSeconds)
+		end
+	end
+end
+
+-- Whether a Robux tier may be bought or opened by this player. Asks PolicyService again when the
+-- check at load failed. Yields.
+local function paidAllowed(player, s)
+	if not s.policyKnown then checkPolicy(player, s) end
+	return s.paidOk == true
+end
+
+-- Opens up to `amount` crates of one tier: the rolls are drawn here, the record decides in one write
+-- how many crates there really were and what they gave, and only then is anything paid or shown.
+local function openCrates(player, s, tierId, tier, amount)
+	if tier.productId ~= nil and not paidAllowed(player, s) then
+		return "Robux crates aren't available for your account."
+	end
+	if sessions[player] ~= s or s.leftAt then return nil end
+	local have = crateCount(s, tierId)
+	if have < 1 then return "You don't have a " .. tier.label .. " to open." end
+	amount = math.min(amount, have)
+	local rolls = table.create(amount)
+	for i = 1, amount do
+		rolls[i] = rng:NextNumber() -- [0, 1)
+	end
+	local pool = Catalog.cratePool(tierId)
+	-- The number is used up only by an open that landed. If a write lands but reports a failure, the
+	-- next try carries the same number and Ledger.openOnce hands that open back instead of opening more.
+	local seq = s.openSeq + 1
+	local saved, _, opened = write(player, s, function(record)
+		return Ledger.openOnce(record, s.visit, seq, tierId, amount, rolls, pool, CR.DuplicateCash)
+	end)
+	if not saved or type(opened) ~= "table" then return "Couldn't open that crate. Try again." end
+	if #opened.results == 0 then
+		changed:Fire(player) -- the save had none left (opened on another server): show the real count
+		return "You don't have a " .. tier.label .. " to open."
+	end
+	s.openSeq = seq
+	s.opened = { seq = seq, tier = opened.tier, results = opened.results }
+	local openedTier = CR.Tiers[opened.tier] or tier
+	local cash, duplicates, best = 0, 0, nil
+	for _, result in opened.results do
+		local car = Catalog.byId[result.id]
+		if result.duplicate then
+			cash += result.cash
+			duplicates += 1
+		elseif car and Catalog.rarities[car.rarity].rank >= CC.AnnounceRank then
+			notice:Fire(nil, string.format("✨ %s pulled the %s %s from a %s!",
+				player.DisplayName, string.upper(car.rarity), car.label, openedTier.label))
+		end
+		-- The best pull goes over the car; between equals, a new car beats a duplicate.
+		if car then
+			local rank = Catalog.rarities[car.rarity].rank * 2 + (if result.duplicate then 0 else 1)
+			if not best or rank > best.rank then best = { car = car, rank = rank } end
+		end
+	end
+	if duplicates > 0 then
+		-- One payment for the whole batch. A player who left while the write was in flight keeps the
+		-- cars but not this cash: the wallet is the host's, and it is gone with them.
+		pay(player, cash, string.format("♻ %d duplicate%s: +%s", duplicates, if duplicates == 1 then "" else "s", money(cash)))
+	end
+	if best then
+		local shown, err = pcall(reveal, player, best.car)
+		if not shown then warn("[RoadRage] Crate reveal failed: " .. tostring(err)) end
+	end
+	changed:Fire(player)
+	return nil
+end
+
+-- Buys one crate of a Robux tier. The purchase itself is Roblox's prompt; the crate is granted by
+-- Garage.processReceipt when the receipt arrives. The book has shown the odds before this is sent.
+local function buyCrate(player, s, tierId, tier)
+	if not paidAllowed(player, s) then return "Robux crates aren't available for your account." end
+	if sessions[player] ~= s or s.leftAt then return nil end
+	if tier.productId > 0 then
+		local prompted = pcall(function() Marketplace:PromptProductPurchase(player, tier.productId) end)
+		if not prompted then return "Roblox could not open this purchase. Try again." end
+		return nil
+	end
+	-- No product yet. In Studio the flow can still be tested: the crate goes through the same
+	-- receipt path, with a made-up purchase id.
+	if not (studio and CR.StudioTestPurchases) then return "Coming soon" end
+	local purchaseId, now = "studio-" .. HttpService:GenerateGUID(false), os.time()
+	local saved, _, granted = write(player, s, function(record)
+		return Ledger.purchase(record, purchaseId, tierId, now, CR.MaxStoredReceipts)
+	end)
+	if not saved then return "Couldn't add that crate. Try again." end
+	changed:Fire(player)
+	return if granted then string.format("📦 %s added to your garage!", tier.label) else nil
+end
+
+-- Everything the book asks for besides buying and equipping a car. Called by the host's remote
+-- handler with whatever the client sent, so every argument is checked here. Returns a message for
+-- the player, or nil.
+--   "open", tierId, count   open up to `count` crates of that tier
+--   "buy", tierId           buy one crate of a Robux tier
+--   "pass", carId           check (and offer) that car's game pass
+function Garage.request(player, what, a, b)
+	local s = sessions[player]
+	if not s or not s.ready or s.leftAt or type(what) ~= "string" then return nil end
+	if not requestLimit:allow(player) then return nil end
+	if what == "pass" then
+		if type(a) ~= "string" then return nil end
+		return Garage.checkPass(player, a)
+	end
+	if what ~= "open" and what ~= "buy" then return nil end
+	if not CC.Enabled or type(a) ~= "string" then return nil end
+	local tier = CR.Tiers[a]
+	if not tier then return nil end
+	local amount = 1
+	if what == "open" then
+		if type(b) ~= "number" or b ~= b then return nil end
+		amount = math.clamp(math.floor(b), 1, CR.OpenMax)
+	elseif type(tier.productId) ~= "number" then
+		return nil -- an earned tier is never for sale
+	end
+	if not usable(s) then return "Your garage didn't load this visit, so crates are switched off. Rejoin to try again." end
+	-- One open or purchase at a time per player, with a pause between opens.
+	if s.busy then return nil end
+	if what == "open" and os.clock() < (s.openAfter or 0) then return nil end
+	s.busy = true
+	local ran, message
+	if what == "open" then
+		ran, message = pcall(openCrates, player, s, a, tier, amount)
+		s.openAfter = os.clock() + CR.OpenCooldown
+	else
+		ran, message = pcall(buyCrate, player, s, a, tier)
+	end
+	s.busy = nil
+	if not ran then
+		warn("[RoadRage] Garage request " .. what .. " failed: " .. tostring(message))
+		return "Something went wrong. Try again."
+	end
+	return message
+end
+
+-- The crate tier a developer product sells, or nil when the product isn't one of ours.
+local productTier = {}
+for tierId, tier in CR.Tiers do
+	if type(tier.productId) == "number" and tier.productId > 0 then
+		productTier[tier.productId] = tierId
+	end
+end
+function Garage.crateProduct(productId)
+	return if type(productId) == "number" and productId > 0 then productTier[productId] else nil
+end
+
+-- A crate purchase from the game's one ProcessReceipt (SabotageService.processReceipt forwards crate
+-- products here). The crate is added by the same kind of write as everything else, keyed by the
+-- purchase id, and PurchaseGranted is returned only once that write has succeeded. Anything else is
+-- NotProcessedYet, so Roblox asks again later.
+function Garage.processReceipt(info)
+	local notYet = Enum.ProductPurchaseDecision.NotProcessedYet
+	local tierId = Garage.crateProduct(info.ProductId)
+	if not tierId then return notYet end
+	local player = Players:GetPlayerByUserId(info.PlayerId)
+	if not player then return notYet end
+	-- Roblox resends an unfinished receipt as the player joins: give the save a moment to load.
+	local waited = 0
+	while waited < 15 and player.Parent == Players and not (sessions[player] and sessions[player].ready) do
+		waited += task.wait(0.25)
+	end
+	local s = sessions[player]
+	if not s or not s.ready or s.leftAt or not usable(s) then return notYet end
+	local purchaseId = tostring(info.PurchaseId)
+	local key = info.PlayerId .. "_" .. purchaseId
+	if receiptsInFlight[key] then return notYet end -- Roblox asked again while the first call is still writing
+	receiptsInFlight[key] = true
+	local now = os.time()
+	local ran, saved, _, granted = pcall(write, player, s, function(record)
+		return Ledger.purchase(record, purchaseId, tierId, now, CR.MaxStoredReceipts)
+	end)
+	receiptsInFlight[key] = nil
+	if not ran then
+		warn("[RoadRage] Crate receipt " .. key .. " failed: " .. tostring(saved))
+		return notYet
+	end
+	if not saved then return notYet end
+	-- granted == false: this purchase id is already in the save (an earlier call's write landed).
+	if granted then
+		notice:Fire(player, string.format("📦 %s added to your garage!", CR.Tiers[tierId].label))
+		changed:Fire(player)
+	end
+	return Enum.ProductPurchaseDecision.PurchaseGranted
+end
+
+-- Car spotting: staying within range of another player's collection car for a few seconds counts as
+-- a sighting, once per player and car per visit ("spots", for the challenges). The first time a car
+-- is ever seen it also goes in the book with a one-time cash reward. World distance is fine here:
+-- nobody is placed or matched by it.
 local function spotCars()
 	local folder = workspace:FindFirstChild("RageCars")
 	if not folder then return end
@@ -435,17 +927,22 @@ local function spotCars()
 		local near = {}
 		for _, other in seen do
 			local car = Catalog.byId[other.carId]
-			if other ~= me and car and not me.s.spotted[car.id]
+			local key = car and (other.player.UserId .. ":" .. car.id)
+			if other ~= me and car and not me.s.sighted[key]
 				and (other.position - me.position).Magnitude <= CC.Spot.Range then
-				near[car.id] = (me.s.near[car.id] or 0) + 1
-				if near[car.id] >= need then
-					near[car.id] = nil
-					me.s.spotted[car.id] = true
-					me.s.dirty, me.s.recheck = true, true
-					-- No cash on a save that didn't load: it would be paid again next visit.
-					local cash = if me.s.real then CC.Spot.Cash[car.rarity] or 0 else 0
-					pay(me.player, cash, string.format("👀 Spotted: %s (%s), driven by %s. +%s",
-						car.label, car.rarity, other.player.DisplayName, money(cash)))
+				near[key] = (me.s.near[key] or 0) + 1
+				if near[key] >= need then
+					near[key] = nil
+					me.s.sighted[key] = true
+					Garage.addStat(me.player, "spots", 1)
+					if not me.s.spotted[car.id] then
+						me.s.spotted[car.id] = true
+						me.s.dirty = true
+						-- No cash on a save that didn't load: it would be paid again next visit.
+						local cash = if usable(me.s) then CC.Spot.Cash[car.rarity] or 0 else 0
+						pay(me.player, cash, string.format("👀 Spotted: %s (%s), driven by %s. +%s",
+							car.label, car.rarity, other.player.DisplayName, money(cash)))
+					end
 					changed:Fire(me.player)
 				end
 			end
@@ -494,16 +991,31 @@ function Garage.start()
 				local spotted, err = pcall(spotCars)
 				if not spotted then warn("[RoadRage] Car spotting failed: " .. tostring(err)) end
 			end
-			local newDay = today() ~= day -- the lot changed at midnight UTC: resend it
+			local newDay = today() ~= day -- midnight UTC: new deals and challenges, resend them
 			day = today()
 			for player, s in sessions do
 				if s.ready and not s.leftAt then
-					if s.recheck or (s.nextGoal and s.base + elapsed(s) >= s.nextGoal) then
+					local played = s.base + elapsed(s)
+					if s.recheck or newDay or (s.nextGoal and played >= s.nextGoal) then
 						if evaluate(player, s) then changed:Fire(player) end
 					end
+					-- A playtime crate is due: it is granted by the checkpoint itself, so ask for one
+					-- soon instead of waiting for the minute's autosave.
+					if CC.Enabled and usable(s) and played >= CR.Playtime.First + s.playCrates * CR.Playtime.Every then
+						s.dirty = true
+					end
 					if newDay then changed:Fire(player) end
+					-- The policy check failed at load: keep asking, or the book would hide the Robux
+					-- tiers (and the only buttons that ask again) for the whole visit.
+					if CC.Enabled and not s.policyKnown and not s.policyChecking and os.clock() >= (s.policyRetryAt or 0) then
+						s.policyRetryAt = os.clock() + 30
+						task.spawn(function()
+							checkPolicy(player, s)
+							if s.policyKnown and sessions[player] == s and not s.leftAt then changed:Fire(player) end
+						end)
+					end
 					local since = os.clock() - (s.lastSave or s.joined)
-					if s.real and not s.saving and (since >= 60 or (s.dirty and since >= 10)) then
+					if usable(s) and not s.saving and (since >= 60 or (s.dirty and since >= 10)) then
 						s.lastSave = os.clock()
 						task.spawn(save, player, s)
 					end

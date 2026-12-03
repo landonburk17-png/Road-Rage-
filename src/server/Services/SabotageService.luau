@@ -676,6 +676,12 @@ end
 -- ProcessReceipt themselves can forward to it instead. Returns NotProcessedYet for unknown products.
 -- (There must be only ONE definition of this function: a second one would silently replace it.)
 function SabotageService.processReceipt(receiptInfo)
+	-- Crates (the Robux tiers of Config.Collection.Crates) live in the garage's save, which grants
+	-- them itself. Both ways into this function pass here: the host's handler forwards everything
+	-- that isn't one of its cash packs, and when the add-on owns ProcessReceipt this IS the handler.
+	if GarageService.crateProduct(receiptInfo.ProductId) then
+		return GarageService.processReceipt(receiptInfo)
+	end
 	local packAmount = if EC.Unified then EC.CashPacks[receiptInfo.ProductId] else nil
 	if typeof(packAmount) == "number" and packAmount > 0 then
 		return grantCashPack(receiptInfo, math.floor(packAmount))
