@@ -62,7 +62,8 @@ local countdown=text(alert,'Countdown','05',UDim2.new(1,-20,0,44),UDim2.fromOffs
 local respawn=text(root,'Respawn','RESPAWNING VEHICLE...',UDim2.fromOffset(360,40),UDim2.new(.5,-180,.5,-20),28,white,Enum.Font.GothamBlack);respawn.TextXAlignment=Enum.TextXAlignment.Center;respawn.Font=UI.DisplayFont;UI.textStroke(respawn,2.5,0);respawn.Visible=false
 hint.TextColor3=muted;UI.textStroke(hint,1.5,.3)
 local cash,owned,selected,hp=0,{},'Starter',100;local mode,target=nil,nil;local noticeId=0;local shake=0;local cameraMode=1
-local function flash(t) noticeId+=1;local id=noticeId;toastText.Text=t;UI.pop(toast,.9);task.delay(3,function() if id==noticeId then toast.Visible=false end end) end
+-- With the RoadRage add-on running, notices show as its toasts (one place for short messages).
+local function flash(t) local relay=p:FindFirstChild('RoadRageToast');if relay then relay:Fire(t);return end;noticeId+=1;local id=noticeId;toastText.Text=t;UI.pop(toast,.9);task.delay(3,function() if id==noticeId then toast.Visible=false end end) end
 local function getCar(q) for _,m in ipairs(vehicles:GetChildren()) do if m:GetAttribute('DriverId')==q.UserId and m.PrimaryPart then return m end end end
 local function add(top,detail,action,fn,order)
  local row=frame(scroll,'Listing',UDim2.new(1,-5,0,61),UDim2.new(),panelColor,UI.Radius.M);row.BackgroundTransparency=.2
@@ -161,7 +162,20 @@ if not unified then button(dock,'SHOP','SHOP',UDim2.fromOffset(tile,tile),UDim2.
 if UIS.TouchEnabled then button(dock,'CAM','CAM',UDim2.fromOffset(tile,tile),UDim2.new(),steel,function() cameraMode=3-cameraMode end) end
 local menu={{'GARAGE','🚗',steel},{'SHOP','💢',T.Purple,addon.Controls.Shop.Name},{'CHAOS','💥',T.Orange},{'CASH','💵',UI.darken(green,.4)},{'RESET','🔄',steel},{'CAM','📷',steel}}
 for order,item in ipairs(menu) do local b=dock:FindFirstChild(item[1]);if b then UI.dressTile(b,tile,item[2],item[1],item[4]);b.LayoutOrder=order;b.BackgroundColor3=item[3] end end
-panel.Position=UDim2.new(0,L.margin+dock.Size.X.Offset+12,.5,-187)
+-- Collapsible: a tab on the bar's edge slides it off the left of the screen and back. Computers start
+-- open and phones tucked away (UI.Hud.menu.startOpen); the choice holds until you leave the game,
+-- because this ScreenGui survives respawns.
+local hs=L.menu.handle;local dockWidth=dock.Size.X.Offset;local menuBase=L.menu.position;local menuOpen=L.menu.startOpen
+local handle=UI.button({Name='MenuToggle',Text='',AnchorPoint=L.menu.anchor,Size=UDim2.fromOffset(hs.X,hs.Y),BackgroundColor3=T.PanelLight,TextScaled=false,TextSize=16,Font=UI.Font,Parent=root})
+local function placeMenu(open,instant)
+ local dockGoal=UDim2.new(menuBase.X.Scale,open and menuBase.X.Offset or -(dockWidth+12),menuBase.Y.Scale,menuBase.Y.Offset)
+ local handleGoal=UDim2.new(menuBase.X.Scale,open and menuBase.X.Offset+dockWidth+6 or L.margin,menuBase.Y.Scale,menuBase.Y.Offset)
+ if instant then dock.Position=dockGoal;handle.Position=handleGoal else UI.tween(dock,UI.Motion.Base,{Position=dockGoal});UI.tween(handle,UI.Motion.Base,{Position=handleGoal}) end
+ handle.Text=open and '◀' or '▶'
+end
+handle.Activated:Connect(function() menuOpen=not menuOpen;if not menuOpen and panel.Visible then mode=nil;refresh() end;placeMenu(menuOpen) end)
+placeMenu(menuOpen,true)
+panel.Position=UDim2.new(0,L.margin+dockWidth+6+hs.X+8,.5,-187)
 toast.Position=UDim2.new(.5,-190,0,L.notice)
 local sp=L.speed.size;local small=UI.isTouch
 dash.AnchorPoint=L.speed.anchor;dash.Position=L.speed.position;dash.Size=UDim2.fromOffset(sp.X,sp.Y);dash:FindFirstChildOfClass('UICorner').CornerRadius=UDim.new(1,0)

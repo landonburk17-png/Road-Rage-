@@ -640,8 +640,8 @@ end
 -- and the host game's script share one screen, so they all ask here instead of guessing where
 -- the others put things. Computer layout first, phone layout (UI.isTouch) second:
 --
---   wallet + menu bar (left)      banners (top centre)           feed (top right)
---                                                                 neighbours panel (right)
+--   wallet + menu bar (left)      banners, then the feed         👥 button, its panel below
+--                                 (top centre)                   (top right)
 --   steering (phones)             speed pill + AUTO (bottom)      CHAT / AWAY / HONK around RAGE
 --                                                                 gas + brake under them (phones)
 local function buildLayout()
@@ -657,25 +657,34 @@ local function buildLayout()
 	local diagonal = radius * math.sqrt(0.5)
 	local centre = Vector2.new(0.5, 0.5)
 	local clusterLeft = cx - radius - small / 2 -- left edge of HONK
-	local clusterTop = cy - radius - small / 2 -- top edge of AWAY
 	return {
 		margin = margin,
 		rage = { size = big, anchor = centre, position = UDim2.new(1, cx, 1, cy) },
 		honk = { size = small, anchor = centre, position = UDim2.new(1, cx - radius, 1, cy) },
 		away = { size = small, anchor = centre, position = UDim2.new(1, cx, 1, cy - radius) },
 		chat = { size = small, anchor = centre, position = UDim2.new(1, cx - diagonal, 1, cy - diagonal) },
-		-- Neighbours card and quick chat (same slot): above the cluster on computers, beside it on phones.
+		-- The 👥 button (top right) opens and closes the neighbours panel. The panel and quick chat share
+		-- one slot under the button: right below it on computers, and on phones just left of the
+		-- driving buttons (the right edge of a phone is theirs). Computers start open, phones closed.
+		people = {
+			size = if touch then Vector2.new(92, 34) else Vector2.new(108, 40),
+			anchor = Vector2.new(1, 0),
+			position = UDim2.new(1, -margin, 0, if touch then 8 else 12),
+		},
 		panel = if touch
-			then { width = 270, anchor = Vector2.new(1, 0), position = UDim2.new(1, clusterLeft - 12, 0, 104) }
-			else { width = 330, anchor = Vector2.new(1, 1), position = UDim2.new(1, -margin, 1, clusterTop - 14) },
+			then { width = 270, anchor = Vector2.new(1, 0), position = UDim2.new(1, clusterLeft - 12, 0, 50), startOpen = false }
+			else { width = 330, anchor = Vector2.new(1, 0), position = UDim2.new(1, -margin, 0, 12 + 40 + 8), startOpen = true },
 		wallet = { height = if touch then 34 else 40, position = UDim2.fromOffset(margin, if touch then 8 else 12) },
-		-- Top centre: the 🚨 fender bender banner or JOIN THE JAM, and the host game's notices under it.
+		-- Top centre: the 🚨 fender bender banner or JOIN THE JAM, with the kill feed under it. (The host
+		-- game's own notice box, used only without the add-on, sits at `notice`.)
 		top = UDim2.new(0.5, 0, 0, margin),
 		notice = if touch then 48 else 66,
-		feed = { position = UDim2.new(1, -margin, 0, if touch then 8 else 12), entries = if touch then 3 else 5, width = if touch then 280 else 400 },
+		feed = { position = UDim2.new(0.5, 0, 0, if touch then 54 else 66), entries = if touch then 2 else 4, width = if touch then 300 else 440 },
 		menu = {
 			tile = if touch then 44 else 56,
 			columns = if touch then 2 else 1,
+			handle = if touch then Vector2.new(30, 40) else Vector2.new(26, 48), -- the collapse tab
+			startOpen = not touch, -- phones start with the menu tucked away (screen space)
 			anchor = if touch then Vector2.new(0, 0) else Vector2.new(0, 0.5),
 			position = if touch then UDim2.fromOffset(margin, 50) else UDim2.new(0, margin, 0.5, 0),
 		},

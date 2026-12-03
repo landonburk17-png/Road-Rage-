@@ -121,6 +121,13 @@ function Hud.feed(text: string, color: Color3?)
 	end)
 end
 
+-- JamController hides the feed on phones while the neighbours panel is open (they share the top).
+function Hud.setFeedHidden(hidden: boolean)
+	if refs.feed then
+		refs.feed.Visible = not hidden
+	end
+end
+
 -- 0..1 loudness from VoiceRageController; the thin yellow bar beside the RAGE button.
 function Hud.setMic(fraction: number)
 	if refs.mic then
@@ -184,16 +191,16 @@ local function build()
 	refs.inventory.Font = UI.BodyFont
 	refs.inventory.Visible = true
 
-	-- Kill feed (top right).
+	-- Kill feed (top centre, under the banner slot).
 	refs.feed = UI.new("Frame", {
 		Name = "Feed",
-		AnchorPoint = Vector2.new(1, 0),
+		AnchorPoint = Vector2.new(0.5, 0),
 		Position = L.feed.position,
 		Size = UDim2.fromOffset(L.feed.width, L.feed.entries * 30),
 		BackgroundTransparency = 1,
 		Parent = root,
 	}, {
-		UI.list(Enum.FillDirection.Vertical, 4, { HorizontalAlignment = Enum.HorizontalAlignment.Right }),
+		UI.list(Enum.FillDirection.Vertical, 4, { HorizontalAlignment = Enum.HorizontalAlignment.Center }),
 	})
 
 	-- Banner, toast and the revenge button.
@@ -407,6 +414,17 @@ local FEED_COLORS = {
 function Hud.start(ctx)
 	controllers = ctx
 	build()
+	-- The host game's notices ("HONK!", "<name> honked!", purchases) show as our toasts, so the
+	-- screen has one place for short messages. Its script fires this event instead of its own box:
+	--   Players.LocalPlayer:FindFirstChild("RoadRageToast"):Fire(text)
+	local toastEvent = Instance.new("BindableEvent")
+	toastEvent.Name = "RoadRageToast"
+	toastEvent.Event:Connect(function(text)
+		if typeof(text) == "string" then
+			Hud.toast(text)
+		end
+	end)
+	toastEvent.Parent = player
 
 	Remotes.event("State").OnClientEvent:Connect(function(state)
 		Hud.state = state
