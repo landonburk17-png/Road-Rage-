@@ -43,7 +43,9 @@ That is 4 Common, 5 Uncommon, 6 Rare, 6 Epic and 3 Legendary. The host's five or
 
 Read on 2026-12-03 at create.roblox.com/docs/production/monetization/paid-random-items. Check it again before changing crates.
 
-- **Odds before purchase.** A Robux crate can only be bought from its DETAILS sheet, which lists every car with its percent, the total per rarity, the duplicate cash table and a note that per-car odds are rounded. The free tiers show the same sheet.
+- **Odds before purchase.** A Robux crate can only be bought from its DETAILS sheet, which lists every car with its percent, the total per rarity and the duplicate cash table. The free tiers show the same sheet.
+- **Exact odds that add up to 100%.** `CarCatalog.cratePool` works the chances out in whole units of 0.0001% (a rarity's share is split between its cars, and the few units an uneven split leaves over go to the first cars by id). The sheet prints them with up to four decimals, so what a player reads is what is rolled and nothing is rounded. Keep a tier's rarity odds to four decimals at most.
+- **Each player's own odds.** A car can only be owned once: pulling it again pays its duplicate cash. The rules ask for the remaining odds to be shown per player, so the sheet marks the cars you own as "cash" and its top line gives your chance of a car you don't own and of cash right now.
 - **Restricted players.** `PolicyService:GetPolicyInfoForPlayerAsync(player).ArePaidRandomItemsRestricted` is checked on the server. Those players can neither buy nor open Robux crates (the book says so instead of showing a buy button). They keep free crates, challenges and the dealership, so every car stays reachable.
 - **Never sell a crate for cash.** Cash can be bought with Robux, and anything random bought with a currency that Robux can buy counts as a paid random item too.
 - **If you add a pity timer or a luck boost,** the rules ask for its numbers on screen and odds that update while it is active. Neither exists today.
@@ -124,17 +126,18 @@ One record per player in DataStore `RoadRage_Garage_v1` (a separate store in Stu
 ## What changed in the host scripts
 
 - `ServerScriptService.RoadRage`: buying a collection car with cash (`Garage.priceFor` / `Garage.purchased`), one `garage` action that forwards the book's requests (`Garage.request`: open a crate, buy a crate, check a pass), the plate (`Garage.decorate` after `CarRig.attach`), paying collection rewards and showing its notices (`Garage.Reward`, `Garage.Notice`), the set bonus on driving cash (`Garage.drivePay`), the name tag's height over tall bodies (`CarBody.tagHeight`), and telling the garage whether the wallet loaded (`Garage.load(p, joinedAt, walletOk)`).
-- `StarterPlayerScripts.RoadRageClient`: GARAGE opens the collection book directly, and the book's requests are passed to the server.
+- `StarterPlayerScripts.RoadRageClient`: GARAGE opens the collection book directly, the book's requests are passed to the server, and a notice is also handed to the book (`garage.notice`), which shows it over its own pages (the normal toast is drawn underneath the open book).
 
 ## Check in Studio
 
 1. Press Play and open GARAGE: tabs CARS, CRATES and CHALLENGES. CARS shows six set sections plus Originals, with today's deals on top.
-2. Stay three minutes: "Commuter Crate earned" appears. Open it on the CRATES tab and watch the reveal; DRIVE IT respawns you in the car with a plate over it.
-3. On CRATES, tap DETAILS on each tier: every car is listed with its percent and each sheet adds up to 100%.
+2. On a new save, stay three minutes: "Commuter Crate earned" appears (after the first one, a crate comes every 15 minutes of playtime, so a save that already has its first crate waits longer; the CRATES tab shows the countdown). Open it on the CRATES tab and watch the reveal; DRIVE IT respawns you in the car with a plate over it.
+3. On CRATES, tap DETAILS on each tier: every car is listed with its percent and each sheet adds up to 100%. Cars you own say "cash", and the top line gives your own odds.
 4. Tap GET on the Turbo crate, then TEST BUY (Studio only) and open it. Open several at once and check a duplicate pays cash.
 5. On CHALLENGES, honk until a honk challenge finishes (if one is active today) and check the reward arrives.
 6. Give yourself cash and buy a car on CARS: two taps, cash goes down, the card turns owned.
-7. With two players (Test → Start, 2 players): park side by side for 4 seconds for the "Spotted" toast, and open a crate so the other player sees the pull over your car.
-8. Look at an Epic or Legendary: underglow, sparkles, the gold and chrome finishes.
-9. Saving needs API access: Game Settings → Security → Enable Studio Access to API Services. Rejoin and check cars, crates, challenge progress and the streak are still there.
-10. Real Robux crates and game passes need a published place with real product and pass ids.
+7. With two players (Test → Start, 2 players): one of them must drive a collection car (the five original cars are never spotted), so open a crate and DRIVE IT first. Park side by side for 4 seconds for the "Spotted" toast on the other player's screen, and open a crate so the other player sees the pull over your car.
+8. Tap GET then BUY on a crate that isn't on sale, or buy a car you can't afford: the message shows inside the book, over the page.
+9. Look at an Epic or Legendary: underglow, sparkles, the gold and chrome finishes.
+10. Saving needs API access: Game Settings → Security → Enable Studio Access to API Services. Rejoin and check cars, crates, challenge progress and the streak are still there.
+11. Real Robux crates and game passes need a published place with real product and pass ids.
