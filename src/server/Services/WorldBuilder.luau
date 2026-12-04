@@ -41,7 +41,9 @@
 	                     ParkadeService feeds NPC cars out of the door)
 	Data the clients need without every part streamed in goes on ReplicatedStorage.RoadRageWorld as
 	attributes: TrainPath ("x,y,z;x,y,z;..."), RiverA / RiverB / RiverWidth / RiverY, DowntownMin /
-	DowntownMax, MapMin / MapMax (the box round every road) and Sidewalks ("x,y,z,x,y,z;..." segments).
+	DowntownMax (the box round district "Downtown"'s streets), UptownMin / UptownMax (district "Uptown",
+	when the map has it), MapMin / MapMax (the box round every road) and Sidewalks ("x,y,z,x,y,z;..."
+	segments, every city's).
 
 	Part budget (Config.World): the plan is capped by Plan.MaxParts (about 2,600 parts as planned),
 	the scatter by MaxProps props (2 to 4 parts each), landmarks and roadside furniture are about
@@ -1113,7 +1115,16 @@ local function buildTrain(samples: { Sample }, half: number)
 	end
 end
 
-local function buildScatter(road, samples: { Sample }, half: number, length: number, downtownMin: Vector3?, downtownMax: Vector3?, zones)
+-- cityBoxes: { { min, max } }, every city's streets (DowntownMin/Max, UptownMin/Max): no props inside.
+local function buildScatter(road, samples: { Sample }, half: number, length: number, cityBoxes, zones)
+	local function inCity(point: Vector3): boolean
+		for _, box in cityBoxes do
+			if insideBox(point, box[1], box[2]) then
+				return true
+			end
+		end
+		return false
+	end
 	local folder = Instance.new("Folder")
 	folder.Name = "Scenery"
 	folder.Parent = worldFolder
@@ -1182,7 +1193,7 @@ local function buildScatter(road, samples: { Sample }, half: number, length: num
 		if propCount >= bandCap or scatterFull then
 			break
 		end
-		if not insideBox(candidate.point, downtownMin, downtownMax) then
+		if not inCity(candidate.point) then
 			placeProp(weightedKind(candidate.zone), candidate.point.X, candidate.point.Z, candidate.y, candidate.towards, folder)
 		end
 	end
@@ -1190,7 +1201,7 @@ local function buildScatter(road, samples: { Sample }, half: number, length: num
 		if propCount >= W.MaxProps or scatterFull then
 			break
 		end
-		if not insideBox(candidate.point, downtownMin, downtownMax) then
+		if not inCity(candidate.point) then
 			placeProp(weightedKind(candidate.zone), candidate.point.X, candidate.point.Z, candidate.y, candidate.towards, folder)
 		end
 	end
@@ -1461,11 +1472,14 @@ end
 
 --------------------------------------------------------------------------------------------------
 
--- Data the clients need from the roads (the map's box, downtown's box, the sidewalks). Written even
+-- Data the clients need from the roads (the map's box, each city's box, the sidewalks). Written even
 -- when the scenery is off or was saved in the place, so ambient life still knows where it is.
--- Returns downtown's box (nil, nil when there are no streets).
-function WorldBuilder.describe(data: Instance): (Vector3?, Vector3?)
+-- Returns downtown's box, then uptown's (nil, nil when the map has no such streets). Downtown's box
+-- is only district "Downtown"'s streets (a street naming no district is downtown), so a second city
+-- never stretches it: landmark sides and plan lots that read it stay where they were.
+function WorldBuilder.describe(data: Instance): (Vector3?, Vector3?, Vector3?, Vector3?)
 	local downtownMin, downtownMax = nil, nil
+	local uptownMin, uptownMax = nil, nil
 	local mapMin, mapMax = nil, nil
 	local sidewalks = {}
 	local walkOffset = LANE_WIDTH / 2 + Config.City.SidewalkWidth / 2
@@ -1475,8 +1489,14 @@ function WorldBuilder.describe(data: Instance): (Vector3?, Vector3?)
 				mapMin = if mapMin then mapMin:Min(point) else point
 				mapMax = if mapMax then mapMax:Max(point) else point
 				if other.kind == "street" then
-					downtownMin = if downtownMin then downtownMin:Min(point) else point
-					downtownMax = if downtownMax then downtownMax:Max(point) else point
+					local district = other.district or "Downtown"
+					if district == "Downtown" then
+						downtownMin = if downtownMin then downtownMin:Min(point) else point
+						downtownMax = if downtownMax then downtownMax:Max(point) else point
+					elseif district == "Uptown" then
+						uptownMin = if uptownMin then uptownMin:Min(point) else point
+						uptownMax = if uptownMax then uptownMax:Max(point) else point
+					end
 				end
 			end
 		end
@@ -1499,7 +1519,17 @@ function WorldBuilder.describe(data: Instance): (Vector3?, Vector3?)
 		data:SetAttribute("DowntownMin", downtownMin)
 		data:SetAttribute("DowntownMax", downtownMax)
 	end
-	return downtownMin, downtownMax
+	if uptownMin and uptownMax then
+		uptownMin -= Vector3.new(30, 0, 30)
+		uptownMax += Vector3.new(30, 0, 30)
+		data:SetAttribute("UptownMin", uptownMin)
+		data:SetAttribute("UptownMax", uptownMax)
+	else
+		-- (A map without Uptown: no stale box from an earlier build in the same place.)
+		data:SetAttribute("UptownMin", nil)
+		data:SetAttribute("UptownMax", nil)
+	end
+	return downtownMin, downtownMax, uptownMin, uptownMax
 end
 
 -- Hides our scenery inside a box for a while (the paid Freight Train sweeps a corridor across the
@@ -1612,7 +1642,7 @@ function WorldBuilder.build(data: Instance)
 		return
 	end
 	dataFolder = data
-	local downtownMin, downtownMax = WorldBuilder.describe(data)
+	local downtownMin, downtownMax, uptownMin, uptownMax = WorldBuilder.describe(data)
 	local existing = root:FindFirstChild("World")
 	if existing then
 		-- Already built (saved in the place): hand the clients what the build wrote on it.
@@ -1666,6 +1696,14 @@ function WorldBuilder.build(data: Instance)
 	-- the lap line.
 	local zones = if road.loop then WorldCatalog.LoopZones else WorldCatalog.Zones
 	local downtownCentre = if downtownMin and downtownMax then (downtownMin + downtownMax) / 2 else nil
+	-- Scattered props keep out of every city.
+	local cityBoxes = {}
+	if downtownMin and downtownMax then
+		table.insert(cityBoxes, { downtownMin, downtownMax })
+	end
+	if uptownMin and uptownMax then
+		table.insert(cityBoxes, { uptownMin, uptownMax })
+	end
 
 	-- Each step on its own: one that errors is reported and the others still build.
 	local function step(name: string, fn, ...)
@@ -1700,7 +1738,7 @@ function WorldBuilder.build(data: Instance)
 	step("rail line", buildTrain, samples, half)
 	step("river", extendRiver)
 	step("parcels", WorldParcels.fill, ctx)
-	step("scattered props", buildScatter, road, samples, half, length, downtownMin, downtownMax, zones)
+	step("scattered props", buildScatter, road, samples, half, length, cityBoxes, zones)
 	step("terrain", buildTerrain, samples)
 	step("downtown windows", tagDowntownWindows, root)
 

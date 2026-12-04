@@ -16,6 +16,11 @@
 	least GateOpenSeconds, then closes once nobody is under the arm, or GateMaxHoldSeconds later
 	regardless (the Block only turns solid again once the way is clear).
 
+	Left-hand ramps. A ramp may leave or join the jam on either side (Uptown's do both), so nothing
+	here takes "the right lane" as the ramp's lane: an exit is measured against the jam lane nearest
+	its start, an on-ramp against the lane its link merges into, and a driver on a ramp lane beside
+	the jam is paced by, and put back into, the jam lane nearest them.
+
 	Patrol. Barriers and gates can't cover everything (a launched car, a squeeze past a wall end), so
 	twice a second the server checks every driver on a downtown road: they must have come through an
 	open gate. Anyone downtown without that pass, or driving an on-ramp backwards up from the jam,
@@ -23,10 +28,12 @@
 	fine, and getting back onto the jam road ends the pass.
 
 	API (server only):
-	  CityService.getShortcuts() -> { { exit, fromS, onRamp, toS, forward } }
+	  CityService.getShortcuts() -> { { exit, fromS, onRamp, toS, forward, district } }
 	      Every exit and on-ramp pair on the main road: the main-road distance where the exit leaves
-	      (fromS) and where the on-ramp merges back in (toS). Downtown links every exit to every
+	      (fromS) and where the on-ramp merges back in (toS). A city links every exit to every
 	      on-ramp, so one exit is both a shortcut forward (toS > fromS) and a way back (toS < fromS).
+	      Only exits and on-ramps of the same district (road.district: Downtown, Uptown) are paired:
+	      the two cities aren't joined by streets, so there is no route from one's exit to the other's.
 	      `forward` is how far along the main road the on-ramp is past the exit: toS - fromS on an
 	      open road (negative for a way back). On a loop main road there is no "back", only further
 	      round, so it is the distance going forward round the ring, [0, length), and toS < fromS
@@ -86,7 +93,8 @@ local passes = {} -- [Player] = true: came downtown through an open gate (or an 
 local justPlaced = {} -- { { lane, s, at } }: where players were just put back (their tracks lag a moment)
 local lastMain = {} -- [Player] = { lane, s, at }: their last spot on the jam road
 local sentBackAt = {} -- [Player] = os.clock() of their last send-back
-local sideRuns = {} -- [Player] = { s, at }: how far along the jam a driver beside it (on a ramp lane) may be
+local sideRuns = {} -- [Player] = { s, at, lane? }: how far along the jam a driver beside it (on a ramp lane) may
+-- be; lane is the jam lane beside them (the side the ramp is on), where they go back to
 
 --------------------------------------------------------------------------------------------------
 -- Traffic lights
@@ -288,26 +296,43 @@ end
 -- Shortcuts
 --------------------------------------------------------------------------------------------------
 
--- Exits are ramps that start beside the main road; on-ramps are ramps that lead onto it.
+-- The main-road lane nearest a point, with the distance along it and how far off it the point is.
+-- Ramps can run on either side of the jam: this is the edge lane on the ramp's side.
+local function nearestMainLane(main, point: Vector3)
+	local bestLane, bestS, bestDistance = main.lanes[#main.lanes], 0, math.huge
+	for _, lane in main.lanes do
+		local s, distance = LaneMath.project(lane.path, point)
+		if distance < bestDistance then
+			bestLane, bestS, bestDistance = lane, s, distance
+		end
+	end
+	return bestLane, bestS, bestDistance
+end
+
+-- Exits are ramps that start beside the main road; on-ramps are ramps that lead onto it. Either may
+-- be on the left or the right of it.
 local function findShortcuts()
 	local main = RoadNetwork.getMainRoad()
 	if not main then
 		return
 	end
-	local rightLane = main.lanes[#main.lanes] -- ramps leave and join on the right
 	local outs, ins = {}, {}
 	for _, road in RoadNetwork.getRoads() do
 		if road.kind == "ramp" then
 			local path = road.lanes[1].path
 			local link = road.lanes[1].links[1]
+			local district = road.district or "Downtown"
 			if link and link.lane.road == main then
+				-- Measured against the lane it merges into: the right lane for a right-hand on-ramp,
+				-- lane 1 for one that joins from the left (NextLane "left").
+				local mergeLane = link.lane
 				local endPoint = LaneMath.sample(path, path.length)
-				table.insert(ins, { name = road.name, s = (LaneMath.project(rightLane.path, endPoint)) })
+				table.insert(ins, { name = road.name, s = (LaneMath.project(mergeLane.path, endPoint)), district = district })
 				-- Walk back from its end while it still runs right beside the main road: drifting onto
-				-- that part from the jam is fine, any further back is driving into downtown backwards.
+				-- that part from the jam is fine, any further back is driving into the city backwards.
 				local from = path.length
 				while from > 0 do
-					local _, distance = LaneMath.project(rightLane.path, (LaneMath.sample(path, math.max(0, from - 4))))
+					local _, distance = LaneMath.project(mergeLane.path, (LaneMath.sample(path, math.max(0, from - 4))))
 					if distance >= Config.Map.LaneWidth * 2.5 then
 						break
 					end
@@ -316,24 +341,28 @@ local function findShortcuts()
 				onRamps[road] = from
 			else
 				local startPoint = LaneMath.sample(path, 0)
-				local s, distance = LaneMath.project(rightLane.path, startPoint)
+				local _, s, distance = nearestMainLane(main, startPoint)
 				if distance < Config.Map.LaneWidth * 3 or gates[road.name] then
 					exits[road.name] = road
-					table.insert(outs, { name = road.name, s = s })
+					table.insert(outs, { name = road.name, s = s, district = district })
 				end
 			end
 		end
 	end
+	local ring = main.lanes[1].path -- (every lane shares one distance axis, so one lap length)
 	for _, out in outs do
 		for _, back in ins do
-			table.insert(shortcuts, {
-				exit = out.name,
-				fromS = out.s,
-				onRamp = back.name,
-				toS = back.s,
-				-- (on a loop the on-ramp may be past the lap line, where toS - fromS is meaningless)
-				forward = LaneMath.ahead(rightLane.path, out.s, back.s),
-			})
+			if out.district == back.district then
+				table.insert(shortcuts, {
+					exit = out.name,
+					fromS = out.s,
+					onRamp = back.name,
+					toS = back.s,
+					-- (on a loop the on-ramp may be past the lap line, where toS - fromS is meaningless)
+					forward = LaneMath.ahead(ring, out.s, back.s),
+					district = out.district,
+				})
+			end
 		end
 	end
 end
@@ -453,8 +482,8 @@ end
 -- as stopped); more than SideLaneSlack past it and they go back to it. It follows them onto the
 -- shoulder past the ramp's end and back into the jam: they're only let go once they're level with it.
 
--- Starts a side run for a driver at (road, s) along the jam.
-local function startRun(player: Player, road, s: number, now: number)
+-- Starts a side run for a driver at (road, s) along the jam, beside its lane `sideLane` (optional).
+local function startRun(player: Player, road, s: number, now: number, sideLane)
 	local left = lastMain[player]
 	local run
 	if left and left.lane.road == road and now - left.at <= SIDE_LINK_SECONDS then
@@ -465,6 +494,7 @@ local function startRun(player: Player, road, s: number, now: number)
 	else
 		run = { s = s, at = now } -- (not straight from the jam: from here)
 	end
+	run.lane = sideLane
 	sideRuns[player] = run
 	return run
 end
@@ -477,9 +507,11 @@ local function freeToPass(player: Player, run, now: number): boolean
 end
 
 -- Moves the run on to now and enforces it for a driver at (road, s) along the jam. `lenient`: only
--- keep counting (an exit's gate is up, so they may be heading through it). `paceLane`: the lane whose
--- traffic sets the pace (default the right lane; back in the jam, their own lane).
-local function checkRun(player: Player, run, road, s: number, now: number, lenient: boolean, track, paceLane)
+-- keep counting (an exit's gate is up, so they may be heading through it). `sideLane`: the jam lane
+-- nearest them (the ramp's side: lane 1 beside a left-hand ramp), remembered on the run; it sets the
+-- pace and is where they go back to. `paceLane`: the lane whose traffic sets the pace instead (back
+-- in the jam, their own lane).
+local function checkRun(player: Player, run, road, s: number, now: number, lenient: boolean, track, paceLane, sideLane)
 	-- run.s is kept as a real distance on the road (wrapped on a loop), so "past the allowance" is
 	-- always asked with the driver's distance brought next to it: across a loop's lap line the raw
 	-- numbers are a whole lap apart.
@@ -491,7 +523,12 @@ local function checkRun(player: Player, run, road, s: number, now: number, lenie
 		run.at = now
 		return
 	end
-	local lane = road.lanes[#road.lanes] -- the right lane: the one the ramps run beside
+	if sideLane and sideLane.road == road then
+		run.lane = sideLane
+	end
+	-- The lane the ramp runs beside: the one they were last seen next to, else the right lane (where
+	-- every ramp ran before left-hand ones).
+	local lane = if run.lane and run.lane.road == road then run.lane else road.lanes[#road.lanes]
 	run.s = LaneMath.wrap(path, run.s + TrafficService.trafficSpeedAt(paceLane or lane, s, SIDE_SPEED_RADIUS) * (now - run.at))
 	run.at = now
 	if not lenient and LaneMath.near(path, run.s, s) > run.s + CITY.SideLaneSlack then
@@ -502,12 +539,12 @@ end
 
 -- A driver without a pass on a ramp lane: their side run, if that lane runs beside the jam here.
 local function checkSideRun(player: Player, track, now: number, lenient: boolean)
-	local road, s = TrafficService.jamSpot(track)
+	local road, s, sideLane = TrafficService.jamSpot(track)
 	if not road then
 		return -- not beside the jam here (round a ramp's bend): the patrol's other rules apply
 	end
-	local run = sideRuns[player] or startRun(player, road, s, now)
-	checkRun(player, run, road, s, now, lenient, track)
+	local run = sideRuns[player] or startRun(player, road, s, now, sideLane)
+	checkRun(player, run, road, s, now, lenient, track, nil, sideLane)
 end
 
 local function patrol()
@@ -523,13 +560,13 @@ local function patrol()
 				-- still beside the jam, so still held to it. Gone from beside it (a RESET), the run ends.
 				if run then
 					local _, root = VehicleService.getVehicle(player)
-					local road, s = nil, nil
+					local road, s, sideLane = nil, nil, nil
 					if root then
-						road, s = TrafficService.jamSpotAt(root.Position)
+						road, s, sideLane = TrafficService.jamSpotAt(root.Position)
 					end
 					if road then
 						-- (With a pass from an open gate it only keeps counting: a jump at the gate isn't a skip.)
-						checkRun(player, run, road, s, now, passes[player] == true, nil)
+						checkRun(player, run, road, s, now, passes[player] == true, nil, nil, sideLane)
 					else
 						sideRuns[player] = nil
 					end
@@ -562,9 +599,9 @@ local function patrol()
 			elseif run and passes[player] and road.kind ~= "highway" then
 				-- Through an open gate, but their run stays until the ramp leaves the jam's side: swerving
 				-- back into the jam from the pass zone is still held to it.
-				local jamRoad, jamS = TrafficService.jamSpot(track)
+				local jamRoad, jamS, sideLane = TrafficService.jamSpot(track)
 				if jamRoad then
-					checkRun(player, run, jamRoad, jamS, now, true, track) -- keeps counting, never sends back
+					checkRun(player, run, jamRoad, jamS, now, true, track, nil, sideLane) -- keeps counting, never sends back
 				else
 					sideRuns[player] = nil
 				end

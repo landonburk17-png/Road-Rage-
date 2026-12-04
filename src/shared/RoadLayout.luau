@@ -13,7 +13,12 @@
 	through a tunnel to a dead end, about 6,350 studs), kept as the way back if the loop misbehaves.
 	Two exits lead into the downtown grid (traffic lights, sidewalks, buildings) and two on-ramps
 	lead back out. Every street is split at each crossing (one road per block side), so NPCs can turn
-	at every intersection. Maps.Winding and Maps.Straight are the older single-highway maps (their
+	at every intersection. Maps.City also has Uptown, a second, bigger grid (3x3 blocks) in the field
+	north of the westbound straight, tied to the loop by four ramps: the Uptown Fork at the tunnel
+	corner, an exit off the left side of the west straight, and an on-ramp onto each of those two
+	stretches (the north one merges into the LEFT lane). Its roads carry `district = "Uptown"` (a road
+	or block without one is downtown), so the builder, CityService, traffic and scenery keep the two
+	cities apart. CityDeadEnd's road runs through Uptown's site, so it has none. Maps.Winding and Maps.Straight are the older single-highway maps (their
 	pieces are in Layouts).
 
 	DemoMapBuilder turns a map into asphalt, barriers, bridges, tunnels and lane waypoints.
@@ -109,11 +114,16 @@ export type RoadSpec = {
 	loop: boolean?, -- a closed ring: the last point repeats the first (x, z, h), in the middle of a straight. Highways only; never with next.
 	nextLane: string?, -- "right" (merge into the rightmost lane) or "left"; default keeps the lane
 	signalGroup: string?, -- streets: which traffic light phase they follow ("NS" or "EW")
+	district: string?, -- ramps and streets: which city they belong to (Config.City.Districts); nil = "Downtown"
 }
+
+-- A city block for buildings: { x1, z1, x2, z2 } from the map origin, plus the district whose
+-- building heights it uses (nil = "Downtown"). A plain { x1, z1, x2, z2 } is still a Block.
+export type Block = { [number]: number, district: string? }
 
 export type Map = {
 	roads: { RoadSpec },
-	blocks: { { number } }?, -- city blocks for buildings: { x1, z1, x2, z2 } from the map origin
+	blocks: { Block }?, -- city blocks for buildings (see Block)
 	-- Street ends that lead somewhere specific: "<street>_<N|S|E|W>" (the direction that road
 	-- drives) = road name. Every other street end carries on, or turns onto a crossing street or an
 	-- on-ramp, by itself (RoadNetwork works it out).
@@ -219,6 +229,50 @@ end
 local AVENUES = { 0, 200, 400 } -- x
 local STREETS = { -600, -800, -1000 } -- z (south to north)
 
+-- Uptown: a 3x3-block grid in the farm field north of the westbound straight, built the same way.
+-- Its names start with "U" (UA1300-1, UE1200-3) so they never collide with downtown's.
+local UPTOWN_AVENUES = { -1500, -1300, -1100, -900 } -- x
+local UPTOWN_STREETS = { -800, -1000, -1200, -1400 } -- z (south to north)
+
+-- One segment per block side for a grid, appended to `roads`. Each segment becomes two one-lane
+-- roads, <name>_N/_S or <name>_E/_W (A0-1_N drives north up the first block of A0).
+local function addGrid(roads: { RoadSpec }, avenues: { number }, streets: { number }, prefix: string, district: string?)
+	for _, x in avenues do
+		for k = 1, #streets - 1 do
+			table.insert(roads, {
+				-- (math.abs: Uptown's avenues are at negative x, and "UA-1300-1" would break the
+				-- "<name>-<block>" pattern; the spec and every Next name say "UA1300-1".)
+				name = prefix .. "A" .. math.abs(x) .. "-" .. k,
+				kind = "street",
+				speedLimit = 35,
+				signalGroup = "NS",
+				district = district,
+				points = { { x = x, z = streets[k] }, { x = x, z = streets[k + 1] } },
+			})
+		end
+	end
+	for _, z in streets do
+		for k = 1, #avenues - 1 do
+			table.insert(roads, {
+				name = prefix .. "E" .. -z .. "-" .. k,
+				kind = "street",
+				speedLimit = 35,
+				signalGroup = "EW",
+				district = district,
+				points = { { x = avenues[k], z = z }, { x = avenues[k + 1], z = z } },
+			})
+		end
+	end
+end
+
+local function addBlocks(blocks: { Block }, avenues: { number }, streets: { number }, district: string?)
+	for i = 1, #avenues - 1 do
+		for j = 1, #streets - 1 do
+			table.insert(blocks, { avenues[i], streets[j + 1], avenues[i + 1], streets[j], district = district })
+		end
+	end
+end
+
 -- `deadEnd` = the old road, which ends north of the tunnel (Maps.CityDeadEnd). Otherwise the road
 -- is a closed loop.
 local function cityMap(deadEnd: boolean): Map
@@ -307,42 +361,80 @@ local function cityMap(deadEnd: boolean): Map
 		nextLane = "right",
 		points = { { x = 193, z = -600 }, { x = 193, z = -479 }, { x = 80, z = -479 } },
 	})
-	-- Streets and avenues, one segment per block side. Each segment becomes two one-lane roads,
-	-- <name>_N/_S or <name>_E/_W (A0-1_N drives north up the first block of A0).
-	for _, x in AVENUES do
-		for k = 1, #STREETS - 1 do
-			table.insert(roads, {
-				name = "A" .. x .. "-" .. k,
-				kind = "street",
-				speedLimit = 35,
-				signalGroup = "NS",
-				points = { { x = x, z = STREETS[k] }, { x = x, z = STREETS[k + 1] } },
-			})
-		end
-	end
-	for _, z in STREETS do
-		for k = 1, #AVENUES - 1 do
-			table.insert(roads, {
-				name = "E" .. -z .. "-" .. k,
-				kind = "street",
-				speedLimit = 35,
-				signalGroup = "EW",
-				points = { { x = AVENUES[k], z = z }, { x = AVENUES[k + 1], z = z } },
-			})
-		end
-	end
-	local blocks = {}
-	for i = 1, #AVENUES - 1 do
-		for j = 1, #STREETS - 1 do
-			table.insert(blocks, { AVENUES[i], STREETS[j + 1], AVENUES[i + 1], STREETS[j] })
-		end
+	-- Streets and avenues, one segment per block side.
+	addGrid(roads, AVENUES, STREETS, "", nil)
+	local blocks: { Block } = {}
+	addBlocks(blocks, AVENUES, STREETS, nil)
+	-- The middle avenue runs straight into both on-ramps, so downtown traffic drains back into the
+	-- jam (cars on E600 and E1000 can also turn onto them).
+	local streetNext: { [string]: string } = { ["A200-2_N"] = "On-ramp N", ["A200-1_S"] = "On-ramp S" }
+	if not deadEnd then
+		-- Uptown (the loop only: the dead-end road runs north through this field). Its ramps sit on
+		-- the shoulder with their lane centre 39 studs from the highway's centreline, like Exit 1.
+		-- Uptown Fork: where the westbound straight turns left into the tunnel, the fork carries
+		-- straight on along the right (north) shoulder, then turns north up avenue x -1300.
+		table.insert(roads, {
+			name = "Uptown Fork",
+			kind = "ramp",
+			lanes = 1,
+			speedLimit = 40,
+			district = "Uptown",
+			next = "UA1300-1_N",
+			points = { { x = -1050, z = 211 }, { x = -1293, z = 211, r = 100 }, { x = -1293, z = -800 } },
+		})
+		-- Uptown On-ramp W: down the avenue line x -900 and west onto the same shoulder, merging into
+		-- the right lane just before the fork starts. The highway is still coming down off bridge 1
+		-- there (about h 4 at the corner), so the ramp climbs to meet it.
+		table.insert(roads, {
+			name = "Uptown On-ramp W",
+			kind = "ramp",
+			lanes = 1,
+			speedLimit = 40,
+			district = "Uptown",
+			next = "Highway",
+			nextLane = "right",
+			points = { { x = -907, z = -800, h = 0 }, { x = -907, z = 211, h = 4, r = 60 }, { x = -1045, z = 211, h = 0 } },
+		})
+		-- Uptown Exit E: off the LEFT (west) shoulder of the northbound x -160 straight, straight on
+		-- north while the highway turns east, then west across the river's north end.
+		table.insert(roads, {
+			name = "Uptown Exit E",
+			kind = "ramp",
+			lanes = 1,
+			speedLimit = 40,
+			district = "Uptown",
+			next = "UE1200-3_W",
+			points = { { x = -199, z = -850 }, { x = -199, z = -1207, r = 100 }, { x = -900, z = -1207 } },
+		})
+		-- Uptown On-ramp N: north out of the grid, east past the river, then down onto the eastbound
+		-- north side from its north (left) shoulder, merging into the LEFT lane.
+		table.insert(roads, {
+			name = "Uptown On-ramp N",
+			kind = "ramp",
+			lanes = 1,
+			speedLimit = 40,
+			district = "Uptown",
+			next = "Highway",
+			nextLane = "left",
+			points = {
+				{ x = -893, z = -1400 },
+				{ x = -893, z = -1500, r = 60 },
+				{ x = -100, z = -1500, r = 100 },
+				{ x = 50, z = -1199, r = 100 },
+				{ x = 300, z = -1199 },
+			},
+		})
+		addGrid(roads, UPTOWN_AVENUES, UPTOWN_STREETS, "U", "Uptown")
+		-- After downtown's blocks, so downtown's skyline keeps its seed sequence.
+		addBlocks(blocks, UPTOWN_AVENUES, UPTOWN_STREETS, "Uptown")
+		-- The east avenue drains into both on-ramps.
+		streetNext["UA900-1_S"] = "Uptown On-ramp W"
+		streetNext["UA900-3_N"] = "Uptown On-ramp N"
 	end
 	return {
 		roads = roads,
 		blocks = blocks,
-		-- The middle avenue runs straight into both on-ramps, so downtown traffic drains back into the
-		-- jam (cars on E600 and E1000 can also turn onto them).
-		streetNext = { ["A200-2_N"] = "On-ramp N", ["A200-1_S"] = "On-ramp S" },
+		streetNext = streetNext,
 	}
 end
 

@@ -107,7 +107,23 @@ Config.City = {
 		PlayerClear = 45, -- ...or with a player this close to the door
 		ArmSeconds = 4, -- how long the boom arm stays up (ParkadeController)
 	},
+
+	-- The cities the ramps and streets belong to (RoadLayout's `district`, the road attribute
+	-- District; a road or block without one is "Downtown"). Each district has its own NPC budget (on
+	-- top of the jam's; its roads only get traffic while a driver is near one of THEM), its EXIT sign
+	-- text and its skyline. Downtown's MaxCars / BuildingHeight are set to City.MaxCars /
+	-- City.BuildingHeight just below this table, so code and maps that read those keep working.
+	Districts = {
+		Downtown = { Sign = "DOWNTOWN", MaxCars = 30, BuildingHeight = { 30, 150 } },
+		-- The second city north of the westbound straight (Maps.City only): lower, a little quieter.
+		Uptown = { Sign = "UPTOWN", MaxCars = 24, BuildingHeight = { 24, 90 } },
+	} :: { [string]: { Sign: string, MaxCars: number, BuildingHeight: { number } } },
 }
+
+-- Downtown's district numbers are City.MaxCars and City.BuildingHeight themselves (one place to
+-- change them; the literal values above are only placeholders so the table has its full shape).
+Config.City.Districts.Downtown.MaxCars = Config.City.MaxCars
+Config.City.Districts.Downtown.BuildingHeight = Config.City.BuildingHeight
 
 Config.World = {
 	-- The living world around the jam (WorldService + WorldBuilder on the server, WorldController and

@@ -17,10 +17,15 @@
 
 	It writes what a hand-built map has (see README > Map setup):
 	  Workspace.RoadRage.Roads.<Road>.Lane1..LaneN   waypoint folders, plus road attributes:
-	      Kind (Highway / Ramp / Street), Main, Loop, Next, NextLane, Signals, Gate, Features, SpeedLimit
+	      Kind (Highway / Ramp / Street), Main, Loop, Next, NextLane, Signals, Gate, Features, SpeedLimit,
+	      District (ramps and streets: the RoadSpec's district, "Downtown" when it has none)
 	  Workspace.RoadRage.CitySignals                  traffic-light heads (CityService runs them)
 	  Workspace.RoadRage.ExitGates                    boom gates on the exits (CityService)
 	A two-way street becomes two one-lane roads, <street>_N and <street>_S (or _E and _W).
+
+	A ramp may leave or join the main road on either side (Uptown's ramps use its left shoulder): the
+	gate goes where the edge that touched the main road has a barrier again, and the EXIT sign stands
+	on the side the ramp leaves from, naming the ramp's district (Config.City.Districts[...].Sign).
 
 	Every lane of a road gets a waypoint at the same centreline samples, so RoadNetwork can give the
 	lanes one shared distance axis. Straight runs merge into single long parts to keep the part
@@ -57,6 +62,14 @@ local COLLINEAR = 0.99999 -- direction dot product above which neighbouring chun
 local MAX_PART = 2000 -- Roblox parts are at most 2048 studs long
 local SAME_LEVEL = 6 -- studs: roads closer than this in height meet (junction) rather than stack
 local CELL = 64 -- spatial index cell size
+local DEFAULT_DISTRICT = "Downtown" -- a ramp, street or block whose RoadSpec has no district
+
+-- A district's Config entry, or nil when Config doesn't list it (a hand-made name): callers fall
+-- back to the plain City numbers, so an unknown district still builds like downtown.
+local function districtConfig(name: string?)
+	local districts = CITY.Districts
+	return districts and districts[name or DEFAULT_DISTRICT]
+end
 
 -- The rivers of the map being built: { part, axis (unit, along the water), origin, low, high
 -- (the part's ends along axis, from origin), width }. A road that crosses the same channel twice
@@ -569,29 +582,38 @@ local function buildHighway(parent: Instance, cells, built, groundY: number)
 end
 
 -- Returns where an exit's gate goes: just past the point where the ramp has left the highway
--- (its left side has a barrier again), so nobody can drive around it.
-local function buildRamp(parent: Instance, cells, built): number
+-- (the edge that ran along it has a barrier again), so nobody can drive around it; and that edge's
+-- side (-1 left, 1 right). A ramp on the highway's right shoulder touches it with its left edge, one
+-- on the left shoulder with its right edge, so the side is whichever edge ran into another road for
+-- more of the ramp's first 70% (the end may be an intersection on either side). A tie keeps the
+-- left edge, which is what every ramp used before ramps could be on the left.
+local function buildRamp(parent: Instance, cells, built): (number, number)
 	local samples = built.samples
 	strip(parent, samples, { name = "Asphalt", width = built.asphaltHalf * 2, thickness = 1, color = ASPHALT, material = Enum.Material.Asphalt })
 	local blocked = barriers(parent, cells, built)
 	edgeLines(parent, cells, built)
 	local length = samples[#samples].s
-	local lastJoined = 0
+	local lastJoined = { [-1] = 0, [1] = 0 }
+	local count = { [-1] = 0, [1] = 0 }
 	for i, sample in samples do
 		if sample.s > length * 0.7 then
 			break
 		end
-		if blocked[-1][i] then
-			lastJoined = sample.s
+		for _, side in { -1, 1 } do
+			if blocked[side][i] then
+				lastJoined[side] = sample.s
+				count[side] += 1
+			end
 		end
 	end
-	return math.clamp(lastJoined + 14, 20, math.max(20, length - 45))
+	local side = if count[1] > count[-1] then 1 else -1
+	return math.clamp(lastJoined[side] + 14, 20, math.max(20, length - 45)), side
 end
 
 -- Where a ramp starts (an exit) or ends (an on-ramp) on the highway's shoulder, the highway's
 -- barrier has a gap and the ramp's own barrier only starts at its edge: a nose wall joins the two,
 -- so nobody can slip off the end of the ramp onto the grass and drive into downtown that way.
-local function noseWalls(parent: Instance, builts, ramp)
+local function noseWalls(parent: Instance, cells, builts, ramp)
 	for _, atStart in { true, false } do
 		local endSample = if atStart then ramp.samples[1] else ramp.samples[#ramp.samples]
 		for _, highway in builts do
@@ -613,7 +635,24 @@ local function noseWalls(parent: Instance, builts, ramp)
 					local frame = frameAt(highway.samples, nearest.s + (if atStart then -30 else 30), if highway.loop then highway.length else nil)
 					local b = frame.Position + frame.RightVector * side * (highway.asphaltHalf + 1)
 					local flat = Vector3.new(b.X - a.X, 0, b.Z - a.Z)
-					if flat.Magnitude > 1 then
+					-- Two ramps can meet end to end on one shoulder (Uptown On-ramp W ends where the
+					-- Uptown Fork starts): there the wall would cut across the other ramp, which has
+					-- its own barriers, so leave it out.
+					local acrossRamp = false
+					for k = 1, 9 do
+						local point = a:Lerp(b, k / 10)
+						for _, entry in cells[cellKey(point.X, point.Z)] or {} do
+							local other = entry.built
+							if other ~= ramp and other.kind == "ramp" then
+								local p1, p2 = other.samples[entry.i].position, other.samples[entry.i + 1].position
+								local d, t = flatDistance(point, p1, p2)
+								if d < other.asphaltHalf and math.abs(point.Y - (p1.Y + (p2.Y - p1.Y) * t)) < SAME_LEVEL then
+									acrossRamp = true
+								end
+							end
+						end
+					end
+					if flat.Magnitude > 1 and not acrossRamp then
 						local length = flat.Magnitude + 2
 						local middle = (a + b) / 2
 						local facing = CFrame.lookAt(middle, middle + flat)
@@ -735,34 +774,57 @@ end
 -- Boom gate across an exit ramp. CityService swings the arm up when the exit opens. The arm is only
 -- the picture: an invisible Block across the whole ramp is what stops cars (a car's only collider
 -- can be a low, flat chassis that would slide right under an arm).
-local function buildGate(folder: Instance, built, gateS: number)
+-- `outer` is the side away from the highway (1 = right, for a ramp on its right shoulder), where the
+-- post and board stand.
+local function buildGate(folder: Instance, built, gateS: number, outer: number)
 	local frame = frameAt(built.samples, gateS)
 	local half = built.asphaltHalf
 	local model = Instance.new("Model")
 	model.Name = built.name .. " Gate"
 	model:SetAttribute("Road", built.name)
-	part(model, "Post", Vector3.new(1.6, 4.6, 1.6), frame * CFrame.new(half + 2, 2.3, 0), WHITE, Enum.Material.Metal)
+	part(model, "Post", Vector3.new(1.6, 4.6, 1.6), frame * CFrame.new(outer * (half + 2), 2.3, 0), WHITE, Enum.Material.Metal)
 	local armLength = half * 2 + 3
-	local arm = part(model, "Arm", Vector3.new(armLength, 0.8, 0.8), frame * CFrame.new(half + 2 - armLength / 2, 3.4, 0), Color3.fromRGB(220, 40, 40))
+	local arm = part(model, "Arm", Vector3.new(armLength, 0.8, 0.8), frame * CFrame.new(outer * (half + 2 - armLength / 2), 3.4, 0), Color3.fromRGB(220, 40, 40))
 	decor(arm)
 	local block = part(model, "Block", Vector3.new(half * 2 + 2, 8, 1), frame * CFrame.new(0, 4, 0), WHITE)
 	block.Transparency = 1
 	block.CanQuery = false
 	block.CanTouch = false
-	local board = part(model, "Board", Vector3.new(7, 3, 0.4), frame * CFrame.new(half + 2, 7, 0), Color3.fromRGB(150, 25, 25))
+	local board = part(model, "Board", Vector3.new(7, 3, 0.4), frame * CFrame.new(outer * (half + 2), 7, 0), Color3.fromRGB(150, 25, 25))
 	decor(board)
 	sign(board, Enum.NormalId.Back, "⛔ CLOSED")
 	model.Parent = folder
 end
 
--- A green exit sign beside the highway, ahead of where the exit peels off.
-local function exitSign(parent: Instance, highway, s: number, text: string)
-	-- An open road keeps the sign off its very start; on a loop "before s = 0" is the end of the lap.
-	local at = if highway.loop then s % highway.length else math.max(20, s)
-	local frame = frameAt(highway.samples, at)
-	local x = highway.asphaltHalf + 6
-	part(parent, "SignPost", Vector3.new(1, 14, 1), frame * CFrame.new(x - 5, 7, 0), STEEL, Enum.Material.Metal)
-	part(parent, "SignPost", Vector3.new(1, 14, 1), frame * CFrame.new(x + 5, 7, 0), STEEL, Enum.Material.Metal)
+-- A green exit sign beside the highway, ahead of where the exit peels off, on `side` (1 = right,
+-- -1 = left: the side the exit leaves from). `s` is where it would like to stand; if another road
+-- is there (Uptown On-ramp W comes in on the same shoulder just before the Uptown Fork), it moves
+-- further back, or a little closer, to the first clear spot. On raised road the posts reach down to
+-- the ground instead of hanging in the air.
+local function exitSign(parent: Instance, cells, highway, s: number, side: number, text: string, groundY: number)
+	local x = side * (highway.asphaltHalf + 6)
+	local frame
+	for _, shift in { 0, -40, 40, -80, -120, -160 } do
+		-- An open road keeps the sign off its very start; on a loop "before s = 0" is the end of the lap.
+		local at = if highway.loop then (s + shift) % highway.length else math.max(20, s + shift)
+		local candidate = frameAt(highway.samples, at)
+		local clear = true
+		for _, dx in { -5, 0, 5 } do
+			local point = candidate * CFrame.new(x + dx, 0, 0)
+			if onOtherRoad(cells, highway, point.Position, 3) then
+				clear = false
+			end
+		end
+		frame = frame or candidate -- nowhere clear: where it always stood
+		if clear then
+			frame = candidate
+			break
+		end
+	end
+	local raised = math.max(0, frame.Position.Y - groundY)
+	local postHeight = 14 + raised
+	part(parent, "SignPost", Vector3.new(1, postHeight, 1), frame * CFrame.new(x - 5, 14 - postHeight / 2, 0), STEEL, Enum.Material.Metal)
+	part(parent, "SignPost", Vector3.new(1, postHeight, 1), frame * CFrame.new(x + 5, 14 - postHeight / 2, 0), STEEL, Enum.Material.Metal)
 	local board = part(parent, "ExitSign", Vector3.new(14, 5, 0.6), frame * CFrame.new(x, 13, 0), SIGN_GREEN)
 	board.CanCollide = false
 	sign(board, Enum.NormalId.Back, text)
@@ -783,6 +845,12 @@ local function buildDowntown(parent: Instance, cells, blocks, place: (Vector3) -
 	local margin = LANE_WIDTH + CITY.SidewalkWidth + 4 -- street half width + sidewalk + a gap
 	local billboard = 0
 	for _, block in blocks do
+		-- Each block's district sets its skyline. Downtown (or a block with no district) reads
+		-- City.BuildingHeight, so downtown's draws from rng are the same as ever; Uptown's blocks come
+		-- after downtown's in the list, so they only continue the sequence.
+		local districtName = block.district or DEFAULT_DISTRICT
+		local district = districtConfig(districtName)
+		local heights = if district and districtName ~= DEFAULT_DISTRICT then district.BuildingHeight else CITY.BuildingHeight
 		local x1, z1, x2, z2 = block[1] + margin, block[2] + margin, block[3] - margin, block[4] - margin
 		local lotW, lotD = (x2 - x1) / 2, (z2 - z1) / 2
 		for lx = 0, 1 do
@@ -804,10 +872,13 @@ local function buildDowntown(parent: Instance, cells, blocks, place: (Vector3) -
 					else
 						local w = (lotW - 6) * rng:NextNumber(0.75, 1)
 						local d = (lotD - 6) * rng:NextNumber(0.75, 1)
-						local h = rng:NextNumber(CITY.BuildingHeight[1], CITY.BuildingHeight[2])
+						local h = rng:NextNumber(heights[1], heights[2])
 						local color = BUILDING_COLORS[rng:NextInteger(1, #BUILDING_COLORS)]
 						local material = if rng:NextNumber() < 0.35 then Enum.Material.Glass else Enum.Material.Concrete
 						local body = part(parent, "Building", Vector3.new(w, h, d), CFrame.new(centre + Vector3.new(0, h / 2, 0)) * rotation, color, material)
+						-- On the tower itself: scenery code reads DemoScenery's direct children by name
+						-- (window lights, wet roads), so the parts can't move into per-district models.
+						body:SetAttribute("District", districtName)
 						if material == Enum.Material.Glass then
 							body.Reflectance = 0.15
 						end
@@ -1059,6 +1130,7 @@ function DemoMapBuilder.buildIfMissing(): boolean
 	-- 2) Geometry.
 	local mainBuilt = nil
 	local gateAt = {}
+	local touchSideOf = {} -- ramp built -> which of its edges ran along the highway (-1 left, 1 right)
 	for _, built in builts do
 		if built.kind == "highway" then
 			buildHighway(scenery, cells, built, groundY)
@@ -1066,8 +1138,10 @@ function DemoMapBuilder.buildIfMissing(): boolean
 				mainBuilt = built
 			end
 		elseif built.kind == "ramp" then
-			gateAt[built] = buildRamp(scenery, cells, built)
-			noseWalls(scenery, builts, built)
+			local gateS, touchSide = buildRamp(scenery, cells, built)
+			gateAt[built] = gateS
+			touchSideOf[built] = touchSide
+			noseWalls(scenery, cells, builts, built)
 		else
 			buildStreet(scenery, cells, built)
 		end
@@ -1141,6 +1215,7 @@ function DemoMapBuilder.buildIfMissing(): boolean
 				local road = newRoad(roadsFolder, twin.name, "Street", spec.speedLimit)
 				road:SetAttribute("Features", string.format("city:0-%d", math.ceil(built.length)))
 				road:SetAttribute("Signals", signalString(twin.signals))
+				road:SetAttribute("District", spec.district or DEFAULT_DISTRICT)
 				if streetNext[twin.name] then
 					road:SetAttribute("Next", streetNext[twin.name])
 				end
@@ -1152,6 +1227,7 @@ function DemoMapBuilder.buildIfMissing(): boolean
 			if built.kind == "ramp" then
 				road:SetAttribute("Features", string.format("city:0-%d", math.ceil(built.length)))
 				road:SetAttribute("Signals", signalString(built.signals))
+				road:SetAttribute("District", spec.district or DEFAULT_DISTRICT)
 				local isExit = false
 				for _, street in streets do
 					local nextName = spec.next or ""
@@ -1162,19 +1238,23 @@ function DemoMapBuilder.buildIfMissing(): boolean
 				if isExit and CITY.ExitsGated then
 					local gateS = gateAt[built]
 					road:SetAttribute("Gate", gateS)
-					buildGate(gatesFolder, built, gateS)
+					buildGate(gatesFolder, built, gateS, -(touchSideOf[built] or -1))
 				end
 				if isExit then
 					-- Where the exit leaves the main road: an EXIT sign 140 studs before it.
 					local first = built.samples[1].position
-					local bestS, bestD = 0, math.huge
+					local bestS, bestD, best = 0, math.huge, nil
 					for _, sample in mainBuilt.samples do
 						local d = (sample.position - first).Magnitude
 						if d < bestD then
-							bestS, bestD = sample.s, d
+							bestS, bestD, best = sample.s, d, sample
 						end
 					end
-					exitSign(scenery, mainBuilt, bestS - 140, string.upper(built.name) .. " • DOWNTOWN")
+					-- The sign stands on the side the ramp leaves from (right for downtown's exits).
+					local side = if best and (first - best.position):Dot(best.right) < 0 then -1 else 1
+					local district = districtConfig(spec.district)
+					local signText = if district then district.Sign else string.upper(spec.district or DEFAULT_DISTRICT)
+					exitSign(scenery, cells, mainBuilt, bestS - 140, side, string.upper(built.name) .. " • " .. signText, groundY)
 				end
 			else
 				road:SetAttribute("Features", featureString(built.samples))

@@ -9,7 +9,8 @@
 	  - Commuter trains run along the rail line WorldBuilder laid beside the jam (TrainPath), and
 	    blow the horn if Config.Sounds.TrainHorn is set. They're faster than you. That's the joke.
 	  - Boats go up and down the river (RiverA / RiverB).
-	  - People walk the downtown sidewalks while you're near downtown (Sidewalks).
+	  - People walk the city sidewalks while you're near downtown or uptown (Sidewalks; the boxes
+	    DowntownMin/Max and UptownMin/Max).
 
 	Only runs while the camera is over the map (MapMin / MapMax), so the party lobby stays quiet.
 	Phones and low graphics settings get about half as much.
@@ -589,7 +590,14 @@ local function runPedestrians(count: number)
 	if #segments == 0 then
 		return
 	end
-	local downMin, downMax = data and data:GetAttribute("DowntownMin"), data and data:GetAttribute("DowntownMax")
+	-- Every city's box (Sidewalks holds both cities' walks, so the crowd is spread over both).
+	local boxes = {}
+	for _, prefix in { "Downtown", "Uptown" } do
+		local minV, maxV = data and data:GetAttribute(prefix .. "Min"), data and data:GetAttribute(prefix .. "Max")
+		if typeof(minV) == "Vector3" and typeof(maxV) == "Vector3" then
+			table.insert(boxes, { minV, maxV })
+		end
+	end
 	local people = {}
 	local crowd = newModel("Pedestrians")
 	for _ = 1, count do
@@ -620,10 +628,16 @@ local function runPedestrians(count: number)
 		if frame % 2 == 1 then
 			return
 		end
-		-- Only while the camera is near downtown.
+		-- Only while the camera is near a city.
 		local origin = camera.CFrame.Position
-		local near = typeof(downMin) == "Vector3" and typeof(downMax) == "Vector3"
-			and origin.X > downMin.X - 350 and origin.X < downMax.X + 350 and origin.Z > downMin.Z - 350 and origin.Z < downMax.Z + 350
+		local near = false
+		for _, box in boxes do
+			local downMin, downMax = box[1], box[2]
+			if origin.X > downMin.X - 350 and origin.X < downMax.X + 350 and origin.Z > downMin.Z - 350 and origin.Z < downMax.Z + 350 then
+				near = true
+				break
+			end
+		end
 		if not near then
 			if crowd.Parent then
 				crowd.Parent = nil
