@@ -213,8 +213,10 @@ local lastCash = 0 -- the host's cash balance from the last state, for the crate
 local EARNED = { [CRATES.Playtime.Tier] = true }
 for _, tierId in CC.Streak.Crates do EARNED[tierId] = true end
 for _, period in CC.Challenges do
-	for _, challenge in period.Pool do
-		if challenge.crate then EARNED[challenge.crate] = true end
+	for _, list in { period.Pool, period.Fixed or {} } do
+		for _, challenge in list do
+			if challenge.crate then EARNED[challenge.crate] = true end
+		end
 	end
 end
 local function cashText(amount)
@@ -596,7 +598,7 @@ local function newCratesPage(panel, top, request, showOdds)
 			local idle = state.idle == true
 			local left = num(nextCrate.seconds, 0) - (num(state.seconds, 0) + (if idle then 0 else os.clock() - received))
 			if cap > 0 and today >= cap then
-				nextLine.Text = "Daily free crates done. More from challenges."
+				nextLine.Text = "Today's free crate is done. More from challenges and the daily rewards."
 			elseif idle and left > 0 then
 				nextLine.Text = string.format("⏸ Next free crate in %s: paused while you're idle. Drive, honk or chat to resume", timeLabel(left))
 			elseif left > 0 then
@@ -637,6 +639,46 @@ local function newChallengesPage(panel, top)
 		group("daily", "DAILY", "dayEnds", C.Warning, 0),
 		group("weekly", "WEEKLY", "weekEnds", C.Good, 1000),
 	}
+
+	-- The daily reward calendar (Config.Collection.Streak): seven days of rewards, cash every day and
+	-- a free crate on some. The first join of each UTC day claims that day's reward (the server pays
+	-- it); this strip only shows where you are in the week.
+	local calendarHeader = label(frame, 0, 0, ROW_W, 24, 13, C.Rage)
+	calendarHeader.LayoutOrder = -2
+	calendarHeader.Text = "DAILY REWARDS"
+	local strip = UI.new("Frame", { Size = UDim2.fromOffset(ROW_W, 54), BackgroundTransparency = 1, LayoutOrder = -1, Parent = frame })
+	local TILE_W = math.floor((ROW_W - 6 * 6) / 7)
+	local tiles = {}
+	for d = 1, 7 do
+		local tile = UI.new("Frame", { Position = UDim2.fromOffset((d - 1) * (TILE_W + 6), 0), Size = UDim2.fromOffset(TILE_W, 54),
+			BackgroundColor3 = C.Panel, BorderSizePixel = 0, Parent = strip }, { UI.corner(8) })
+		local stroke = UI.stroke(C.PanelLight, 2)
+		stroke.Parent = tile
+		local dayLabel = centered(label(tile, 0, 3, TILE_W, 14, 10, C.Muted, UI.BodyFont))
+		dayLabel.Text = "DAY " .. d
+		local crate = CC.Streak.Crates[d]
+		local tier = crate and TIERS[crate]
+		local cash = CC.Streak.Cash[d]
+		local reward = centered(fit(label(tile, 2, 18, TILE_W - 4, 18, 12, if tier then tier.color else C.Cash), 12))
+		reward.Text = if tier then "📦 " .. string.upper((string.gsub(tier.label, " Crate", ""))) elseif cash then money(cash) else ""
+		local extra = centered(fit(label(tile, 2, 36, TILE_W - 4, 14, 10, C.Cash, UI.BodyFont), 10))
+		extra.Text = if tier and cash then "+ " .. money(cash) else ""
+		tiles[d] = { tile = tile, stroke = stroke, day = dayLabel }
+	end
+	local function paintCalendar(state)
+		local streak = math.max(0, math.floor(num(state and state.streak, 0)))
+		local today = if streak > 0 then (streak - 1) % 7 + 1 else 0
+		calendarHeader.Text = if streak > 0
+			then string.format("DAILY REWARDS   ·   🔥 %d-day streak   ·   come back tomorrow for day %d", streak, today % 7 + 1)
+			else "DAILY REWARDS   ·   join every day to climb the week"
+		for d, t in tiles do
+			local claimed, isToday = d <= today, d == today
+			t.tile.BackgroundColor3 = if isToday then UI.darken(C.Cash, 0.55) elseif claimed then C.PanelLight else C.Panel
+			t.stroke.Color = if isToday then C.Cash else C.PanelLight
+			t.day.Text = if isToday then "TODAY ✅" elseif claimed then "DAY " .. d .. " ✅" else "DAY " .. d
+			t.day.TextColor3 = if isToday then C.Text else C.Muted
+		end
+	end
 
 	local function newRow(g, position)
 		local box = UI.new("Frame", { Size = UDim2.fromOffset(ROW_W, 42), BackgroundColor3 = C.Panel, BorderSizePixel = 0,
@@ -702,6 +744,7 @@ local function newChallengesPage(panel, top)
 	end
 
 	function page.refresh(state)
+		paintCalendar(state)
 		local challenges = state and state.challenges
 		local open = 0
 		for _, g in groups do

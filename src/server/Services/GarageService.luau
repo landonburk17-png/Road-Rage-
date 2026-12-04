@@ -192,6 +192,13 @@ local function activeChallenges()
 	if day ~= challengeDay then
 		challengeDay = day
 		dailyChallenges = Ledger.challenges(CC.Challenges.Daily.Pool, CC.Challenges.Daily.Count, day)
+		-- The fixed dailies (the hour of play crate) come first, every day.
+		local fixed = CC.Challenges.Daily.Fixed
+		if type(fixed) == "table" then
+			local list = table.clone(fixed)
+			for _, challenge in dailyChallenges do table.insert(list, challenge) end
+			dailyChallenges = list
+		end
 		weeklyChallenges = Ledger.challenges(CC.Challenges.Weekly.Pool, CC.Challenges.Weekly.Count, Ledger.week(day))
 	end
 	return dailyChallenges, weeklyChallenges
@@ -680,11 +687,23 @@ function Garage.snapshot(player)
 		end
 		-- nil while Roblox hasn't answered yet: the book then says it is still checking.
 		snapshot.paidCrates = if s.policyKnown then s.paidOk == true else nil
-		snapshot.nextCrate = {
-			seconds = CR.Playtime.First + s.playCrates * CR.Playtime.Every, -- total playtime at the next one
-			today = if s.crateDay == day then s.crateDayCount else 0,
-			cap = CR.Playtime.DailyCap,
-		}
+		-- The next free crate for playing: a new player's first one (Playtime.First), then the daily
+		-- "Play for 1 hour" crate, measured from today's starting playtime. `seconds` is always the
+		-- total playtime at which it lands, so the book's countdown needs no change.
+		local hour = CC.Challenges.Daily.Fixed and CC.Challenges.Daily.Fixed[1]
+		if s.playCrates == 0 or not hour or s.challenges.day ~= day then
+			snapshot.nextCrate = {
+				seconds = CR.Playtime.First + s.playCrates * CR.Playtime.Every, -- total playtime at the next one
+				today = if s.crateDay == day then s.crateDayCount else 0,
+				cap = CR.Playtime.DailyCap,
+			}
+		else
+			snapshot.nextCrate = {
+				seconds = (s.challenges.dayBase.seconds or 0) + hour.goal * 60,
+				today = if s.challengePaid["d" .. day .. ":" .. hour.id] then 1 else 0,
+				cap = 1,
+			}
+		end
 		local now = lifetime(s)
 		local daily, weekly = activeChallenges()
 		snapshot.challenges = {
@@ -866,8 +885,10 @@ end
 local EARNED_TIERS = { [CR.Playtime.Tier] = true }
 for _, tierId in CC.Streak.Crates do EARNED_TIERS[tierId] = true end
 for _, period in CC.Challenges do
-	for _, challenge in period.Pool do
-		if challenge.crate then EARNED_TIERS[challenge.crate] = true end
+	for _, list in { period.Pool, period.Fixed or {} } do
+		for _, challenge in list do
+			if challenge.crate then EARNED_TIERS[challenge.crate] = true end
+		end
 	end
 end
 
