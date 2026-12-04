@@ -1023,6 +1023,20 @@ Config.Phone = {
 	PostRetrySeconds = 4, -- POST becomes tappable again if the server hasn't answered by then
 	DeleteConfirmSeconds = 3, -- the second tap on 🗑️ Delete must come within this
 	StillsPerFrame = 1, -- ViewportFrame stills built per frame (each is a few hundred parts)
+
+	-- Looks: how each post is drawn (PhoneCatalog.Shots / Filters / Sets / Formats, picked by
+	-- PhoneService.pickLook and stored in post.look, so every phone draws the same picture).
+	LookMemory = 3, -- the last few published looks: a non-photo format used in them isn't picked again
+	CardTextMax = 100, -- characters: honker and quote cards only take captions this short
+	TeleFiller = 8, -- extra background cars in a telephoto shot (the "wall of brake lights")
+	DroneFiller = 30, -- extra 2-part cars in a drone shot's grid of traffic
+	MinStickerPx = 16, -- pixels: the smallest an emoji sticker draws (plus 5% of the still's height)
+	FineDetailMinWidth = 120, -- pixels: narrower stills skip scanlines, grain and small HUD text
+	TickerSeconds = 9, -- seconds for the news format's ticker to cross the picture once
+	-- Compact feed on phones: the still is full width and the caption sits on a shade over its bottom.
+	CompactStillRatio = 0.62, -- still height / width
+	CompactShade = 0.32, -- fraction of the still's height the caption shade covers (stickers keep out)
+	CompactCaptionSize = 11, -- text size of the caption on the shade
 }
 
 Config.Cyclists = {

@@ -25,6 +25,16 @@
 	writes the caption from PhoneCatalog and stages the still itself, so the Feed carries no
 	player-written text and needs no chat permission.
 
+	How a post looks (post.look = { f, s, t, c, w }: format, camera shot, filter, scenery set,
+	weather). The server picks it once (pickLook) and every phone draws the same picture from it
+	(PhoneCatalog.resolveLook checks it there). Formats come from PhoneCatalog.Looks[kind] (plus an
+	NPC account's signature look on its own posts), minus any whose content is missing; the shot
+	from the post's stage; the filter from the kind (night vision only at night or under a UFO, none
+	on shots that bring their own HUD); the set from where the author's car is (RoadNetwork's
+	features and road kinds, read only); the weather as it is right now, stamped because the
+	attribute is live. A short global memory (recentLooks) keeps the next few posts from looking
+	alike. A draft keeps the look and the time it was made, so the post matches its preview.
+
 	Server rules
 	  - Every PhoneAction is type-checked (typeof, NaN, whole numbers, known ids) and rate-limited
 	    (RateLimiter + per-action cooldowns). Drafts are the server's: a client can only post a draft
@@ -42,7 +52,8 @@
 	  - A player named in a post stays out of other players' posts for Config.Phone.TagGap.
 	  - When a player leaves, their posts go with them and they become "someone" in the rest.
 	  - Players in the party lobby get no drafts. Nothing here changes driving.
-	  - Every emoji in PhoneCatalog is checked against Emoji 12.0 at startup (PhoneCatalog.check).
+	  - Every string in PhoneCatalog is checked at startup (PhoneCatalog.check): emoji newer than
+	    Emoji 12.0, symbols Roblox fonts can't draw, and player names in picture text.
 ]]
 
 local HttpService = game:GetService("HttpService")
@@ -58,9 +69,11 @@ local RateLimiter = require(script.Parent.Parent:WaitForChild("Util"):WaitForChi
 local JamService = require(script.Parent:WaitForChild("JamService"))
 local LobbyService = require(script.Parent:WaitForChild("LobbyService"))
 local RageService = require(script.Parent:WaitForChild("RageService"))
+local RoadNetwork = require(script.Parent:WaitForChild("RoadNetwork")) -- read only: featureAt, for the scenery set
 local SabotageService = require(script.Parent:WaitForChild("SabotageService"))
 local TrafficService = require(script.Parent:WaitForChild("TrafficService"))
 local VehicleService = require(script.Parent:WaitForChild("VehicleService"))
+local WorldClock = require(Shared:WaitForChild("WorldClock"))
 
 local PC = Config.Phone
 
@@ -71,7 +84,7 @@ local posts = {} -- oldest first; see newPost for the fields
 local postsById = {} -- [id] = post
 local nextPostId = 0
 local nextDraftId = 0
-local drafts = {} -- [Player] = { id, kind, actors, roles, cap, tags, x, seed, expires }
+local drafts = {} -- [Player] = { id, at, kind, actors, roles, cap, tags, x, seed, look, expires }
 local draftAt = {} -- [Player] = os.clock() of the last draft offered
 local kindAt = {} -- [Player] = { [kind] = os.clock() }
 local postAt = {} -- [Player] = os.clock() of their last post
@@ -81,6 +94,7 @@ local mentionAt = {} -- [UserId] = os.clock() an NPC post last named them
 local tagAt = {} -- [UserId] = os.clock() a player's post last named them (Config.Phone.TagGap)
 local dirty = {} -- [post] = true: reaction counts waiting to go out (flushReactions)
 local recentCaptions = {} -- [kind .. "/" .. key] = { caption indexes used lately } (no quick repeats)
+local recentLooks = {} -- the looks of the last Config.Phone.LookMemory published posts, oldest first
 local seenEvents = {} -- [roadside event id] = true...
 local seenOrder = {} -- ...oldest first, so the set stays small
 
@@ -92,6 +106,7 @@ local PhoneEvent = nil -- RemoteEvent, set in start()
 local ACTIONS = { sync = true, post = true, dismiss = true, react = true, untag = true, delete = true, blocks = true }
 local MAX_BLOCKS = 100 -- UserIds in one "blocks" report (only players in this server count anyway)
 local SEEN_EVENTS_KEPT = 32
+local LOOK_TRIES = 8 -- re-rolls before a look part that repeats a recent post is accepted anyway
 local Text = PhoneCatalog.Text
 
 --------------------------------------------------------------------------------------------------
@@ -209,6 +224,143 @@ local function pickTags(kind: string): { number }
 end
 
 --------------------------------------------------------------------------------------------------
+-- Looks (post.look: how every phone draws the post)
+--------------------------------------------------------------------------------------------------
+
+-- The caption template a caption index stands for (honker and quote need a short one).
+local function captionTemplate(kind: string, key: string?, cap: number): string?
+	return PhoneCatalog.captionPool(kind, key)[cap]
+end
+
+-- The WorldClock phase at server time `at`, worked out the way Phone/Stage does it from the post's
+-- `at` (ClockEpoch on RoadRageWorld), so the filter rule and the drawn sky agree. 2 (midday) when
+-- the clock isn't there yet.
+local function phaseAt(at: number): number
+	local world = ReplicatedStorage:FindFirstChild("RoadRageWorld")
+	local epoch = world and world:GetAttribute("ClockEpoch")
+	if typeof(epoch) ~= "number" or epoch ~= epoch then
+		return 2
+	end
+	local _, index = WorldClock.at(at, epoch)
+	return index
+end
+
+-- The weather right now, as players see it (a test override first, like WorldService), checked
+-- against PhoneCatalog.Weathers.
+local function currentWeather(): string
+	local world = ReplicatedStorage:FindFirstChild("RoadRageWorld")
+	if world then
+		for _, name in { "WeatherOverride", "Weather" } do
+			local value = world:GetAttribute(name)
+			if typeof(value) == "string" and table.find(PhoneCatalog.Weathers, value) then
+				return value
+			end
+		end
+	end
+	return "Clear"
+end
+
+-- The scenery set behind a player's moment: from the stretch of road their car is on (a passenger
+-- goes by the car they ride in). A bridge is the bridge set, a tunnel or overpass the overpass,
+-- downtown streets and ramps downtown; anywhere else (or no track) a weighted pick. Read only:
+-- TrafficService.getTrack and RoadNetwork.featureAt.
+local function pickSet(player: Player?): string
+	if not player then
+		return pickWeighted(PhoneCatalog.SetPicks.npc)
+	end
+	local track = TrafficService.getTrack(player)
+	if not track then
+		local driver = VehicleService.getRideDriver(player)
+		track = driver and TrafficService.getTrack(driver)
+	end
+	local road = track and track.road
+	if road then
+		local feature = if typeof(track.s) == "number" and road.features then RoadNetwork.featureAt(road, track.s) else nil
+		local set = (feature and PhoneCatalog.SetByFeature[feature]) or PhoneCatalog.SetByRoadKind[road.kind]
+		if set and PhoneCatalog.Sets[set] then
+			return set
+		end
+	end
+	return pickWeighted(PhoneCatalog.SetPicks.player)
+end
+
+-- A weighted pick that re-rolls (up to LOOK_TRIES times, like pickCaption) while `skip` says the
+-- choice repeats a recent post. nil for an empty list.
+local function pickFresh(list, skip: (string) -> boolean): string?
+	if #list == 0 then
+		return nil
+	end
+	local choice = pickWeighted(list)
+	for _ = 1, LOOK_TRIES do
+		if not skip(choice) then
+			break
+		end
+		choice = pickWeighted(list)
+	end
+	return choice
+end
+
+-- Picks how a post looks: { f = format, s = shot, t = filter, c = set, w = weather }.
+--   kind, key    the post's kind and caption key (its NPC personality or roadside event)
+--   player       the author of a player's moment (nil for an NPC account's post)
+--   capTemplate  the caption template pickCaption chose (honker and quote need a short one)
+--   at           the server time the post is made (the phase of day for night vision)
+--   event        the roadside event id, if any (a UFO allows night vision)
+function PhoneService.pickLook(kind: string, key: string?, player: Player?, capTemplate: string?, at: number, event: string?)
+	local weights = PhoneCatalog.lookWeights(kind, key)
+	local previous = recentLooks[#recentLooks]
+
+	-- Format: only ones whose content exists; a non-photo format seen in the last few posts is skipped.
+	local formats = {}
+	for _, entry in weights.f do
+		local id = entry[1]
+		if id == "photo" or PhoneCatalog.formatAllowed(kind, key, id, capTemplate) then
+			table.insert(formats, entry)
+		end
+	end
+	local f = pickFresh(formats, function(id)
+		if id == "photo" then
+			return false
+		end
+		for _, look in recentLooks do
+			if look.f == id then
+				return true
+			end
+		end
+		return false
+	end) or "photo"
+
+	-- Shot: from the stage (plus the account's signature); not the previous post's when there's another.
+	local shots = {}
+	for _, entry in weights.s do
+		if PhoneCatalog.Shots[entry[1]] then
+			table.insert(shots, entry)
+		end
+	end
+	local s = pickFresh(shots, function(id)
+		return #shots > 1 and previous ~= nil and previous.s == id
+	end) or "classic"
+
+	-- Filter: none on shots that bring their own HUD; night vision only at night or under a UFO; not
+	-- the previous post's filter (other than none).
+	local t = "none"
+	if PhoneCatalog.Shots[s].filter ~= false then
+		local phase = phaseAt(at)
+		local filters = {}
+		for _, entry in weights.t do
+			if PhoneCatalog.filterAllowed(entry[1], phase, event) then
+				table.insert(filters, entry)
+			end
+		end
+		t = pickFresh(filters, function(id)
+			return id ~= "none" and previous ~= nil and previous.t == id
+		end) or "none"
+	end
+
+	return { f = f, s = s, t = t, c = pickSet(player), w = currentWeather() }
+end
+
+--------------------------------------------------------------------------------------------------
 -- Who sees what
 --------------------------------------------------------------------------------------------------
 
@@ -289,6 +441,7 @@ local function serialize(post, viewer: Player)
 		tags = post.tags,
 		x = post.x,
 		seed = post.seed,
+		look = post.look,
 		r = post.r,
 		mine = post.reactors[viewer.UserId],
 	}
@@ -425,6 +578,14 @@ local function publish(post)
 		postsById[oldest.id] = nil
 	end
 
+	-- The next few posts' looks steer clear of this one (pickLook).
+	if post.look then
+		table.insert(recentLooks, post.look)
+		while #recentLooks > math.max(PC.LookMemory, 1) do
+			table.remove(recentLooks, 1)
+		end
+	end
+
 	for _, viewer in Players:GetPlayers() do
 		if canSee(viewer, post) then
 			PhoneEvent:FireClient(viewer, "post", serialize(post, viewer))
@@ -453,6 +614,7 @@ local function publish(post)
 	end
 end
 
+-- spec = { actors, roles, x?, look? }. `at` is when it happened (a draft's own time), else now.
 local function newPost(kind: string, spec, authorId: number?, cap: number, tags: { number }, seed: number, at: number?)
 	nextPostId += 1
 	local counts = {}
@@ -469,6 +631,7 @@ local function newPost(kind: string, spec, authorId: number?, cap: number, tags:
 		cap = cap,
 		tags = tags,
 		seed = seed,
+		look = spec.look, -- { f, s, t, c, w } (pickLook); nil draws from the seed
 		authorId = authorId, -- nil for an NPC account's post
 		r = counts, -- reaction counts
 		reactors = {}, -- [UserId or "npc:<id>"] = reaction id
@@ -500,7 +663,9 @@ local function npcPost(kind: string, personalityId: string, tagged: Player?, at:
 	if not cap then
 		return
 	end
-	publish(newPost(kind, { actors = actors, roles = roles }, nil, cap, pickTags(kind), rng:NextInteger(1, 1e6), at))
+	local madeAt = at or workspace:GetServerTimeNow()
+	local look = PhoneService.pickLook(kind, personalityId, nil, captionTemplate(kind, personalityId, cap), madeAt)
+	publish(newPost(kind, { actors = actors, roles = roles, look = look }, nil, cap, pickTags(kind), rng:NextInteger(1, 1e6), madeAt))
 end
 
 --------------------------------------------------------------------------------------------------
@@ -550,15 +715,20 @@ function PhoneService.offer(player: Player, kind: string, spec): boolean
 		roles = spec.roles,
 		x = spec.x or {},
 	}
-	local cap = pickCaption(kind, PhoneCatalog.captionKey(draft))
+	local key = PhoneCatalog.captionKey(draft)
+	local cap = pickCaption(kind, key)
 	if not cap then
 		return false
 	end
 	nextDraftId += 1
 	draft.id = nextDraftId
+	-- The post keeps the draft's time, so its sky and night-vision rule match the preview.
+	draft.at = workspace:GetServerTimeNow()
 	draft.cap = cap
 	draft.tags = pickTags(kind)
 	draft.seed = rng:NextInteger(1, 1e6)
+	local event = if typeof(draft.x.event) == "string" then draft.x.event else nil
+	draft.look = PhoneService.pickLook(kind, key, player, captionTemplate(kind, key, cap), draft.at, event)
 	draft.expires = now + PC.DraftSeconds
 	drafts[player] = draft
 	draftAt[player] = now
@@ -566,7 +736,7 @@ function PhoneService.offer(player: Player, kind: string, spec): boolean
 	kindAt[player] = kinds
 	PhoneEvent:FireClient(player, "draft", {
 		id = draft.id,
-		at = workspace:GetServerTimeNow(),
+		at = draft.at,
 		kind = kind,
 		actors = draft.actors,
 		roles = draft.roles,
@@ -574,6 +744,7 @@ function PhoneService.offer(player: Player, kind: string, spec): boolean
 		tags = draft.tags,
 		x = draft.x,
 		seed = draft.seed,
+		look = draft.look,
 		seconds = PC.DraftSeconds,
 	})
 	return true
@@ -624,7 +795,7 @@ local function onPost(player: Player, draftId: number)
 	-- Freshen the author's own name and car (they may have swapped cars since the draft).
 	local actors = table.clone(draft.actors)
 	actors[draft.roles.me or 1] = playerActor(player)
-	publish(newPost(draft.kind, { actors = actors, roles = draft.roles, x = draft.x }, player.UserId, draft.cap, draft.tags, draft.seed))
+	publish(newPost(draft.kind, { actors = actors, roles = draft.roles, x = draft.x, look = draft.look }, player.UserId, draft.cap, draft.tags, draft.seed, draft.at))
 	PhoneEvent:FireClient(player, "posted", { draft = draftId })
 end
 
@@ -1033,7 +1204,7 @@ end
 
 function PhoneService.init()
 	for _, text in PhoneCatalog.check() do
-		warn("[RoadRage] PhoneCatalog: emoji newer than Emoji 12.0 (Roblox draws nothing): " .. text)
+		warn("[RoadRage] PhoneCatalog: " .. text)
 	end
 end
 
