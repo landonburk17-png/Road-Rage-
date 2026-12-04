@@ -856,6 +856,14 @@ end
 -- How far before the end of a multi-lane ramp cars start working over to its exit lane.
 local EXIT_LANE_REACH = 450
 
+-- A lane of a multi-lane ramp that isn't its exit lane ends with no way on (RoadNetwork drops its
+-- links). Its end is a stop line, not a place to vanish: on Uptown's links it lies on the loop's
+-- shoulder, in full view of the jam.
+local function deadEndLane(lane): boolean
+	local exitLane = lane.road.exitLane
+	return exitLane ~= nil and lane.index ~= exitLane and #lane.links == 0 and not lane.path.loop
+end
+
 local function considerLaneChange(car, occupancy, now: number, lap: number)
 	if car.escort or car.toLane or now < car.noLaneChangeUntil or now < car.crashedUntil or now < car.stallUntil or now < car.partedUntil or now < car.squeezeUntil then
 		return
@@ -898,17 +906,20 @@ local function considerLaneChange(car, occupancy, now: number, lap: number)
 			local ahead, behind = neighbours(occupancy[target], car.s, car)
 			local ok = true
 			local gain = 0
+			-- Stopped at a dead end long enough (see approachLink), it takes a tight gap.
+			local tight = car.deadEndSince ~= nil and now - car.deadEndSince >= CITY.MergeWaitSeconds
+			local gapNeeded = p.minGap * (if tight then 0.3 else 0.6)
 			if ahead then
 				local gapAhead = ahead.s - car.s - (ahead.length + car.length) / 2
-				if gapAhead < p.minGap * 0.6 or (ahead.blocker and ahead.s - ahead.length / 2 - car.s < 150) then
+				if gapAhead < gapNeeded or (ahead.blocker and ahead.s - ahead.length / 2 - car.s < 150) then
 					ok = false
 				end
 			end
 			if ok and behind then
 				local gapBehind = car.s - behind.s - (behind.length + car.length) / 2
-				if gapBehind < p.minGap * 0.6 then
+				if gapBehind < gapNeeded then
 					ok = false
-				elseif not behind.blocker then
+				elseif not behind.blocker and not tight then
 					local closing = behind.v - car.v
 					local brakingNeeded = if closing > 0 then (closing * closing) / (2 * math.max(gapBehind, 0.5)) else 0
 					if brakingNeeded > safeDecel then
@@ -1729,6 +1740,23 @@ end
 local function approachLink(car, now: number, occupancy): (number?, number?, number)
 	local cap = if car.turn and LaneMath.delta(car.lane.path, car.s, car.turn.endS) > 0 then CITY.TurnSpeed else nil
 	local links = car.lane.links
+	if not car.toLane and deadEndLane(car.lane) and car.s > car.lane.path.length - EXIT_LANE_REACH then
+		-- Stop short of the end and wait to move over; the car about to pass it in the lane it
+		-- needs holds back (as letIn does at a merge), so a gap opens.
+		local stopAt = car.lane.path.length - 4
+		local front = car.s + car.length / 2
+		local leader = car.leader
+		if (leader == nil or leader.s - leader.length / 2 > stopAt - 1) and stopAt - front < 12 then
+			car.deadEndSince = car.deadEndSince or now
+			local exitLane = car.lane.road.exitLane
+			local target = car.lane.road.lanes[car.lane.index + (if exitLane > car.lane.index then 1 else -1)]
+			if target then
+				letIn(car, { lane = target, toS = car.s }, now)
+			end
+		end
+		return stopAt - front, cap, 0
+	end
+	car.deadEndSince = nil
 	if not links or #links == 0 or car.toLane then
 		return nil, cap, 0
 	end
@@ -3145,6 +3173,9 @@ local function manage(now: number)
 				local loop = lane.path.loop
 				local from = if loop then w[1] else math.max(floorS, w[1])
 				local to = if loop then w[2] else math.min(lane.linkFrom - 30, w[2]) -- never inside a turn or a merge
+				if deadEndLane(lane) then
+					to = math.min(to, lane.path.length - EXIT_LANE_REACH) -- room to move over to the exit lane
+				end
 				if to > from then
 					local wanted = (to - from) / spacing * multiplier
 					group.wanted += wanted
@@ -3224,7 +3255,24 @@ function TrafficService.jamSpot(track): (any, number?, any)
 	if track.road.kind ~= "ramp" then
 		return nil, nil, nil
 	end
-	return TrafficService.jamSpotAt(track.position or (LaneMath.sample(track.lane.path, track.s)))
+	local road, s, lane = TrafficService.jamSpotAt(track.position or (LaneMath.sample(track.lane.path, track.s)))
+	if road or #track.road.lanes < 2 then
+		return road, s, lane
+	end
+	-- A multi-lane ramp (Uptown's four-lane links) is beside the jam wherever its lane nearest the
+	-- jam is, so its outer lanes on that stretch aren't a way out of the side-run rules: check the
+	-- level spot on its edge lanes too (the one nearest the jam is an edge lane).
+	local lanes = track.road.lanes
+	for _, other in { lanes[1], lanes[#lanes] } do
+		if other ~= track.lane then
+			local at = math.clamp(track.s, 0, other.path.length)
+			road, s, lane = TrafficService.jamSpotAt((LaneMath.sample(other.path, at)))
+			if road then
+				return road, s, lane
+			end
+		end
+	end
+	return nil, nil, nil
 end
 
 -- The spot (road, s) on the nearest jam-road lane within 2.5 lane widths of a world position (height

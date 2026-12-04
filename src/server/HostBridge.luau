@@ -95,7 +95,11 @@ end
 -- The host game hands over functions the shop needs. Call once after they're defined.
 --   destroyCar(player) -> boolean   blows up their car (Explode, Nuke); false if they had none
 --   carAge(player) -> number        seconds since their car spawned (spawn protection)
-local KNOWN_HOOKS = { destroyCar = true, carAge = true }
+--   spendCash(player, amount) -> boolean   takes cash from the host wallet (car customization)
+--   addCash(player, amount)          gives it back (a customization that couldn't be saved)
+--   getCash(player) -> number        the host wallet's balance
+-- The wallet hooks are only used while the economies are separate; merged, the add-on wallet is used.
+local KNOWN_HOOKS = { destroyCar = true, carAge = true, spendCash = true, addCash = true, getCash = true }
 function HostBridge.registerHost(newHooks: { [string]: any })
 	for name, fn in newHooks do
 		if KNOWN_HOOKS[name] and typeof(fn) == "function" then

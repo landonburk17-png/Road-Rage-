@@ -657,9 +657,16 @@ function Garage.snapshot(player)
 	return snapshot
 end
 
+-- Another service that dresses a freshly built car after the plate (CustomizeService: paint, rims,
+-- underglow, tuning). Set at its start; the host only ever calls Garage.decorate.
+local decorator = nil
+function Garage.setDecorator(fn)
+	decorator = fn
+end
+
 -- The plate over a car: its name in its rarity colour and the driver's collection score. Cars are
 -- seen window to window in the jam, so this is where a collection gets shown off.
-function Garage.decorate(player, model, root)
+local function addPlate(player, model, root)
 	if not CC.Enabled then return end
 	local s = sessions[player]
 	local car = Catalog.byId[model:GetAttribute("CarId")]
@@ -689,6 +696,14 @@ function Garage.decorate(player, model, root)
 	end
 	label.Parent = plate
 	plate.Parent = root
+end
+
+function Garage.decorate(player, model, root)
+	addPlate(player, model, root)
+	if decorator then
+		local ok, err = pcall(decorator, player, model, root)
+		if not ok then warn("[RoadRage] Car decorator failed: " .. tostring(err)) end
+	end
 end
 
 -- Called by the host's rate-limited garage action. The client supplies only the catalog ID.

@@ -29,6 +29,8 @@ local UI = require(script.Parent.UI)
 local Catalog = require(RS.RoadRage.CarCatalog)
 local Config = require(RS.RoadRage.Config)
 local Body = require(RS.RoadRage.CarBody)
+local CarReveal = require(script.Parent.CarReveal) -- the full-screen delivery for a new car (lost in a merge once)
+local Customize = require(script.Parent.CustomizeController) -- the paint shop, opened from an owned car
 local C = UI.Colors
 local CC = Config.Collection
 local CRATES = CC.Crates
@@ -650,7 +652,7 @@ end
 	face-down cards that turn over one by one. It is driven by `step` from the book's one render
 	loop, a tap skips to the result, and any error simply closes it: the cars are already in the
 	collection, so the reveal must never stand between the player and the book. ]]
-local function newReveal(panel, byId, request)
+local function newReveal(panel, byId, request, deliver)
 	local reveal = {}
 	local run, model, angle = nil, nil, 0
 	local cards = {}
@@ -794,6 +796,18 @@ local function newReveal(panel, byId, request)
 		placeButtons(false)
 		single.Visible = #results == 1
 		many.Visible = #results > 1
+		local function delivery(result, onDone)
+			local entry = byId[result.id]
+			return entry ~= nil and deliver ~= nil and deliver(entry, { rarity = result.rarity, source = tierName,
+				sourceColor = if tier then tier.color else nil, duplicate = result.duplicate == true,
+				cash = num(result.cash, 0), onDone = onDone })
+		end
+		-- One crate is the full-screen delivery (CarReveal). What follows it here is the fallback
+		-- for when that can't play.
+		if #results == 1 and delivery(results[1]) then
+			root.Visible = false
+			return
+		end
 		if #results == 1 then
 			-- The cars that flick past are ones this crate could have given.
 			local source = {}
@@ -831,6 +845,28 @@ local function newReveal(panel, byId, request)
 					name = cardName, rarity = cardRarity, outcome = cardOutcome, shown = false })
 			end
 			run = { results = results, many = true, shown = 0, nextAt = os.clock() + 0.3, done = false }
+			-- Several crates: the best new car gets the delivery first, then the cards turn over.
+			local best, bestRank = nil, 0
+			for _, result in results do
+				local entry = byId[result.id]
+				local row = Catalog.rarities[result.rarity or (entry and entry.spec.rarity)]
+				if entry and not result.duplicate and row and row.rank > bestRank then
+					best, bestRank = result, row.rank
+				end
+			end
+			local mine = run
+			mine.nextAt = math.huge
+			local function showCards()
+				if run == mine and not mine.done then
+					mine.nextAt = os.clock() + 0.3
+					root.Visible = true
+				end
+			end
+			if best and delivery(best, showCards) then
+				root.Visible = false
+				return
+			end
+			mine.nextAt = os.clock() + 0.3
 		end
 		root.Visible = true
 	end
@@ -962,7 +998,7 @@ function GarageView.new(gui, legacy, request, onClose)
 	local index, model, angle = 1, nil, 0.65
 	local state, selected, oldOwned, cash, received = nil, nil, {}, 0, 0
 	local confirming, confirmAt = nil, 0
-	local primary, pass
+	local primary, pass, customize
 	-- Tabs and overlays exist only with the collection on.
 	local tab, tabs = "cars", {}
 	local cratesPage, challengesPage, sheet, reveal
@@ -999,6 +1035,51 @@ function GarageView.new(gui, legacy, request, onClose)
 			if entry.collection and kept(entry) then total += 1 end
 		end
 		return total
+	end
+	-- The delivery (CarReveal): the full-screen moment for one new car. Returns false when it can't
+	-- play, so the caller falls back to its plain reveal.
+	local delivery = CarReveal.new(layer, { build = buildModel, aim = aim })
+	local function deliver(entry, options)
+		if not (CC.Reveal and CC.Reveal.Enabled) then return false end
+		local info = {}
+		if entry.collection then
+			local have, total, setHave, setTotal = 0, 0, 0, 0
+			for _, other in entries do
+				if other.collection then
+					local mine = other == entry or kept(other)
+					total += 1
+					if mine then have += 1 end
+					-- Pass exclusives don't count toward a set (GarageLedger.completedSets).
+					if other.spec.set == entry.spec.set and not other.spec.passOnly then
+						setTotal += 1
+						if mine then setHave += 1 end
+					end
+				end
+			end
+			local set = Catalog.setById[entry.spec.set]
+			info.number, info.total = have, total
+			if set and setTotal > 0 and not entry.spec.passOnly then
+				info.setLabel, info.setHave, info.setTotal = set.label, setHave, setTotal
+				info.setDone = setHave >= setTotal and not options.duplicate
+			end
+		end
+		local item = { entry = entry, rarity = options.rarity, source = options.source, sourceColor = options.sourceColor,
+			duplicate = options.duplicate, cash = options.cash, info = info, onDone = options.onDone,
+			onFail = options.onFail or options.onDone }
+		if not options.duplicate then
+			item.onDrive = function() request("buyCar", entry.id) end
+			-- Customization is another module that may not be in this build: look it up, never require it up front.
+			local module = entry.collection and script.Parent:FindFirstChild("CustomizeController")
+			if module and module:IsA("ModuleScript") then
+				item.onCustomize = function()
+					local ok, controller = pcall(require, module)
+					if ok and type(controller) == "table" and type(controller.open) == "function" then
+						controller.open(entry.id)
+					end
+				end
+			end
+		end
+		return delivery.play(item)
 	end
 	-- The "In crates" line never changes while the game runs: worked out once per car.
 	local crateLines = {}
@@ -1106,11 +1187,15 @@ function GarageView.new(gui, legacy, request, onClose)
 			primary.BackgroundColor3 = if short then C.PanelLight elseif asking then C.Rage else C.Robux
 		end
 		pass.Visible = state ~= nil and not kept(e) and e.collection and car.passId ~= nil and car.passId > 0
+		if customize then
+			customize.Visible = state ~= nil and e.collection and has and Customize.available(e.id) and not pass.Visible
+		end
 	end
 
 	local function display()
 		if model then model:Destroy() end
 		model = buildModel(entries[index], viewport)
+		if entries[index].collection and owned(entries[index]) then Customize.dress(model, entries[index].id) end
 		angle = 0.65
 		confirming = nil
 		update()
@@ -1151,6 +1236,18 @@ function GarageView.new(gui, legacy, request, onClose)
 		local e = entries[index]
 		if state and not kept(e) then request("carPass", e.id) end
 	end)
+	-- An owned collection car can be customized (paint, rims, underglow, tuning): same spot as the
+	-- pass button, which only shows for cars you don't own.
+	customize = button(carsPage, "Customize", "🎨 CUSTOMIZE", RIGHT_X, Y.pass, RIGHT_W, Y.passH, C.Accent, function()
+		local e = entries[index]
+		if state and e.collection and owned(e) then
+			Customize.open(e.id, function()
+				if panel.Visible then display() end -- show the car as it was just built
+			end)
+		end
+	end)
+	customize.TextColor3 = C.Ink
+	customize.Visible = false
 
 	-- Cards, grouped by set. Thumbnails are built a few per frame the first time the book opens.
 	local sections = {}
@@ -1245,7 +1342,7 @@ function GarageView.new(gui, legacy, request, onClose)
 		end
 		-- Made last so they are also later siblings of everything they cover.
 		sheet = newOddsSheet(panel, request)
-		reveal = newReveal(panel, byId, request)
+		reveal = newReveal(panel, byId, request, deliver)
 		paintTabs()
 	end
 
@@ -1456,7 +1553,19 @@ function GarageView.new(gui, legacy, request, onClose)
 		if fresh then
 			for i = freshSeen + 1, #fresh do
 				local entry = byId[fresh[i]]
-				if entry then table.insert(queue, entry) end
+				if entry then
+					local source = if not entry.collection then "UNLOCKED"
+						elseif entry.spec.passOnly then "GAME PASS CAR" else "DEALERSHIP DELIVERY"
+					-- The small popup is the fallback, and what a pass car on a free trial gets: the
+					-- delivery says "registered to you" and counts the car, and a trial is neither.
+					local function plain()
+						table.insert(queue, entry)
+						if not popup.Visible then showNext() end
+					end
+					if (onTrial(entry) and not kept(entry)) or not deliver(entry, { source = source, onFail = plain }) then
+						table.insert(queue, entry)
+					end
+				end
 			end
 			freshSeen = math.max(freshSeen, #fresh)
 			if not popup.Visible and #queue > 0 then showNext() end

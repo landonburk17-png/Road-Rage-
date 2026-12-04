@@ -319,8 +319,11 @@ local function findShortcuts()
 	local outs, ins = {}, {}
 	for _, road in RoadNetwork.getRoads() do
 		if road.kind == "ramp" then
-			local path = road.lanes[1].path
-			local link = road.lanes[1].links[1]
+			-- A multi-lane ramp hands over from one lane only (road.exitLane): measure an on-ramp with
+			-- that one.
+			local feed = road.lanes[road.exitLane or 1]
+			local path = feed.path
+			local link = feed.links[1]
 			local district = road.district or "Downtown"
 			if link and link.lane.road == main then
 				-- Measured against the lane it merges into: the right lane for a right-hand on-ramp,
@@ -340,8 +343,15 @@ local function findShortcuts()
 				end
 				onRamps[road] = from
 			else
-				local startPoint = LaneMath.sample(path, 0)
-				local _, s, distance = nearestMainLane(main, startPoint)
+				-- An exit leaves from whichever lane starts nearest the main road (on Uptown's
+				-- four-lane links that's the shoulder lane, not the exit lane at the far end).
+				local s, distance = 0, math.huge
+				for _, lane in road.lanes do
+					local _, laneS, laneDistance = nearestMainLane(main, (LaneMath.sample(lane.path, 0)))
+					if laneDistance < distance then
+						s, distance = laneS, laneDistance
+					end
+				end
 				if distance < Config.Map.LaneWidth * 3 or gates[road.name] then
 					exits[road.name] = road
 					table.insert(outs, { name = road.name, s = s, district = district })

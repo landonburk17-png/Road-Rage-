@@ -233,6 +233,10 @@ end)
 -- Hooks for the add-on shop's Explode and Nuke (only offered when merged), with 4 s spawn protection.
 HostBridge.registerHost({
  destroyCar=function(q) local t=states[q];if not t or not t.car then return false end;destroyCar(q);return true end,
- carAge=function(q) local t=states[q];return t and t.car and os.clock()-t.spawned or 0 end})
+ carAge=function(q) local t=states[q];return t and t.car and os.clock()-t.spawned or 0 end,
+ -- Car customization (add-on CustomizeService) pays from this wallet while the economies are separate.
+ spendCash=function(q,amount) local t=states[q];if not t or not (t.loaded or Run:IsStudio()) or type(amount)~='number' or amount~=amount or amount<0 then return false end;if spendCash(q,t,amount) then sync(q);return true end;return false end,
+ addCash=function(q,amount) local t=states[q];if not t then warn('[RoadRage] Customization refund lost: player left');return end;if type(amount)=='number' and amount==amount and amount>0 then addCash(q,t,amount) end end,
+ getCash=function(q) local t=states[q];if not t then return 0 end;return unified and HostBridge.getCash(q) or t.cash end})
 -- Merged: commute pay and shop spending change the shared wallet, so refresh this HUD's balance.
 if unified then HostBridge.CashChanged:Connect(function(q) if states[q] then sync(q) end end) end
