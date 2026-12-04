@@ -1658,6 +1658,53 @@ function JamService.canTalk(a: Player, b: Player): boolean?
 	return nil
 end
 
+-- PhoneService's typed text (captions and comments) follows the same Roblox chat permissions as
+-- quick chat, through these caches instead of a second copy of them.
+-- canChat: may this player write text others see (TextChatService:CanUserChatAsync)? Yields the
+-- first time; cached for ChatPermissionCacheSeconds after that.
+function JamService.canChat(player: Player): boolean
+	return canChat(player)
+end
+
+-- The cached answer to canChat, never yielding: nil until Roblox has answered once. A stale answer
+-- is returned while a fresh one is asked for in the background.
+function JamService.cachedChat(player: Player): boolean?
+	local chat = chatAllowed[player]
+	if not chat or os.clock() >= chat.untilTime then
+		refreshChat(player)
+	end
+	return if chat then chat.ok else nil
+end
+
+-- canChatWith: may `listener` see text `sender` wrote (TextChatService:CanUsersChatAsync: age
+-- groups, parental controls, blocks)? Yields the first time for a pair; cached after that.
+function JamService.canChatWith(sender: Player, listener: Player): boolean
+	return canChatWith(sender, listener)
+end
+
+-- The cached answer to canChatWith, never yielding: nil when this pair was never asked. A stale
+-- answer is returned while a fresh one is asked for in the background.
+local pairRefreshing = {} -- ["senderId:listenerId"] = true while cachedChatWith re-asks Roblox
+function JamService.cachedChatWith(sender: Player, listener: Player): boolean?
+	local byListener = pairChatAllowed[sender]
+	local entry = byListener and byListener[listener]
+	if not entry then
+		return nil
+	end
+	if os.clock() >= entry.untilTime then
+		local key = sender.UserId .. ":" .. listener.UserId
+		if not pairRefreshing[key] then
+			pairRefreshing[key] = true
+			task.spawn(function()
+				-- Expired, so this asks Roblox again (chatAnswer wraps the web call in pcall).
+				canChatWith(sender, listener)
+				pairRefreshing[key] = nil
+			end)
+		end
+	end
+	return entry.ok
+end
+
 -- LobbyService: `hold(player)` true = they're in the party lobby. Auto-join, join and placeBeside
 -- leave them alone until it returns false (the lobby releases them, then places them itself).
 function JamService.setJoinHold(hold: (Player) -> boolean)

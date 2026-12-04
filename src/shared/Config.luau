@@ -1088,6 +1088,8 @@ Config.Phone = {
 	PostCooldown = 6, -- seconds between one player's posts
 	ActionsPerSecond = 6, -- every PhoneAction, per player (RateLimiter)
 	ReactsPerSecond = 4, -- reaction taps, per player (RateLimiter)
+	BlockReports = 4, -- "blocks" reports a phone may send per BlockReportSeconds (each new block walks every post)...
+	BlockReportSeconds = 10, -- ...and the phone spaces its own reports BlockReportSeconds / BlockReports apart
 	ReactionFlush = 0.5, -- seconds: new reaction counts go out to phones at most this often per post
 	SyncCooldown = 5, -- seconds between "sync" requests from one phone
 
@@ -1148,6 +1150,28 @@ Config.Phone = {
 	CompactDraftStillRatio = 0.4,
 	CompactShade = 0.32, -- fraction of the still's height the caption shade covers (stickers keep out)
 	CompactCaptionSize = 11, -- text size of the caption on the shade
+
+	-- Typed text (2026-12-04, Landon's OK): an optional caption on your own post and flat comments on
+	-- posts. Roblox's chat guidelines allow "comments or bulletin boards" outside TextChatService
+	-- only while they stay player-editable text, not chat: filtered (TextService, broadcast), at most
+	-- one submission per player per minute (server side, one gate shared by captions and comments),
+	-- and no replies. Never lower Gap under 60 and never add replies, threads, @mentions or DMs here:
+	-- that is chat and belongs on TextChatService (the later Texts app).
+	Text = {
+		Enabled = true,
+		Gap = 60, -- seconds between one player's submissions (caption or comment, one shared gate)
+		Retry = 5, -- seconds instead, when nothing went out (the filter or a permission check failed)
+		CaptionMax = 80, -- characters in a typed caption (about two lines on a phone card)
+		CommentMax = 100, -- characters in a comment
+		MaxComments = 20, -- comments one post takes; more are refused (never evicted)
+		CommentsEach = 1, -- comments one player may leave on one post (deleting one doesn't refund it)
+		CommentsShown = 2, -- comment preview lines under a card on computers (phones show 1)
+		CaptionEditSeconds = 90, -- after posting, the author may add, change or clear the caption this long
+		ComposeSeconds = 45, -- a draft whose caption box was opened lives this long (instead of DraftSeconds)
+		TypeIdleSeconds = 15, -- a text box with no keystroke this long lets go (the driving keys come back)
+		AnswerWait = 10, -- seconds a phone greys its boxes out after SEND while waiting for the server's answer
+		StateCheckSeconds = 10, -- how often the server re-checks each phone's "can type" (a failed check heals)
+	},
 }
 
 -- First person (FirstPersonController, brief: docs/PHONE_AND_FIRST_PERSON.md section 1). A view and

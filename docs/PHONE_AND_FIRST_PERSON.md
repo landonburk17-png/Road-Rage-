@@ -149,10 +149,15 @@ What a post is:
 - A **caption the game writes** from catalog templates, with many variations per kind of moment so
   the jokes don't repeat, plus game hashtags (#LaneChangeCrimes). The captions are where the comedy
   lives: write lots of them.
+- Optionally, **the author's own typed caption** beside the game's (since 2026-12-04, see "Typed
+  text" below). The game caption never changes; the typed one is drawn apart from it, under the
+  author's name.
 
 What keeps players coming back:
 
-- **Reactions:** ❤️ 😂 💢 🤡, taps only, so they work for every player (no typed comments).
+- **Reactions:** ❤️ 😂 💢 🤡, taps only, so they work for every player, including those who can't
+  type.
+- **Comments:** flat typed comments on a post, for accounts Roblox lets chat (see "Typed text").
 - **Followers** that persist between sessions, shown on your profile and as a small badge over your
   car. The rival beside you has 400 followers and you have 12 (pillar 2).
 - **Going viral:** the top post of the hour goes up on the roadside billboards for everyone. That's
@@ -164,10 +169,68 @@ What keeps players coming back:
 - **Revenge:** a post of someone sabotaging you carries a "😤 Revenge" button that uses the free
   revenge SabotageService already gives (pillar 3).
 
-Safety: every caption is game-written and there are no typed comments, so the Feed needs no chat
-permission. Anyone can untag themselves from a post about them, reactions and posts are rate-limited,
-and nothing ranks a named player in a mean way. Persisted followers need a DataStore decision with
-Landon.
+Safety: the game caption is game-written, so posts, reactions and notifications need no chat
+permission. Typed captions and comments follow the "Typed text" rules below. Anyone can untag
+themselves from a post about them, reactions and posts are rate-limited, and nothing ranks a named
+player in a mean way. Persisted followers need a DataStore decision with Landon.
+
+#### Typed text: your own caption and comments (2026-12-04)
+
+Landon approved player-written text in HonkGram on 2026-12-04, in two forms only: an optional typed
+caption on your own post (✏️ on the draft card, or "✏️ Add caption" on your post for
+`Config.Phone.Text.CaptionEditSeconds` after posting) and flat comments on any post you can see
+("💬 N comments" opens a sheet inside the phone). Roblox's chat guidelines
+(create.roblox.com/docs/chat/guidelines) allow "comments or bulletin boards" outside
+TextChatService as **player-editable text**, which must not become a substitute for chat. So:
+
+- **No conversation features.** No replies, threads, quoting, comment-on-a-comment, @mentions,
+  "reply to X" or text addressed to one player: replies count as chat, and so do DMs. NPCs never
+  answer comments. Anything conversational belongs to the Texts app on TextChatService (a later PR).
+- **One submission a minute per player, on the server** (`Config.Phone.Text.Gap = 60`), one gate
+  shared by captions and comments (`PhoneService` `textReadyAt`, spent before anything yields).
+  A send that didn't go out (filter or permission failure) costs `Text.Retry` (5 s) instead.
+  Clearing your caption or removing a comment is free. The phone's countdown is only a hint. On
+  top: one comment per player per post (`CommentsEach`), at most `MaxComments` per post (more are
+  refused, never evicted), and the PhoneAction RateLimiter.
+- **Filtered on the server only**: `TextService:FilterStringAsync(text, writer, PublicChat)` then
+  `GetNonChatStringForBroadcastAsync` (the feed is seen by the whole server), one call per
+  submission after the player presses send, inside pcall and never retried (it retries internally)
+  (`Util/TextFilter`). Any failure publishes nothing,
+  with no Studio fallback. Only the filtered string is kept or sent, to anyone (the author's own
+  card included; the box empties on send). Text is cleaned first: valid UTF-8, control and
+  invisible characters removed, trimmed, `CaptionMax` 80 / `CommentMax` 100 characters.
+- **Chat permission.** Only writers for whom `TextChatService:CanUserChatAsync` is true can submit
+  (JamService's cache, the same one quick chat uses); everyone else sees "Typing is off for your
+  account. Reactions still work 😂" instead of the box. A viewer gets a piece of text only if
+  `CanUsersChatAsync(writer, viewer)` is true (cached per pair; an unknown pair gets it a moment
+  later), so typed text never crosses an age-group or parental-control line that chat wouldn't.
+- **Blocks, tune out, hiding.** Text by someone you blocked or tuned out never shows (server and
+  phone both), and someone who blocked or tuned you out can't be commented at. A commenter can
+  remove their comment; the post's author, and anyone the post names (or named before they
+  untagged), can remove any comment on it; anyone can hide a comment on their own phone (🙈) or
+  block its writer (🚫, Roblox's block prompt). Roblox offers no API to open its report flow from
+  a game, so the sheet points to the Roblox menu's Report. Untagging clears the author's typed
+  caption and closes it for good (it might name you). The sheet says why you can't comment
+  (already did, full, shut out) instead of offering a box the server would refuse, and a refused
+  send never locks the boxes: the phone waits for the server's real countdown.
+- **Never in the picture, the popup or a banner.** Typed text is drawn only under the card and in
+  the comments sheet, always escaped (RichText). Formats, picture text, the closed-phone draft
+  popup and notification banners never carry it: "💬 Jake commented on your post" names the
+  writer, never the words, and goes only to an author Roblox lets see that comment (the same
+  per-pair check as the text).
+- **Lives in memory only**, with its post (`MaxPosts`), and leaves with its writer (their comments
+  go from every post when they leave). Nothing is saved to a DataStore.
+- **Typing and driving.** While a box has focus the phone binds W A S D and the arrows above the
+  host's driving keys (priority 3001) and sinks them, so new presses go into the box, and a key
+  held as typing starts should get a Cancel (unverified: if it doesn't, that key can read "held"
+  in the host and the car keeps going while you type, so the strip under the box then says
+  "Car still going? Press Enter, then tap W" rather than promising the keys are paused); the box lets go on Enter, a tap away, `TypeIdleSeconds` without a
+  keystroke, or the phone closing, and a toast says "Tap W to take the wheel back" if a driving
+  key was held when typing started (the host may then read that key wrong until it's tapped). Boxes open only on an explicit tap or click (never on
+  their own) and sit at the top of the sheet, away from a phone's keyboard. Whether CAS really
+  hands the host's binding a Cancel is undocumented: check it in Studio. The proper fix is one
+  line in the host's `RoadRageClient` (`UIS.TextBoxFocused:Connect(function() table.clear(keys)
+  end)`), for Landon to paste.
 
 Build it in steps: (1) phone shell, Feed with auto-drafts, NPC accounts, reactions and notifications
 in one server; (2) replays; (3) followers and rewards; (4) trending billboards and revenge.
@@ -212,11 +275,14 @@ insets, the GPS card and sponsored posts.
   happened, a caption the game writes from catalog templates such as "📸 <name> vs the brake
   checker", maybe a ViewportFrame staging of the cars) that every client
   draws itself, while the real capture stays on the player's device for sharing outside Roblox.
-- **Captions are written by the game, never by players.** A caption describes what happened (a
+- **The game caption is written by the game, never by players.** It describes what happened (a
   game statement, like a kill feed), so every player sees it and it needs no chat permission. A
-  player-typed caption shown to the whole server would be chat.
+  player's own words are only ever the typed caption and comments above: player-editable text,
+  filtered, one submission a minute per player on the server, no replies, gated on Roblox's chat
+  permission. Faster or two-way text would be chat and must use TextChatService.
 - **No new preset lines.** Roblox allows at most 12 presets in the whole game and jam quick chat
-  (`QuickChat.luau`) already uses 10. The phone adds none: Texts are typed, captions are game-written.
+  (`QuickChat.luau`) already uses 10. The phone adds none: Texts and comments are typed, game
+  captions are game-written.
 - **Texts are typed, and they are chat.** Roblox counts phones and messaging UIs as chat, so Texts
   must run on `TextChatService` (for example one private `TextChannel` per conversation, drawn in
   our own phone UI), which also filters the text. Before opening a conversation, check the pair on

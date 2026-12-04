@@ -6,8 +6,17 @@
 	    for the DriverPersonalities accounts, and on computers a 📍 line for where it was taken), the
 	    post's picture in the format the server picked (Phone/Formats: photo, meme, news, split,
 	    honker or quote, drawn from post.look), the caption the game wrote (PhoneCatalog.render)
-	    with its hashtags, and the reaction buttons (❤️ 😂 💢 🤡, taps only; no 🤡 on a post that
-	    names another player). Your own posts show 🗑️ Delete; posts that tag you show 🏷️ Untag me.
+	    with its hashtags, the author's own typed caption if they added one, the reaction buttons
+	    (❤️ 😂 💢 🤡, taps only; no 🤡 on a post that names another player), a preview of the
+	    comments and "💬 N comments" (Phone/Comments). Card LayoutOrders: 1 header, 2 location
+	    (computers), 3-4 picture and game caption, 5 typed caption, 6 reactions, 7 comments, 9
+	    footer, 10 the caption box. Your own posts show 🗑️ Delete (and ✏️ Caption for
+	    Config.Phone.Text.CaptionEditSeconds after posting); posts that tag you show 🏷️ Untag me.
+	  - Typed text (captions and comments) is the only player-written text here. It's filtered and
+	    checked on the server (PhoneService) and drawn by Phone/Comments apart from the game's caption,
+	    under the writer's name; it never goes in the picture (Formats), the draft popup or a banner.
+	    The boxes are Phone/Composer (one caption or comment a minute, server side; shown only to
+	    accounts Roblox lets chat, everyone else keeps reactions).
 	    The honker and quote formats draw the caption in the picture, so under them only the
 	    hashtags show (Formats.captionMode).
 	  - On a phone (UI.Hud.phone.compact) the picture is full width and the caption sits on a dark
@@ -17,15 +26,18 @@
 	    notifications from them are dropped, and the server is told ("blocks") so it keeps the two of
 	    you out of each other's posts.
 	  - The draft: when the server offers you a moment ("📸 Post this?"), it's pinned on top with a
-	    countdown, POST and X. While the phone is closed the shell pops the same card up beside the
-	    phone button (renderPopup), so posting is one tap either way.
+	    countdown, POST, ✏️ and X. ✏️ opens an optional caption box (PhoneAction "compose" gives the
+	    draft Config.Phone.Text.ComposeSeconds); POST sends the caption with the draft, and the post
+	    goes up at once while the caption follows once filtered. While the phone is closed the shell
+	    pops the same card up beside the phone button (renderPopup, no caption box), so posting is
+	    one tap either way.
 	  - 🔔 Activity: your notifications ("Jake 😂'd your post", "📸 Brake Checker posted about you").
 
 	Everything comes from PhoneService through PhoneEvent and goes back as PhoneAction intents; the
-	client never writes text anyone else sees. Pictures are built only for cards on screen, at most
-	Config.Phone.StillsPerFrame per frame, and cleared as they scroll away or the phone closes (each
-	car is ~90 parts; Formats.clear also stops the news ticker). The pinned draft's picture waits
-	until the Feed is open.
+	client never shows typed text it didn't get back filtered from the server. Pictures are built
+	only for cards on screen, at most Config.Phone.StillsPerFrame per frame, and cleared as they
+	scroll away or the phone closes (each car is ~90 parts; Formats.clear also stops the news
+	ticker). The pinned draft's picture waits until the Feed is open.
 ]]
 
 local Players = game:GetService("Players")
@@ -41,6 +53,8 @@ local PhoneCatalog = require(Shared:WaitForChild("PhoneCatalog"))
 local Remotes = require(Shared:WaitForChild("Remotes"))
 local UI = require(script.Parent.Parent:WaitForChild("UI"))
 local Formats = require(script.Parent:WaitForChild("Formats"))
+local Composer = require(script.Parent:WaitForChild("Composer"))
+local Comments = require(script.Parent:WaitForChild("Comments"))
 
 local Feed = {}
 
@@ -48,6 +62,7 @@ local player = Players.LocalPlayer
 local C = UI.Colors
 local PC = Config.Phone
 local PhoneAction = Remotes.event("PhoneAction")
+local TX = PC.Text
 
 local DRAFT_ORDER = -2 ^ 30 -- the pinned draft sits above every post
 local STILL_RATIO = 0.56 -- still height / width (computers; phones use Config.Phone.CompactStillRatio)
@@ -59,6 +74,8 @@ local posts = {} -- [id] = post data from the server
 local cards = {} -- [id] = { frame, holder, still = { w, h }, built, reactions = { [id] = button }, footer }
 local draft = nil -- the offered post: server data + { expiresAt, sending }
 local draftCards = {} -- the draft's cards on screen (pinned in the feed, and the popup)
+local draftFills = {} -- their countdown bars (re-run when "draftTime" gives the draft longer)
+local draftComposer = nil -- the pinned draft's caption box (Phone/Composer), once ✏️ was tapped
 local activity = {} -- { { icon, text, at } }, newest first
 local unread = 0
 local tab = "feed"
@@ -442,6 +459,91 @@ local function removeCard(id: number)
 		destroyCard(card.frame)
 		cards[id] = nil
 	end
+	if Comments.openId() == id and not posts[id] then
+		Comments.close()
+	end
+end
+
+-- The typed side of a post changed: redraw it under the card (in place, the picture stays) and in
+-- the comments sheet if that's open on it.
+local function repaintSaid(id: number)
+	local post, card = posts[id], cards[id]
+	if post and card then
+		Comments.paintCard(card, post)
+		refreshVisible()
+	end
+	Comments.refresh(id)
+end
+
+-- PhoneEvent "said": a post's typed side for this phone: { id, t, cn, c (all this viewer may see),
+-- ce (author: edit seconds left, 0 once closed), cm (may remove anyone's comment), nc (why this
+-- phone can't comment) }.
+local function applySaid(data)
+	if type(data) ~= "table" then
+		return
+	end
+	local post = posts[data.id]
+	if not post then
+		return
+	end
+	post.t = if type(data.t) == "table" then data.t else nil
+	post.c = if type(data.c) == "table" then data.c else {}
+	post.cn = if type(data.cn) == "number" then data.cn else #post.c
+	post.cm = data.cm == true
+	post.nc = if type(data.nc) == "string" then data.nc else nil
+	post.editUntil = if type(data.ce) == "number" then os.clock() + data.ce else post.editUntil
+	local card = cards[data.id]
+	if card and post.editUntil then
+		-- Your own post: the footer's "Add caption" / "Edit caption" follows the caption, and goes
+		-- (with an open box) once the window closes early (someone untagged themselves).
+		local edit = card.frame:FindFirstChild("EditCaption", true)
+		if edit and post.editUntil <= os.clock() then
+			edit:Destroy()
+			local open = card.frame:FindFirstChild("Composer")
+			if open then
+				open:Destroy()
+			end
+		elseif edit then
+			edit.Text = if post.t then "✏️ Edit caption" else "✏️ Add caption"
+		end
+	end
+	repaintSaid(data.id)
+end
+
+-- The caption box on your own post, for the edit window (PhoneAction "caption"; empty removes it).
+local function captionBox(frame: Frame, post, inner: number)
+	local existing = frame:FindFirstChild("Composer")
+	if existing then
+		existing:Destroy()
+		return
+	end
+	local id = post.id
+	local box = Composer.new({
+		parent = frame,
+		order = 10,
+		width = inner,
+		compact = api.compact,
+		max = TX.CaptionMax,
+		placeholder = if post.t then "New caption (empty removes it)" else "Add a caption",
+		sendLabel = "SAVE",
+		allowEmpty = function()
+			local current = posts[id]
+			return current ~= nil and current.t ~= nil
+		end,
+		free = function()
+			local current = posts[id]
+			return current ~= nil and current.t ~= nil
+		end,
+		onSend = function(text: string)
+			PhoneAction:FireServer("caption", { id = id, text = text })
+			local holder = frame:FindFirstChild("Composer")
+			if holder then
+				holder:Destroy()
+			end
+		end,
+	})
+	box.focus()
+	refreshVisible()
 end
 
 local function buildCard(post)
@@ -457,12 +559,33 @@ local function buildCard(post)
 		LayoutOrder = -post.id,
 		Parent = refs.list,
 	}, { UI.corner(UI.Radius.M), UI.padding(8), UI.list(Enum.FillDirection.Vertical, 6) })
-	local card = { frame = frame, reactions = {}, built = false }
+	local card = { frame = frame, reactions = {}, built = false, inner = inner }
 	card.ago = header(frame, post, 1)
 	if not api.compact then
 		locationLine(frame, post, 2)
 	end
 	card.holder, card.stillW, card.stillH = body(frame, post, 3, inner) -- orders 3 and 4
+
+	-- Typed text (Phone/Comments draws into these): the author's caption, then the comments.
+	card.said = UI.new("Frame", {
+		Name = "Said",
+		Size = UDim2.fromOffset(inner, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		BackgroundTransparency = 1,
+		Visible = false,
+		LayoutOrder = 5,
+		Parent = frame,
+	}, { UI.list(Enum.FillDirection.Vertical, 2) })
+	card.talk = UI.new("Frame", {
+		Name = "Talk",
+		Size = UDim2.fromOffset(inner, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		BackgroundTransparency = 1,
+		Visible = false,
+		LayoutOrder = 7,
+		Parent = frame,
+	}, { UI.list(Enum.FillDirection.Vertical, 2) })
+	Comments.paintCard(card, post)
 
 	-- Reactions
 	local rowHeight = if api.compact then 22 else 26
@@ -470,7 +593,7 @@ local function buildCard(post)
 		Name = "Reactions",
 		Size = UDim2.new(1, 0, 0, rowHeight),
 		BackgroundTransparency = 1,
-		LayoutOrder = 5,
+		LayoutOrder = 6,
 		Parent = frame,
 	}, { UI.list(Enum.FillDirection.Horizontal, 4) })
 	local offered = reactionsFor(post)
@@ -492,20 +615,57 @@ local function buildCard(post)
 	end
 	paintReactions(card, post)
 
-	-- Delete (your post) or untag (a post about you)
+	-- Delete (your post) or untag (a post about you), and ✏️ Caption on your post for a while.
 	local mine, tagged = isMine(post), tagsMe(post)
 	if mine or tagged then
-		local action = UI.new("TextButton", {
+		local footer = UI.new("Frame", {
 			Name = "Footer",
+			Size = UDim2.new(1, 0, 0, 14),
+			BackgroundTransparency = 1,
+			LayoutOrder = 9,
+			Parent = frame,
+		}, { UI.list(Enum.FillDirection.Horizontal, 12, { HorizontalAlignment = Enum.HorizontalAlignment.Right }) })
+		local editLeft = if mine and type(post.editUntil) == "number" then post.editUntil - os.clock() else 0
+		if editLeft > 0 and Composer.canType() == true then
+			local edit = UI.new("TextButton", {
+				Name = "EditCaption",
+				Text = if post.t then "✏️ Edit caption" else "✏️ Add caption",
+				Font = UI.BodyFont,
+				TextSize = textSize(11),
+				TextColor3 = C.Good,
+				BackgroundTransparency = 1,
+				Size = UDim2.fromOffset(0, 14),
+				AutomaticSize = Enum.AutomaticSize.X,
+				LayoutOrder = 1,
+				Parent = footer,
+			})
+			edit.Activated:Connect(function()
+				captionBox(frame, posts[post.id] or post, inner)
+			end)
+			-- The window closes on the server; take the button (and an open box) away with it.
+			task.delay(editLeft, function()
+				if edit.Parent then
+					edit:Destroy()
+					local open = frame:FindFirstChild("Composer")
+					if open then
+						open:Destroy()
+					end
+					refreshVisible()
+				end
+			end)
+		end
+		local action = UI.new("TextButton", {
+			Name = "Action",
 			Text = if mine then "🗑️ Delete" else "🏷️ Untag me",
 			Font = UI.BodyFont,
 			TextSize = textSize(11),
 			TextColor3 = C.Muted,
 			TextXAlignment = Enum.TextXAlignment.Right,
 			BackgroundTransparency = 1,
-			Size = UDim2.new(1, 0, 0, 14),
-			LayoutOrder = 6,
-			Parent = frame,
+			Size = UDim2.fromOffset(0, 14),
+			AutomaticSize = Enum.AutomaticSize.X,
+			LayoutOrder = 2,
+			Parent = footer,
 		})
 		local armedAt = -math.huge
 		local window = PC.DeleteConfirmSeconds
@@ -539,6 +699,8 @@ local function addPost(post)
 		return
 	end
 	maskBlocked(post)
+	-- The caption's edit window (the server sends `ce`, seconds left, to the author only).
+	post.editUntil = if type(post.ce) == "number" then os.clock() + post.ce else nil
 	posts[post.id] = post
 	if refs.list then
 		buildCard(post)
@@ -656,19 +818,27 @@ end
 local function clearDraft()
 	draft = nil
 	draftStill = nil
+	draftComposer = nil -- destroyed with its card
 	for _, frame in draftCards do
 		destroyCard(frame)
 	end
 	table.clear(draftCards)
+	table.clear(draftFills)
 	if refs.empty then
 		refs.empty.Visible = next(posts) == nil
 	end
 	api.draftChanged()
 end
 
-local function sendDraft()
+-- `typed`: the caption the box just handed over (Enter in it); otherwise whatever is in the box.
+local function sendDraft(typed: string?)
 	if not draft or draft.sending then
 		return
+	end
+	local caption = typed
+	if caption == nil and draftComposer and draftComposer.box.Parent then
+		caption = draftComposer.text()
+		draftComposer.clear() -- what was typed doesn't stay on screen; the filtered copy comes back
 	end
 	draft.sending = true
 	for _, frame in draftCards do
@@ -677,7 +847,11 @@ local function sendDraft()
 			post.Text = "POSTING..."
 		end
 	end
-	PhoneAction:FireServer("post", draft.id)
+	if caption and caption ~= "" and Composer.canType() == true then
+		PhoneAction:FireServer("post", { id = draft.id, text = caption })
+	else
+		PhoneAction:FireServer("post", draft.id)
+	end
 	local id = draft.id
 	task.delay(PC.PostRetrySeconds, function()
 		-- No answer (a dropped packet): let them try again.
@@ -698,6 +872,32 @@ local function dismissDraft()
 		PhoneAction:FireServer("dismiss", draft.id)
 		clearDraft()
 	end
+end
+
+-- Runs a draft countdown bar from what's left of the draft to zero.
+local function runCountdown(fill: Frame)
+	if not draft then
+		return
+	end
+	local remaining = math.max(0, draft.expiresAt - os.clock())
+	fill.Size = UDim2.fromScale(math.clamp(remaining / math.max(draft.seconds, 1), 0, 1), 1)
+	TweenService:Create(fill, TweenInfo.new(remaining, Enum.EasingStyle.Linear), { Size = UDim2.fromScale(0, 1) }):Play()
+end
+
+-- Clears the draft when it runs out, following "draftTime" if the server gave it longer.
+local function scheduleExpiry(id: number)
+	if not draft or draft.id ~= id then
+		return
+	end
+	task.delay(math.max(0, draft.expiresAt - os.clock()) + 0.05, function()
+		if draft and draft.id == id then
+			if os.clock() >= draft.expiresAt then
+				clearDraft()
+			else
+				scheduleExpiry(id)
+			end
+		end
+	end)
 end
 
 -- A draft card: headline, still, caption, countdown, POST and X. Used pinned in the feed and as the
@@ -734,7 +934,9 @@ local function buildDraftCard(parent: Instance, width: number, popup: boolean): 
 	-- On a phone the countdown and POST / X come right under the title, above the picture, so they
 	-- are in view at once in the phone's short feed (setDraft scrolls to the card's top).
 	local compact = api.compact
-	local holder, w, h = body(frame, draft, if compact then 4 else 2, inner, if popup then "popup" else "pinned")
+	-- (On a phone the picture starts at 5, so an opened caption box fits at 4, under the countdown
+	-- and in view, above the picture, away from where a phone's keyboard comes up.)
+	local holder, w, h = body(frame, draft, if compact then 5 else 2, inner, if popup then "popup" else "pinned")
 	if popup then
 		-- A frame later, so the moment itself (Rage Mode, a sabotage landing) doesn't hitch.
 		local post = draft
@@ -747,9 +949,8 @@ local function buildDraftCard(parent: Instance, width: number, popup: boolean): 
 	end
 
 	local _, fill = UI.bar({ Name = "Countdown", Size = UDim2.new(1, 0, 0, 4), LayoutOrder = if compact then 3 else 4, Parent = frame }, C.Accent)
-	local remaining = math.max(0, draft.expiresAt - os.clock())
-	fill.Size = UDim2.fromScale(remaining / math.max(draft.seconds, 1), 1)
-	TweenService:Create(fill, TweenInfo.new(remaining, Enum.EasingStyle.Linear), { Size = UDim2.fromScale(0, 1) }):Play()
+	runCountdown(fill)
+	table.insert(draftFills, fill)
 
 	local buttonHeight = if api.compact then 26 else 32
 	local row = UI.new("Frame", {
@@ -770,13 +971,56 @@ local function buildDraftCard(parent: Instance, width: number, popup: boolean): 
 		Parent = row,
 	})
 	post:SetAttribute("Label", label)
-	post.Activated:Connect(sendDraft)
+	post.Activated:Connect(function()
+		sendDraft()
+	end)
+	-- ✏️: an optional caption, only inside the open phone (never on the popup) and only for
+	-- accounts Roblox lets type.
+	local canCaption = not popup and Composer.canType() == true
+	if canCaption then
+		post.Size = UDim2.fromOffset(inner - 2 * buttonHeight - 12, buttonHeight)
+		local pen = UI.button({
+			Name = "Caption",
+			Text = "✏️",
+			TextScaled = false,
+			TextSize = textSize(14),
+			BackgroundColor3 = C.Steel,
+			Size = UDim2.fromOffset(buttonHeight, buttonHeight),
+			LayoutOrder = 2,
+			Parent = row,
+		})
+		pen.Activated:Connect(function()
+			if not draft or draft.sending then
+				return
+			end
+			if not draftComposer or not draftComposer.box.Parent then
+				-- Once per draft: the server gives it longer to type in (answers "draftTime").
+				if not draft.composing then
+					draft.composing = true
+					PhoneAction:FireServer("compose", draft.id)
+				end
+				draftComposer = Composer.new({
+					parent = frame,
+					order = if compact then 4 else 20,
+					width = inner,
+					compact = compact,
+					max = TX.CaptionMax,
+					placeholder = "Add a caption (optional)",
+					onSend = function(text: string)
+						sendDraft(text)
+					end,
+				})
+				refreshVisible()
+			end
+			draftComposer.focus()
+		end)
+	end
 	local close = UI.button({
 		Name = "Dismiss",
 		Text = "X", -- not ✕: Roblox fonts have no glyph for it
 		BackgroundColor3 = C.Steel,
 		Size = UDim2.fromOffset(buttonHeight, buttonHeight),
-		LayoutOrder = 2,
+		LayoutOrder = 3,
 		Parent = row,
 	})
 	close.Activated:Connect(dismissDraft)
@@ -792,6 +1036,8 @@ local function setDraft(data)
 		destroyCard(frame)
 	end
 	table.clear(draftCards)
+	table.clear(draftFills)
+	draftComposer = nil
 	draft = data
 	draft.seconds = if type(data.seconds) == "number" then data.seconds else PC.DraftSeconds
 	draft.expiresAt = os.clock() + draft.seconds
@@ -805,12 +1051,7 @@ local function setDraft(data)
 	if refs.empty then
 		refs.empty.Visible = false
 	end
-	local id = data.id
-	task.delay(draft.seconds, function()
-		if draft and draft.id == id then
-			clearDraft()
-		end
-	end)
+	scheduleExpiry(data.id)
 	api.draftChanged()
 end
 
@@ -886,6 +1127,7 @@ end
 
 local function showTab(which: string)
 	tab = which
+	Comments.close()
 	refs.list.Visible = which == "feed"
 	refs.activity.Visible = which == "activity"
 	refs.feedTab.BackgroundColor3 = if which == "feed" then C.Blue else C.Steel
@@ -915,17 +1157,25 @@ local function getCoreWithRetry(name: string): any
 	return nil
 end
 
--- The block list changed: drop the posts of anyone blocked, mask them in the rest, and tell the
--- server (the players in this server you blocked; it only takes those).
-local function applyBlocks()
-	for id, post in posts do
-		if hiddenForMe(post) then
-			posts[id] = nil
-			removeCard(id)
-		elseif maskBlocked(post) and refs.list then
-			buildCard(post)
-		end
+-- Tells the server the players in this server you blocked (it only takes those). Spaced at least
+-- Config.Phone.BlockReportSeconds / BlockReports apart, the last change always going out, so a burst
+-- of joins never trips the server's "blocks" limit and loses one.
+local blocksSentAt = -math.huge
+local blocksQueued = false
+local function sendBlocks()
+	if blocksQueued then
+		return -- the queued send reads the list when it goes, so it carries this change too
 	end
+	local wait = blocksSentAt + PC.BlockReportSeconds / PC.BlockReports - os.clock()
+	if wait > 0 then
+		blocksQueued = true
+		task.delay(wait, function()
+			blocksQueued = false
+			sendBlocks()
+		end)
+		return
+	end
+	blocksSentAt = os.clock()
 	local list = {}
 	for userId in blocked do
 		if Players:GetPlayerByUserId(userId) then
@@ -933,6 +1183,24 @@ local function applyBlocks()
 		end
 	end
 	PhoneAction:FireServer("blocks", list)
+end
+
+-- The block list changed: drop the posts of anyone blocked, mask them in the rest, and tell the
+-- server.
+local function applyBlocks()
+	for id, post in posts do
+		if hiddenForMe(post) then
+			posts[id] = nil
+			removeCard(id)
+		elseif maskBlocked(post) and refs.list then
+			buildCard(post)
+		elseif cards[id] then
+			Comments.paintCard(cards[id], post) -- their comments go at once
+		end
+	end
+	Comments.refreshOpen()
+	refreshVisible()
+	sendBlocks()
 end
 
 local function refreshBlocked()
@@ -1062,6 +1330,43 @@ function Feed.build(screen: Frame, width: number, shell)
 		Parent = refs.list,
 	})
 
+	Composer.setToast(function(text: string)
+		api.toast(text)
+	end)
+	Comments.init({
+		api = api,
+		posts = posts,
+		blocked = blocked,
+		escape = escape,
+		authorId = function(post): number?
+			local author = authorOf(post)
+			return if author and author.k == "p" then author.u else nil
+		end,
+		refreshVisible = function()
+			refreshVisible()
+		end,
+		repaint = function(id: number)
+			repaintSaid(id)
+		end,
+		repaintAll = function()
+			for id, card in cards do
+				local post = posts[id]
+				if post then
+					Comments.paintCard(card, post)
+				end
+			end
+			Comments.refreshOpen()
+			refreshVisible()
+		end,
+		feedTab = function(): boolean
+			return tab == "feed"
+		end,
+		screen = screen,
+		list = refs.list,
+		top = headerHeight + 4,
+		width = width,
+	})
+
 	for _, post in posts do
 		buildCard(post)
 	end
@@ -1105,6 +1410,8 @@ end
 
 function Feed.hide()
 	shown = false
+	-- The phone closed (or left the Feed): no text box keeps the keyboard, the driving keys come back.
+	Composer.releaseAll()
 	-- The pinned draft's picture comes down too (a news ticker would keep running out of sight);
 	-- buildDraftStill puts it back when the Feed opens again.
 	local still = draftStill
@@ -1183,6 +1490,53 @@ function Feed.handle(kind: string, data: any)
 	elseif kind == "remove" then
 		posts[data.id] = nil
 		removeCard(data.id)
+	elseif kind == "said" then
+		applySaid(data)
+	elseif kind == "saids" then
+		-- Several posts' typed sides at once (a new block): { list = { said, ... } }.
+		if type(data.list) == "table" then
+			for _, said in data.list do
+				applySaid(said)
+			end
+		end
+	elseif kind == "textState" then
+		Composer.setState(data)
+		-- Whether the boxes and ✏️ show at all depends on it: redraw what's on screen.
+		for id, card in cards do
+			local post = posts[id]
+			if post then
+				Comments.paintCard(card, post)
+			end
+		end
+		Comments.refreshOpen()
+		if draft and refs.list and not draftComposer then
+			local pinned = refs.list:FindFirstChild("Draft")
+			if pinned and (pinned:FindFirstChild("Caption", true) ~= nil) ~= (Composer.canType() == true) then
+				-- Rebuilt with (or without) the ✏️ button; its picture is built again when shown.
+				local index = table.find(draftCards, pinned)
+				if index then
+					table.remove(draftCards, index)
+				end
+				destroyCard(pinned)
+				buildDraftCard(refs.list, refs.cardWidth, false)
+			end
+		end
+		refreshVisible()
+	elseif kind == "textNote" then
+		if type(data.text) == "string" then
+			api.toast(data.text)
+		end
+	elseif kind == "draftTime" then
+		-- The caption box opened: the server gave the draft longer.
+		if draft and draft.id == data.id and type(data.seconds) == "number" and data.seconds == data.seconds then
+			draft.seconds = math.clamp(data.seconds, 0, TX.ComposeSeconds + 2)
+			draft.expiresAt = os.clock() + draft.seconds
+			for _, fill in draftFills do
+				if fill.Parent then
+					runCountdown(fill)
+				end
+			end
+		end
 	elseif kind == "draft" then
 		setDraft(data)
 	elseif kind == "posted" then

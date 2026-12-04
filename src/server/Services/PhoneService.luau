@@ -19,11 +19,54 @@
 	    never empty on a quiet server; the Brake Checker brags about who it just checked, a car flung
 	    by Rage Mode complains about who flung it, and NPCs react to players' posts.
 
-	What a post is: data, never player text. { kind, actors (who: players by UserId, DisplayName and
-	car; NPCs by personality), roles (which actor is "me" / "them" / "npc"), cap (which caption
-	template), tags (which hashtags), x (the sabotage item or roadside event id), seed }. Every phone
-	writes the caption from PhoneCatalog and stages the still itself, so the Feed carries no
-	player-written text and needs no chat permission.
+	What a post is: game data, plus optional typed text kept apart from it. { kind, actors (who:
+	players by UserId, DisplayName and car; NPCs by personality), roles (which actor is "me" /
+	"them" / "npc"), cap (which caption template), tags (which hashtags), x (the sabotage item or
+	roadside event id), seed }. Every phone writes the game caption from PhoneCatalog and stages the
+	still itself, so that part needs no chat permission. Beside it, and never mixed into it:
+	  text      { n = author's DisplayName, s = filtered string } or nil: the author's own caption
+	  comments  { { i = comment id, u = UserId, n = DisplayName, s = filtered string, at } }, oldest
+	            first, at most Config.Phone.Text.MaxComments (more are refused, never evicted)
+	  commented [UserId] = comments that player left here (Config.Phone.Text.CommentsEach)
+	  postedAt  os.clock() when it went up (the caption's edit window; post.at is the draft's time)
+
+	Typed text (captions and comments, Landon's OK on 2026-12-04). Roblox's chat guidelines allow
+	"comments or bulletin boards" outside TextChatService only as player-editable text, never as a
+	substitute for chat, so every rule below keeps it that way:
+	  - Flat only: no replies, threads, quotes, @mentions or text addressed to one player (that's a
+	    DM, for the later Texts app on TextChatService). NPCs never answer comments.
+	  - One submission per player per Config.Phone.Text.Gap (60 s), shared by captions and comments,
+	    enforced here (textReadyAt) and spent before anything yields, like quick chat. A send that
+	    didn't go out (filter or permission failure) costs only Text.Retry. Clearing a caption or
+	    removing a comment is free. On top of that, the PhoneAction RateLimiter.
+	  - Only writers Roblox lets chat (TextChatService:CanUserChatAsync, JamService's cache) can
+	    submit, and a viewer gets a piece of text only if Roblox lets that pair chat
+	    (CanUsersChatAsync(writer, viewer), cached; an unknown pair gets it a moment later through
+	    "said"), they can see the post, and neither shut the other out (blocks, tune out). Players who
+	    can't type get "textState" { can = false } and keep reactions.
+	  - Filtered on the server only (Util/TextFilter: FilterStringAsync + GetNonChatStringForBroadcast,
+	    because the whole server sees the feed), one call per submission, never retried. Only the filtered string is
+	    kept or sent, to anyone, the author included; a failure publishes nothing. Text lives in
+	    memory with its post (MaxPosts) and leaves with its writer.
+	  - The author can remove any comment on their post, a commenter their own, and so can anyone
+	    the post names or named before untagging (canModerate); anyone can hide one on their own
+	    phone or block its writer (the Feed). Untagging clears the author's caption and closes it
+	    for good (captionLocked: it might name you). Notifications name the commenter, never carry
+	    the words, and go only to an author Roblox lets see the comment (the same pair check).
+	  - Every refusal answers with "textState" (refuse), so a phone that greyed its boxes out on
+	    SEND never waits out a minute the server didn't spend. watchTextState resends it when a
+	    player's chat permission changes (a failed check at join heals by itself).
+	  - "blocks" has its own RateLimiter (Config.Phone.BlockReports), and a block takes a pair's
+	    comments off both phones once per session (textHidden), in one "saids" packet each.
+	  Messages. PhoneAction: "post" { id, text } (a draft with a caption: the post goes up at once,
+	  the caption follows once filtered), "compose" draftId (the caption box opened: the draft lives
+	  Text.ComposeSeconds, once), "caption" { id, text } (the author, within CaptionEditSeconds;
+	  "" clears), "comment" { id, text }, "uncomment" { id, cid }, "comments" id (everything this
+	  phone may see on one post). PhoneEvent: "said" { id, t = { u, n, s }?, cn, c = { { i, u, n, s } },
+	  ce = edit seconds left (author only; 0 once closed), cm = may remove any comment, nc = why
+	  this phone can't comment }, "saids" { list = { said, ... } }, "textState" { can, wait },
+	  "textNote" { text }, "draftTime" { id, seconds }. Posts in "post" / "sync" carry t, cn, the
+	  last CommentsShown comments as c, ce, cm and nc.
 
 	How a post looks (post.look = { f, s, t, c, w }: format, camera shot, filter, scenery set,
 	weather). The server picks it once (pickLook) and every phone draws the same picture from it
@@ -40,7 +83,8 @@
 	    (RateLimiter + per-action cooldowns). Drafts are the server's: a client can only post a draft
 	    id the server offered it, before it expires.
 	  - At most Config.Phone.MaxPosts posts are kept; the oldest go first.
-	  - Captions are the game narrating what happened (PhoneCatalog), never a player talking.
+	  - The game caption is the game narrating what happened (PhoneCatalog), never a player talking;
+	    a player's own words only ever travel as post.text / post.comments (above).
 	  - Anyone tagged in a post can untag themselves ("untag": their actor becomes "someone"), and an
 	    author can delete their own post. A post never names someone who tuned its author out
 	    (JamService's tune out), and a tuned-out author's posts don't reach that listener's feed.
@@ -79,10 +123,12 @@ local RoadNetwork = require(script.Parent:WaitForChild("RoadNetwork")) -- read o
 local SabotageService = require(script.Parent:WaitForChild("SabotageService"))
 local TrafficService = require(script.Parent:WaitForChild("TrafficService"))
 local VehicleService = require(script.Parent:WaitForChild("VehicleService"))
+local TextFilter = require(script.Parent.Parent:WaitForChild("Util"):WaitForChild("TextFilter"))
 local WorldClock = require(Shared:WaitForChild("WorldClock"))
 
 local PC = Config.Phone
 local DA = Config.DriverAvatar
+local TX = PC.Text
 
 local PhoneService = {}
 
@@ -105,18 +151,32 @@ local recentLooks = {} -- the looks of the last Config.Phone.LookMemory publishe
 local seenEvents = {} -- [roadside event id] = true...
 local seenOrder = {} -- ...oldest first, so the set stays small
 local upAt = {} -- [Player] = os.clock() their phone last reported it's up (PhoneUp)
+local textReadyAt = {} -- [Player] = os.clock() their next caption or comment may go (Config.Phone.Text.Gap)
+local nextCommentId = 0
+local pairWaits = {} -- ["writerId:viewerId"] = { [post] = true }: text held back until Roblox answers for the pair
+local canSent = {} -- [Player] = the "can" their phone was last sent in "textState" (watchTextState resends on a change)
+local textHidden = {} -- [Player] = { [UserId] = true }: blocks whose comments were already taken off both phones
 
 local actionLimit = RateLimiter.new(PC.ActionsPerSecond, 1)
 local reactLimit = RateLimiter.new(PC.ReactsPerSecond, 1)
+-- "blocks" has its own, slow bucket: each new block walks every post (a phone only reports when the
+-- player blocks or unblocks someone on Roblox, so this never drops a real one).
+local blocksLimit = RateLimiter.new(PC.BlockReports, PC.BlockReportSeconds)
 local upLimit = RateLimiter.new(if DA then DA.UpPerSecond else 2, 1)
 
 local PhoneEvent = nil -- RemoteEvent, set in start()
 
-local ACTIONS = { sync = true, post = true, dismiss = true, react = true, untag = true, delete = true, blocks = true, up = true }
+local ACTIONS = {
+	sync = true, post = true, dismiss = true, react = true, untag = true, delete = true, blocks = true, up = true,
+	compose = true, caption = true, comment = true, uncomment = true, comments = true, -- typed text
+}
 local PHONE_UP = "PhoneUp" -- Player attribute (DriverAvatarController reads it)
 local MAX_BLOCKS = 100 -- UserIds in one "blocks" report (only players in this server count anyway)
 local SEEN_EVENTS_KEPT = 32
 local LOOK_TRIES = 8 -- re-rolls before a look part that repeats a recent post is accepted anyway
+-- Bytes a typed text may arrive with before it's dropped unread (4 per character at most, plus
+-- slack for spaces that get collapsed; TextFilter.clean checks the characters themselves).
+local TEXT_BYTES = 4 * math.max(TX.CaptionMax, TX.CommentMax) + 32
 local Text = PhoneCatalog.Text
 
 --------------------------------------------------------------------------------------------------
@@ -388,6 +448,12 @@ local function isTagged(post, userId: number): boolean
 	return false
 end
 
+-- May this UserId take comments off the post? Its author, anyone it names, and anyone it named
+-- before they untagged themselves (a comment can name you as easily as a caption can).
+local function canModerate(post, userId: number): boolean
+	return post.authorId == userId or isTagged(post, userId) or post.untagged[userId] == true
+end
+
 local function hasBlocked(player: Player, userId: number): boolean
 	local list = blocks[player]
 	return list ~= nil and list[userId] == true
@@ -439,8 +505,146 @@ local function viewActors(post, viewer: Player)
 	return view or post.actors
 end
 
+--------------------------------------------------------------------------------------------------
+-- Typed text: who sees which caption and comments
+--------------------------------------------------------------------------------------------------
+
+local sendSaid -- defined below (a held-back pair sends its text once Roblox answers)
+
+-- Asks Roblox (once per pair at a time) whether `viewer` may see what `writer` typed, then sends
+-- the posts that were waiting on it. Never yields the caller.
+local function whenPairKnown(writer: Player, viewer: Player, post)
+	local key = writer.UserId .. ":" .. viewer.UserId
+	local waiting = pairWaits[key]
+	if waiting then
+		waiting[post] = true
+		return
+	end
+	waiting = { [post] = true }
+	pairWaits[key] = waiting
+	-- Deferred, not spawned: this is called while a "post" / "sync" packet is being built, and if
+	-- Roblox answers without yielding (a cached error, Studio's test ids) a spawned "said" would
+	-- reach the phone before the post it belongs to, and be dropped there.
+	task.defer(function()
+		local ok = JamService.canChatWith(writer, viewer) -- never throws (pcall inside, cached)
+		pairWaits[key] = nil
+		if ok and writer.Parent and viewer.Parent then
+			for waitingPost in waiting do
+				sendSaid(waitingPost, viewer)
+			end
+		end
+	end)
+end
+
+-- May `viewer` see text typed by `writerId` on `post` right now? Your own text always; otherwise the
+-- writer must be in the server, neither of you shut the other out, and Roblox must let the pair
+-- chat. Never yields: an unknown pair is false for now and sent later (whenPairKnown).
+local function textAllowed(writerId: number, viewer: Player, post): boolean
+	if writerId == viewer.UserId then
+		return true
+	end
+	local writer = Players:GetPlayerByUserId(writerId)
+	if not writer or shutOut(viewer, writer) or shutOut(writer, viewer) then
+		return false
+	end
+	local known = JamService.cachedChatWith(writer, viewer)
+	if known == nil then
+		whenPairKnown(writer, viewer, post)
+		return false
+	end
+	return known
+end
+
+-- The author's typed caption as `viewer` may see it, or nil.
+local function textView(post, viewer: Player)
+	local said = post.text
+	if not said or not post.authorId or not textAllowed(post.authorId, viewer, post) then
+		return nil
+	end
+	return { u = post.authorId, n = said.n, s = said.s }
+end
+
+-- The comments `viewer` may see: how many, and the last `limit` of them (all when nil).
+local function commentsView(post, viewer: Player, limit: number?): (number, { any })
+	local list = {}
+	for _, comment in post.comments do
+		if textAllowed(comment.u, viewer, post) then
+			table.insert(list, { i = comment.i, u = comment.u, n = comment.n, s = comment.s })
+		end
+	end
+	local count = #list
+	if limit and count > limit then
+		list = table.move(list, count - limit + 1, count, 1, {})
+	end
+	return count, list
+end
+
+-- Seconds left to add or change the caption, for the author only (nil for everyone else). 0 once
+-- someone untagged themselves: the caption is closed for good, so it can't name them again.
+local function editLeft(post, viewer: Player): number?
+	if post.authorId ~= viewer.UserId or not post.postedAt then
+		return nil
+	end
+	if post.captionLocked then
+		return 0
+	end
+	return math.max(0, TX.CaptionEditSeconds - (os.clock() - post.postedAt))
+end
+
+-- Why `player` can't comment on `post` right now (a PhoneCatalog.Text line), or nil if they can.
+-- Sent to each phone (nc) so the sheet says so instead of offering a box the server would refuse.
+local function commentRefusal(post, player: Player): string?
+	local author = authorOf(post)
+	if author and author ~= player and (shutOut(author, player) or shutOut(player, author)) then
+		return Text.cantComment -- someone who muted or blocked you can't be commented at
+	end
+	if #post.comments >= TX.MaxComments then
+		return Text.commentsFull
+	end
+	if (post.commented[player.UserId] or 0) >= TX.CommentsEach then
+		return Text.commentedAlready
+	end
+	return nil
+end
+
+-- The whole typed side of one post for one phone: { id, t, cn, c, ce, cm, nc }, or nil when this
+-- phone doesn't have the post.
+local function saidPacket(post, viewer: Player)
+	if not viewer.Parent or postsById[post.id] ~= post or not canSee(viewer, post) then
+		return nil
+	end
+	local count, list = commentsView(post, viewer, nil)
+	return {
+		id = post.id,
+		t = textView(post, viewer),
+		cn = count,
+		c = list,
+		ce = editLeft(post, viewer),
+		cm = if canModerate(post, viewer.UserId) then true else nil, -- may remove anyone's comment here
+		nc = commentRefusal(post, viewer), -- why the comment box isn't offered
+	}
+end
+
+-- PhoneEvent "said": one post's typed side for one phone.
+sendSaid = function(post, viewer: Player)
+	if not PhoneEvent then
+		return
+	end
+	local packet = saidPacket(post, viewer)
+	if packet then
+		PhoneEvent:FireClient(viewer, "said", packet)
+	end
+end
+
+local function broadcastSaid(post)
+	for _, viewer in Players:GetPlayers() do
+		sendSaid(post, viewer)
+	end
+end
+
 -- What one phone gets for a post: the shared data plus that viewer's own reaction.
 local function serialize(post, viewer: Player)
+	local count, shown = commentsView(post, viewer, TX.CommentsShown)
 	return {
 		id = post.id,
 		at = post.at,
@@ -454,6 +658,12 @@ local function serialize(post, viewer: Player)
 		look = post.look,
 		r = post.r,
 		mine = post.reactors[viewer.UserId],
+		t = textView(post, viewer), -- the author's typed caption { u, n, s }, filtered
+		cn = count, -- comments this viewer may see...
+		c = shown, -- ...and the last few of them { { i, u, n, s } }
+		ce = editLeft(post, viewer),
+		cm = if canModerate(post, viewer.UserId) then true else nil,
+		nc = commentRefusal(post, viewer),
 	}
 end
 
@@ -469,6 +679,51 @@ end
 -- A short message on the player's phone. `drop` = their draft is gone, so the phone drops it too.
 local function notice(player: Player, text: string, drop: boolean?)
 	PhoneEvent:FireClient(player, "notice", { text = text, drop = drop == true })
+end
+
+-- A short message about typed text. Its own event, so it never touches a draft that's posting.
+local function textNote(player: Player, text: string)
+	if player.Parent then
+		PhoneEvent:FireClient(player, "textNote", { text = text })
+	end
+end
+
+-- Whether this phone may show the text boxes, and how long until its next caption or comment:
+-- PhoneEvent "textState" { can = true / false / nil (Roblox hasn't answered yet), wait = seconds }.
+-- The phone's countdown is only a hint: the gate is textReadyAt, here.
+local function sendTextState(player: Player)
+	if not PhoneEvent or not player.Parent then
+		return
+	end
+	local can = if TX.Enabled then JamService.cachedChat(player) else false
+	canSent[player] = can
+	PhoneEvent:FireClient(player, "textState", { can = can, wait = math.max(0, (textReadyAt[player] or 0) - os.clock()) })
+end
+
+-- A caption or comment refused before it reached the gate: say why, and send the real gate too,
+-- because the phone greys its boxes out from SEND until a "textState" answers.
+local function refuse(player: Player, text: string?)
+	if text then
+		textNote(player, text)
+	end
+	sendTextState(player)
+end
+
+-- Every Config.Phone.Text.StateCheckSeconds: a phone whose "can" changed since it was last told
+-- (Roblox answered after an error, or a parent changed a setting) hears it, so one failed
+-- CanUserChatAsync at join doesn't switch typing off for the whole session. cachedChat also asks
+-- Roblox again in the background once the cached answer is stale.
+local function watchTextState()
+	while true do
+		task.wait(TX.StateCheckSeconds)
+		for player, sent in canSent do
+			if player.Parent ~= Players then
+				canSent[player] = nil
+			elseif TX.Enabled and JamService.cachedChat(player) ~= sent then
+				sendTextState(player)
+			end
+		end
+	end
 end
 
 --------------------------------------------------------------------------------------------------
@@ -647,6 +902,13 @@ local function newPost(kind: string, spec, authorId: number?, cap: number, tags:
 		reactors = {}, -- [UserId or "npc:<id>"] = reaction id
 		told = {}, -- [UserId] = true once the author heard about their reaction
 		hot = false,
+		postedAt = os.clock(), -- the caption's edit window starts here
+		text = nil, -- { n, s }: the author's typed caption, filtered (setCaption)
+		comments = {}, -- { { i, u, n, s, at } }, filtered, oldest first (onComment)
+		commented = {}, -- [UserId] = comments that player left on this post
+		textEpoch = 0, -- bumped when the caption is taken down (untag, cleared): a caption still in the filter is dropped
+		captionLocked = false, -- true once someone untagged themselves: no caption can go up again
+		untagged = {}, -- [UserId] = true: untagged themselves here (they can still remove comments)
 	}
 end
 
@@ -693,6 +955,11 @@ local function canOffer(player: Player, kind: string): boolean
 	end
 	local now = os.clock()
 	if now - (draftAt[player] or -math.huge) < PC.DraftGap then
+		return false
+	end
+	-- Someone typing a caption on their draft keeps it: a new moment doesn't replace it.
+	local current = drafts[player]
+	if current and current.composing and now <= current.expires + 1 then
 		return false
 	end
 	local kinds = kindAt[player]
@@ -781,23 +1048,247 @@ local function onSync(player: Player)
 		end
 	end
 	PhoneEvent:FireClient(player, "sync", { posts = list })
+	sendTextState(player)
+	if TX.Enabled and JamService.cachedChat(player) == nil then
+		task.spawn(function()
+			JamService.canChat(player) -- yields once, then cached
+			sendTextState(player)
+		end)
+	end
 end
 
-local function onPost(player: Player, draftId: number)
+--------------------------------------------------------------------------------------------------
+-- Typed text: captions and comments
+--------------------------------------------------------------------------------------------------
+
+-- The one pipeline every caption and comment goes through. `text` is already TextFilter.clean'ed
+-- and not empty. Spends the shared gate before anything yields (so a second submission can't slip
+-- in while Roblox answers), checks the writer may chat, filters once, then re-checks that this
+-- submission is still the current one and that `valid()` still holds before `apply(filtered)`.
+-- On a failure nothing is published and only the short Retry wait is spent.
+local function runText(player: Player, text: string, valid: () -> boolean, apply: (string) -> (), failText: string?)
+	if not TX.Enabled then
+		sendTextState(player)
+		return
+	end
+	if LobbyService.isInLobby(player) then
+		refuse(player) -- the phone is hidden there; this only puts its gate guess right
+		return
+	end
+	local now = os.clock()
+	local readyAt = textReadyAt[player] or 0
+	if now < readyAt then
+		textNote(player, string.format(Text.textWait, math.ceil(readyAt - now)))
+		sendTextState(player)
+		return
+	end
+	local spent = now + TX.Gap
+	textReadyAt[player] = spent
+	local function failed(message: string)
+		if player.Parent and textReadyAt[player] == spent then
+			textReadyAt[player] = os.clock() + TX.Retry
+			textNote(player, message)
+			sendTextState(player)
+		end
+	end
+	if not JamService.canChat(player) then
+		failed(Text.typingOff)
+		return
+	end
+	if not player.Parent or textReadyAt[player] ~= spent then
+		return
+	end
+	local filtered = TextFilter.broadcast(text, player.UserId)
+	if not player.Parent or textReadyAt[player] ~= spent then
+		return -- left, or a newer submission was handled meanwhile: drop this one
+	end
+	if not filtered then
+		failed(failText or Text.textFailed)
+		return
+	end
+	if not valid() then
+		failed(Text.textGone)
+		return
+	end
+	-- The minute runs from when the text actually shows, even if Roblox took a moment.
+	textReadyAt[player] = os.clock() + TX.Gap
+	apply(filtered)
+	sendTextState(player)
+end
+
+-- Sets the author's typed caption on their post (already checked: theirs, inside the edit window).
+local function setCaption(player: Player, post, text: string, fromDraft: boolean)
+	local epoch = post.textEpoch
+	runText(player, text, function()
+		-- Not if someone untagged themselves (or the author cleared it) while Roblox was filtering:
+		-- the caption could name the person who just asked to be left out.
+		return postsById[post.id] == post and post.authorId == player.UserId and post.textEpoch == epoch and not post.captionLocked
+	end, function(filtered: string)
+		post.text = { n = player.DisplayName, s = filtered }
+		broadcastSaid(post)
+		textNote(player, Text.captionAdded)
+	end, if fromDraft then Text.captionFailed else nil)
+end
+
+-- PhoneAction "compose" (draft id): the caption box on the draft was opened, so the draft lives
+-- Config.Phone.Text.ComposeSeconds instead (once per draft) and no new moment replaces it.
+local function onCompose(player: Player, draftId: number)
 	local draft = drafts[player]
+	if not TX.Enabled or not draft or draft.id ~= draftId or draft.composing then
+		return
+	end
+	local now = os.clock()
+	if now > draft.expires + 1 or JamService.cachedChat(player) == false then
+		return
+	end
+	draft.composing = true
+	draft.expires = math.max(draft.expires, now + TX.ComposeSeconds)
+	PhoneEvent:FireClient(player, "draftTime", { id = draft.id, seconds = draft.expires - now })
+end
+
+-- PhoneAction "caption" { id, text }: the author adds, replaces or clears ("") the caption on their
+-- own post, within Config.Phone.Text.CaptionEditSeconds of posting.
+local function onCaption(player: Player, postId: number, raw: string)
+	local post = postsById[postId]
+	if not post or post.authorId ~= player.UserId then
+		refuse(player, Text.textGone)
+		return
+	end
+	if post.captionLocked then
+		refuse(player, Text.captionLocked)
+		return
+	end
+	if os.clock() - post.postedAt > TX.CaptionEditSeconds then
+		refuse(player, Text.captionLate)
+		return
+	end
+	local text, reason = TextFilter.clean(raw, TX.CaptionMax)
+	if not text then
+		refuse(player, if reason == "long" then Text.textLong else nil)
+		return
+	end
+	if text == "" then
+		-- Taking your own words down is free (no gate, nothing to filter).
+		post.textEpoch += 1
+		if post.text then
+			post.text = nil
+			broadcastSaid(post)
+			textNote(player, Text.captionCleared)
+		end
+		sendTextState(player)
+		return
+	end
+	setCaption(player, post, text, false)
+end
+
+-- PhoneAction "comment" { id, text }: a flat comment on a post. No replies: a comment is on the
+-- post, never on another comment or addressed to a player.
+local function onComment(player: Player, postId: number, raw: string)
+	local post = postsById[postId]
+	if not post or not canSee(player, post) then
+		refuse(player, Text.textGone)
+		return
+	end
+	local author = authorOf(post)
+	local userId = player.UserId
+	local why = commentRefusal(post, player)
+	if why then
+		refuse(player, why)
+		sendSaid(post, player) -- the sheet then says why instead of offering the box
+		return
+	end
+	local text, reason = TextFilter.clean(raw, TX.CommentMax)
+	if not text or text == "" then
+		refuse(player, if reason == "long" then Text.textLong else Text.textEmpty)
+		return
+	end
+	runText(player, text, function()
+		return postsById[post.id] == post and canSee(player, post) and commentRefusal(post, player) == nil
+	end, function(filtered: string)
+		nextCommentId += 1
+		table.insert(post.comments, { i = nextCommentId, u = userId, n = player.DisplayName, s = filtered, at = workspace:GetServerTimeNow() })
+		post.commented[userId] = (post.commented[userId] or 0) + 1
+		broadcastSaid(post)
+		textNote(player, Text.commentPosted)
+		-- The author hears who commented, never what (banners show beside the closed phone), and only
+		-- if they can see the comment: Roblox must let the pair chat, like the text itself.
+		if author and author ~= player and not shutOut(author, player) then
+			local function tell()
+				if author.Parent and player.Parent and postsById[post.id] == post and not shutOut(author, player) then
+					notify(author, {
+						icon = "💬",
+						text = string.format(Text.commented, player.DisplayName),
+						post = post.id,
+						from = userId,
+					})
+				end
+			end
+			local known = JamService.cachedChatWith(player, author)
+			if known == true then
+				tell()
+			elseif known == nil then
+				task.spawn(function()
+					if JamService.canChatWith(player, author) then -- never throws (pcall inside, cached)
+						tell()
+					end
+				end)
+			end
+		end
+	end)
+end
+
+-- PhoneAction "uncomment" { id, cid }: the commenter takes their comment down, or the post's author
+-- (or anyone the post names or named: canModerate) removes it. Free.
+local function onUncomment(player: Player, postId: number, commentId: number)
+	local post = postsById[postId]
+	if not post then
+		return
+	end
+	for index, comment in post.comments do
+		if comment.i == commentId then
+			if comment.u == player.UserId or canModerate(post, player.UserId) then
+				table.remove(post.comments, index)
+				broadcastSaid(post)
+				textNote(player, Text.commentRemoved)
+			end
+			return
+		end
+	end
+end
+
+-- PhoneAction "comments" (post id): the phone opened a post's comments; it gets all it may see.
+local function onComments(player: Player, postId: number)
+	local post = postsById[postId]
+	if post then
+		sendSaid(post, player)
+	end
+end
+
+local function onPost(player: Player, draftId: number, raw: string?)
+	local draft = drafts[player]
+	-- A refused post with a caption never reached the gate: the phone's boxes wait on a textState.
 	if not draft or draft.id ~= draftId then
 		notice(player, Text.gone, true)
+		if raw ~= nil then
+			refuse(player)
+		end
 		return
 	end
 	-- A second of grace for the round trip: the countdown on the phone hit zero at the same time.
 	if os.clock() > draft.expires + 1 then
 		drafts[player] = nil
 		notice(player, Text.expired, true)
+		if raw ~= nil then
+			refuse(player)
+		end
 		return
 	end
 	local now = os.clock()
 	if now - (postAt[player] or -math.huge) < PC.PostCooldown then
 		notice(player, Text.tooFast)
+		if raw ~= nil then
+			refuse(player)
+		end
 		return
 	end
 	drafts[player] = nil
@@ -805,8 +1296,18 @@ local function onPost(player: Player, draftId: number)
 	-- Freshen the author's own name and car (they may have swapped cars since the draft).
 	local actors = table.clone(draft.actors)
 	actors[draft.roles.me or 1] = playerActor(player)
-	publish(newPost(draft.kind, { actors = actors, roles = draft.roles, x = draft.x, look = draft.look }, player.UserId, draft.cap, draft.tags, draft.seed, draft.at))
+	local post = newPost(draft.kind, { actors = actors, roles = draft.roles, x = draft.x, look = draft.look }, player.UserId, draft.cap, draft.tags, draft.seed, draft.at)
+	publish(post)
 	PhoneEvent:FireClient(player, "posted", { draft = draftId })
+	-- The typed caption follows: the post never waits on the filter, and a failure only drops it.
+	if raw ~= nil then
+		local text, reason = TextFilter.clean(raw, TX.CaptionMax)
+		if text and text ~= "" then
+			setCaption(player, post, text, true)
+		else
+			refuse(player, if reason == "long" then Text.textLong else nil)
+		end
+	end
 end
 
 local function onDismiss(player: Player, draftId: number)
@@ -875,6 +1376,15 @@ local function onUntag(player: Player, postId: number)
 		return
 	end
 	sendUpdate(post, player)
+	-- The author's typed caption may name the person who untagged, so it goes, and the caption is
+	-- closed for good (captionLocked) so a new one can't name them straight back. One still in the
+	-- filter is dropped too (setCaption checks textEpoch and the lock). They keep the right to take
+	-- comments off the post (canModerate: post.untagged), since a comment can name them as well.
+	post.textEpoch += 1
+	post.captionLocked = true
+	post.untagged[player.UserId] = true
+	post.text = nil
+	broadcastSaid(post) -- the caption, the author's closed edit window, the untagged player's 🗑️
 	notice(player, Text.untagged)
 end
 
@@ -898,6 +1408,46 @@ local function untagAcrossBlock(player: Player, userId: number)
 	end
 end
 
+-- A new block: the comments either of the two left anywhere disappear from the other's phone (the
+-- phone hides them at once too; this keeps the server's copy of its view right). Once per pair per
+-- session (textHidden): the phone hides a blocked player's words itself, so blocking the same
+-- player again needs nothing from here, and flipping a block list can't make the server resend
+-- every post. Each phone gets one "saids" packet with all the posts that changed, not one per post.
+local function hideTextAcrossBlock(player: Player, userId: number)
+	local done = textHidden[player]
+	if not done then
+		done = {}
+		textHidden[player] = done
+	end
+	if done[userId] then
+		return
+	end
+	done[userId] = true
+	local other = Players:GetPlayerByUserId(userId)
+	local mine, theirs = {}, {}
+	for _, post in posts do
+		for _, comment in post.comments do
+			if comment.u == userId or comment.u == player.UserId then
+				local forMe = saidPacket(post, player)
+				if forMe then
+					table.insert(mine, forMe)
+				end
+				local forThem = other and saidPacket(post, other)
+				if forThem then
+					table.insert(theirs, forThem)
+				end
+				break
+			end
+		end
+	end
+	if #mine > 0 then
+		PhoneEvent:FireClient(player, "saids", { list = mine })
+	end
+	if other and #theirs > 0 then
+		PhoneEvent:FireClient(other, "saids", { list = theirs })
+	end
+end
+
 -- The phone's Roblox blocks (StarterGui "GetBlockedUserIds" plus PlayerBlocked / PlayerUnblocked),
 -- as the whole list each time it changes. Only players in this server matter. A client can only
 -- shut itself off from people with this, which untag and tune out already allow.
@@ -913,6 +1463,7 @@ local function onBlocks(player: Player, list: { number })
 	for userId in new do
 		if not old[userId] then
 			untagAcrossBlock(player, userId)
+			hideTextAcrossBlock(player, userId)
 		end
 	end
 end
@@ -994,7 +1545,7 @@ local function onAction(player: Player, action: any, arg: any)
 		onReact(player, { id = arg.id, r = arg.r })
 	elseif action == "blocks" then
 		-- arg = { UserId, ... }
-		if typeof(arg) ~= "table" or #arg > MAX_BLOCKS then
+		if typeof(arg) ~= "table" or #arg > MAX_BLOCKS or not blocksLimit:allow(player) then
 			return
 		end
 		local list = {}
@@ -1005,6 +1556,28 @@ local function onAction(player: Player, action: any, arg: any)
 			table.insert(list, arg[index])
 		end
 		onBlocks(player, list)
+	elseif action == "post" and typeof(arg) == "table" then
+		-- arg = { id = draft id, text = an optional typed caption }
+		if not isId(arg.id) or (arg.text ~= nil and (typeof(arg.text) ~= "string" or #arg.text > TEXT_BYTES)) then
+			return
+		end
+		onPost(player, arg.id, arg.text)
+	elseif action == "caption" or action == "comment" then
+		-- arg = { id = post id, text = what they typed }; TextFilter.clean checks the text itself.
+		if typeof(arg) ~= "table" or not isId(arg.id) or typeof(arg.text) ~= "string" or #arg.text > TEXT_BYTES then
+			return
+		end
+		if action == "caption" then
+			onCaption(player, arg.id, arg.text)
+		else
+			onComment(player, arg.id, arg.text)
+		end
+	elseif action == "uncomment" then
+		-- arg = { id = post id, cid = comment id }
+		if typeof(arg) ~= "table" or not isId(arg.id) or not isId(arg.cid) then
+			return
+		end
+		onUncomment(player, arg.id, arg.cid)
 	elseif not isId(arg) then
 		return
 	elseif action == "post" then
@@ -1015,6 +1588,10 @@ local function onAction(player: Player, action: any, arg: any)
 		onUntag(player, arg)
 	elseif action == "delete" then
 		onDelete(player, arg)
+	elseif action == "compose" then
+		onCompose(player, arg)
+	elseif action == "comments" then
+		onComments(player, arg)
 	end
 end
 
@@ -1236,9 +1813,13 @@ local function onLeave(player: Player)
 	drafts[player], draftAt[player], kindAt[player], postAt[player] = nil, nil, nil, nil
 	upAt[player] = nil
 	syncAt[player], blocks[player] = nil, nil
+	textReadyAt[player], canSent[player], textHidden[player] = nil, nil, nil
 	local userId = player.UserId
 	mentionAt[userId], tagAt[userId] = nil, nil
 	for _, list in blocks do
+		list[userId] = nil
+	end
+	for _, list in textHidden do
 		list[userId] = nil
 	end
 	for index = #posts, 1, -1 do
@@ -1258,6 +1839,17 @@ local function onLeave(player: Player)
 			end
 			if changed then
 				sendUpdate(post)
+			end
+			-- Their comments go with them too.
+			local removed = false
+			for commentIndex = #post.comments, 1, -1 do
+				if post.comments[commentIndex].u == userId then
+					table.remove(post.comments, commentIndex)
+					removed = true
+				end
+			end
+			if removed then
+				broadcastSaid(post)
 			end
 		end
 	end
@@ -1284,6 +1876,7 @@ function PhoneService.start()
 
 	Players.PlayerRemoving:Connect(onLeave)
 	task.spawn(flushReactions)
+	task.spawn(watchTextState)
 	if DA and DA.Enabled then
 		task.spawn(watchPhoneUp)
 	end
