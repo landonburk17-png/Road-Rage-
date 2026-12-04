@@ -94,6 +94,18 @@ Config.City = {
 	SidewalkWidth = 8,
 	RampShoulder = 4, -- studs of shoulder on each side of a ramp lane
 
+	-- Surface car parks in the city blocks (DemoMapBuilder, downtown and Uptown): one quadrant of
+	-- each block, beside one of its towers, becomes a marked car park with cars in it, entered from
+	-- the street in front. Scenery only: never a road, and nothing in it is solid but the pad.
+	-- Its own Random (BuildingSeed + SeedOffset), so the skyline's towers stay as they were.
+	CarParks = {
+		Enabled = true,
+		PerBlock = 1, -- car parks per block, where a tower without a billboard has a tower beside it
+		SeedOffset = 17,
+		Fill = { 0.75, 0.9 }, -- share of stalls with a parked car (min, max)
+		EntranceWidth = 18, -- studs: the gap in the front kerb, facing the street
+	},
+
 	-- Parking garages (WorldPlan specials, built by WorldVenues; ParkadeService feeds NPC cars out of
 	-- their doors). Cars only ever come out onto a downtown street lane, never the highway, a ramp or
 	-- a gated road, and they drain to the on-ramps like the rest of downtown.
@@ -183,7 +195,7 @@ Config.World = {
 	FillSpacing = 70, -- studs between candidates for the open land between roads
 	FillOdds = 0.35, -- share of those that get something (land far from the road is sparser)
 	MaxProps = 1000, -- hard cap on scattered props (was 1500: houses, shops and lots are planned parcels now, not scatter)
-	PartBudget = 6500, -- BaseParts in the whole World folder: the scatter stops here, and the build warns above it
+	PartBudget = 7000, -- BaseParts in the whole World folder: the scatter stops here, and the build warns above it (was 6500: the plan's busier car parks take about 500 more)
 	StreetlightSpacing = 96, -- studs between highway streetlights (they alternate sides)
 	BillboardSpacing = 520, -- studs between roadside billboards
 	BillboardSeconds = 9, -- how long each billboard joke stays up before it flips
@@ -204,7 +216,7 @@ Config.World = {
 	Plan = {
 		Enabled = true, -- false: scatter only (trees where houses and shops used to be)
 		Seed = 4051, -- its own generator, so changing the plan never reshuffles the scatter
-		MaxParts = 3000, -- streets and parcels together; past it the fill drops lot cars, yard trees, driveway cars, then houses
+		MaxParts = 3500, -- streets and parcels together; past it the fill drops lot cars, yard trees, driveway cars, then houses (was 3000: +500 for the busier car parks, so they don't push the plan into dropping houses)
 		LeanAt = { 0.9, 0.94, 0.97, 1 }, -- shares of MaxParts where each of those four is dropped (streets and one-off places never are)
 		LocalWidth = 24, -- asphalt width by street class (WorldPlan.Classes)
 		CollectorWidth = 28,
@@ -228,8 +240,14 @@ Config.World = {
 		StallWidth = 10, -- parking stalls (paint only)
 		StallDepth = 18,
 		AisleWidth = 20,
-		CarFill = { 0.35, 0.6 }, -- share of a lot's stalls with a parked car (min, max)
-		MaxParkedCars = 200, -- across the whole plan (2 parts each)
+		-- Parked cars. Landon (2026-12-04): every car park should look busy, so the fill is high and
+		-- the budget is sized for every lot's stalls (about 300 cars as planned, 2 parts each). The
+		-- plan builds its one-off places first and houses last, so one big lot could eat the shared
+		-- budget: LotCarCap stops that, and DrivewayReserve keeps the end of it for driveways.
+		CarFill = { 0.7, 0.9 }, -- share of a lot's stalls with a parked car (min, max)
+		MaxParkedCars = 440, -- across the whole plan (2 parts each: 880 parts at most)
+		LotCarCap = 36, -- most cars any one car park (or the drive-in) may take from that budget
+		DrivewayReserve = 50, -- the last this-many of MaxParkedCars only go to house driveways
 		StreetLampEvery = 3, -- house lots per street lamp
 		EdgeShops = 6, -- storefronts on downtown's outer edge, in total
 		WindowGlow = 0.7, -- share of windows lit at night; lower it to 0.5 if the dusk switch hitches on a phone
@@ -237,6 +255,23 @@ Config.World = {
 		PaintDistance = 450, -- studs: paint isn't drawn from further away
 		PaintAsParts = false, -- true: thin parts instead (costs parts; for a device that draws the paint badly)
 		SignDistance = 380, -- studs: shop, pylon and street signs aren't drawn from further away
+		-- Gated joins (WorldParcels "Gated joins"). Landon (2026-12-04): every road should look like
+		-- it connects to the main loop. A street end that points at an at-grade stretch of the jam
+		-- gets a short scenery stub up to just outside the jam's barrier, closed by a boom gate. The
+		-- barrier is never opened (the build checks it is whole in front of every stub), so a stub
+		-- only looks like a slip road. The one exception to Verge / PerpClear, and only for the stub.
+		Joins = {
+			Enabled = true,
+			Reach = 140, -- longest stub, from the bulb's centre (or the street's end) to its tip
+			GradeRadius = 50, -- no deck, bridge or tunnel sample of the jam within this of where a stub ends
+			BulbCone = 95, -- degrees: a bulb is round, so a stub may leave it almost sideways...
+			EndCone = 20, -- ...but a barricade or open end only carries on roughly straight
+			Skew = 30, -- degrees: a stub meets the jam within this of square
+			Width = 22, -- stub asphalt at most this wide (narrower than the street: an access road)
+			EndGap = 1, -- studs between the stub's tip and the barrier's outer face: it never touches the barrier
+			GateBack = 3, -- the gate's arm stands this far back from the tip
+			MinStub = 10, -- studs of stub that must show past a bulb's kerb ring, or it isn't worth a gate
+		},
 	},
 
 	-- Graphics (WorldController, each device). Post effects are added to Lighting only when the place
@@ -274,6 +309,43 @@ Config.World = {
 	Boats = 4,
 	Pedestrians = 18, -- people walking on downtown sidewalks while you're close
 	AnimateRadius = 1400, -- studs: windmills, the Ferris wheel and signs only move while this close
+	-- Lot life (LotLifeController, each device): now and then a parked car backs out of its stall
+	-- and drives off a car park near you, and later another pulls in. Local copies only: nothing
+	-- goes over the network and nothing leaves the car park (cars fade out at its entrance). Car
+	-- parks are the pads tagged RoadRageLot (WorldBuildings.lotKit, DemoMapBuilder's city car parks).
+	LotLife = {
+		Enabled = true,
+		Radius = 700, -- studs from the camera: only car parks this close come alive (at most AnimateRadius)
+		Every = { 7, 18 }, -- seconds between one car park's comings and goings
+		MaxMoving = 4, -- cars driving at once, over every car park (phones get half)
+		MaxExtra = 16, -- cars parked locally in stalls the server left empty, over every car park
+		LeaveOdds = 0.55, -- share of moves that are a car leaving (the rest are a car arriving)
+		Speed = 9, -- studs a second, driving forward
+		ReverseSpeed = 3.5, -- studs a second, backing out of a stall
+		CheckSeconds = 1, -- how often the near car parks are looked for (not every frame)
+	},
+
+	-- Side-street traffic (StreetTrafficController, each device): local cars drive both ways on the
+	-- plan's scenery streets near you (the SideStreets attribute, written once by WorldParcels), turn
+	-- round at bulbs and dead ends, and stop at the gated joins before turning back. Landon
+	-- (2026-12-04): every road should have cars. Nothing goes over the network, the cars are
+	-- anchored and touch nothing, and none of it is a RoadNetwork road or a way off the jam.
+	StreetTraffic = {
+		Enabled = true,
+		Radius = 650, -- studs from the camera: streets this close get cars; cars fade out toward it
+		FadeBand = 120, -- cars fade over the last this-many studs inside Radius
+		PerHundred = 0.8, -- cars per 100 studs of lane (both directions counted)
+		MaxPerStreet = 8, -- most cars on one street piece
+		MaxCars = 24, -- over every street near you (phones and low graphics get half)
+		Speed = { 16, 24 }, -- studs a second, each car's cruise (residential: slower than the jam's free flow)
+		TurnSpeed = 6, -- studs a second round a bulb or a U-turn
+		Accel = 6, -- studs/s²
+		Brake = 14, -- studs/s², for slowing to a turn, a gate or the car ahead
+		Gap = 6, -- studs kept between bumpers when stopped
+		GatePause = { 1.5, 4 }, -- seconds a car waits at a closed gate before it turns back
+		Lights = true, -- head and tail lights (two small parts per car) that glow at night
+		CheckSeconds = 1, -- how often the near streets are looked for (not every frame)
+	},
 
 	-- Roadside events (content in WorldCatalog.Events): RoadsideEventService picks one now and then
 	-- beside a random player in the jam, and every device near it shows the same thing at the same

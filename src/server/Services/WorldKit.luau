@@ -54,6 +54,7 @@ Kit.Tags = {
 	Wet = "RoadRageWet", -- asphalt that darkens and shines in the rain (WorldController.setWet)
 	Garage = "RoadRageGarage", -- a parking garage model (ParkadeController lifts its arm)
 	GarageDoor = "RoadRageGarageDoor", -- the marker part at a garage's OUT door (ParkadeService)
+	Lot = "RoadRageLot", -- a car park's pad, with its stalls as attributes (Kit.markLot; LotLifeController)
 }
 
 --------------------------------------------------------------------------------------------------
@@ -232,13 +233,51 @@ end
 
 -- A parked car: two detail parts (a body and a dark glass cabin), so 200 of them cost 400 parts
 -- and no physics. `cframe` is on the surface it stands on, at the car's centre, with LookVector
--- along its nose. Returns the body.
-function Kit.car(parent: Instance, cframe: CFrame, rng: Random): Part
+-- along its nose. Returns the body and the cabin.
+function Kit.car(parent: Instance, cframe: CFrame, rng: Random): (Part, Part)
 	local color = Kit.pick(PALETTES.ParkedCar, rng)
 	local body = Kit.detail(Kit.part(parent, "ParkedCar", Vector3.new(6.5, 2, 13), cframe * CFrame.new(0, 1.6, 0), color))
 	-- The cabin sits a little behind the middle, like a saloon's.
-	Kit.detail(Kit.part(parent, "ParkedCarCabin", Vector3.new(6, 1.7, 7), cframe * CFrame.new(0, 3.45, 0.8), COLORS.DarkGlass, Enum.Material.Glass))
-	return body
+	local cabin = Kit.detail(Kit.part(parent, "ParkedCarCabin", Vector3.new(6, 1.7, 7), cframe * CFrame.new(0, 3.45, 0.8), COLORS.DarkGlass, Enum.Material.Glass))
+	return body, cabin
+end
+
+--[[
+	Marks a car park for LotLifeController, which has a parked car back out and drive off now and
+	then (and another pull in) on each device near it. Only attributes: nothing moves here and
+	nothing is sent later. Everything is in the pad's own frame (x across, z along the pad's Z,
+	-Z toward the street), on the pad's top face:
+	  stalls  { { x, z, nose, aisle, gate } }: a stall's centre, its nose (1 toward +Z, -1 toward
+	          -Z, as WorldBuildings' parkCar), the z of the aisle behind it that it backs into, and
+	          which gate it leaves by. List only stalls with a clear way to their gate.
+	  gates   { { x, z } }: where a car leaving fades out (the entrance, just off the pad's front)
+	Each parked car's parts get LotStall = its stall's index in `stalls` (Kit.lotCar), so a device
+	can find the car standing in a stall. A car park with no stall or no gate isn't marked.
+]]
+function Kit.markLot(pad: BasePart, stalls: { { number } }, gates: { { number } })
+	if #stalls == 0 or #gates == 0 then
+		return
+	end
+	local function n(v: number): string
+		return string.format("%.1f", v)
+	end
+	local stallText = table.create(#stalls)
+	for i, stall in stalls do
+		stallText[i] = table.concat({ n(stall[1]), n(stall[2]), tostring(stall[3]), n(stall[4]), tostring(stall[5]) }, ",")
+	end
+	local gateText = table.create(#gates)
+	for i, gate in gates do
+		gateText[i] = n(gate[1]) .. "," .. n(gate[2])
+	end
+	pad:SetAttribute("LotStalls", table.concat(stallText, ";"))
+	pad:SetAttribute("LotGates", table.concat(gateText, ";"))
+	CollectionService:AddTag(pad, Kit.Tags.Lot)
+end
+
+-- Says which marked stall a parked car (Kit.car's body and cabin) stands in.
+function Kit.lotCar(stall: number, body: BasePart, cabin: BasePart)
+	body:SetAttribute("LotStall", stall)
+	cabin:SetAttribute("LotStall", stall)
 end
 
 -- A light pole: two detail parts. The head glows at night but is never a RoadRageLamp, so a car

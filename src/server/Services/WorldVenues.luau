@@ -451,7 +451,8 @@ local function buildDriveIn(model: Model, base: CFrame, spec: ParcelSpec, rng: R
 	for half = 1, 2 do
 		Kit.paint(halves[half], paint[half])
 	end
-	local cars = carAllowance(spec, 30)
+	-- Busy like the car parks (Plan.CarFill), but never more than one lot's share of the budget.
+	local cars = carAllowance(spec, math.min(math.round(#slots * PLAN.CarFill[2]), PLAN.LotCarCap))
 	for _, index in draw(#slots, cars, rng) do
 		local slot = slots[index]
 		Kit.car(model, base * CFrame.new(slot.x, STREET_TOP, slot.z) * CFrame.Angles(0, math.rad(rng:NextNumber(-3, 3)), 0), rng)

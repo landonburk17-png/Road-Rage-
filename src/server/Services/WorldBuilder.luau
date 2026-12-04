@@ -14,7 +14,8 @@
 	  3. A commuter rail line beside the longest free stretch of the jam (AmbientController runs the
 	     trains on it).
 	  4. The demo river, carried across the whole map.
-	  5. The planned town (WorldParcels.fill): scenery streets into World.Streets; shops with their
+	  5. The planned town (WorldParcels.fill): scenery streets (and their gated stubs to the jam)
+	     into World.Streets; shops with their
 	     car parks, houses on lots, the parking garages, the drive-in, the marina and the lots that
 	     belong to a landmark into World.Parcels. Houses, shops, gas stations and parking lots are
 	     never scattered any more: they only exist where the plan puts them.
@@ -42,8 +43,9 @@
 	Data the clients need without every part streamed in goes on ReplicatedStorage.RoadRageWorld as
 	attributes: TrainPath ("x,y,z;x,y,z;..."), RiverA / RiverB / RiverWidth / RiverY, DowntownMin /
 	DowntownMax (the box round district "Downtown"'s streets), UptownMin / UptownMax (district "Uptown",
-	when the map has it), MapMin / MapMax (the box round every road) and Sidewalks ("x,y,z,x,y,z;..."
-	segments, every city's).
+	when the map has it), MapMin / MapMax (the box round every road), Sidewalks ("x,y,z,x,y,z;..."
+	segments, every city's) and SideStreets (the plan's scenery streets and gated joins as built,
+	written by WorldParcels.fill; StreetTrafficController drives local cars on them).
 
 	Part budget (Config.World): the plan is capped by Plan.MaxParts (about 2,600 parts as planned),
 	the scatter by MaxProps props (2 to 4 parts each), landmarks and roadside furniture are about
@@ -971,7 +973,16 @@ local function buildRoadside(road, samples: { Sample }, half: number)
 			local base = sample.position + sample.right * lampSide * (half + 3.5)
 			local ground = groundAt(base.X, base.Z, sample.position.Y)
 			local hit = RoadNetwork.project(base)
-			if ground and math.abs(ground.Y - sample.position.Y) < 2.5 and (not hit or hit.road == road) and not ownClash(base.X, base.Z, 2) then
+			-- Not on a gated join's stub (plan land, reserved before this runs): its tip reaches the
+			-- barrier, so a lamp here would stand on its asphalt in front of the closed gate. The lamp
+			-- just moves on to the next sample.
+			if
+				ground
+				and math.abs(ground.Y - sample.position.Y) < 2.5
+				and (not hit or hit.road == road)
+				and not ownClash(base.X, base.Z, 2)
+				and not WorldParcels.contains(base.X, base.Z, 2)
+			then
 				local m = newModel("Streetlight")
 				local cf = facing(ground, -sample.right * lampSide)
 				detail(newPart(m, "Pole", Vector3.new(0.9, 22, 0.9), cf * CFrame.new(0, 11, 0), STEEL, Enum.Material.Metal))
@@ -1632,7 +1643,7 @@ local function groundTop(root: Instance, samples: { Sample }, half: number): num
 	return samples[1].position.Y - 0.3
 end
 
-local PUBLISHED = { "TrainPath", "RiverA", "RiverB", "RiverWidth", "RiverY" }
+local PUBLISHED = { "TrainPath", "RiverA", "RiverB", "RiverWidth", "RiverY", "SideStreets" } -- SideStreets: WorldParcels, for StreetTrafficController
 
 function WorldBuilder.build(data: Instance)
 	local road = RoadNetwork.getMainRoad()

@@ -161,6 +161,8 @@ WorldPlan.Names = {
 	DonutParking = "DONUT PARKING",
 	Stop = "STOP",
 	GarageBlade = "P",
+	GateJam = "NO ACCESS", -- a gated join's board, read from the jam...
+	GateTown = "LOCAL TRAFFIC ONLY", -- ...and from the street behind it
 }
 
 --------------------------------------------------------------------------------------------------

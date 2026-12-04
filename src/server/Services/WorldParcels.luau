@@ -26,6 +26,11 @@
 	    the jam, a ramp or a downtown lane.
 	  - No planned asphalt within Plan.Verge of an at-grade jam barrier, and no street end or bulb
 	    pointing at one closer than Plan.PerpClear.
+	    The one exception is a gated join (Plan.Joins, "Gated joins" below): a stub from a street
+	    end up to 1 stud outside the barrier, closed by a boom gate, only where the jam is at grade
+	    and the barrier is whole in front of it. It never opens the barrier.
+	  - Publishes the streets as built (SideStreets on RoadRageWorld) for StreetTrafficController's
+	    local cars. Nothing per car goes over the network.
 	  - Pads are not solid (Kit.pad), so a car launched off the road rolls over a street on the
 	    real ground and the auto-rejoin still finds it.
 	  - Its own Random (Plan.Seed): the plan never reshuffles the scatter.
@@ -112,6 +117,8 @@ local state = {
 	names = {} :: { string },
 	broken = {} :: { [string]: boolean },
 	remembered = {} :: { Rect },
+	frontages = {} :: { any },
+	joins = {} :: { any }, -- gated stubs to the jam (planJoins)
 }
 
 local ctx: any = nil
@@ -546,19 +553,39 @@ local function reserveRect(r: Rect)
 	table.insert(state.reserved, r)
 end
 
-local function addBulb(street, point: Vector3, dir: Vector3, planned: boolean): boolean
+-- Returns the bulb, or nil when there is no room for one.
+local function addBulb(street, point: Vector3, dir: Vector3, planned: boolean): any
 	local centre = bulbCentre(point, dir)
 	if street.class.bulb and bulbFree(centre, dir) then
-		table.insert(street.bulbs, { centre = centre, point = point, dir = dir })
+		local bulb = { centre = centre, point = point, dir = dir }
+		table.insert(street.bulbs, bulb)
 		local square = rect(centre, dir, PLAN.BulbRadius + KERB_RING + 1, PLAN.BulbRadius + KERB_RING + 1, street.def.id)
 		reserveRect(square)
 		table.insert(state.built, square)
-		return true
+		return bulb
 	end
 	if planned then
 		state.skipped += 1
 	end
-	return false
+	return nil
+end
+
+local function addBarricade(street, point: Vector3, dir: Vector3): any
+	local barricade = { point = point, dir = dir }
+	table.insert(street.barricades, barricade)
+	return barricade
+end
+
+-- What a run's end is, for the gated joins and the side-street traffic (SideStreets): "corner"
+-- (it carries on into the next piece), "tee", "open" (off the ground's edge), "bulb" or
+-- "barricade". `point` is the end of the centreline, `outward` the way out of the run.
+local function setEnd(run, e: number, kind: string, point: Vector3, outward: Vector3, extra: any?)
+	local info = { kind = kind, point = point, outward = outward, bulb = extra and extra.centre and extra or nil, barricade = if extra and not extra.centre then extra else nil }
+	if e == 0 then
+		run.end0 = info
+	else
+		run.end1 = info
+	end
 end
 
 -- Resolves one street: where its points are on this map, which stretches are legal, and how each
@@ -641,6 +668,7 @@ local function finishStreet(street)
 				local outward = if e == 0 then -segment.dir else segment.dir
 				local atStreetEnd = if e == 0 then segment.first else segment.last
 				local plannedEnd = if e == 0 then def.from else def.to
+				local endPoint = segment.a + segment.dir * (if e == 0 then run.t0 else run.t1)
 				if not cut then
 					if not atStreetEnd then
 						-- A corner inside the street: carry the pad on to the outer edge of the next piece.
@@ -649,10 +677,13 @@ local function finishStreet(street)
 						else
 							run.ext1 = width / 2
 						end
+						setEnd(run, e, "corner", endPoint, outward)
 					elseif plannedEnd.kind == "bulb" then
-						local point = segment.a + segment.dir * (if e == 0 then run.t0 else run.t1)
-						if not addBulb(street, point, outward, true) then
-							table.insert(street.barricades, { point = point, dir = outward })
+						local bulb = addBulb(street, endPoint, outward, true)
+						if bulb then
+							setEnd(run, e, "bulb", endPoint, outward, bulb)
+						else
+							setEnd(run, e, "barricade", endPoint, outward, addBarricade(street, endPoint, outward))
 						end
 					elseif plannedEnd.kind == "corner" then
 						-- Carry the pad on to the outer edge of the street it turns into.
@@ -664,12 +695,16 @@ local function finishStreet(street)
 						else
 							run.ext1 = extend
 						end
+						setEnd(run, e, "corner", endPoint, outward)
 					elseif plannedEnd.kind == "tee" then
 						if e == 0 then
 							run.tee0 = true
 						else
 							run.tee1 = true
 						end
+						setEnd(run, e, "tee", endPoint, outward)
+					else
+						setEnd(run, e, "open", endPoint, outward)
 					end
 				else
 					-- The street had to stop here. Where it was meant to run off the map anyway, the
@@ -677,22 +712,26 @@ local function finishStreet(street)
 					-- a little way back, or a barricade.
 					local firstOrLast = if e == 0 then index == 1 else index == #segment.runs
 					local offMap = atStreetEnd and plannedEnd.kind == "open" and firstOrLast
-					if not offMap then
+					if offMap then
+						setEnd(run, e, "open", endPoint, outward)
+					else
 						local length = run.t1 - run.t0
 						local placed = false
 						if length >= MIN_RUN + BULB_PULL then
 							local t = if e == 0 then run.t0 + BULB_PULL else run.t1 - BULB_PULL
-							if addBulb(street, segment.a + segment.dir * t, outward, false) then
+							local bulb = addBulb(street, segment.a + segment.dir * t, outward, false)
+							if bulb then
 								if e == 0 then
 									run.t0 = t
 								else
 									run.t1 = t
 								end
 								placed = true
+								setEnd(run, e, "bulb", bulb.point, outward, bulb)
 							end
 						end
 						if not placed then
-							table.insert(street.barricades, { point = segment.a + segment.dir * (if e == 0 then run.t0 else run.t1), dir = outward })
+							setEnd(run, e, "barricade", endPoint, outward, addBarricade(street, endPoint, outward))
 						end
 					end
 				end
@@ -737,6 +776,230 @@ local function specialRect(def, centre: Vector3, face: Vector3): Rect
 	return rect(centre, rightOf(face), def.width / 2, def.depth / 2)
 end
 
+--------------------------------------------------------------------------------------------------
+-- Gated joins
+--------------------------------------------------------------------------------------------------
+-- Landon (2026-12-04): every road should look like it connects to the main loop. A street end
+-- (a bulb, a barricade or an open end) that points at an at-grade stretch of the jam within
+-- Joins.Reach gets a short stub of scenery asphalt up to just outside the jam's barrier, closed
+-- by a boom gate with a NO ACCESS board. That is the one narrow exception to the jam-road rule:
+-- the stub may come up to the barrier's outer face, but never onto the shoulder or the asphalt,
+-- and only where the jam is on the ground with no deck, bridge or tunnel within Joins.GradeRadius
+-- and no ramp or city lane near the stub. The barrier itself is never touched: before a stub is
+-- kept, rays from its tip must hit a Barrier part across its whole width, so the wall stays whole
+-- and a stub is a dead end that only looks like a slip road. Stubs are pads (not solid) and are
+-- not RoadNetwork roads, like every plan street.
+
+local JOINS = PLAN.Joins
+local GATE_STRIPE = 3 -- studs per red or white stripe of a gate's arm
+local GATE_SIDE = 4.5 -- the sign post stands this far outside the stub's edge: the land a join takes
+
+-- The jam road's samples a stub may end against: on the ground, with no feature, and with every
+-- raised or featured sample (deck, bridge, tunnel) more than Joins.GradeRadius away.
+local joinable: { any } = {}
+
+local function findJoinable()
+	joinable = {}
+	local high = {}
+	for _, sample in ctx.samples do
+		if sample.feature ~= nil or sample.position.Y - groundY >= AT_GRADE then
+			table.insert(high, sample)
+		end
+	end
+	local r2 = JOINS.GradeRadius * JOINS.GradeRadius
+	for _, sample in ctx.samples do
+		if sample.feature == nil and sample.position.Y - groundY < AT_GRADE then
+			local clear = true
+			for _, other in high do
+				local dx, dz = other.position.X - sample.position.X, other.position.Z - sample.position.Z
+				if dx * dx + dz * dz < r2 then
+					clear = false
+					break
+				end
+			end
+			if clear then
+				table.insert(joinable, sample)
+			end
+		end
+		yield()
+	end
+end
+
+-- Studs from the jam road's centreline (any height: a deck overhead counts too). Square to the
+-- nearest sample where it can be, so a point beside a straight isn't overestimated.
+local function jamGap(p: Vector3): number
+	local sample, d = nearestSample(ctx.samples, p)
+	if not sample then
+		return math.huge
+	end
+	local offset = flat(p - sample.position)
+	if math.abs(offset:Dot(sample.forward)) <= 6 then
+		return math.abs(offset:Dot(sample.right))
+	end
+	return d
+end
+
+local function isFrontageStrip(r: Rect): boolean
+	for _, frontage in state.frontages do
+		if frontage.strip == r then
+			return true
+		end
+	end
+	return false
+end
+
+-- Tries one street end. Silent when the end simply doesn't point at a joinable stretch close
+-- enough; one warning when it does but the stub would clash with something.
+local function tryJoin(street, info)
+	local def = street.def
+	local bulb = info.bulb
+	local start: Vector3 = flat(if bulb then bulb.centre else info.point)
+	local width = math.min(street.class.width, JOINS.Width)
+	local outerFace = barrier() + 1 -- the barrier is 2 studs thick, centred on barrier()
+	local target = nearestSample(joinable, start)
+	if not target then
+		return
+	end
+	-- Straight at the jam: the foot of the perpendicular from the street end to the road there.
+	local offset = flat(target.position) - start
+	local foot = flat(target.position) - target.forward * offset:Dot(target.forward)
+	local toFoot = foot - start
+	local distance = toFoot.Magnitude
+	if distance < 1 then
+		return
+	end
+	local dir = toFoot / distance
+	local cone = math.rad(if bulb then JOINS.BulbCone else JOINS.EndCone)
+	if dir:Dot(info.outward) < math.cos(cone) or math.abs(dir:Dot(target.forward)) > math.sin(math.rad(JOINS.Skew)) then
+		return
+	end
+	local fromT = if bulb then PLAN.BulbRadius else 0
+	local endT = distance - outerFace - JOINS.EndGap
+	if endT > JOINS.Reach or endT - (if bulb then PLAN.BulbRadius + KERB_RING else 0) < JOINS.MinStub then
+		return
+	end
+
+	local function clash(why: string)
+		state.skipped += 1
+		note(string.format("the gated join from %s to the jam is skipped: %s", def.id, why))
+	end
+	local side = rightOf(dir)
+	-- A curve can bring a corner of the tip closer than its middle: back off until both clear.
+	local backed = 0
+	while backed < 12 do
+		local tip = start + dir * endT
+		if jamGap(tip + side * (width / 2)) >= outerFace + 0.5 and jamGap(tip - side * (width / 2)) >= outerFace + 0.5 then
+			break
+		end
+		endT -= 1
+		backed += 1
+	end
+	if backed >= 12 then
+		return clash("its corners would reach the barrier")
+	end
+	-- Backing off shortens the stub: it must still be long enough to read as a street.
+	if endT - (if bulb then PLAN.BulbRadius + KERB_RING else 0) < JOINS.MinStub then
+		return clash("it would be too short once clear of the barrier")
+	end
+
+	local ts = {}
+	local t = fromT
+	while t < endT do
+		table.insert(ts, t)
+		t += SAMPLE_STEP
+	end
+	table.insert(ts, endT)
+	for _, at in ts do
+		local p = start + dir * at
+		local gap = jamGap(p)
+		if gap < outerFace + 0.5 then
+			return clash("it would cross the jam road")
+		elseif riverGap(p) < PLAN.RiverClear then
+			return clash("it would cross the river")
+		elseif laneDistance(rampSegments, p) < RAMP_CLEAR then
+			return clash("a ramp is too close")
+		elseif laneDistance(downtownSegments, p) < DOWNTOWN_CLEAR then
+			return clash("a city street is too close")
+		end
+		local edge = side * (width / 2)
+		if not (groundBelow(p.X, p.Z) and groundBelow(p.X + edge.X, p.Z + edge.Z) and groundBelow(p.X - edge.X, p.Z - edge.Z)) then
+			return clash("it isn't all on open ground")
+		end
+		if ctx.nearForeign(Vector3.new(p.X, groundY, p.Z), width / 2) then
+			return clash("another build is too close")
+		end
+		-- The last few studs stand against the barrier itself, which the box would find; the rays
+		-- below look there instead.
+		if gap - outerFace > SAMPLE_STEP / 2 + 2 then
+			local y = groundY + 0.5 + 3
+			local box = CFrame.lookAt(Vector3.new(p.X, y, p.Z), Vector3.new(p.X + dir.X, y, p.Z + dir.Z))
+			if ctx.boxBlocked(box, Vector3.new(width + GATE_SIDE * 2, 6, SAMPLE_STEP)) then
+				return clash("something stands in the way")
+			end
+		end
+		yield()
+	end
+
+	-- The barrier must be there, whole, right across the stub (and the gate posts): a gap would be
+	-- a way off the jam. A ramp's join or the tunnel mouth leaves one, and a stub never goes there.
+	local tip = start + dir * endT
+	local rayY = target.position.Y + 1.5 -- the barrier stands 3 studs on the road's surface
+	for _, lateral in { 0, width / 2 + 1, -(width / 2 + 1), width / 2 + GATE_SIDE, -(width / 2 + GATE_SIDE) } do
+		local from = Vector3.new(tip.X, rayY, tip.Z) + side * lateral
+		-- The tip may have backed off the barrier (above): reach that much further to find it.
+		local hit = workspace:Raycast(from, dir * (JOINS.EndGap + backed + 5), rayParams)
+		if not (hit and hit.Instance.Name == "Barrier") then
+			return clash("the jam's barrier isn't whole in front of it")
+		end
+	end
+
+	-- Plan land: another street, bulb or stub, or a one-off place, is a clash. A row of lots isn't:
+	-- the walker skips the lot the stub crosses (parcelBlocked sees it in state.built).
+	local id = def.id .. "/gate"
+	local land = rect(start + dir * ((fromT + endT) / 2), dir, (endT - fromT) / 2, width / 2 + GATE_SIDE, id)
+	for _, built in state.built do
+		if built.street ~= def.id and rectsOverlap(land, built, 0.5) then
+			return clash("it would cross " .. (built.street or "a parcel"))
+		end
+	end
+	for _, reserved in state.reserved do
+		if reserved.street == nil and not isFrontageStrip(reserved) and rectsOverlap(land, reserved, 0.5) then
+			return clash("it would cross one of the plan's places")
+		end
+	end
+
+	local join = { street = street, start = start, dir = dir, fromT = fromT, endT = endT, width = width, bulb = bulb }
+	info.join = join
+	if info.barricade then
+		info.barricade.joined = true -- the gate closes this end instead
+	end
+	reserveRect(land)
+	table.insert(state.built, land)
+	table.insert(state.joins, join)
+end
+
+local function planJoins()
+	state.joins = {}
+	if not (JOINS and JOINS.Enabled) then
+		return
+	end
+	findJoinable()
+	if #joinable == 0 then
+		return
+	end
+	for _, street in state.order do
+		for _, segment in street.segments do
+			for _, run in segment.runs do
+				for _, info in { run.end0, run.end1 } do
+					if info and (info.kind == "bulb" or info.kind == "barricade" or info.kind == "open") then
+						tryJoin(street, info)
+					end
+				end
+			end
+		end
+	end
+end
+
 -- Works out, before anything else is built, which land the plan takes. Safe to call when there is
 -- no plan for this map (it then reserves nothing and `fill` builds nothing).
 function WorldParcels.reserve(context)
@@ -748,6 +1011,10 @@ function WorldParcels.reserve(context)
 	state.kinds, state.groups, state.broken = {}, {}, {}
 	state.names = {}
 	state.frontages = {}
+	state.joins = {}
+	if ctx.dataFolder then
+		ctx.dataFolder:SetAttribute("SideStreets", nil) -- written again by `fill`; none from an older build
+	end
 	local map = WorldPlan.get(Config.Demo.Layout)
 	if not (PLAN.Enabled and map) then
 		return
@@ -785,6 +1052,8 @@ function WorldParcels.reserve(context)
 			reserveRect(specialRect(def, place(def.at) + slideOf(def.follow), turn(def.face).Unit))
 		end
 	end
+	-- Last, so a stub can see every street, bulb, row of lots and fixed place it must keep off.
+	planJoins()
 	state.ready = true
 end
 
@@ -984,12 +1253,57 @@ local function buildStreet(folder: Instance, street)
 		buildBulb(model, street, bulb)
 	end
 	for _, barricade in street.barricades do
-		buildBarricade(model, street, barricade)
+		if not barricade.joined then -- a gated join closes that end instead
+			buildBarricade(model, street, barricade)
+		end
 	end
 	if #model:GetChildren() == 0 then
 		model:Destroy()
 		return
 	end
+	model.Parent = folder
+	state.parts += countParts(model)
+end
+
+-- A closed boom gate across a stub, just short of the jam's barrier: the arm down in red and
+-- white, a red lamp on its tip that glows at night, and a board that reads NO ACCESS to the jam
+-- and LOCAL TRAFFIC ONLY back up the stub. All detail parts: the barrier behind it is the wall.
+local function buildGate(model: Model, at: Vector3, dir: Vector3, width: number)
+	local top = groundY + PLAN.StreetTop
+	local base = CFrame.lookAt(Vector3.new(at.X, top, at.Z), Vector3.new(at.X + dir.X, top, at.Z + dir.Z))
+	local hinge = width / 2 + 1
+	-- The housing the arm pivots on stands on the right as you drive up to the gate.
+	Kit.detail(Kit.part(model, "GateHousing", Vector3.new(1.8, 3.6, 1.8), base * CFrame.new(hinge, 1.8, 0), COLORS.White))
+	Kit.detail(Kit.part(model, "GateRest", Vector3.new(0.6, 2.9, 0.6), base * CFrame.new(-hinge, 1.45, 0), COLORS.Steel, Enum.Material.Metal))
+	local span = hinge * 2
+	local count = math.max(2, math.ceil(span / GATE_STRIPE))
+	local each = span / count
+	for k = 1, count do
+		Kit.detail(Kit.part(model, "GateArm", Vector3.new(each, 0.5, 0.5), base * CFrame.new(hinge - each * (k - 0.5), 3.15, 0), if k % 2 == 1 then COLORS.StopSign else COLORS.White))
+	end
+	local lamp = Kit.detail(Kit.part(model, "GateLamp", Vector3.new(0.6, 0.6, 0.6), base * CFrame.new(-hinge + 0.3, 3.7, 0), COLORS.StopSign))
+	Kit.glow(lamp, COLORS.StopSign)
+	local post = base * CFrame.new(hinge + 3, 0, 0)
+	Kit.detail(Kit.cylinder(model, "SignPost", 7.5, 0.4, post, COLORS.Steel, Enum.Material.Metal))
+	-- The board's front looks along the stub at the jam, so drivers stuck there read it.
+	local board = Kit.detail(Kit.part(model, "GateSign", Vector3.new(7, 2.6, 0.2), post * CFrame.new(0, 6, 0), COLORS.StopSign))
+	Kit.sign(board, Enum.NormalId.Front, WorldPlan.Names.GateJam)
+	Kit.sign(board, Enum.NormalId.Back, WorldPlan.Names.GateTown)
+end
+
+-- One gated join: the stub's asphalt (carried over a bulb's kerb ring like the street's own
+-- throat) and its gate.
+local function buildJoin(folder: Instance, join)
+	local model = Kit.model(join.street.def.id .. "Gate")
+	local stubFrom = 0
+	if join.bulb then
+		local reach = PLAN.BulbRadius + KERB_RING + 1
+		strip(model, "Asphalt", join.start, join.dir, PLAN.BulbRadius - 1, reach, 0, join.width, PLAN.SidewalkTop + 0.015, COLORS.Asphalt, Enum.Material.Asphalt, true)
+		stubFrom = reach
+	end
+	-- A hair under the streets, so where it meets one the two never z-fight.
+	strip(model, "Asphalt", join.start, join.dir, stubFrom, join.endT, 0, join.width, PLAN.StreetTop - 0.01, COLORS.Asphalt, Enum.Material.Asphalt, true)
+	buildGate(model, join.start + join.dir * (join.endT - JOINS.GateBack), join.dir, join.width)
 	model.Parent = folder
 	state.parts += countParts(model)
 end
@@ -1121,7 +1435,9 @@ local function buildParcel(folder: Instance, kindName: string, id: string, base:
 	local house = kindName == "House"
 	spec.zone = spec.zone or zoneAt(base.Position)
 	spec.lean = lean
-	spec.carsLeft = math.max(0, PLAN.MaxParkedCars - state.cars)
+	-- Houses come last, so the end of the budget is held back for their driveways: the car parks
+	-- built before them can't leave every street of houses with empty drives.
+	spec.carsLeft = math.max(0, PLAN.MaxParkedCars - state.cars - (if house then 0 else PLAN.DrivewayReserve))
 	local model = Kit.model(kindName)
 	local ok, err = pcall(kind.build, model, base, spec, rng)
 	if not ok then
@@ -1513,6 +1829,140 @@ local function buildBuffer(folder: Instance, def)
 end
 
 --------------------------------------------------------------------------------------------------
+-- SideStreets: the streets as built, for the visual traffic on each device
+--------------------------------------------------------------------------------------------------
+-- StreetTrafficController drives local cars along these. One attribute on RoadRageWorld, written
+-- once: pieces separated by ";", each "width,end0,end1,x,y,z,x,y,z,..." with the centreline at the
+-- asphalt's top. End codes (keep in step with the controller):
+--   0 turn   the street stops (a tee, a barricade): cars turn round short of the end
+--   1 bulb   the last point is a bulb's centre: cars circle it
+--   2 gate   the last point is a gated join's arm: cars stop there, wait, then turn back
+--   3 open   the street runs off the ground's edge: cars fade out, turn, and fade back in
+-- Runs that meet at a corner (inside a street, or two streets that turn into each other) are one
+-- piece. Nothing here is a RoadNetwork road and nothing in it ever reaches the jam.
+
+local END_TURN, END_BULB, END_GATE, END_OPEN = 0, 1, 2, 3
+
+local function lifted(p: Vector3, top: number): Vector3
+	return Vector3.new(p.X, groundY + top, p.Z)
+end
+
+-- The points past a run's end (in driving order, away from the run) and the end's code.
+local function endPath(info, top: number): ({ Vector3 }, number)
+	local path = {}
+	local join = info.join
+	if info.bulb then
+		table.insert(path, lifted(info.bulb.centre, PLAN.SidewalkTop + 0.02))
+	end
+	if join then
+		if join.bulb then
+			table.insert(path, lifted(join.start + join.dir * (PLAN.BulbRadius + KERB_RING + 1), PLAN.SidewalkTop + 0.02))
+		end
+		table.insert(path, lifted(join.start + join.dir * (join.endT - JOINS.GateBack), PLAN.StreetTop))
+		return path, END_GATE
+	end
+	if info.bulb then
+		return path, END_BULB
+	elseif info.kind == "open" then
+		return path, END_OPEN
+	end
+	return path, END_TURN
+end
+
+local function sideStreetPieces(): { any }
+	local pieces = {}
+	for _, street in state.order do
+		for _, segment in street.segments do
+			local top = PLAN.StreetTop - (if segment.eastWest then EW_DROP else 0)
+			for _, run in segment.runs do
+				if run.end0 and run.end1 then
+					local points = {}
+					local before, kind0 = endPath(run.end0, top)
+					for i = #before, 1, -1 do
+						table.insert(points, before[i])
+					end
+					table.insert(points, lifted(segment.a + segment.dir * run.t0, top))
+					table.insert(points, lifted(segment.a + segment.dir * run.t1, top))
+					local after, kind1 = endPath(run.end1, top)
+					for _, p in after do
+						table.insert(points, p)
+					end
+					table.insert(pieces, {
+						width = street.class.width,
+						points = points,
+						kinds = { kind0, kind1 },
+						corner = { run.end0.kind == "corner" and not run.end0.join, run.end1.kind == "corner" and not run.end1.join },
+					})
+				end
+			end
+		end
+	end
+	-- Join pieces that meet at a corner, end to end, until none do.
+	local function reversed(piece)
+		local points = {}
+		for i = #piece.points, 1, -1 do
+			table.insert(points, piece.points[i])
+		end
+		return { width = piece.width, points = points, kinds = { piece.kinds[2], piece.kinds[1] }, corner = { piece.corner[2], piece.corner[1] } }
+	end
+	local merged = true
+	while merged do
+		merged = false
+		for i, a in pieces do
+			for j, b in pieces do
+				if i ~= j then
+					for _, ea in { 1, 2 } do
+						for _, eb in { 1, 2 } do
+							local pa = if ea == 1 then a.points[1] else a.points[#a.points]
+							local pb = if eb == 1 then b.points[1] else b.points[#b.points]
+							if not merged and a.corner[ea] and b.corner[eb] and flat(pa - pb).Magnitude <= 2 then
+								local first = if ea == 2 then a else reversed(a) -- its corner end last
+								local second = if eb == 1 then b else reversed(b) -- its corner end first
+								local points = table.clone(first.points)
+								for k = 2, #second.points do
+									table.insert(points, second.points[k])
+								end
+								pieces[i] = {
+									width = math.min(a.width, b.width), -- the narrower street's lanes fit both
+									points = points,
+									kinds = { first.kinds[1], second.kinds[2] },
+									corner = { first.corner[1], second.corner[2] },
+								}
+								table.remove(pieces, j)
+								merged = true
+							end
+						end
+					end
+				end
+				if merged then
+					break
+				end
+			end
+			if merged then
+				break
+			end
+		end
+	end
+	return pieces
+end
+
+local function publishSideStreets()
+	local data = ctx.dataFolder
+	if not data then
+		return
+	end
+	local list = {}
+	for _, piece in sideStreetPieces() do
+		local fields = { string.format("%.1f", piece.width), tostring(piece.kinds[1]), tostring(piece.kinds[2]) }
+		for _, p in piece.points do
+			table.insert(fields, string.format("%.1f,%.2f,%.1f", p.X, p.Y, p.Z))
+		end
+		table.insert(list, table.concat(fields, ","))
+	end
+	data:SetAttribute("SideStreets", table.concat(list, ";"))
+end
+
+--------------------------------------------------------------------------------------------------
 -- fill
 --------------------------------------------------------------------------------------------------
 
@@ -1577,6 +2027,15 @@ function WorldParcels.fill(context)
 	for _, street in state.order do
 		guarded("street " .. street.def.id, buildStreet, streets, street)
 	end
+	local joins = 0
+	for _, join in state.joins do
+		local before = state.parts
+		guarded("the gated join from " .. join.street.def.id, buildJoin, streets, join)
+		if state.parts > before then
+			joins += 1
+		end
+	end
+	guarded("publishing the side streets", publishSideStreets)
 	guarded("the one-off places", buildSpecials, parcels, map)
 	-- In the plan's order: commercial rows first, so when the part budget runs short it is the
 	-- houses still to come that are dropped.
@@ -1602,7 +2061,7 @@ function WorldParcels.fill(context)
 	for _, name in names do
 		table.insert(list, state.kinds[name] .. " " .. name)
 	end
-	print(string.format("[RoadRage] World plan: %d street runs, parcels: %s; %d pieces skipped, %d parked cars, %d parts", state.runs, if #list > 0 then table.concat(list, ", ") else "none", state.skipped, state.cars, state.parts))
+	print(string.format("[RoadRage] World plan: %d street runs, %d gated joins, parcels: %s; %d pieces skipped, %d parked cars, %d parts", state.runs, joins, if #list > 0 then table.concat(list, ", ") else "none", state.skipped, state.cars, state.parts))
 	if state.parts > PLAN.MaxParts then
 		note(string.format("the plan built %d parts, over Plan.MaxParts (%d)", state.parts, PLAN.MaxParts))
 	end
