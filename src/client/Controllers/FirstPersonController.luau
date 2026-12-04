@@ -16,8 +16,12 @@
 	      True from the frame first person is asked for until everything it hid is put back
 	      (DriverAvatarController leaves the viewed car's glass alone meanwhile).
 	  FirstPerson.wheel(): (CFrame?, number)
-	      The cockpit steering wheel's centre and radius while it shows (your avatar's left hand
-	      goes on its rim).
+	      The cockpit steering wheel's centre and radius while it shows (your avatar's hands go on
+	      its rim: both with the phone closed, the one not holding the phone while it's open).
+	  FirstPerson.phoneSide(): number?
+	      Which hand holds the phone: -1 left, 1 right, from the side of the screen the phone frame
+	      is on (the last one seen once it closes); nil until the phone has been open.
+	      DriverAvatarController poses and hides your own avatar's arms to match.
 
 	How it fits the other cameras
 	  - The host's chase camera writes the camera at RenderPriority Camera + 1. This binds at
@@ -47,6 +51,11 @@
 	    turning, a speedometer glow, a rear-view mirror) and the forearm and hand holding the phone are
 	    parts under the camera, which nobody else can see. The rear-view mirror is decoration: it shows
 	    nothing, so first person never reveals anything the chase camera hides.
+	  - The hand holding the phone is the one on the phone's side of the screen (Landon 2026-12-04:
+	    "move the phone to being operated out of the left hand"). The phone sits on the left on
+	    computers (bottom left) and phones (top left), so it's the left hand, its forearm running off
+	    the bottom-left of the screen, while your avatar's right hand stays on the cockpit wheel. It
+	    would become the right hand by itself if the phone ever moved to the right half.
 ]]
 
 local Players = game:GetService("Players")
@@ -96,6 +105,7 @@ local cockpit = nil -- { folder, parts = { [name] = BasePart }, list = { BasePar
 local wheelFrame = nil -- the steering wheel's centre this frame (CFrame, world), for DriverAvatarController
 local hand = nil -- { parts, list, offsets, cframes, width }
 local lastRect = nil -- the phone frame's last rect (the hand lowers from there when the phone closes)
+local lastSide = nil -- -1 / 1: the hand the phone was last held in (FirstPerson.phoneSide)
 local handRaise = nil -- set by this frame's step when the hand shows: placed later, from the final camera
 local restoreFov = nil -- the host's own FieldOfView, put back before the host's camera runs next frame
 
@@ -316,13 +326,19 @@ end
 -- The hand holding the phone (parts under the camera; the phone itself stays the 2D screen)
 --------------------------------------------------------------------------------------------------
 
-local function handColors(): (Color3, Color3)
+-- Which hand holds a phone frame `rect`: the one on its side of the screen (-1 left, 1 right).
+local function sideOf(rect: Rect, viewport: Vector2): number
+	return if rect.Min.X + rect.Width / 2 < viewport.X / 2 then -1 else 1
+end
+
+-- Skin and sleeve colours of the arm on `side` (-1 left, 1 right).
+local function handColors(side: number): (Color3, Color3)
 	local H = FC.Hand
 	local skin, sleeve = H.SkinColor, H.SleeveColor
 	local character = player.Character
 	local bodyColors = character and character:FindFirstChildOfClass("BodyColors")
 	if bodyColors then
-		skin = bodyColors.LeftArmColor3
+		skin = if side > 0 then bodyColors.RightArmColor3 else bodyColors.LeftArmColor3
 		if not character:FindFirstChildOfClass("Shirt") then
 			sleeve = bodyColors.TorsoColor3
 		end
@@ -332,13 +348,13 @@ end
 
 local HAND_PARTS = { "Palm", "Thumb", "Finger1", "Finger2", "Forearm", "Sleeve" }
 
+-- Coloured in layoutHand, once its side is known.
 local function buildHand(camera: Camera)
-	local skin, sleeve = handColors()
 	local folder = Instance.new("Folder")
 	folder.Name = "RoadRagePhoneHand"
 	local parts, list = {}, {}
 	for _, name in HAND_PARTS do
-		local part = newPart(folder, name, if name == "Sleeve" then sleeve else skin)
+		local part = newPart(folder, name, FC.Hand.SkinColor)
 		part.Transparency = 0
 		parts[name] = part
 		table.insert(list, part)
@@ -354,29 +370,39 @@ local function destroyHand()
 	end
 end
 
--- Sizes and offsets for a phone `w` studs wide at the hand's distance (only when that changes).
--- The frame: origin at the phone's bottom centre, X right, Y up, +Z toward the camera.
+-- Sizes and offsets for a phone `w` studs wide at the hand's distance, held in the hand on `side`
+-- (-1 left, 1 right), only when either changes. The frame: origin at the phone's bottom centre,
+-- X right, Y up, +Z toward the camera. The palm is behind the phone facing you, so the thumb shows
+-- on the hand's own side (a left hand's thumb at the phone's left edge) and the fingers curl round
+-- the far edge; everything off the centre mirrors with `side`.
 local function layoutHand(w: number, side: number)
 	local H = FC.Hand
 	local p, o = hand.parts, hand.offsets
 	p.Palm.Size = Vector3.new(w * 0.78, w * 0.62, w * 0.16)
 	o[1] = CFrame.new(0, w * 0.12, -w * 0.12)
 	p.Thumb.Size = Vector3.new(w * 0.13, w * 0.36, w * 0.13)
-	o[2] = CFrame.new(-w * 0.5, w * 0.1, -w * 0.02) * CFrame.Angles(0, 0, math.rad(-20))
+	o[2] = CFrame.new(side * w * 0.5, w * 0.1, -w * 0.02) * CFrame.Angles(0, 0, math.rad(20 * side))
 	p.Finger1.Size = Vector3.new(w * 0.12, w * 0.34, w * 0.12)
-	o[3] = CFrame.new(w * 0.5, w * 0.18, -w * 0.04) * CFrame.Angles(0, 0, math.rad(12))
+	o[3] = CFrame.new(-side * w * 0.5, w * 0.18, -w * 0.04) * CFrame.Angles(0, 0, math.rad(-12 * side))
 	p.Finger2.Size = Vector3.new(w * 0.12, w * 0.3, w * 0.12)
-	o[4] = CFrame.new(w * 0.48, -w * 0.02, -w * 0.04) * CFrame.Angles(0, 0, math.rad(18))
-	-- The forearm leaves the wrist down, toward you and out to the phone's side of the screen.
+	o[4] = CFrame.new(-side * w * 0.48, -w * 0.02, -w * 0.04) * CFrame.Angles(0, 0, math.rad(-18 * side))
+	-- The forearm leaves the wrist down, toward you and out to the hand's side of the screen (a
+	-- left hand's arm runs off the bottom-left).
 	local thick, length = w * 0.5, H.ForearmLength
 	local wrist = Vector3.new(0, -w * 0.18, -w * 0.1)
-	local dir = Vector3.new(0.15 * side, -1, 0.45).Unit
+	local dir = Vector3.new(H.ForearmOut * side, -1, 0.45).Unit
 	p.Forearm.Size = Vector3.new(thick, thick, length)
 	local mid = wrist + dir * (length / 2)
 	o[5] = CFrame.lookAt(mid, mid + dir, Vector3.zAxis)
 	p.Sleeve.Size = Vector3.new(thick * 1.15, thick * 1.15, length * 0.55)
 	local cuff = wrist + dir * (length * 0.725)
 	o[6] = CFrame.lookAt(cuff, cuff + dir, Vector3.zAxis)
+	if side ~= hand.side then
+		local skin, sleeve = handColors(side)
+		for name, part in p do
+			part.Color = if name == "Sleeve" then sleeve else skin
+		end
+	end
 	hand.width, hand.side = w, side
 end
 
@@ -387,7 +413,7 @@ local function placeHand(camera: Camera, rect: Rect, raise: number)
 		return
 	end
 	local w = rect.Width / viewport.Y * 2 * H.Distance * math.tan(math.rad(camera.FieldOfView) / 2)
-	local side = if rect.Min.X + rect.Width / 2 < viewport.X / 2 then -1 else 1
+	local side = sideOf(rect, viewport)
 	if math.abs(w - hand.width) > hand.width * 0.02 or side ~= hand.side then
 		layoutHand(w, side)
 	end
@@ -576,6 +602,7 @@ local function step(dt: number)
 	local rect = phone and phone.frameRect and phone.frameRect() or nil
 	if rect then
 		lastRect = rect
+		lastSide = sideOf(rect, camera.ViewportSize)
 	end
 	local H = FC.Hand
 	handAlpha = if rect then math.min(1, handAlpha + dt / math.max(H.BlendIn, 0.01)) else math.max(0, handAlpha - dt / math.max(H.BlendOut, 0.01))
@@ -616,12 +643,26 @@ end
 
 -- The cockpit steering wheel's centre (world CFrame: the rim lies in its XY plane, +Z toward the
 -- driver) and its radius, while the cockpit shows; nil otherwise. Placed at Camera + 2, so read it
--- later in the frame. DriverAvatarController puts your own avatar's left hand on its rim.
+-- later in the frame. DriverAvatarController puts your own avatar's hands on its rim (only the
+-- one not holding the phone while it's open).
 function FirstPerson.wheel(): (CFrame?, number)
 	if cockpit and wheelFrame then
 		return wheelFrame, FC.Cockpit.WheelRadius
 	end
 	return nil, FC.Cockpit.WheelRadius
+end
+
+-- The hand holding the phone (-1 left, 1 right): the side of the screen the phone frame is on now,
+-- else the last one seen; nil until the phone has been open. Works in or out of first person, so
+-- your avatar in the chase camera holds the phone in the same hand first person shows.
+function FirstPerson.phoneSide(): number?
+	local phone = controllers and controllers.PhoneController
+	local rect = phone and phone.frameRect and phone.frameRect() or nil
+	local camera = workspace.CurrentCamera
+	if rect and camera and camera.ViewportSize.X > 0 then
+		lastSide = sideOf(rect, camera.ViewportSize)
+	end
+	return lastSide
 end
 
 -- The hand, from the camera as it will render (after every camera step this frame).

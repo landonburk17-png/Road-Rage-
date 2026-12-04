@@ -36,8 +36,8 @@ Seat RideService welded in. Inactive in the party lobby and without a car.
 car with one hand on the wheel and one on the phone", seen by everyone. `DriverAvatarController`
 builds, on each device, a local copy of every nearby player's avatar (the host keeps the real one
 hidden for voice) and seats it in their car: both hands on the wheel, or, while that player's phone
-is open, the right hand holding a small phone (black body, glowing screen), the left on top of the
-wheel and the head tipped down. The phone tells the server it's up or down with PhoneAction `"up"`
+is open, the left hand holding a small phone (black body, glowing screen; `PhoneHand`), the right on
+top of the wheel and the head tipped down. The phone tells the server it's up or down with PhoneAction `"up"`
 (a boolean; its own rate limit); PhoneService sets the Player attribute `PhoneUp`, only while the
 player has a car and isn't in the lobby, and drops it if the phone stops refreshing it. Passengers sit
 in the cabin slot of their RideService seat (front passenger mirrors the driver, rear riders sit
@@ -50,7 +50,7 @@ into `Controllers/CarCabin` (same numbers, same behaviour) so the avatar's eyes 
 person's camera is; `Model:ScaleTo` fits the avatar under the roof. Cars with a visible avatar get
 see-through glass on each device (`Config.DriverAvatar.GlassSeeThrough`), left alone on the car first
 person looks from while it's busy (`FirstPerson.isBusy()`). Your own copy shows in the chase camera;
-in first person its head (and, with the phone open, its right arm) isn't drawn, and its left hand goes
+in first person its head (and, with the phone open, its left arm) isn't drawn, and its right hand goes
 on the cockpit wheel (`FirstPerson.wheel()`), the copy sliding forward when its scaled arm can't
 reach that fixed wheel (`FirstPersonMaxShift`). Numbers: `Config.DriverAvatar`.
 

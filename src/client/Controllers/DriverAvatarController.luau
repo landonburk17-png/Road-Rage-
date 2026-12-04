@@ -8,14 +8,17 @@
 	  - Drivers sit on the driver's side, both hands on the wheel. The wheel is placed from the
 	    avatar's own shoulders and arm length (and sized from its shoulder width), then checked against
 	    the bone lengths so every grip is within reach at any scale. While that player's phone is open
-	    (Player attribute PhoneUp, from PhoneService) the right hand holds a small phone (sized from
-	    the head) at chest height under the chin, the left hand moves to the top of the wheel and the
-	    head tips down to the screen. Poses blend over Config.DriverAvatar.BlendSeconds.
+	    (Player attribute PhoneUp, from PhoneService) the left hand holds a small phone (sized from
+	    the head) at chest height under the chin, a little left of centre, the right hand moves to the
+	    top of the wheel and the head tips down to the screen (Landon 2026-12-04: the phone is on the
+	    left of the screen, so it's operated out of the left hand). Which hand is
+	    Config.DriverAvatar.PhoneHand; your own copy follows FirstPerson.phoneSide() (the side of the
+	    screen your phone is on) when known. Poses blend over Config.DriverAvatar.BlendSeconds.
 	  - Passengers (Player attribute RideIn) sit in the cabin slot of the Seat RideService welded in
 	    (its RideSeat attribute; the Seat is found by the character's SeatPart or the Seat's
 	    Occupant): the front passenger mirrors the driver, rear riders sit behind under the roof
 	    (CarCabin.seatEye; the Seat's own position is only for spreading voices). Hands in the lap,
-	    phone in hand when theirs is open.
+	    the phone in the same hand as a driver's when theirs is open.
 	  - The avatar's eyes go exactly where first person's eyes are (CarCabin, shared with
 	    FirstPersonController), and Model:ScaleTo fits it: hips a little above the body's bottom,
 	    head under the roof. Hats that would still poke through the roof aren't drawn.
@@ -24,11 +27,12 @@
 	    exactly when the avatar goes.
 	  - Your own copy shows in the chase camera. In first person its head (and head accessories) aren't
 	    drawn once the camera is within HideHeadWithin of its eyes, and while the phone is open its
-	    right arm isn't either (FirstPersonController's own hand holds the 2D phone); its left hand
-	    goes onto the cockpit wheel's rim (FirstPerson.wheel()). That wheel is first person's, a fixed
-	    distance from the camera, so when the scaled copy's arm can't reach it the copy slides forward
-	    (smoothly, at most FirstPersonMaxShift studs) until the rim is within reach; the same goes for
-	    the driver's copy when you look from their passenger seat.
+	    phone arm (the left) isn't either (FirstPersonController's own hand holds the 2D phone); its
+	    other hand (the right) stays on the cockpit wheel's rim (FirstPerson.wheel()), and with the
+	    phone closed both hands do. That wheel is first person's, a fixed distance from the camera,
+	    so when the scaled copy's arms can't reach it the copy slides forward (smoothly, at most
+	    FirstPersonMaxShift studs) until every hand on the rim is within reach; the same goes for the
+	    driver's copy when you look from their passenger seat.
 
 	How a copy is made: the character is cloned locally (Archivable switched on for the clone and put
 	back), then stripped of scripts, sounds (Sound, every Audio API instance and Wire: a cloned Wire
@@ -55,7 +59,7 @@
 	    this never touches those. While first person is busy (FirstPerson.isBusy) the glass of the car
 	    you look from is left alone, so neither records the other's LocalTransparencyModifier.
 	  - The glass step runs before first person (Camera - 2); posing runs after every camera step
-	    (Camera + 5), so the left hand meets the wheel first person placed this frame.
+	    (Camera + 5), so the hands meet the wheel first person placed this frame.
 ]]
 
 local Players = game:GetService("Players")
@@ -102,6 +106,23 @@ end
 local function rimPoint(wheel: CFrame, radius: number, degrees: number): Vector3
 	local a = math.rad(degrees)
 	return wheel:PointToWorldSpace(Vector3.new(math.cos(a) * radius, math.sin(a) * radius, 0))
+end
+
+-- Arm sides are 1 (right) and -1 (left) everywhere here, as in the rig tables and solveArm.
+-- The hand that holds the phone when nothing better is known (other players' copies always).
+local function defaultPhoneSide(): number
+	return if DA.PhoneHand == "Right" then 1 else -1
+end
+
+-- The rim angle of the hand on `side` with both hands on the wheel.
+local function gripOf(side: number): number
+	return if side > 0 then DA.RightGrip else DA.LeftGrip
+end
+
+-- The rim angle of the hand on `side` while the other hand holds the phone: near the top, on its
+-- own side of it. PhoneGrip is given for the right hand; a left hand mirrors it about the top.
+local function phoneGripOf(side: number): number
+	return if side > 0 then DA.PhoneGrip else 180 - DA.PhoneGrip
 end
 
 --------------------------------------------------------------------------------------------------
@@ -372,10 +393,11 @@ local function measureRig(av)
 	av.phoneUnit = math.min(size.Y, av.seated * 0.5)
 	-- The hand's width: sets how far behind the phone the hand's centre sits.
 	local hand = nil
-	if av.rig == "R15" and av.joints.arms[1] then
-		hand = av.joints.arms[1][3].part1
-	elseif av.rig == "R6" and av.joints.arms[1] then
-		hand = av.joints.arms[1][1].part1
+	local arm = if av.rig ~= "none" then (av.joints.arms[defaultPhoneSide()] or av.joints.arms[-defaultPhoneSide()]) else nil
+	if av.rig == "R15" and arm then
+		hand = arm[3].part1
+	elseif av.rig == "R6" and arm then
+		hand = arm[1].part1
 	end
 	av.handWidth = if hand then math.min(hand.Size.X, hand.Size.Z) * (if av.rig == "R6" then 0.6 else 1) else size.X * 0.25
 end
@@ -608,26 +630,29 @@ local function prepare(who: Player, character: Model, copy: Model)
 		seatCF = IDENTITY, roof = math.huge, fpShift = Vector3.zero,
 		wheelBase = IDENTITY, wheelRadius = FC.Cockpit.WheelRadius, shoulders = nil, reach = nil,
 		early = false, staleAt = nil, watches = {},
-		phoneW = 0, steer = 0, nextPose = 0, poseDirty = true,
-		hideHead = false, hideArm = false, hideDirty = true, roofHidden = {}, hatCheckAt = math.huge,
-		phoneLocal = IDENTITY, screenLocal = IDENTITY, wheelLocal = IDENTITY,
+		phoneW = 0, phoneSide = defaultPhoneSide(), steer = 0, nextPose = 0, poseDirty = true,
+		hideHead = false, hideArm = 0, hideDirty = true, roofHidden = {}, hatCheckAt = math.huge,
+		phoneLocal = {}, screenLocal = {}, phoneHand = {}, wheelLocal = IDENTITY, -- phone ones by [side] of its hand
 		phoneShown = false, wheelShown = false,
 	}
 	measureRig(av)
 
 	-- What first person hides on your own copy: the head, its decals and accessories on it; the
-	-- right arm and anything worn on it.
-	local headSet, armSet = { [head] = true }, {}
+	-- arm holding the phone and anything worn on it (both arms' sets are kept, [side], since your
+	-- phone hand follows the side of the screen the phone is on).
+	local headSet, armSets = { [head] = true }, { [1] = {}, [-1] = {} }
 	for _, item in head:GetDescendants() do
 		if item:IsA("Decal") then
 			headSet[item] = true
 		end
 	end
-	local armParts = {}
-	if av.rig ~= "none" and av.joints.arms[1] then
-		for _, j in av.joints.arms[1] do
-			armParts[j.part1] = true
-			armSet[j.part1] = true
+	local armParts = {} -- [BasePart] = side
+	if av.rig ~= "none" then
+		for _, side in { 1, -1 } do
+			for _, j in av.joints.arms[side] or {} do
+				armParts[j.part1] = side
+				armSets[side][j.part1] = true
+			end
 		end
 	end
 	av.headAccessories = {}
@@ -637,7 +662,7 @@ local function prepare(who: Player, character: Model, copy: Model)
 			if handle and handle:IsA("BasePart") then
 				local on = attachedTo(handle)
 				local onHead = on == head or (on == nil and HEAD_TYPES[accessory.AccessoryType.Name] == true)
-				local set = if onHead then headSet elseif on and armParts[on] then armSet else nil
+				local set = if onHead then headSet elseif on and armParts[on] then armSets[armParts[on]] else nil
 				if set then
 					set[handle] = true
 					for _, item in handle:GetDescendants() do
@@ -652,7 +677,7 @@ local function prepare(who: Player, character: Model, copy: Model)
 			end
 		end
 	end
-	av.headSet, av.armSet = headSet, armSet
+	av.headSet, av.armSets = headSet, armSets
 
 	-- Props: the phone (body + glowing screen) and a small wheel for drivers.
 	local props = Instance.new("Folder")
@@ -726,8 +751,11 @@ end
 -- Seating
 --------------------------------------------------------------------------------------------------
 
--- The grips each hand must reach: { arm side, Config.DriverAvatar key of its rim angle }.
-local GRIPS = { { -1, "LeftGrip" }, { 1, "RightGrip" }, { -1, "PhoneGrip" } }
+-- The grips each hand must reach: { arm side, rim angle }. Both hands' phone grips are in, so the
+-- wheel fits whichever hand holds the phone.
+local function grips()
+	return { { -1, gripOf(-1) }, { 1, gripOf(1) }, { 1, phoneGripOf(1) }, { -1, phoneGripOf(-1) } }
+end
 
 -- The wheel the copy holds (root space, before steering), placed from its own arms so the hands
 -- reach the rim at any scale: ahead of and below the shoulders by fractions of the arm's length,
@@ -768,9 +796,9 @@ local function placeWheel(av)
 	for _ = 1, 8 do
 		local cf = CFrame.new(centre) * tilt
 		local move = nil
-		for _, grip in GRIPS do
+		for _, grip in grips() do
 			local side = grip[1]
-			local d = rimPoint(cf, radius, DA[grip[2]]) - shoulders[side]
+			local d = rimPoint(cf, radius, grip[2]) - shoulders[side]
 			local distance = d.Magnitude
 			if distance > maxReach[side] then
 				move = -d.Unit * (distance - maxReach[side])
@@ -823,19 +851,22 @@ local function layout(av, cabin)
 	local radius = av.wheelRadius
 	av.wheel.Size = Vector3.new(math.max(radius * DA.WheelThickness, 0.02), radius * 2, radius * 2)
 
-	-- The phone, at chest height under the chin on the right, its screen facing the eyes.
+	-- The phone, at chest height under the chin a little toward the hand holding it, its screen
+	-- facing the eyes. Worked out for either hand ([side]): your own copy's phone hand can change.
 	local h, eye = av.seated, av.eye
 	local w = av.handWidth
 	local size = DA.PhoneSize * av.phoneUnit
 	av.phone.Size = size
 	av.screen.Size = Vector3.new(size.X * 0.84, size.Y * 0.86, math.max(size.Z * 0.2, 0.01))
-	local at = eye + Vector3.new(DA.PhoneSide * h, -DA.PhoneBelow * h, -DA.PhoneAhead * h)
-	local phone = CFrame.lookAt(at, eye)
-	av.phoneLocal = phone
-	av.screenLocal = phone * CFrame.new(0, 0, -(size.Z / 2 + av.screen.Size.Z / 2 - 0.005))
-	-- The hand behind the phone (fingers on its back), a quarter hand width past it so the arm isn't
-	-- stretched to its full length.
-	av.phoneHand = at - phone.LookVector * (size.Z / 2 + w * 0.25) - phone.UpVector * (size.Y * 0.2)
+	for _, side in { 1, -1 } do
+		local at = eye + Vector3.new(side * DA.PhoneSide * h, -DA.PhoneBelow * h, -DA.PhoneAhead * h)
+		local phone = CFrame.lookAt(at, eye)
+		av.phoneLocal[side] = phone
+		av.screenLocal[side] = phone * CFrame.new(0, 0, -(size.Z / 2 + av.screen.Size.Z / 2 - 0.005))
+		-- The hand behind the phone (fingers on its back), a quarter hand width past it so the arm
+		-- isn't stretched to its full length.
+		av.phoneHand[side] = at - phone.LookVector * (size.Z / 2 + w * 0.25) - phone.UpVector * (size.Y * 0.2)
+	end
 	local hip = av.hip
 	av.lap = {
 		[1] = hip + Vector3.new(DA.LapSide * h, DA.LapUp * h, -DA.LapAhead * h),
@@ -872,7 +903,8 @@ local function checkHats(av)
 	av.hideDirty = true
 end
 
-local function applyHidden(av, head: boolean, arm: boolean)
+-- `arm`: the side of the arm not drawn (1 right, -1 left), 0 for both drawn.
+local function applyHidden(av, head: boolean, arm: number)
 	if not av.hideDirty and av.hideHead == head and av.hideArm == arm then
 		return
 	end
@@ -880,11 +912,13 @@ local function applyHidden(av, head: boolean, arm: boolean)
 	for item in av.headSet do
 		item.LocalTransparencyModifier = if head or av.roofHidden[item] then 1 else 0
 	end
-	for item in av.armSet do
-		item.LocalTransparencyModifier = if arm then 1 else 0
+	for side, set in av.armSets do
+		for item in set do
+			item.LocalTransparencyModifier = if arm == side then 1 else 0
+		end
 	end
 	for item in av.roofHidden do
-		if not av.headSet[item] and not av.armSet[item] then
+		if not av.headSet[item] and not av.armSets[1][item] and not av.armSets[-1][item] then
 			item.LocalTransparencyModifier = 1
 		end
 	end
@@ -905,16 +939,19 @@ local function pose(av, rootCF: CFrame, fpWheel: CFrame?, fpRadius: number)
 	local function rim(degrees: number): Vector3
 		return rimPoint(wheel, radius, degrees)
 	end
-	local right, left
+	-- `ps` holds the phone (the left by default), `ws` stays on the wheel (or in the lap).
+	local ps = av.phoneSide
+	local ws = -ps
+	local phoneTarget, otherTarget
 	if av.passenger then
-		right = av.lap[1]:Lerp(av.phoneHand, w)
-		left = av.lap[-1]
+		phoneTarget = av.lap[ps]:Lerp(av.phoneHand[ps], w)
+		otherTarget = av.lap[ws]
 	else
-		right = rim(DA.RightGrip):Lerp(av.phoneHand, w)
-		left = rim(DA.LeftGrip):Lerp(rim(DA.PhoneGrip), w)
+		phoneTarget = rim(gripOf(ps)):Lerp(av.phoneHand[ps], w)
+		otherTarget = rim(gripOf(ws)):Lerp(rim(phoneGripOf(ws)), w)
 	end
-	solveArm(av, 1, torso, right)
-	solveArm(av, -1, torso, left)
+	solveArm(av, ps, torso, phoneTarget)
+	solveArm(av, ws, torso, otherTarget)
 end
 
 --------------------------------------------------------------------------------------------------
@@ -1037,6 +1074,11 @@ local function step(dt: number)
 	local viewCar = if fpWheel then (CarCabin.viewCar(player)) else nil
 	local phoneCtl = controllers and controllers.PhoneController
 	local ownPhone = phoneCtl ~= nil and phoneCtl.isOpen ~= nil and phoneCtl.isOpen() == true
+	-- Your own phone hand: the one first person shows (the side of the screen the phone is on).
+	local ownSide = fp and fp.phoneSide and fp.phoneSide() or nil
+	if ownSide ~= 1 and ownSide ~= -1 then
+		ownSide = defaultPhoneSide()
+	end
 	local camPos = camera.CFrame.Position
 	local blend = dt / math.max(DA.BlendSeconds, 0.01)
 	table.clear(moveParts)
@@ -1051,25 +1093,33 @@ local function step(dt: number)
 		if car and av.cabinVersion >= 0 then
 			local own = who == player
 			local up = if own then ownPhone else who:GetAttribute(PHONE_UP) == true
+			local side = if own then ownSide else defaultPhoneSide()
+			if side ~= av.phoneSide then
+				av.phoneSide = side
+				av.poseDirty = true
+			end
 			av.phoneW = math.clamp(av.phoneW + (if up then blend else -blend), 0, 1)
 			local yawRate = carRoot.AssemblyAngularVelocity:Dot(carRoot.CFrame.UpVector)
 			local maxSteer = math.rad(DA.MaxSteer)
 			av.steer = approach(av.steer, math.clamp(yawRate * DA.SteerPerYawRate, -maxSteer, maxSteer), DA.SteerSmoothing, dt)
 
 			-- First person's wheel sits a fixed distance from the camera, not from this copy's arms:
-			-- slide the copy forward until the hands that show can reach its rim (the left always,
-			-- the right unless your own phone hides it), smoothly and at most FirstPersonMaxShift.
+			-- slide the copy forward until the hands that show can reach its rim (the wheel hand, the
+			-- right by default, always; the phone hand unless your own open phone hides that arm),
+			-- smoothly and at most FirstPersonMaxShift.
 			local usesFp = fpWheel ~= nil and car == viewCar and not av.passenger
 			local carCF = carRoot.CFrame
 			local shiftTarget = Vector3.zero
 			if usesFp and fpWheel and av.shoulders and av.reach then
 				local base = carCF * av.seatCF
 				local wEased = ease(av.phoneW)
+				local ps = av.phoneSide
+				local ws = -ps
 				local targets = {
-					{ -1, rimPoint(fpWheel, fpRadius, DA.LeftGrip):Lerp(rimPoint(fpWheel, fpRadius, DA.PhoneGrip), wEased) },
+					{ ws, rimPoint(fpWheel, fpRadius, gripOf(ws)):Lerp(rimPoint(fpWheel, fpRadius, phoneGripOf(ws)), wEased) },
 				}
 				if not (own and ownPhone) then
-					table.insert(targets, { 1, rimPoint(fpWheel, fpRadius, DA.RightGrip) })
+					table.insert(targets, { ps, rimPoint(fpWheel, fpRadius, gripOf(ps)) })
 				end
 				local shift = Vector3.zero -- world
 				for _, target in targets do
@@ -1103,10 +1153,10 @@ local function step(dt: number)
 			-- Your own copy around the first-person camera (its head always, while it reaches for
 			-- first person's wheel: it may have slid forward of the camera).
 			local hideHead = own and (usesFp or distance < DA.HideHeadWithin)
-			local hideArm = hideHead and ownPhone
+			local hideArm = if hideHead and ownPhone then av.phoneSide else 0
 			applyHidden(av, hideHead, hideArm)
 
-			local phoneShown = av.phoneW >= DA.PhoneShowsAt and not hideArm
+			local phoneShown = av.phoneW >= DA.PhoneShowsAt and hideArm == 0
 			if phoneShown ~= av.phoneShown then
 				av.phoneShown = phoneShown
 				av.phone.Transparency = if phoneShown then 0 else 1
@@ -1114,9 +1164,9 @@ local function step(dt: number)
 			end
 			if phoneShown then
 				table.insert(moveParts, av.phone)
-				table.insert(moveCFrames, rootCF * av.phoneLocal)
+				table.insert(moveCFrames, rootCF * av.phoneLocal[av.phoneSide])
 				table.insert(moveParts, av.screen)
-				table.insert(moveCFrames, rootCF * av.screenLocal)
+				table.insert(moveCFrames, rootCF * av.screenLocal[av.phoneSide])
 			end
 			local cabin = cabins[car]
 			local wheelShown = DA.ShowWheel and not av.passenger and not usesFp and cabin ~= nil and not cabin.hasWheel

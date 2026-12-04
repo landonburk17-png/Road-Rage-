@@ -1252,12 +1252,15 @@ Config.FirstPerson = {
 	},
 
 	-- The hand holding the phone: a 3D forearm and hand under the 2D phone, so its thumb and fingers
-	-- show at the phone's lower corners and the arm runs off the bottom of the screen.
+	-- show at the phone's lower corners and the arm runs off the bottom of the screen. It's the hand
+	-- on the phone's side of the screen: the left today (the phone is on the left on computers and
+	-- phones), so the right hand stays on the wheel (Landon 2026-12-04).
 	Hand = {
 		Distance = 1.8, -- studs in front of the camera
 		Tilt = 18, -- degrees the hand leans back (the phone is held up toward the face)
-		Roll = 6, -- degrees
+		Roll = 6, -- degrees, the top toward the screen's middle
 		ForearmLength = 2.6,
+		ForearmOut = 0.35, -- how far the forearm leans out to the hand's side (the left arm runs off the bottom-left)
 		RaiseDrop = 2.6, -- studs below the phone it starts from (off screen) and lowers to on close
 		BlendIn = 0.3, -- seconds to raise it
 		BlendOut = 0.2, -- seconds to lower it
@@ -1269,8 +1272,9 @@ Config.FirstPerson = {
 -- Drivers you can see (DriverAvatarController, brief: docs/PHONE_AND_FIRST_PERSON.md). Every
 -- device builds its own local copy of each nearby player's avatar and seats it in their car, hands
 -- on the wheel; while that player's phone is open (Player attribute PhoneUp, set by PhoneService from
--- the PhoneAction "up") the right hand holds a phone and the head tips down to it. Nothing here goes
--- over the network but the phone's up/down, and nothing changes on the server or on the real cars.
+-- the PhoneAction "up") the left hand holds a phone (PhoneHand), the right goes to the top of the
+-- wheel and the head tips down to the phone. Nothing here goes over the network but the phone's
+-- up/down, and nothing changes on the server or on the real cars.
 -- Distances are studs, angles degrees. Fractions of "seated height" are of the avatar's eye height
 -- above its hips once scaled, so they fit any avatar size.
 Config.DriverAvatar = {
@@ -1322,12 +1326,14 @@ Config.DriverAvatar = {
 	GripMinReachStraight = 0.9, -- an R6 arm can't bend: the rim stays between this and its full length
 	LeftGrip = 150,
 	RightGrip = 30,
-	PhoneGrip = 95, -- the left hand on the wheel while the right holds the phone
+	-- The hand left on the wheel while the other holds the phone, given for the right hand (just right
+	-- of the top); a left hand on the wheel (PhoneHand = "Right") mirrors it to 180 - this.
+	PhoneGrip = 85,
 	ShowWheel = true, -- a small wheel part in front of other drivers (not when the body has its own)
 	WheelColor = Color3.fromRGB(22, 24, 30),
 	WheelThickness = 0.23, -- fraction of the wheel's radius
 	-- Your own copy in first person holds first person's cockpit wheel instead (Config.FirstPerson.
-	-- Cockpit: a fixed distance from the camera). When its arm can't reach that rim, the copy slides
+	-- Cockpit: a fixed distance from the camera). When its arms can't reach that rim, the copy slides
 	-- toward it (its head isn't drawn then), at most this far, settling at this rate (1/s).
 	FirstPersonMaxShift = 1.2,
 	FirstPersonShiftRate = 10,
@@ -1336,12 +1342,16 @@ Config.DriverAvatar = {
 	HeadYawPerSteer = 0.12, -- the head looks into the turn a little
 	SteerSmoothing = 6, -- 1/s
 
-	-- The phone in the right hand, at chest height under the chin. Positions are fractions of seated
-	-- height (eyes above hips) from the eyes; sizes are fractions of the head's height (a Roblox hand
-	-- is about as wide as the whole head, so it's no yardstick for a phone).
+	-- The phone in one hand, at chest height under the chin. Positions are fractions of seated height
+	-- (eyes above hips) from the eyes; sizes are fractions of the head's height (a Roblox hand is
+	-- about as wide as the whole head, so it's no yardstick for a phone).
+	-- "Left" or "Right". Left (Landon 2026-12-04): the phone is on the left of the screen, so it's
+	-- operated out of the left hand and the right stays on the wheel. Your own copy follows the side
+	-- of the screen your phone is on (FirstPerson.phoneSide) once it has been open.
+	PhoneHand = "Left",
 	PhoneAhead = 0.24,
 	PhoneBelow = 0.42,
-	PhoneSide = 0.08, -- toward the right hand's side
+	PhoneSide = 0.08, -- toward the phone hand's side (left of centre for the left hand)
 	PhoneSize = Vector3.new(0.28, 0.5, 0.05),
 	PhoneColor = Color3.fromRGB(18, 19, 24),
 	ScreenColor = Color3.fromRGB(120, 200, 255), -- Neon, so it glows on their face at night
@@ -1361,8 +1371,8 @@ Config.DriverAvatar = {
 	LapSide = 0.13,
 
 	-- Your own copy. Inside first person its head and head accessories aren't drawn (the camera is
-	-- there), and while the phone is open its right arm isn't either (first person's own hand holds
-	-- the 2D phone): only the left hand on the cockpit wheel shows.
+	-- there), and while the phone is open its phone arm (the left) isn't either (first person's own
+	-- hand holds the 2D phone): only the other hand (the right) on the cockpit wheel shows.
 	HideHeadWithin = 1.6, -- studs from the camera to its eyes
 
 	-- See-through glass: a car with a visible avatar has its glass drawn this transparent on this
