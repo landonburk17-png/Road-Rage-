@@ -10,7 +10,10 @@
 	Config.Phone.Text.TypeIdleSeconds without a keystroke, or the phone closing).
 	The camera moves to first person while it's open (FirstPersonController.request("phone"),
 	Config.FirstPerson.WithPhone), GTA-style: a view only, with a 3D hand under this 2D phone
-	(Phone.frameRect tells it where), and no handling change. It takes the gamepad's UI selection only when it was opened
+	(Phone.frameRect tells it where), and no handling change. In first person the hand can hold a 3D
+	handset with this very UI on its screen (Controllers/HeldPhone, Config.FirstPerson.PhoneModel):
+	Phone.mount moves the phone's Frame into HeldPhone's SurfaceGui and back, never a copy, so every
+	connection and ref stays; an invisible stand-in keeps frameRect on the screen rect meanwhile. It takes the gamepad's UI selection only when it was opened
 	with the gamepad's button, and gives it back when it closes. It sits in a corner
 	(UI.Hud.phone: bottom left on computers, over the menu column on phones) and never covers the road
 	ahead. The only cost is split attention, which is the skill.
@@ -76,6 +79,8 @@ local bannerBusy = false
 local bannerToken = 0 -- bumped when the banners are cleared, so an old banner's timer doesn't start the next
 local upSent = false -- the phone state last sent as PhoneAction "up"
 local upSentAt = -math.huge
+local mountedIn = nil -- HeldPhone's holder while the phone's UI is on the 3D handset (Phone.mount)
+local gamepadOpen = false -- opened with the gamepad's button (HeldPhone keeps it flat then)
 
 --------------------------------------------------------------------------------------------------
 -- Small pieces
@@ -450,7 +455,9 @@ function Phone.frameRect(): Rect?
 	if not isOpen or not phone or not phone.Visible or not refs.gui or not refs.gui.Enabled then
 		return nil
 	end
-	local position, size = phone.AbsolutePosition, phone.AbsoluteSize
+	-- On the 3D handset its AbsolutePosition is in canvas pixels: measure the stand-in left in its spot.
+	local measured = if mountedIn then refs.slot else phone
+	local position, size = measured.AbsolutePosition, measured.AbsoluteSize
 	if size.X <= 0 or size.Y <= 0 then
 		return nil
 	end
@@ -458,6 +465,49 @@ function Phone.frameRect(): Rect?
 		position += (GuiService:GetGuiInset()) -- the top-left inset only: AbsolutePosition starts under it
 	end
 	return Rect.new(position, position + size)
+end
+
+-- For HeldPhone (the 3D handset in first person): the phone's device Frame, the screen showing
+-- ("Home" or an app id), and whether it was opened with the gamepad's button.
+function Phone.frame(): Frame?
+	return refs.phone
+end
+
+function Phone.screen(): string
+	return app
+end
+
+function Phone.openedWithGamepad(): boolean
+	return isOpen and gamepadOpen
+end
+
+-- Moves the phone's UI into `holder` (a Frame in HeldPhone's SurfaceGui, sized like the phone) or,
+-- with nil, back to its corner of the screen. Only the parent and placement change: never a copy or
+-- a Destroy, so every connection, ref and open app survives. Clears the gamepad's selection first if
+-- it was inside (selection doesn't reach SurfaceGuis). Returns true when it's where it was asked to be.
+function Phone.mount(holder: GuiObject?): boolean
+	local phone = refs.phone
+	if not phone then
+		return false
+	end
+	if holder == mountedIn then
+		return true
+	end
+	local selected = GuiService.SelectedObject
+	if selected and selected:IsDescendantOf(phone) then
+		GuiService.SelectedObject = nil
+	end
+	local p = SLOT.panel
+	phone.AnchorPoint = p.anchor -- kept, so UI.pop still grows it from the same corner
+	if holder then
+		phone.Position = UDim2.fromScale(p.anchor.X, p.anchor.Y)
+		phone.Parent = holder
+	else
+		phone.Position = offsetBy(p.position, lift)
+		phone.Parent = refs.root
+	end
+	mountedIn = holder
+	return true
 end
 
 -- Tells the server the phone is up or down (for everyone's view of your avatar) when that changed,
@@ -493,6 +543,7 @@ function Phone.open(which: string?, gamepad: boolean?)
 	if not refs.gui or not refs.gui.Enabled then
 		return
 	end
+	gamepadOpen = (isOpen and gamepadOpen) or gamepad == true
 	isOpen = true
 	firstPerson(true)
 	sendUp()
@@ -551,6 +602,7 @@ local function build()
 	})
 	refs.gui = gui
 	local root = UI.canvas(gui, "PhoneCanvas")
+	refs.root = root
 	refs.canvasScale = root:FindFirstChild("ScreenScale")
 
 	-- The 📱 button
@@ -602,6 +654,18 @@ local function build()
 	}, { UI.corner(UI.Radius.XL + 4) })
 	UI.stroke(C.Steel, 3, 0).Parent = phone
 	refs.phone = phone
+	-- The phone's spot while its UI is on HeldPhone's 3D handset (frameRect measures this then). Empty
+	-- and see-through, not Active: it takes no input, like the full-screen canvas it sits on.
+	refs.slot = UI.new("Frame", {
+		Name = "PhoneSlot",
+		Size = UDim2.fromOffset(p.size.X, p.size.Y),
+		AnchorPoint = p.anchor,
+		Position = p.position,
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Active = false,
+		Parent = root,
+	})
 	local screen = UI.new("Frame", {
 		Name = "Screen",
 		Position = UDim2.fromOffset(BEZEL, BEZEL),
@@ -797,7 +861,10 @@ local function watch()
 		if raise ~= lift then
 			lift = raise
 			refs.button.Position = offsetBy(baseButton, lift)
-			refs.phone.Position = offsetBy(basePanel, lift)
+			if not mountedIn then -- on the handset it fills the canvas; Phone.mount(nil) puts it here
+				refs.phone.Position = offsetBy(basePanel, lift)
+			end
+			refs.slot.Position = offsetBy(basePanel, lift)
 			refs.popup.Position = offsetBy(basePanel, lift)
 		end
 

@@ -27,10 +27,71 @@ Your car's roof, pillars, windscreen and rear and your character are hidden loca
 (`LocalTransparencyModifier`, put back on the way out); everything ahead of the windscreen stays, and
 so does a one-piece mesh shell the eyes sit inside. A client-only cockpit under the camera (dash
 with a strip of the car's paint, a steering wheel turned by the car's yaw rate, a speedometer glow, a
-decorative rear-view mirror that shows nothing) and a 3D forearm and hand under the 2D phone
+decorative rear-view mirror that shows nothing) and a 3D forearm and hand holding the phone
 (`PhoneController.frameRect()` says where the phone is, placed at `Camera + 4`, after the shakes, so
-it stays under the phone on screen) complete the shot. Opening the party lobby closes the phone. Passengers look from the
+it stays with the phone on screen; since the next paragraph's change it holds a 3D handset with the
+phone's UI on it) complete the shot. Opening the party lobby closes the phone. Passengers look from the
 Seat RideService welded in. Inactive in the party lobby and without a car.
+
+**The phone in your hand (2026-12-04, built in a cloud session, not yet run in Studio).** Landon:
+"make the player hold up the phone in their hand while in the car, in their left hand, like the phone
+is modeled in their hand with the current phone's UI". In first person the left hand now holds a 3D
+handset (`Controllers/HeldPhone`, a helper of FirstPersonController; numbers in
+`Config.FirstPerson.PhoneModel`): a dark rounded body a little wider than the UI, a glass, a camera
+bump on the back and a soft `SurfaceLight` glow on your hand, with the hand's thumb and fingers on its
+edges. The phone's own UI, the very `Phone` Frame PhoneController builds (never a copy), is moved onto
+its screen: `PhoneController.mount(holder)` reparents it into a `SurfaceGui` in PlayerGui
+(`RoadRageHeldPhone`, `Adornee` = an invisible 0.1-stud `Screen` part, `Face` Back, `FixedSize`,
+`CanvasSize` = the 2D frame's design pixels x `CanvasScale` with a UIScale undoing it, `AlwaysOnTop`,
+`ResetOnSpawn` off), and `mount(nil)` puts it back. Taps, scrolling, text boxes and the HonkGram
+stills (ViewportFrames render in a PlayerGui SurfaceGui) come along.
+
+- **Same picture as the flat phone.** The handset sits on a plane square to the view and is sized so
+  its screen covers exactly the screen rect the 2D phone covers (`frameRect`, which measures an
+  invisible `PhoneSlot` stand-in in the phone's corner while the UI is on the handset; the ride card
+  still lifts it). So text reads as before. A phone twice as near and half as big looks the same, so
+  the distance is picked for input: SurfaceGui taps are raycast from the camera and your car's parts
+  that first person hides are still there, so it's held at `Distance` (0.7 studs, nearer than the
+  windscreen), and check rays from the eyes to the screen move it nearer when something's in the way
+  (down to `MinDistance`; the near plane is 0.1 to 0.5 studs by platform). The hand is laid out at the
+  same scale (`layoutHand`'s `scale`), so it looks as before too.
+- **Motion.** Placed with the hand at `Camera + 4`, after EffectsController's shakes, so it stays put on
+  screen. It rises and lowers with the hand (`Hand.BlendIn` / `RaiseDrop`), leans back toward your face
+  (`Tilt`) and sways a little out of turns and over bumps (`SwayPerYaw`, `BumpKick`); the camera never
+  moves for it. Closing lowers it with a dark screen.
+- **The flat phone stays when a SurfaceGui would be worse.** For the whole device (nothing 3D is
+  built, the hand is exactly as before): `PhoneModel.Enabled = false`, VR, touch screens unless
+  `OnTouch` (small taps, and Roblox's open bug where a SurfaceGui text box shows floating text on
+  mobile), or after an error in HeldPhone (one `[RoadRage]` warning). For the moment (the handset
+  stays in the hand, turned square to the view so its outline matches, and the flat UI is drawn over
+  it in the same spot; `PoseRate`): a gamepad (opened with LB,
+  the last input was a gamepad, or the selection is in the phone: gamepad selection doesn't move into
+  SurfaceGuis), a screen in `FlatScreens` (Texts, until a TextChannelWindow moved into a SurfaceGui is
+  checked in Studio), anything in EffectsController's `RoadRageFx` overlay over the phone (`effect`:
+  Mud, Splash, Brights, flashes; every ScreenGui draws above a SurfaceGui, while the flat phone at
+  DisplayOrder 6 draws above the overlay at 5), a phone narrower than `MinScreenPixels` on screen, and
+  the check rays blocked even at `MinDistance`. Going flat, the handset turns square at once (no rolled
+  corners round the flat UI); coming back, its tilt eases in. A passing reason holds it flat for
+  `FlatHoldSeconds`, and the UI never moves while one of its text boxes has focus, except for an
+  effect, which moves it and gives the box its focus back. The reason is the SurfaceGui's `FlatBecause` attribute, and
+  the part a check ray hit is `BlockedBy`. Third person keeps the flat phone exactly as before.
+- Your avatar's phone that other players see uses the same colours (`Config.DriverAvatar.PhoneColor` /
+  `ScreenColor` read `PhoneModel.BodyColor` / `ScreenColor`). Other players' phones never show
+  anyone's real UI.
+
+**Studio checks for the phone in your hand:** the screen lands on the 2D phone's spot at every window
+size (and the ride card lift); taps on icons, the Feed (scroll with the wheel), reactions, Comments
+and the caption box (click it, type, Enter); a HonkGram still and the Camera app's viewfinder draw on
+the handset; `FlatBecause` stays empty in a few bodies (part-built and mesh; if it says `blocked`,
+`BlockedBy` names the part: maybe your own character, which first person only hides); a flip or shake
+doesn't move the phone off its spot and the FOV punch doesn't resize it; Texts goes flat and comes
+back; LB opens it flat; frame time with the Feed open (a SurfaceGui redraws its whole canvas when
+anything in it changes, so the news ticker and live viewfinder cost more than on a ScreenGui); no
+HUD piece draws over it (every ScreenGui draws above a SurfaceGui); Mud or a 💦 Splash while it's up
+(also while typing a comment) sends it flat with the typing kept, and it goes back on the handset a
+second after; at night and during Brights, whether the night grade or bloom tints the handset UI
+(`AlwaysOnTop` doesn't opt out of Lighting's post effects as far as we know); a respawn with the phone open
+leaves the phone working; `PhoneModel.Enabled = false` gives back the old look exactly.
 
 **Drivers you can see (2026-12-04, not yet run in Studio).** Landon: "put the player model in the
 car with one hand on the wheel and one on the phone", seen by everyone. `DriverAvatarController`

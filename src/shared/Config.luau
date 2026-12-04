@@ -1355,6 +1355,68 @@ Config.FirstPerson = {
 		SkinColor = Color3.fromRGB(204, 142, 105), -- when the character has no BodyColors
 		SleeveColor = Color3.fromRGB(52, 64, 92), -- when the character wears a Shirt (its colour isn't readable)
 	},
+
+	-- The phone in your hand (Controllers/HeldPhone, Landon 2026-12-04): a 3D handset in the left hand
+	-- with the phone's own UI on its screen (a SurfaceGui), sized so the screen covers exactly the
+	-- rect the flat phone covers, so it reads the same. Only on this device. Distances are studs from
+	-- the eyes along the view; sizes marked "w" are fractions of the screen's width.
+	PhoneModel = {
+		Enabled = true, -- false: the flat 2D phone with the hand under it, as before
+		OnTouch = false, -- phones and tablets keep the flat phone (small taps; a SurfaceGui text box
+		-- shows floating text on mobile, an open Roblox bug since 2024)
+		-- Screens drawn flat over the handset instead (by PhoneController screen id). Texts: Roblox's
+		-- TextChannelWindow is said to work in a SurfaceGui (2026-10-21), but moving one there at run
+		-- time is unchecked: set Texts = false once a chat works on the handset in Studio.
+		FlatScreens = { Texts = true },
+		MinScreenPixels = 170, -- the phone narrower than this on screen stays flat (a SurfaceGui is softer)
+		FlatHoldSeconds = 1, -- after going flat for a passing reason (gamepad, effect, blocked), stay flat this long
+
+		-- Where it's held. Nearer than the windscreen and dash: taps on a SurfaceGui are raycast from
+		-- the camera, and the car parts first person hides are still there. A check ray from the eyes
+		-- to the screen moves it nearer when something is in the way (the picture doesn't change:
+		-- the hand and the phone scale with the distance); blocked even at MinDistance = flat.
+		Distance = 0.7,
+		MinDistance = 0.55, -- the camera's near plane is 0.1 to 0.5 studs, by platform
+		ClearMargin = 0.06, -- studs kept in front of anything a check ray hits
+		GrowRate = 2, -- 1/s back out once the way is clear (nearer happens at once)
+		CheckSeconds = 0.2,
+		Tilt = 8, -- degrees the top leans back toward the face (more makes the screen smaller)
+		Roll = 4, -- degrees, the top toward the screen's middle
+		PoseRate = 12, -- 1/s: tilt, roll and sway fade out while the flat UI is drawn over the handset
+		-- (so its rectangle lines up with the handset) and back in when the UI is on it
+
+		-- The handset.
+		Thickness = 0.08, -- w
+		Rim = 0.025, -- w of body beyond the UI's own bezel on each side
+		CornerRadius = 0.104, -- w, only if the phone frame has no UICorner (its corners are followed)
+		GlassInset = 0.028, -- w: the dark glass sits inside the UI's bezel (seen while it lowers)
+		BumpSize = 0.3, -- w, the camera bump on the back
+		ScreenDepth = 0.1, -- studs: the invisible part the UI is drawn on (thin parts near the camera lose taps)
+		BodyColor = Color3.fromRGB(18, 19, 24), -- the drivers you see hold the same phone (Config.DriverAvatar)
+		GlassColor = Color3.fromRGB(8, 10, 14),
+		BumpColor = Color3.fromRGB(34, 36, 44),
+		ScreenColor = Color3.fromRGB(120, 200, 255), -- the screen's glow on your hand
+		ScreenLight = 0.6, -- SurfaceLight brightness while the UI is on (0 = none)
+		ScreenLightRange = 3,
+
+		-- The SurfaceGui. CanvasSize = the 2D frame's design pixels x CanvasScale (sharper text; a
+		-- UIScale undoes it, so the layout is the same). AlwaysOnTop: never hidden by the cockpit or
+		-- shaded by world light (every ScreenGui still draws over it, so it goes flat under an Fx
+		-- overlay; whether the night grade tints it is unchecked). If taps ever stop landing with it
+		-- on, try false with LightInfluence 0 and Brightness about 1.5.
+		CanvasScale = 2,
+		AlwaysOnTop = true,
+		LightInfluence = 0,
+		Brightness = 1,
+
+		-- Sway (the phone only, never the camera). Offsets are w.
+		SwayPerYaw = 0.08, -- sideways per rad/s of yaw rate, out of the turn
+		BumpKick = 0.04, -- w/s of downward kick per stud/s the car is thrown up
+		MaxSway = 0.06,
+		SwayStiffness = 60, -- 1/s^2
+		SwayDamping = 11, -- 1/s (a touch under critical: one small settle)
+		SwayRoll = 1, -- radians of roll per w of sideways sway
+	},
 }
 
 -- Drivers you can see (DriverAvatarController, brief: docs/PHONE_AND_FIRST_PERSON.md). Every
@@ -1441,8 +1503,8 @@ Config.DriverAvatar = {
 	PhoneBelow = 0.42,
 	PhoneSide = 0.08, -- toward the phone hand's side (left of centre for the left hand)
 	PhoneSize = Vector3.new(0.28, 0.5, 0.05),
-	PhoneColor = Color3.fromRGB(18, 19, 24),
-	ScreenColor = Color3.fromRGB(120, 200, 255), -- Neon, so it glows on their face at night
+	PhoneColor = Config.FirstPerson.PhoneModel.BodyColor, -- the same phone as the one in your hand
+	ScreenColor = Config.FirstPerson.PhoneModel.ScreenColor, -- Neon, so it glows on their face at night
 	HeadDown = 26, -- the head tips toward the phone
 	BlendSeconds = 0.25, -- between the wheel and phone poses
 	PhoneShowsAt = 0.35, -- blend point where the phone appears in the hand
@@ -1460,7 +1522,7 @@ Config.DriverAvatar = {
 
 	-- Your own copy. Inside first person its head and head accessories aren't drawn (the camera is
 	-- there), and while the phone is open its phone arm (the left) isn't either (first person's own
-	-- hand holds the 2D phone): only the other hand (the right) on the cockpit wheel shows.
+	-- hand holds the phone): only the other hand (the right) on the cockpit wheel shows.
 	HideHeadWithin = 1.6, -- studs from the camera to its eyes
 
 	-- See-through glass: a car with a visible avatar has its glass drawn this transparent on this
