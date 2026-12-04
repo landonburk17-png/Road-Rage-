@@ -636,6 +636,111 @@ local function buildRamp(parent: Instance, cells, built): (number, number)
 	return math.clamp(joined + 14, 20, math.max(20, length - 45)), side
 end
 
+-- A concrete barrier and its invisible wall in a straight line from a to b (the joins between
+-- barrier runs that strip() can't make: nose walls, gores, ramps meeting end to end).
+local function wallBetween(parent: Instance, a: Vector3, b: Vector3)
+	local flat = Vector3.new(b.X - a.X, 0, b.Z - a.Z)
+	if flat.Magnitude <= 1 then
+		return
+	end
+	local length = flat.Magnitude + 2
+	local middle = (a + b) / 2
+	local facing = CFrame.lookAt(middle, middle + flat)
+	part(parent, "Barrier", Vector3.new(2, 3, length), facing * CFrame.new(0, 1.5, 0), CONCRETE, Enum.Material.Concrete)
+	local wall = part(parent, "InvisibleWall", Vector3.new(2, DEMO.WallHeight - 3, length), facing * CFrame.new(0, 3 + (DEMO.WallHeight - 3) / 2, 0), WHITE)
+	wall.Transparency = 1
+end
+
+-- Is `point` on this one road's asphalt (widened by `extra`) at about the same height?
+local function onRoad(cells, road, point: Vector3, extra: number): boolean
+	for _, entry in cells[cellKey(point.X, point.Z)] or {} do
+		if entry.built == road then
+			local a, b = road.samples[entry.i].position, road.samples[entry.i + 1].position
+			local d, t = flatDistance(point, a, b)
+			if d < road.asphaltHalf + extra and math.abs(point.Y - (a.Y + (b.Y - a.Y) * t)) < SAME_LEVEL then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+-- Where a ramp's edge stops running along the highway (an exit peeling off, or an on-ramp
+-- arriving), its barrier and the highway's each stop at their last clear sample. Along a shallow
+-- divergence those ends sit up to a sample apart lengthwise, and a wide ramp (Uptown's four-lane
+-- links) leaves a car-sized hole there, upstream of any gate. A short wall closes the gore.
+local function goreWalls(parent: Instance, cells, builts, ramp)
+	local samples = ramp.samples
+	for _, side in { -1, 1 } do
+		local lateral = side * (ramp.asphaltHalf + 1)
+		local blocked = edgeBlocked(cells, ramp, lateral, 1.5) -- as barriers() has it
+		for k = 1, #samples - 1 do
+			if blocked[k] ~= blocked[k + 1] then
+				local inside = if blocked[k] then k else k + 1
+				local dir = if blocked[k] then 1 else -1
+				local insidePoint = offsetPoint(samples[inside], lateral, 0)
+				for _, highway in builts do
+					if highway.kind == "highway" and onRoad(cells, highway, insidePoint, 1.5) then
+						-- Where this ramp's barrier run starts: the first two clear samples in a row.
+						local j = inside + dir
+						while samples[j + dir] and (blocked[j] or blocked[j + dir]) and math.abs(j - inside) < 5 do
+							j += dir
+						end
+						if samples[j + dir] and not blocked[j] and not blocked[j + dir] then
+							local a = offsetPoint(samples[j], lateral, 0)
+							-- The nearest end of a highway barrier run on the side the ramp is on.
+							local hs = highway.samples
+							local nearest, nearestDistance = nil, math.huge
+							for _, sample in hs do
+								local d = Vector3.new(a.X - sample.position.X, 0, a.Z - sample.position.Z).Magnitude
+								if d < nearestDistance then
+									nearest, nearestDistance = sample, d
+								end
+							end
+							local hside = if (a - nearest.position):Dot(nearest.right) >= 0 then 1 else -1
+							highway.edgeCache = highway.edgeCache or {}
+							local hlateral = hside * (highway.asphaltHalf + 1)
+							local hb = highway.edgeCache[hside] or edgeBlocked(cells, highway, hlateral, 1.5)
+							highway.edgeCache[hside] = hb
+							local b, best = nil, 45
+							for i = 1, #hs - 1 do
+								if not hb[i] and not hb[i + 1] then
+									for _, e in { if hb[i - 1] then i else nil, if hb[i + 2] then i + 1 else nil } do
+										local point = offsetPoint(hs[e], hlateral, 0)
+										local d = Vector3.new(point.X - a.X, 0, point.Z - a.Z).Magnitude
+										if d < best and math.abs(point.Y - a.Y) < SAME_LEVEL then
+											b, best = point, d
+										end
+									end
+								end
+							end
+							-- Never across anyone's asphalt (the line runs through the gore between them).
+							local clear = b ~= nil and best > 1.5
+							if clear then
+								for t = 1, 9 do
+									local point = a:Lerp(b :: Vector3, t / 10)
+									for _, entry in cells[cellKey(point.X, point.Z)] or {} do
+										local other = entry.built
+										local p1, p2 = other.samples[entry.i].position, other.samples[entry.i + 1].position
+										local d, u = flatDistance(point, p1, p2)
+										if d < other.asphaltHalf - 0.5 and math.abs(point.Y - (p1.Y + (p2.Y - p1.Y) * u)) < SAME_LEVEL then
+											clear = false
+										end
+									end
+								end
+							end
+							if clear then
+								wallBetween(parent, a, b :: Vector3)
+							end
+						end
+						break
+					end
+				end
+			end
+		end
+	end
+end
+
 -- Where a ramp starts (an exit) or ends (an on-ramp) on the highway's shoulder, the highway's
 -- barrier has a gap and the ramp's own barrier only starts at its edge: a nose wall joins the two,
 -- so nobody can slip off the end of the ramp onto the grass and drive into downtown that way.
@@ -682,12 +787,28 @@ local function noseWalls(parent: Instance, cells, builts, ramp)
 						end
 					end
 					if flat.Magnitude > 1 and not acrossRamp then
-						local length = flat.Magnitude + 2
-						local middle = (a + b) / 2
-						local facing = CFrame.lookAt(middle, middle + flat)
-						part(parent, "Barrier", Vector3.new(2, 3, length), facing * CFrame.new(0, 1.5, 0), CONCRETE, Enum.Material.Concrete)
-						local wall = part(parent, "InvisibleWall", Vector3.new(2, DEMO.WallHeight - 3, length), facing * CFrame.new(0, 3 + (DEMO.WallHeight - 3) / 2, 0), WHITE)
-						wall.Transparency = 1
+						wallBetween(parent, a, b)
+					elseif acrossRamp and not atStart then
+						-- Neither road has an outer barrier where they meet (each one's edge lies on the
+						-- other's asphalt there): join them along that outer edge, the one away from the
+						-- highway, from this ramp's barrier 24 studs before its end to the next one's
+						-- 24 studs after its start.
+						for _, other in builts do
+							local start = other.samples[1]
+							if other ~= ramp and other.kind == "ramp" and (start.position - endSample.position).Magnitude < 2 then
+								local away = endSample.position - nearest.position
+								local outer = if endSample.right:Dot(away) >= 0 then 1 else -1
+								local otherOuter = if start.right:Dot(away) >= 0 then 1 else -1
+								local length = ramp.samples[#ramp.samples].s
+								local from = frameAt(ramp.samples, math.max(0, length - 24))
+								local to = frameAt(other.samples, math.min(24, other.samples[#other.samples].s))
+								wallBetween(
+									parent,
+									from.Position + from.RightVector * outer * (ramp.asphaltHalf + 1),
+									to.Position + to.RightVector * otherOuter * (other.asphaltHalf + 1)
+								)
+							end
+						end
 					end
 				end
 			end
@@ -1173,6 +1294,7 @@ function DemoMapBuilder.buildIfMissing(): boolean
 			gateAt[built] = gateS
 			touchSideOf[built] = touchSide
 			noseWalls(scenery, cells, builts, built)
+			goreWalls(scenery, cells, builts, built)
 		else
 			buildStreet(scenery, cells, built)
 		end

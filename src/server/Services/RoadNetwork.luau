@@ -468,7 +468,9 @@ local function resolveLinks()
 			local aligned, best = nil, math.huge
 			for _, lane in road.lanes do
 				local link = lane.links[1]
-				if link and not link.corner then
+				-- (By where each lane ends, whatever kind its link is: if they all turn, the lane
+				-- that ends nearest the target lane still turns into it, and the rest don't.)
+				if link then
 					local _, distance = LaneMath.project(link.lane.path, (LaneMath.sample(lane.path, lane.path.length)))
 					if distance < best then
 						aligned, best = lane.index, distance

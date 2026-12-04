@@ -394,11 +394,16 @@ local function cityMap(deadEnd: boolean): Map
 		-- Uptown On-ramp W: south from the east avenue (lane 1, the east one, on its southbound lane
 		-- x -907), then west alongside the loop's right shoulder, where lane 1 merges into the right
 		-- lane, ending where the Fork begins (the two read as one road beside the loop). The highway
-		-- is still coming down off bridge 1 here (h 2.7 at x -988, 1 at x -1015, 0 at x -1050), so the
-		-- road is held at h 1.5 round its corner and eases back to the ground by its end.
+		-- is still coming down off bridge 1 here, about 1 stud in 12 (h 6.5 at x -941, 2.5 at x -990,
+		-- 0 at x -1050), and a flat-cornered road can't follow that within checkClearance's 2 studs.
+		-- So it runs 76 out (asphalt clear of the loop's) past the descent at h 1.3 (so the drop under
+		-- the loop's barrier stays small where they first touch), then steps onto the shoulder with a
+		-- short S-bend at h 0.6 just before the Fork, where the loop is nearly level.
 		wide("Uptown On-ramp W", "Highway", {
 			{ x = -928, z = -800, h = 0 },
-			{ x = -928, z = 190, h = 1.5, r = 60 },
+			{ x = -928, z = 174, h = 1.3, r = 50 },
+			{ x = -996, z = 174, h = 1.3, r = 60 },
+			{ x = -1028, z = 190, h = 0.6, r = 60 },
 			{ x = -1048, z = 190, h = 0 },
 		}, "right")
 		-- Uptown Exit E: off the LEFT (west) shoulder of the northbound x -160 straight (lane 4, the
