@@ -120,7 +120,8 @@ local function tick(now: number)
 			if active then
 				local amount = PC.Cash + (if e.hadNeighbour then PC.NeighbourBonus else 0)
 				amount = DataService.earnBolts(player, amount) -- what was paid, after VIP's x2
-				-- The slow, free path to cars: a little real cash per active minute (two currencies).
+				-- Real cash per active minute (two currencies). HardCash is 0 since 2026-12-04: cash is the
+				-- hard, mostly paid currency, so the toasts below only mention it when it's on.
 				local split = DataService.hasBolts(player)
 				local hard = PC.HardCash or 0
 				if split and hard > 0 then
@@ -131,15 +132,17 @@ local function tick(now: number)
 				e.sinceToast += amount
 				if e.paidCount == 1 then
 					Effect:FireClient(player, "Toast", {
-						text = if split
+						text = if split and hard > 0
 							then string.format("🔩 Jam pay +%d Bolts and +$%d. Every minute you play pays, more next to other drivers", amount, hard)
+							elseif split then string.format("🔩 Jam pay +%d Bolts. Every minute you play pays Bolts, more next to other drivers", amount)
 							else string.format("💵 Jam pay +$%d. You earn cash every minute you play, more next to other drivers", amount),
 					})
 					e.sinceToast = 0
 				elseif e.paidCount % PC.ToastEvery == 0 then
 					Effect:FireClient(player, "Toast", {
-						text = if split
+						text = if split and hard > 0
 							then string.format("🔩 Jam pay +%d Bolts and +$%d for the last %d minutes", e.sinceToast, hard * PC.ToastEvery, PC.ToastEvery)
+							elseif split then string.format("🔩 Jam pay +%d Bolts for the last %d minutes", e.sinceToast, PC.ToastEvery)
 							else string.format("💵 Jam pay +$%d for the last %d minutes", e.sinceToast, PC.ToastEvery),
 					})
 					e.sinceToast = 0
