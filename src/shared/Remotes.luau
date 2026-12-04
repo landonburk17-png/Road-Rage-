@@ -27,7 +27,9 @@ table.insert(EVENTS, "RideAction")
 table.insert(EVENTS, "RideEvent")
 
 -- The in-car phone (PhoneService): PhoneAction carries every phone intent as (action, arg): sync,
--- post, dismiss, react, untag, delete. PhoneEvent carries posts, drafts, reactions and notifications.
+-- post, dismiss, react, untag, delete, blocks, up, and typed text (compose, caption, comment,
+-- uncomment, comments). PhoneEvent carries posts, drafts, reactions, notifications and the typed
+-- text each phone may see (filtered on the server).
 table.insert(EVENTS, "PhoneAction")
 table.insert(EVENTS, "PhoneEvent")
 

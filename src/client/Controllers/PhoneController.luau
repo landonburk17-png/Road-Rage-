@@ -3,7 +3,12 @@
 
 	The rule that defines it: no driving penalty. Opening the phone never changes handling, speed or
 	input. It binds no actions (only listens for its own key, like InputController) and never touches
-	the mouse. The camera moves to first person while it's open (FirstPersonController.request("phone"),
+	the mouse. The one exception is typing: while one of HonkGram's text boxes (Phone/Composer: a
+	caption or a comment) has focus, it binds W A S D and the arrows at a priority above the host's
+	driving keys and sinks them, so letters go into the box and a key held as typing starts can't
+	stay stuck "held" for the host; the binding goes as soon as the box lets go (Enter, a tap away,
+	Config.Phone.Text.TypeIdleSeconds without a keystroke, or the phone closing).
+	The camera moves to first person while it's open (FirstPersonController.request("phone"),
 	Config.FirstPerson.WithPhone), GTA-style: a view only, with a 3D hand under this 2D phone
 	(Phone.frameRect tells it where), and no handling change. It takes the gamepad's UI selection only when it was opened
 	with the gamepad's button, and gives it back when it closes. It sits in a corner

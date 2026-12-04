@@ -5,9 +5,15 @@
 	Config.Phone; code lives in PhoneService (server) and PhoneController + Controllers/Phone (client).
 
 	The Feed's rule: posts write themselves. Something happens to you (brake-checked, splashed,
-	sabotaged, Rage Mode, a UFO beside the jam) and the server offers you a ready-made post. Captions
-	are ALWAYS written by the game from the templates below, never typed by a player, so every player
-	can see them and the Feed needs no chat permission (docs/PHONE_AND_FIRST_PERSON.md, "The Feed").
+	sabotaged, Rage Mode, a UFO beside the jam) and the server offers you a ready-made post. The
+	game caption is ALWAYS written by the game from the templates below, never typed by a player, so
+	every player can see it without a chat permission (docs/PHONE_AND_FIRST_PERSON.md, "The Feed").
+	Since 2026-12-04 a player may add their own typed line beside it (an optional caption on their
+	own post) and leave flat comments on posts. Those are not in this catalog and never go through
+	`render`, Formats or picture text: PhoneService filters them on the server (Util/TextFilter),
+	holds them on the post (post.text, post.comments) and sends each phone only what that viewer may
+	see; the Feed draws them apart from the game's caption, under the writer's name. The strings in
+	Text below are game notices about them and never carry a player's typed words.
 
 	A post travels as data, not text: { kind, actors, roles, cap, tags, x } (see PhoneService). Both
 	sides build the same caption from it with `render`, so when someone untags themselves the server
@@ -179,6 +185,26 @@ PhoneCatalog.Text = {
 	reacted = "%s %s'd your post",
 	npcReacted = "%s (NPC) %s'd your post",
 	hot = "🔥 Your post is heating up!",
+
+	-- Typed text (captions and comments). Never put a player's typed words in these: notifications
+	-- and banners carry names only, so typed text stays behind the per-pair chat check.
+	commented = "💬 %s commented on your post",
+	textWait = "⏱️ One caption or comment a minute. Next in %ds",
+	typingOff = "✏️ Typing is off for your account. Reactions still work 😂",
+	textFailed = "✏️ That didn't go through Roblox's filter. Try again in a moment",
+	captionFailed = "✏️ Posted without your caption: it didn't go through. Add it again from your post",
+	captionAdded = "✏️ Caption added",
+	captionCleared = "✏️ Caption removed",
+	captionLate = "✏️ Too late to change that caption",
+	captionLocked = "✏️ Someone untagged themselves, so this post's caption is closed",
+	commentPosted = "💬 Comment posted",
+	commentRemoved = "💬 Comment removed",
+	commentsFull = "💬 That post has all the comments it can take",
+	commentedAlready = "💬 You already commented on that post",
+	cantComment = "💬 You can't comment on that post",
+	textGone = "✏️ That post is gone",
+	textEmpty = "✏️ Type something first",
+	textLong = "✏️ That's too long",
 }
 
 --------------------------------------------------------------------------------------------------
