@@ -195,6 +195,9 @@ local function migrateLegacy(player: Player, profile)
 				end
 			end
 		end
+	elseif old == nil then
+		-- Never played the old game: the $500 it would have started them with.
+		profile.cash += EC.NewPlayerBonus
 	end
 	profile.migratedV1 = true
 end

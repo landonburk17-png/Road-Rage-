@@ -27,13 +27,17 @@ shop's Explode and Nuke, which stay hidden until the switch is on.
 The forwarding in the unmerged handler fixes a gap from before: with two economies, a Robux
 sabotage product would never have been granted because the host handler owned `ProcessReceipt`.
 
-## Turning it on
+## Turned on (2026-12-04)
 
-1. Copy every entry of `ReplicatedStorage.RoadRageConfig.Products` into `Config.Economy.CashPacks`,
-   for example `CashPacks = { [1234567890] = 1000 }`. Skip this if you have no cash packs yet.
-2. Set `Config.Economy.Unified = true`. `Config.Monetization.OwnProcessReceipt` can stay `false`:
-   the switch makes the add-on own `ProcessReceipt`.
-3. Test in Studio (list below), then publish.
+Landon asked for the merge on 2026-12-04, and `Config.Economy.Unified` is now `true` on `main`.
+
+- `Config.Economy.CashPacks` is empty because the snapshot of `RoadRageConfig.Products` had no
+  products. If the live place sells cash packs, copy them in; the server warns at boot about any
+  that are missing.
+- Brand-new players get `Config.Economy.NewPlayerBonus` ($500, the old game's starting cash) once
+  on top of `Config.Sabotage.StartingCash`, so they start with the same total as before.
+- Everything that pays or charges goes through the one wallet: jam pay, honk chorus, jam buddies,
+  ride rewards, garage rewards, the dealership, the shop, and car customization (through HostBridge).
 
 Not using Rojo? Copy the complete source of both `host/` files into the two scripts in Studio,
 as `docs/GARAGE.md` describes.

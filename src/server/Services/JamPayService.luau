@@ -1,6 +1,6 @@
 --[[
 	JamPayService: playtime pay. Every Config.JamPay.Interval seconds, each player who is in a car
-	and has actually played in that time gets 💢 cash, plus a bonus if they spent it next to another
+	and has actually played in that time gets cash, plus a bonus if they spent it next to another
 	player (JamService neighbours). This replaced the commute race's finish payout when the race was
 	removed (2026-12-03): the game is a social jam now, so you earn by being in it, not by racing.
 
@@ -119,12 +119,12 @@ local function tick(now: number)
 				e.sinceToast += amount
 				if e.paidCount == 1 then
 					Effect:FireClient(player, "Toast", {
-						text = string.format("💵 Jam pay +%d 💢 You earn cash every minute you play, more next to other drivers", amount),
+						text = string.format("💵 Jam pay +$%d. You earn cash every minute you play, more next to other drivers", amount),
 					})
 					e.sinceToast = 0
 				elseif e.paidCount % PC.ToastEvery == 0 then
 					Effect:FireClient(player, "Toast", {
-						text = string.format("💵 Jam pay +%d 💢 for the last %d minutes", e.sinceToast, PC.ToastEvery),
+						text = string.format("💵 Jam pay +$%d for the last %d minutes", e.sinceToast, PC.ToastEvery),
 					})
 					e.sinceToast = 0
 				end

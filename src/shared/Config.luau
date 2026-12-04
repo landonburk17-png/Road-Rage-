@@ -693,10 +693,10 @@ Config.Rage = {
 
 Config.JamPay = {
 	-- 💵 Playtime pay (JamPayService), which replaced the commute race's payout: every Interval
-	-- seconds in a car you get Cash 💢, plus NeighbourBonus if you spent that time next to another
+	-- seconds in a car you get cash, plus NeighbourBonus if you spent that time next to another
 	-- player (Config.Jam.ChatRadius). Only if you actually played in the last ActiveWindow seconds
 	-- (drove, honked, yelled, Rage Mode, quick chat...). Auto Drive moving your car doesn't count.
-	-- The old commute paid roughly 15-35 💢 a minute; this pays 20-30.
+	-- The old commute paid roughly 15-35 a minute; this pays 20-30 (on top of the host's drive pay).
 	Enabled = true,
 	Interval = 60,
 	Cash = 20,
@@ -730,17 +730,21 @@ Config.Monetization = {
 
 Config.Economy = {
 	-- The ONE switch for merging Road_Rage_V2's cash/CHAOS menu with the add-on's cash/SHOP
-	-- (plan: "Economy and menu merge plan"). Leave false until the host scripts are edited to use
-	-- ServerScriptService.RoadRageServer.HostBridge. When true:
+	-- (plan: "Economy and menu merge plan"). ON since 2026-12-04 (Landon). Setting it back to false
+	-- is the rollback: the host goes back to its own RoadRageV1 wallet and CHAOS menu. When true:
 	--   * the add-on profile is the only wallet (cash, owned cars, selected car)
 	--   * old RoadRageV1 saves are migrated once per player (read-only, so rollback is safe)
-	--   * the ported CHAOS items (EMP, Launch, Explode, Nuke) appear in the shop
-	--   * the add-on's own wallet line hides (the host's top-right wallet shows the one balance)
+	--   * the ported CHAOS items (EMP, Launch, Explode, Nuke) appear in the shop, and the host
+	--     dock's CHAOS button is gone (SHOP is the one sabotage menu)
+	--   * the add-on's own 💢 wallet line hides (the money pill shows the one $ balance)
 	-- The host scripts in host/ already read this switch, and with it on the add-on owns
 	-- ProcessReceipt (OwnProcessReceipt can stay false). Fill CashPacks before turning it on.
-	Unified = false,
+	Unified = true,
 	LegacyStoreName = "RoadRageV1", -- the host game's DataStore, keyed by tostring(UserId)
 	LegacyCashRate = 1, -- 1 old $ = this much merged cash
+	-- A player with no RoadRageV1 save would have started the old game with $500 next to the add-on's
+	-- StartingCash, so a brand-new player gets this once on top and starts with the same total.
+	NewPlayerBonus = 500,
 	StartingCar = "Starter", -- everyone owns this car (Road_Rage_V2's Rust Bucket)
 	-- Robux cash packs: [developer product id] = cash granted. Copy these from
 	-- ReplicatedStorage.RoadRageConfig.Products when you merge.
