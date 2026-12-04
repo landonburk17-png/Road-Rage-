@@ -884,7 +884,9 @@ Config.Collection = {
 	Streak = {
 		GraceDays = 1,
 		Cash = { 50, 75, 100, 125, 150, 200, 400 }, -- 💵 cash, day 1..7, then it repeats
-		Crates = { [3] = "Commuter", [7] = "RushHour" } :: { [number]: string }, -- a free crate on these days of the 7-day cycle
+		-- The daily reward calendar (shown on the CHALLENGES tab): cash every day, plus a free crate on
+		-- these days of the 7-day cycle.
+		Crates = { [3] = "Commuter", [5] = "Commuter", [7] = "RushHour" } :: { [number]: string },
 	},
 	-- The five original Road_Rage_V2 cars, priced on the dealership's rarity curve (💵 cash). Their host prices
 	-- ($650 to $2,500) undercut the whole book: Menace has the top speed of our Legendaries (105) for
@@ -937,7 +939,10 @@ Config.Collection = {
 		-- crates you can only get duplicates from never makes money.
 		DuplicateCash = { Common = 50, Uncommon = 125, Rare = 300, Epic = 750, Legendary = 1750 },
 		-- Free crates for playing: the first after `First` seconds of total playtime, then one every `Every`.
-		Playtime = { Tier = "Commuter", First = 180, Every = 1800, DailyCap = 4 }, -- every 30 min, 4 a day (cars got harder, 2026-12-04)
+		-- Since 2026-12-04 (Landon) the regular free crate is the daily "Play for 1 hour" challenge
+		-- (Challenges.Daily.Fixed). This rule now only gives a brand-new player one crate after
+		-- `First` seconds, so their first car comes in the first minutes: Every is effectively never.
+		Playtime = { Tier = "Commuter", First = 180, Every = 1e9, DailyCap = 1 },
 		OpenMax = 10, -- crates opened by one request
 		OpenCooldown = 1.5, -- seconds between a player's open requests
 		RevealSeconds = 5, -- how long the pull shows over the opener's car, for the cars around them
@@ -952,13 +957,18 @@ Config.Collection = {
 	Challenges = {
 		Daily = {
 			Count = 3,
+			-- Always on, every day, on top of the 3 picked from the pool: the daily free crate for an
+			-- hour of active play (Landon, 2026-12-04). The CRATES tab counts down to it.
+			Fixed = {
+				{ id = "d_hour", stat = "minutes", goal = 60, text = "Play for 1 hour today", crate = "Commuter" },
+			},
 			Pool = {
-				{ id = "d_honk", stat = "honks", goal = 25, text = "Honk 25 times", cash = 100 },
+				{ id = "d_honk", stat = "honks", goal = 25, text = "Honk 25 times", crate = "Commuter" },
 				{ id = "d_chat", stat = "chats", goal = 2, text = "Meet 2 chat partners", crate = "Commuter" },
-				{ id = "d_rage", stat = "rages", goal = 1, text = "Go into Rage Mode", cash = 150 },
+				{ id = "d_rage", stat = "rages", goal = 1, text = "Go into Rage Mode", crate = "Commuter" },
 				{ id = "d_sabotage", stat = "sabotages", goal = 2, text = "Land 2 sabotages", cash = 150 },
 				{ id = "d_spot", stat = "spots", goal = 2, text = "Park next to 2 players' cars", crate = "Commuter" },
-				{ id = "d_minutes", stat = "minutes", goal = 20, text = "Play for 20 minutes", crate = "Commuter" },
+				{ id = "d_minutes", stat = "minutes", goal = 20, text = "Play for 20 minutes", cash = 100 },
 				{ id = "d_crates", stat = "crates", goal = 2, text = "Open 2 crates", cash = 100 },
 			},
 		},
@@ -967,14 +977,14 @@ Config.Collection = {
 			Pool = {
 				{ id = "w_honk", stat = "honks", goal = 300, text = "Honk 300 times", crate = "RushHour" },
 				{ id = "w_chat", stat = "chats", goal = 10, text = "Meet 10 chat partners", crate = "RushHour" },
-				{ id = "w_rage", stat = "rages", goal = 8, text = "Go into Rage Mode 8 times", cash = 750 },
-				{ id = "w_sabotage", stat = "sabotages", goal = 15, text = "Land 15 sabotages", cash = 750 },
+				{ id = "w_rage", stat = "rages", goal = 8, text = "Go into Rage Mode 8 times", crate = "Turbo" },
+				{ id = "w_sabotage", stat = "sabotages", goal = 15, text = "Land 15 sabotages", crate = "RushHour" },
 				{ id = "w_spot", stat = "spots", goal = 10, text = "Park next to 10 players' cars", crate = "RushHour" },
 				{ id = "w_minutes", stat = "minutes", goal = 120, text = "Play for 2 hours", crate = "RushHour" },
 				{ id = "w_crates", stat = "crates", goal = 15, text = "Open 15 crates", cash = 600 },
 			},
 		},
-	} :: { [string]: { Count: number, Pool: { { id: string, stat: string, goal: number, text: string, cash: number?, crate: string? } } } },
+	} :: { [string]: { Count: number, Fixed: { { id: string, stat: string, goal: number, text: string, cash: number?, crate: string? } }?, Pool: { { id: string, stat: string, goal: number, text: string, cash: number?, crate: string? } } } },
 	-- Parking next to another player's collection car: the first time you see a car it pays cash once,
 	-- and every sighting (once per player and car per visit) counts for the "spots" challenges.
 	Spot = {
