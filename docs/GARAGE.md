@@ -41,7 +41,7 @@ That is 10 Common, 11 Uncommon, 13 Rare, 13 Epic and 7 Legendary in crates and a
 | Gold | Robux | | | 48% | 39% | 13% |
 
 - Every car of a rarity is equally likely, so with today's catalog a Commuter crate gives each Common 6%, each Uncommon about 2.545%, each Rare about 0.692%, each Epic about 0.185% and each Legendary about 0.086% (the book prints the exact four-decimal figures). `CarCatalog.cratePool` works these out; the book shows them and the server rolls on the same list.
-- **Playtime crates:** the first Commuter crate after 3 minutes of total playtime, then one every 15 minutes, at most 8 a day.
+- **Playtime crates:** the first Commuter crate after 3 minutes of total playtime, then one every 15 minutes, at most 8 a day. Playtime is active time only: it runs while JamPayService's anti-AFK test says you are playing (driving, honking, quick chat, a lobby action in the last 150 s), so does "Play for N minutes".
 - **Duplicates** pay cash instead (a tenth of the car's dealership price: $400 Common to $10,000 Legendary), so no crate is wasted and it feeds the dealership.
 - **Opening** happens in the book, one crate or up to ten at once. The best pull shows over your car for the players around you, and an Epic or Legendary is announced to the server.
 
@@ -90,21 +90,21 @@ Every crate car also has a cash price (`Config.Collection.Dealership.Price`, or 
 
 | Daily | Reward | Weekly | Reward |
 |---|---|---|---|
-| Honk 25 times | $300 | Honk 300 times | Rush Hour crate |
+| Honk 25 times | $900 | Honk 300 times | Rush Hour crate |
 | Meet 2 chat partners | Commuter crate | Meet 10 chat partners | Rush Hour crate |
-| Go into Rage Mode | $400 | Go into Rage Mode 8 times | $3,000 |
-| Land 2 sabotages | $400 | Land 15 sabotages | $3,000 |
+| Go into Rage Mode | $1,200 | Go into Rage Mode 8 times | $9,000 |
+| Land 2 sabotages | $1,200 | Land 15 sabotages | $9,000 |
 | Park next to 2 players' cars | Commuter crate | Park next to 10 players' cars | Rush Hour crate |
 | Play for 20 minutes | Commuter crate | Play for 2 hours | Rush Hour crate |
-| Open 2 crates | $300 | Open 15 crates | $2,500 |
+| Open 2 crates | $900 | Open 15 crates | $7,500 |
 
 The counters come from the add-on's services through `GarageService.addStat(player, key)` (`honks`, `chats`, `rages`, `sabotages`). A chat partner counts once per visit. To add a challenge, add a row with a new `id`.
 
 ## Other reasons to come back
 
-- **Daily streak.** The first join of each UTC day pays cash ($150 rising to $1,000 on day 7, then repeating), with a Commuter crate on day 3 and a Rush Hour crate on day 7. Missing one day keeps the streak (`Streak.GraceDays`).
+- **Daily streak.** The first join of each UTC day pays cash ($300 rising to $2,000 on day 7, then repeating), with a Commuter crate on day 3 and a Rush Hour crate on day 7. Missing one day keeps the streak (`Streak.GraceDays`).
 - **Car spotting.** Stay within 45 studs of another player's collection car for 4 seconds: the first time you see a car it pays cash once ($25 Common to $600 Legendary), and every sighting counts for the "park next to" challenges.
-- **Sets.** Finishing a set pays $2,500 once and adds 5% to driving cash for good (55% at most: all 11 sets count; raise `MaxDriveBonus` with each new set). Game-pass cars never count toward a set, so a pass never buys set rewards.
+- **Sets.** Finishing a set pays $10,000 once and adds 5% to driving cash for good (55% at most: all 11 sets count; raise `MaxDriveBonus` with each new set). Game-pass cars never count toward a set, so a pass never buys set rewards.
 
 ## Showing off
 

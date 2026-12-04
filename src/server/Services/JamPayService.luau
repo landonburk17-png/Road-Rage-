@@ -12,6 +12,9 @@
 	Pillars: 2 (sitting next to someone pays more, so rivals have a reason to stay close) and
 	5 (no voice needed: driving, honking and quick chat all count as playing).
 	Clip: none on its own; it's the quiet engine that funds the sabotage shop.
+
+	The same anti-AFK test also gates the garage's playtime (free crates, "Play for N minutes"
+	challenges) through GarageService.setActivityCheck.
 ]]
 
 local Players = game:GetService("Players")
@@ -23,6 +26,7 @@ local LaneMath = require(Shared:WaitForChild("LaneMath")) -- movement on a loop 
 local Remotes = require(Shared:WaitForChild("Remotes"))
 local AutoDriveService = require(script.Parent:WaitForChild("AutoDriveService"))
 local DataService = require(script.Parent:WaitForChild("DataService"))
+local GarageService = require(script.Parent:WaitForChild("GarageService")) -- free playtime crates use our anti-AFK test
 local JamService = require(script.Parent:WaitForChild("JamService"))
 local TrafficService = require(script.Parent:WaitForChild("TrafficService"))
 local VehicleService = require(script.Parent:WaitForChild("VehicleService"))
@@ -35,6 +39,7 @@ local JamPayService = {}
 local players = {}
 
 local Effect = Remotes.event("Effect")
+local lobbyActive = {} -- [Player] = os.clock() of their last party-lobby action (crates only, see init)
 
 local function entry(player: Player)
 	local e = players[player]
@@ -135,7 +140,29 @@ local function tick(now: number)
 	end
 end
 
-function JamPayService.init() end
+-- True while the player has played in the last ActiveWindow seconds (see the header). The garage's
+-- playtime (free crates, "Play for N minutes" challenges) only runs while this is true.
+function JamPayService.isActive(player: Player): boolean
+	local e = players[player]
+	return e ~= nil and os.clock() - e.lastActive <= PC.ActiveWindow
+end
+
+function JamPayService.init()
+	if PC.Enabled then
+		-- Gathering a party in the lobby is playing too, for crates only: it never earns jam pay.
+		Remotes.event("LobbyAction").OnServerEvent:Connect(function(player)
+			lobbyActive[player] = os.clock()
+		end)
+		GarageService.setActivityCheck(function(player)
+			-- A player the pay loop hasn't seen yet has only just joined: their first minutes count.
+			if players[player] == nil or JamPayService.isActive(player) then
+				return true
+			end
+			local lobby = lobbyActive[player]
+			return lobby ~= nil and os.clock() - lobby <= PC.ActiveWindow
+		end)
+	end
+end
 
 function JamPayService.start()
 	if not PC.Enabled then
@@ -144,6 +171,7 @@ function JamPayService.start()
 	watchRemotes()
 	Players.PlayerRemoving:Connect(function(player)
 		players[player] = nil
+		lobbyActive[player] = nil
 	end)
 	while true do
 		task.wait(1)
