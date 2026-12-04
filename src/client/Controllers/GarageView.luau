@@ -462,7 +462,8 @@ local function newCratesPage(panel, top, request, showOdds)
 	local PASSES = Config.Passes or {}
 	local offerW = 104
 	local vipId = if PASSES.VIP and type(PASSES.VIP.id) == "number" then PASSES.VIP.id else 0
-	local starterId = if PASSES.StarterPack and type(PASSES.StarterPack.productId) == "number" then PASSES.StarterPack.productId else 0
+	-- The Starter Pack is granted by the merged wallet only (Config.Economy.Unified).
+	local starterId = if Config.Economy.Unified and PASSES.StarterPack and type(PASSES.StarterPack.productId) == "number" then PASSES.StarterPack.productId else 0
 	local vipButton = button(frame, "VIP", "👑 VIP", PAGE_W - offerW * 2 - 6, 302, offerW, 34, C.Robux, function()
 		if vipId > 0 then pcall(function() MarketplaceService:PromptGamePassPurchase(player, vipId) end) end
 	end)

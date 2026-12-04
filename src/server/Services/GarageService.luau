@@ -742,6 +742,20 @@ local function addPlate(player, model, root)
 	plate.Parent = root
 end
 
+-- Rebuilds the plate (and looks) on the player's car now: a VIP pass bought or confirmed after the
+-- car spawned shows at once instead of at the next respawn.
+function Garage.refreshPlate(player)
+	local cars = workspace:FindFirstChild("RageCars")
+	if not cars then return end
+	for _, model in cars:GetChildren() do
+		if model:IsA("Model") and model:GetAttribute("DriverId") == player.UserId and model.PrimaryPart then
+			local old = model.PrimaryPart:FindFirstChild("CollectionPlate")
+			if old then old:Destroy() end
+			Garage.decorate(player, model, model.PrimaryPart)
+		end
+	end
+end
+
 function Garage.decorate(player, model, root)
 	addPlate(player, model, root)
 	if decorator then

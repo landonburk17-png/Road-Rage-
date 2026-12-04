@@ -408,7 +408,8 @@ function DataService.spendBolts(player: Player, amount: number): boolean
 	if softField(profile) == "cash" then
 		return DataService.spendCash(player, amount)
 	end
-	if profile.bolts < amount then
+	-- Same lock as cash: Bolts from a purchase (the Starter Pack) can't be spent before they're saved.
+	if spendLocks[player] or profile.bolts < amount then
 		return false
 	end
 	profile.bolts -= math.floor(amount)
@@ -423,9 +424,10 @@ function DataService.setBoltsMultiplier(fn)
 	boltsMultiplier = fn
 end
 
-function DataService.earnBolts(player: Player, amount: number)
+-- Returns the Bolts actually paid (after VIP), for toasts.
+function DataService.earnBolts(player: Player, amount: number): number
 	if typeof(amount) ~= "number" or amount ~= amount or amount <= 0 then
-		return
+		return 0
 	end
 	local scale = 1
 	if boltsMultiplier and DataService.hasBolts(player) then
@@ -434,7 +436,9 @@ function DataService.earnBolts(player: Player, amount: number)
 			scale = math.clamp(result, 1, 5)
 		end
 	end
-	DataService.addBolts(player, math.floor(amount * scale + 0.5))
+	local paid = math.floor(amount * scale + 0.5)
+	DataService.addBolts(player, paid)
+	return paid
 end
 
 -- True when this profile keeps two balances (the HUD then shows both).

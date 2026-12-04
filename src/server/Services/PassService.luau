@@ -45,8 +45,9 @@ local function setOwned(player: Player, key: string, has: boolean)
 	local was = owned[player][key] == true
 	owned[player][key] = has or nil
 	player:SetAttribute("Pass_" .. key, has)
-	if key == "VIP" then
+	if key == "VIP" and has ~= was then
 		player:SetAttribute("RoadRageVIP", has)
+		task.spawn(GarageService.refreshPlate, player) -- the gold plate now, not at the next respawn
 	end
 	return has and not was
 end
@@ -70,7 +71,13 @@ local function giveVipCrate(player: Player)
 	if type(tier) ~= "string" then
 		return
 	end
-	if GarageService.grantDaily(player, "vip", tier) then
+	local granted = false
+	for attempt = 1, 3 do
+		granted = GarageService.grantDaily(player, "vip", tier)
+		if granted or not player.Parent or not PassService.has(player, "VIP") then break end
+		task.wait(attempt * 5) -- false is also "already given today": a few cheap retries cover a failed write
+	end
+	if granted then
 		local label = Config.Collection.Crates.Tiers[tier] and Config.Collection.Crates.Tiers[tier].label or "crate"
 		Remotes.event("Effect"):FireClient(player, "Toast", { text = "👑 VIP daily gift: a free " .. label .. "! Open it in the GARAGE." })
 	end
