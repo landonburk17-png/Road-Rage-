@@ -13,6 +13,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("RoadRage")
 local Config = require(Shared:WaitForChild("Config"))
+local CarMods = require(Shared:WaitForChild("CarMods")) -- customized horns (the honk bubble says what was bought)
 local Remotes = require(Shared:WaitForChild("Remotes"))
 local RateLimiter = require(script.Parent.Parent:WaitForChild("Util"):WaitForChild("RateLimiter"))
 local GarageService = require(script.Parent:WaitForChild("GarageService")) -- collection challenge counters
@@ -102,12 +103,13 @@ function RageService.setClownHorn(player: Player, duration: number)
 	clownUntil[player] = os.clock() + duration
 end
 
-local function playSound(parent: Instance, soundId: string)
+local function playSound(parent: Instance, soundId: string, pitch: number?)
 	if soundId == "" then
 		return
 	end
 	local sound = Instance.new("Sound")
 	sound.SoundId = soundId
+	sound.PlaybackSpeed = pitch or 1
 	sound.RollOffMaxDistance = 250
 	sound.Parent = parent
 	sound:Play()
@@ -128,8 +130,10 @@ local function showHonk(root: BasePart, clown: boolean)
 	local label = Instance.new("TextLabel")
 	label.Size = UDim2.fromScale(1, 1)
 	label.BackgroundTransparency = 1
-	label.Text = if clown then "🤡 HONK HONK" else "📯 HONK!"
-	label.TextColor3 = if clown then Color3.fromRGB(255, 120, 220) else Color3.fromRGB(255, 230, 60)
+	-- A customized horn (CarMods, bought in the paint shop) says its own thing; the clown sabotage wins.
+	local text, color = CarMods.horn(root.Parent)
+	label.Text = if clown then "🤡 HONK HONK" else text or "📯 HONK!"
+	label.TextColor3 = if clown then Color3.fromRGB(255, 120, 220) else color or Color3.fromRGB(255, 230, 60)
 	label.TextStrokeTransparency = 0.2
 	label.Font = Enum.Font.FredokaOne
 	label.TextScaled = true
@@ -166,7 +170,7 @@ local function onPassengerHonk(player: Player, driver: Player)
 		return
 	end
 	local clown = (clownUntil[driver] or 0) > os.clock()
-	playSound(root, if clown then Config.Sounds.ClownHorn else Config.Sounds.Horn)
+	playSound(root, if clown then Config.Sounds.ClownHorn else Config.Sounds.Horn, if clown then nil else select(3, CarMods.horn(root.Parent)))
 	showHonk(root, clown)
 	shareRage(player, driver, RC.FromHonk)
 	GarageService.addStat(player, "honks", 1) -- a passenger's honks count for their own challenges
@@ -187,7 +191,7 @@ local function onHonk(player: Player)
 		return
 	end
 	local clown = (clownUntil[player] or 0) > os.clock()
-	playSound(root, if clown then Config.Sounds.ClownHorn else Config.Sounds.Horn)
+	playSound(root, if clown then Config.Sounds.ClownHorn else Config.Sounds.Horn, if clown then nil else select(3, CarMods.horn(root.Parent)))
 	showHonk(root, clown)
 	RageService.add(player, RC.FromHonk, "honk")
 	TrafficService.onHonk(player)

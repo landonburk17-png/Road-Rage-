@@ -188,6 +188,8 @@ function CarRig.step(root: BasePart, throttle: number, steer: number, topSpeed: 
 	local right = forward:Cross(normal)
 	local planar = v - normal * v:Dot(normal)
 	local forwardSpeed = planar:Dot(forward)
+	-- Tuning (CustomizeService via setTune): the bonus is already capped by CarMods.tune.
+	topSpeed += rig.tuneSpeed or 0
 	local target, gain
 	if boosting then
 		target, gain = topSpeed + rig.boostSpeed, RC.Accel
@@ -197,9 +199,9 @@ function CarRig.step(root: BasePart, throttle: number, steer: number, topSpeed: 
 		target, gain = rig.autoSpeed, RC.Accel
 	else
 		target = throttle * (if throttle < 0 then topSpeed * RC.ReverseFactor else topSpeed)
-		gain = if throttle == 0 then RC.CoastBrake else RC.Accel
+		gain = if throttle == 0 then RC.CoastBrake else RC.Accel * (rig.tuneAccel or 1)
 	end
-	local accel = forward * ((target - forwardSpeed) * gain) - right * (planar:Dot(right) * RC.LateralGrip)
+	local accel = forward * ((target - forwardSpeed) * gain) - right * (planar:Dot(right) * RC.LateralGrip * (rig.tuneGrip or 1))
 	accel = clampMagnitude(accel, RC.MaxAccel)
 	if grounded and normal.Y >= HOLD_Y then
 		-- Cancel gravity's pull along the slope: the "tyres" hold the car on a ramp.
@@ -250,6 +252,18 @@ end
 
 -- Raises the car's top speed by extraSpeed * BoostSpeedScale for `duration` seconds and drives it
 -- forward at that speed. Overlapping boosts keep the bigger one and the later end.
+-- Customization tuning for a host car: { speed = studs/s added to top speed, accel and grip
+-- multipliers }. CarMods.tune makes the numbers and caps the speed; nil puts the car back to stock.
+function CarRig.setTune(root: BasePart, tune: { speed: number, accel: number, grip: number }?)
+	local rig = rigs[root]
+	if not rig then
+		return
+	end
+	rig.tuneSpeed = if tune then math.clamp(tune.speed, 0, 50) else 0
+	rig.tuneAccel = if tune then math.clamp(tune.accel, 1, 2) else 1
+	rig.tuneGrip = if tune then math.clamp(tune.grip, 1, 2) else 1
+end
+
 function CarRig.boost(root: BasePart, extraSpeed: number, duration: number): boolean
 	local rig = rigs[root]
 	if not rig then
