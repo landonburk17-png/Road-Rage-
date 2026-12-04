@@ -120,7 +120,7 @@ Config.City = {
 	Districts = {
 		Downtown = { Sign = "DOWNTOWN", MaxCars = 30, BuildingHeight = { 30, 150 } },
 		-- The second city north of the westbound straight (Maps.City only): lower, a little quieter.
-		Uptown = { Sign = "UPTOWN", MaxCars = 24, BuildingHeight = { 24, 90 } },
+		Uptown = { Sign = "UPTOWN", MaxCars = 36, BuildingHeight = { 24, 90 } },
 	} :: { [string]: { Sign: string, MaxCars: number, BuildingHeight: { number } } },
 }
 

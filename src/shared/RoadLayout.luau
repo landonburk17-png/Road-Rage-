@@ -373,23 +373,43 @@ local function cityMap(deadEnd: boolean): Map
 		-- the shoulder with their lane centre 39 studs from the highway's centreline, like Exit 1.
 		-- Uptown Fork: where the westbound straight turns left into the tunnel, the fork carries
 		-- straight on along the right (north) shoulder, then turns north up avenue x -1300.
+		-- Each link is a short one-lane ramp where it meets the loop (so exits, gates, merges and
+		-- the patrol work exactly like downtown's) and a four-lane road like the loop for the rest
+		-- of the way (Landon 2026-12-04: "make the roads the exact same as the loop"). A four-lane
+		-- road's lanes sit 7 and 21 studs either side of its centreline (right = the driver's right),
+		-- so each is placed with one lane lined up on the ramp or street lane it joins. The ramp
+		-- hands over into that lane (keeping lane numbers, or nextLane), and NPCs spread out from
+		-- there; at the far end every lane funnels into the one lane it joins.
+		local WIDE = { kind = "ramp", lanes = 4, speedLimit = 50, district = "Uptown", radius = 120 }
+		local function wide(name: string, nextName: string, points: { Point }, nextLane: string?)
+			local spec = table.clone(WIDE) :: any
+			spec.name, spec.next, spec.points, spec.nextLane = name, nextName, points, nextLane
+			table.insert(roads, spec)
+		end
+		-- Uptown Fork: where the westbound straight turns left into the tunnel, the fork carries
+		-- straight on along the right shoulder (z 211) and leaves the loop behind as it curves away,
+		-- then widens into Uptown Fork Rd (its lane 1, the south one, on the ramp's line z 211), which
+		-- turns north and runs into the grid's avenue x -1300 (its lane 4 on the avenue's lane x -1293).
 		table.insert(roads, {
 			name = "Uptown Fork",
 			kind = "ramp",
 			lanes = 1,
 			speedLimit = 40,
 			district = "Uptown",
-			next = "UA1300-1_N",
-			points = { { x = -1050, z = 211 }, { x = -1293, z = 211, r = 100 }, { x = -1293, z = -800 } },
+			next = "Uptown Fork Rd",
+			points = { { x = -1050, z = 211 }, { x = -1180, z = 211 } },
 		})
-		-- Uptown On-ramp W: down the avenue line x -900 and west, merging into the right lane just
-		-- before the fork starts. The highway is still coming down off bridge 1 here (h 9 at x -907,
-		-- 2.5 at x -990, 0 at x -1050), about 1 stud per 12. A ramp beside it on the shoulder (lane
-		-- centre 39 studs out) would have to match that slope within 2 studs over the 26 studs either
-		-- way that checkClearance compares, which a flat-cornered ramp can't, and a car merging would
-		-- meet a step. So it runs at ground level 65 studs out (asphalt clear of the highway's), and
-		-- only angles in onto the shoulder at x -1015, where the highway is down to about 1 stud and
-		-- levelling off; the corner there is held at h 1 to meet it.
+		wide("Uptown Fork Rd", "UA1300-1_N", { { x = -1180, z = 190 }, { x = -1314, z = 190 }, { x = -1314, z = -800 } }, "right")
+		-- Uptown On-ramp W: Uptown Rd W runs south from the east avenue (its lane 1, the east one, on
+		-- the avenue's southbound lane x -907) and funnels into the one-lane on-ramp, which merges into
+		-- the loop's right lane just before the fork starts. The highway is still coming down off
+		-- bridge 1 here (h 9 at x -907, 2.5 at x -990, 0 at x -1050), about 1 stud per 12. A ramp
+		-- beside it on the shoulder (lane centre 39 studs out) would have to match that slope within
+		-- 2 studs over the 26 studs either way that checkClearance compares, which a flat-cornered ramp
+		-- can't, and a car merging would meet a step. So it runs at ground level 65 studs out (asphalt
+		-- clear of the highway's), and only angles in onto the shoulder at x -1015, where the highway
+		-- is down to about 1 stud and levelling off; the corner there is held at h 1 to meet it.
+		wide("Uptown Rd W", "Uptown On-ramp W", { { x = -928, z = -800 }, { x = -928, z = 60 } }, "right")
 		table.insert(roads, {
 			name = "Uptown On-ramp W",
 			kind = "ramp",
@@ -399,7 +419,7 @@ local function cityMap(deadEnd: boolean): Map
 			next = "Highway",
 			nextLane = "right",
 			points = {
-				{ x = -907, z = -800, h = 0 },
+				{ x = -907, z = 60, h = 0 },
 				{ x = -907, z = 185, h = 0, r = 40 },
 				{ x = -990, z = 185, h = 0, r = 30 },
 				{ x = -1015, z = 211, h = 1, r = 30 },
@@ -407,18 +427,25 @@ local function cityMap(deadEnd: boolean): Map
 			},
 		})
 		-- Uptown Exit E: off the LEFT (west) shoulder of the northbound x -160 straight, straight on
-		-- north while the highway turns east, then west across the river's north end.
+		-- north while the highway turns east, then (clear of the bend's asphalt) into Uptown Rd E on
+		-- its lane 4, the east one, so the wide road spreads away from the loop. That turns west across
+		-- the river's north end into the grid (its lane 1, the south one, on the street's lane z -1207).
 		table.insert(roads, {
 			name = "Uptown Exit E",
 			kind = "ramp",
 			lanes = 1,
 			speedLimit = 40,
 			district = "Uptown",
-			next = "UE1200-3_W",
-			points = { { x = -199, z = -850 }, { x = -199, z = -1207, r = 100 }, { x = -900, z = -1207 } },
+			next = "Uptown Rd E",
+			nextLane = "right",
+			points = { { x = -199, z = -850 }, { x = -199, z = -1150 } },
 		})
-		-- Uptown On-ramp N: north out of the grid, east past the river, then down onto the eastbound
-		-- north side from its north (left) shoulder, merging into the LEFT lane.
+		wide("Uptown Rd E", "UE1200-3_W", { { x = -220, z = -1150 }, { x = -220, z = -1228, r = 70 }, { x = -900, z = -1228 } }, "right")
+		-- Uptown On-ramp N: Uptown Rd N leaves the top of the east avenue (its lane 1, the west one,
+		-- on the avenue's northbound lane x -893), turns east past the river and funnels into the
+		-- one-lane on-ramp (on its lane 4 line, z -1500), which comes down onto the eastbound north
+		-- side from its north (left) shoulder and merges into the LEFT lane.
+		wide("Uptown Rd N", "Uptown On-ramp N", { { x = -872, z = -1400 }, { x = -872, z = -1521, r = 100 }, { x = -250, z = -1521 } }, "right")
 		table.insert(roads, {
 			name = "Uptown On-ramp N",
 			kind = "ramp",
@@ -428,8 +455,7 @@ local function cityMap(deadEnd: boolean): Map
 			next = "Highway",
 			nextLane = "left",
 			points = {
-				{ x = -893, z = -1400 },
-				{ x = -893, z = -1500, r = 60 },
+				{ x = -250, z = -1500 },
 				{ x = -100, z = -1500, r = 100 },
 				{ x = 50, z = -1199, r = 100 },
 				{ x = 300, z = -1199 },
@@ -439,8 +465,8 @@ local function cityMap(deadEnd: boolean): Map
 		-- After downtown's blocks, so downtown's skyline keeps its seed sequence.
 		addBlocks(blocks, UPTOWN_AVENUES, UPTOWN_STREETS, "Uptown")
 		-- The east avenue drains into both on-ramps.
-		streetNext["UA900-1_S"] = "Uptown On-ramp W"
-		streetNext["UA900-3_N"] = "Uptown On-ramp N"
+		streetNext["UA900-1_S"] = "Uptown Rd W"
+		streetNext["UA900-3_N"] = "Uptown Rd N"
 	end
 	return {
 		roads = roads,
