@@ -936,7 +936,12 @@ function GarageView.new(gui, legacy, request, onClose)
 	end
 	for _, car in Catalog.order do add(car.id, car, true) end
 	for _, id in {"Starter", "Mini", "Truck", "Sport", "Tank"} do
-		if legacy[id] then add(id, legacy[id], false) end
+		if legacy[id] then
+			-- A copy with the add-on's price (CarCatalog.originalPrice), which is what the host charges.
+			local spec = table.clone(legacy[id])
+			spec.price = Catalog.originalPrice(id, spec.price)
+			add(id, spec, false)
+		end
 	end
 
 	-- Sibling z-order: the reveal popup (ZIndex 5) sits over the book, and its own children draw on it.
