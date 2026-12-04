@@ -27,7 +27,12 @@
 	WorldParcels also sets two hints on the spec, which are obeyed here: `lean` (0..4, how far into
 	the part budget's drop order the build is: 1 no lot cars, 2 no yard trees, 3 no driveway cars)
 	and `carsLeft` (parked cars the plan still allows). Without `carsLeft` (the sampler, a test)
-	this module keeps its own count against Plan.MaxParkedCars.
+	this module keeps its own count against Plan.MaxParkedCars. No one car park takes more than
+	Plan.LotCarCap, so the big lots built first can't starve the rest.
+
+	Lot life: lotKit marks its pad for LotLifeController (Kit.markLot: tag RoadRageLot, the stalls a
+	car can back out of and the driveway it leaves by), and gives each parked car LotStall. Each
+	device near the lot then has a car drive off now and then, and another pull in, locally.
 
 	spec.options this module reads (all optional; the same switches by hand):
 	  lotCars = false       no parked cars in a car park (or a number: at most that many)
@@ -265,9 +270,10 @@ local function takeCars(spec: ParcelSpec, key: string, want: number): number
 end
 
 -- A parked car. `heading` is 1 for nose toward +Z (away from the street) and -1 for toward it.
-local function parkCar(model: Instance, frame: CFrame, x: number, z: number, heading: number, rng: Random)
+-- Returns the car's body and cabin.
+local function parkCar(model: Instance, frame: CFrame, x: number, z: number, heading: number, rng: Random): (Part, Part)
 	local yaw = (if heading > 0 then math.pi else 0) + math.rad(rng:NextNumber(-3, 3))
-	Kit.car(model, frame * CFrame.new(x, STREET_TOP, z) * CFrame.Angles(0, yaw, 0), rng)
+	return Kit.car(model, frame * CFrame.new(x, STREET_TOP, z) * CFrame.Angles(0, yaw, 0), rng)
 end
 
 --------------------------------------------------------------------------------------------------
@@ -294,6 +300,78 @@ end
 -- lotKit: the car park every commercial parcel shares
 --------------------------------------------------------------------------------------------------
 
+local CAR_HALF_WIDTH = 3.25 -- a parked car is 6.5 wide (WorldKit.car)
+local LIFE_MIN_AISLE = 14 -- studs behind a stall a car needs to back out and turn
+local LIFE_GATE_OUT = 2 -- studs past the pad's front edge where a leaving car fades out
+
+--[[
+	Marks a lotKit pad for lot life (Kit.markLot; LotLifeController drives the cars on each device).
+	A stall is listed when a car can back out of it into open asphalt (the aisle behind it, or the
+	pad's own edge) and then reach a driveway without passing through another row: the line from
+	the aisle to the pad's front at the driveway's x must cross no stall that can hold a car or a
+	cart corral. Driveway gaps and blue bays are empty, so they don't block. Lot coordinates in,
+	the pad's own frame out. Returns { [stall] = its index in the marked list }.
+]]
+local function markLotLife(pad: BasePart, padX: number, padD: number, rowInfo: { any }, allStalls: { any }, free: { any }, aprons: { number }): { [any]: number }
+	local index: { [any]: number } = {}
+	if not Config.World.LotLife.Enabled or #aprons == 0 then
+		return index
+	end
+	-- Things a car can't drive through: stalls that may hold a car, and the cart corrals.
+	local obstacles = {}
+	for _, stall in allStalls do
+		if not stall.blue then
+			table.insert(obstacles, stall)
+		end
+	end
+	local function clearLine(x: number, z1: number, z2: number): boolean
+		local lo, hi = math.min(z1, z2), math.max(z1, z2)
+		for _, o in obstacles do
+			if math.abs(o.x - x) < STALL_W / 2 + CAR_HALF_WIDTH + 0.5 and o.z + STALL_D / 2 > lo and o.z - STALL_D / 2 < hi then
+				return false
+			end
+		end
+		return true
+	end
+	local stalls, gates = {}, {}
+	local gateOf: { [number]: number } = {}
+	for _, stall in free do
+		-- The aisle is behind the stall (cars park nose in): open asphalt up to the next row that
+		-- way, or to the pad's edge.
+		local back = -stall.nose
+		local tail = stall.z + back * STALL_D / 2
+		local room = if back > 0 then padD - tail else tail
+		for _, info in rowInfo do
+			local edge = info.z - back * STALL_D / 2 -- the near edge of that row
+			if info.z ~= stall.z and (edge - tail) * back > -0.01 then
+				room = math.min(room, (edge - tail) * back)
+			end
+		end
+		if room >= LIFE_MIN_AISLE then
+			local aisle = tail + back * room / 2
+			-- The nearest driveway with a clear run from the aisle to the front of the pad.
+			local order = table.clone(aprons)
+			table.sort(order, function(a, b)
+				return math.abs(a - stall.x) < math.abs(b - stall.x)
+			end)
+			for _, apronX in order do
+				if clearLine(apronX, aisle, 0) then
+					local key = math.round(apronX * 10)
+					if not gateOf[key] then
+						table.insert(gates, { apronX - padX, -padD / 2 - LIFE_GATE_OUT })
+						gateOf[key] = #gates
+					end
+					table.insert(stalls, { stall.x - padX, stall.z - padD / 2, stall.nose, aisle - padD / 2, gateOf[key] })
+					index[stall] = #stalls
+					break
+				end
+			end
+		end
+	end
+	Kit.markLot(pad, stalls, gates)
+	return index
+end
+
 --[[
 	Lays the car park at the front of a parcel: the asphalt pad and its paint (stall lines, row
 	heads, aisle arrows, blue bays, a zebra to the door), driveway aprons through the hedge, light
@@ -316,7 +394,9 @@ end
 	  poles      how many light poles (default one per 60 studs of width); poleRows = { z }
 	  corrals    how many cart corrals (default 0), in row `corralRow` (default the last)
 	  pylon      { text, x?, tall?, header?, lines?, color? }: the sign at the lot line
-	  maxCars, fill        cap and share of stalls with a car (default Plan.CarFill)
+	  maxCars, fill        cap and share of stalls with a car (default Plan.CarFill; never over Plan.LotCarCap)
+	  life = false         no lot life: nothing on this pad drives about (a forecourt with pumps or
+	                       a drive-thru lane in the way of the aisles)
 	  arrows     { { x, z, dx, dz } } (default: two in the first aisle); paint = extra rects
 	             { x, z, w, d, color? } in lot coordinates
 ]]
@@ -397,6 +477,7 @@ function WorldBuildings.lotKit(model: Model, base: CFrame, spec: ParcelSpec, opt
 		end)
 		for i = 1, math.min(blueCount, #nearest) do
 			nearest[i].used = true
+			nearest[i].blue = true
 			table.insert(under, { nearest[i].x, nearest[i].z, STALL_W - 1, STALL_D - 1, COLORS.BlueBay })
 		end
 	end
@@ -415,6 +496,7 @@ function WorldBuildings.lotKit(model: Model, base: CFrame, spec: ParcelSpec, opt
 			local stall = open[math.clamp(math.round(#open * k / (corrals + 1)), 1, #open)]
 			if not stall.used then
 				stall.used = true
+				stall.corral = true
 				local rack = Kit.detail(Kit.part(model, "CartCorral", Vector3.new(STALL_W - 2, 3.4, STALL_D - 3), onLot(stall.x, STREET_TOP + 1.7, stall.z), COLORS.Steel, MAT.DiamondPlate))
 				rack.Transparency = 0.45 -- reads as rails, for one part
 				letter(rack, BOTH, "CARTS", 2.4)
@@ -573,11 +655,17 @@ function WorldBuildings.lotKit(model: Model, base: CFrame, spec: ParcelSpec, opt
 		end
 	end
 	local share = o.fill or random:NextNumber(PLAN.CarFill[1], PLAN.CarFill[2])
-	local want = math.min(math.round(#free * share), o.maxCars or #free)
+	-- LotCarCap: the plan's budget is shared and the big lots come first, so none may take it all.
+	local want = math.min(math.round(#free * share), o.maxCars or #free, PLAN.LotCarCap)
 	local cars = takeCars(spec, "lotCars", want)
+	local lifeIndex = if o.life == false then {} else markLotLife(pad, padX, padD, rowInfo, allStalls, free, aprons)
 	free = shuffled(free, random)
 	for i = 1, cars do
-		parkCar(model, base, free[i].x, padFront + free[i].z, free[i].nose, random)
+		local body, cabin = parkCar(model, base, free[i].x, padFront + free[i].z, free[i].nose, random)
+		local index = lifeIndex[free[i]]
+		if index then
+			Kit.lotCar(index, body, cabin)
+		end
 	end
 	return cars
 end
@@ -687,7 +775,6 @@ local function buildShop(model: Model, base: CFrame, spec: ParcelSpec, rng: Rand
 		doorX = 0,
 		zebra = if #rows == 2 then { x = 0, z1 = STALL_D, z2 = padD } else nil,
 		poles = 1,
-		maxCars = 3,
 		pylon = { text = name, strip = accent },
 	}, rng)
 end
@@ -825,7 +912,6 @@ local function buildStripMall(model: Model, base: CFrame, spec: ParcelSpec, rng:
 		poles = 2,
 		corrals = 2,
 		corralRow = 1,
-		maxCars = 10,
 		pylon = { tall = true, header = plaza, text = plaza, lines = names, color = accents[5] or accents[1] },
 	}, rng)
 end
@@ -906,8 +992,8 @@ local function buildGasStation(model: Model, base: CFrame, spec: ParcelSpec, rng
 		aprons = { inX, outX },
 		arrows = { { inX, 7, 0, 1 }, { outX, 7, 0, -1 } },
 		poles = 2,
-		maxCars = 2,
-		fill = 1,
+		maxCars = 3, -- the pumps have cars of their own
+		life = false, -- the pump islands stand in the aisle
 	}, rng)
 	return pumpCars + parked
 end
@@ -1003,7 +1089,7 @@ local function buildDriveThru(model: Model, base: CFrame, spec: ParcelSpec, rng:
 		blueBays = 1,
 		doorX = bx - 5,
 		poles = 1,
-		maxCars = 3,
+		life = false, -- the drive-thru lane and its queue share the pad
 		pylon = { text = name, strip = accent },
 	}, rng)
 	return queue + parked
@@ -1096,7 +1182,6 @@ local function buildBigBox(model: Model, base: CFrame, spec: ParcelSpec, rng: Ra
 		poleRows = { -0.6, spine },
 		corrals = 3,
 		corralRow = 2,
-		maxCars = 16,
 		pylon = { tall = true, header = name, text = name, lines = { "OPEN 24 HOURS", "GARDEN CENTRE", "ZIPPER SALE" }, color = BIG_BOX_BRAND },
 	}, rng)
 end
@@ -1308,8 +1393,6 @@ local function buildParkingLot(model: Model, base: CFrame, spec: ParcelSpec, rng
 		poles = 2,
 		-- With one row the aisle is at the street, so the poles stand behind the cars.
 		poleRows = { if #rows == 1 then padD + 0.6 else -0.6 },
-		maxCars = if stadium then 14 else 8,
-		fill = if stadium then nil else PLAN.CarFill[2],
 	}, rng)
 end
 

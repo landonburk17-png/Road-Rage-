@@ -32,14 +32,23 @@
 	count low. Barriers, walls and sidewalks leave gaps wherever another road joins at the same
 	level (ramps peeling off, streets meeting), so roads connect without hand-placed openings.
 
+	City blocks (downtown and Uptown) are four quadrants each: a tower, a pocket park, or (one per
+	block, Config.City.CarParks) a surface car park beside a tower, opening onto the street in front,
+	with WorldKit's parked cars in it and its stalls marked for lot life (LotLifeController). The
+	car parks roll their own Random, so the towers come out exactly as they always have.
+
 	Set Config.Demo.BuildIfMissing = false once your own roads are set up.
 ]]
 
+local CollectionService = game:GetService("CollectionService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("RoadRage")
 local Config = require(Shared:WaitForChild("Config"))
 local RoadLayout = require(Shared:WaitForChild("RoadLayout"))
+-- For the city car parks: the plan's parked car, paint and tags, so a city car park looks like the
+-- town's. WorldKit requires only shared modules, so there is no cycle.
+local Kit = require(script.Parent:WaitForChild("WorldKit"))
 
 local DemoMapBuilder = {}
 
@@ -990,10 +999,164 @@ local BUILDING_COLORS = {
 }
 local BILLBOARDS = { "HONK IF YOU'RE LATE 📯", "DONUTS 🍩 NEXT EXIT", "WORK 🏢 THAT WAY", "STILL STUCK? SAME" }
 
+-- Is a street (not the highway or a ramp) within `extra` studs of this ground point? `extra` must
+-- stay under the index's 10-stud padding.
+local function nearStreet(cells, point: Vector3, extra: number): boolean
+	for _, entry in cells[cellKey(point.X, point.Z)] or {} do
+		local other = entry.built
+		if other.kind == "street" then
+			local d = flatDistance(point, other.samples[entry.i].position, other.samples[entry.i + 1].position)
+			if d < other.outerHalf + extra then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+local CAR_PARK_TOP = 0.2 -- the pad's top above the street's surface (a park is 0.6, a sidewalk 0.6)
+local CAR_PARK_THICKNESS = 0.6
+local CAR_PARK_INSET = 3 -- quadrant edge to the pad, as the parks and towers leave
+local KERB_HEIGHT, KERB_WIDTH = 0.5, 1
+local CAR_PARK_MIN_AISLE = 16 -- below this between the rows, a car park only has its back row
+local CAR_PARK_GATE_OUT = 2 -- studs past the pad's front where lot life fades a leaving car out
+
+--[[
+	A surface car park on one city quadrant (Config.City.CarParks), beside a tower. `frame` is on
+	the street's surface at the quadrant's centre, LookVector toward the street it opens onto;
+	`across` and `deep` are the pad's size along the frame's X and Z. Two rows nose in to the kerbs
+	with the aisle between them, a gap in the front kerb (and the front row) to the street, and
+	parked cars at CarParks.Fill. Stall lines are paint on the pad (WorldKit.paint, no parts), the
+	pad is RoadRageWet and RoadRageLot (lot life), the parked cars are WorldKit's. Only the pad is
+	solid, and it is flat: the kerbs and cars are detail, like the plan's car parks. Its own Random
+	`rng`, so the skyline's sequence never moves. Returns the number of parts it made.
+]]
+local function buildCarPark(parent: Instance, cells, frame: CFrame, across: number, deep: number, rng: Random): number
+	local PLAN = Config.World.Plan
+	local cfg = CITY.CarParks
+	local stallW, stallD = PLAN.StallWidth, PLAN.StallDepth
+	local gap = cfg.EntranceWidth
+	local model = Instance.new("Model")
+	model.Name = "CarPark"
+
+	local pad = part(model, "LotAsphalt", Vector3.new(across, CAR_PARK_THICKNESS, deep), frame * CFrame.new(0, CAR_PARK_TOP - CAR_PARK_THICKNESS / 2, 0), ASPHALT, Enum.Material.Asphalt)
+	pad.CastShadow = false
+	CollectionService:AddTag(pad, Kit.Tags.Wet)
+
+	-- Kerbs round the edge, open in the middle of the front for the way in.
+	local function kerb(sx: number, sz: number, x: number, z: number)
+		if sx > 0.5 and sz > 0.5 then
+			decor(part(model, "Kerb", Vector3.new(sx, KERB_HEIGHT, sz), frame * CFrame.new(x, CAR_PARK_TOP + KERB_HEIGHT / 2, z), SIDEWALK, Enum.Material.Concrete))
+		end
+	end
+	kerb(across, KERB_WIDTH, 0, deep / 2 - KERB_WIDTH / 2)
+	for _, side in { -1, 1 } do
+		-- Between the back and front kerbs, so no two kerb tops overlap and flicker.
+		kerb(KERB_WIDTH, deep - 2 * KERB_WIDTH, side * (across / 2 - KERB_WIDTH / 2), 0)
+		local piece = across / 2 - gap / 2 - KERB_WIDTH
+		kerb(piece, KERB_WIDTH, side * (gap / 2 + piece / 2), -deep / 2 + KERB_WIDTH / 2)
+	end
+	-- The driveway: concrete from the pad's front edge out to the sidewalk (never onto it).
+	local reach = 0
+	for step = 1, 20 do
+		local probe = frame * Vector3.new(0, 0, -deep / 2 - step * 0.5)
+		if nearAnyRoad(cells, probe, 0) then
+			break
+		end
+		reach = step * 0.5
+	end
+	if reach >= 1 then
+		local apron = part(model, "Apron", Vector3.new(gap, 0.3, reach), frame * CFrame.new(0, 0.15, -deep / 2 - reach / 2), CONCRETE, Enum.Material.Concrete)
+		decor(apron)
+	end
+
+	-- Stalls: a back row nose to the back kerb and, room allowing, a front row nose to the front
+	-- kerb, both backing into the aisle between them. The front row leaves the way in open.
+	local inner = across - 2 * KERB_WIDTH - 4 -- a little room at each end of a row
+	local count = math.max(0, math.floor(inner / stallW))
+	local left = -count * stallW / 2
+	local backZ = deep / 2 - KERB_WIDTH - stallD / 2
+	local frontZ = -deep / 2 + KERB_WIDTH + stallD / 2
+	local twoRows = (backZ - frontZ) - stallD >= CAR_PARK_MIN_AISLE
+	local aisleZ = if twoRows then (backZ + frontZ) / 2 else (backZ - stallD / 2 + (-deep / 2 + KERB_WIDTH)) / 2
+	local rows = { { z = backZ, nose = 1 } }
+	if twoRows then
+		table.insert(rows, { z = frontZ, nose = -1 })
+	end
+	local stalls = {}
+	local rects = {}
+	for _, row in rows do
+		local lineZ = row.z + row.nose * (stallD / 2 - 0.3)
+		local runStart: number? = nil
+		for i = 1, count do
+			local x = left + (i - 0.5) * stallW
+			local open = row.nose < 0 and math.abs(x) < gap / 2 + stallW / 2 - 1
+			if open then
+				if runStart then
+					table.insert(rects, { (runStart + x - stallW / 2) / 2, lineZ, x - stallW / 2 - runStart, 0 })
+					runStart = nil
+				end
+			else
+				runStart = runStart or (x - stallW / 2)
+				table.insert(stalls, { x = x, z = row.z, nose = row.nose })
+				for _, edge in { x - stallW / 2, x + stallW / 2 } do
+					table.insert(rects, { edge, row.z, 0, stallD })
+				end
+			end
+		end
+		if runStart then
+			table.insert(rects, { (runStart + left + count * stallW) / 2, lineZ, left + count * stallW - runStart, 0 })
+		end
+	end
+	-- An arrow in at the gap (a shaft and a head, as rectangles: paint can't draw a triangle).
+	table.insert(rects, { 0, -deep / 2 + 6, 0.6, 6 })
+	table.insert(rects, { 0, -deep / 2 + 9.6, 3, 1.2 })
+	table.insert(rects, { 0, -deep / 2 + 10.7, 1.9, 1 })
+	Kit.paint(pad, rects)
+
+	-- Parked cars, and the marks lot life reads (every stall backs into the aisle, which runs
+	-- straight to the way in).
+	local marked = {}
+	for i, stall in stalls do
+		marked[i] = { stall.x, stall.z, stall.nose, aisleZ, 1 }
+	end
+	if Config.World.LotLife.Enabled then
+		Kit.markLot(pad, marked, { { 0, -deep / 2 - CAR_PARK_GATE_OUT } })
+	end
+	local order = table.create(#stalls)
+	for i = 1, #stalls do
+		order[i] = i
+	end
+	for i = #order, 2, -1 do
+		local j = rng:NextInteger(1, i)
+		order[i], order[j] = order[j], order[i]
+	end
+	local cars = math.round(#stalls * rng:NextNumber(cfg.Fill[1], cfg.Fill[2]))
+	for k = 1, cars do
+		local index = order[k]
+		local stall = stalls[index]
+		local yaw = (if stall.nose > 0 then math.pi else 0) + math.rad(rng:NextNumber(-3, 3))
+		local body, cabin = Kit.car(model, frame * CFrame.new(stall.x, CAR_PARK_TOP, stall.z) * CFrame.Angles(0, yaw, 0), rng)
+		Kit.lotCar(index, body, cabin)
+	end
+	model.Parent = parent
+	local parts = 0
+	for _, d in model:GetDescendants() do
+		if d:IsA("BasePart") then
+			parts += 1
+		end
+	end
+	return parts
+end
+
 local function buildDowntown(parent: Instance, cells, blocks, place: (Vector3) -> Vector3, rotation: CFrame, groundY: number)
 	local rng = Random.new(CITY.BuildingSeed)
+	local carParks = CITY.CarParks
+	-- Car parks roll their own dice, so choosing them never moves the skyline's sequence.
+	local lotRng = Random.new(CITY.BuildingSeed + (if carParks then carParks.SeedOffset else 0))
 	local margin = LANE_WIDTH + CITY.SidewalkWidth + 4 -- street half width + sidewalk + a gap
 	local billboard = 0
+	local carParkCount, carParkParts = 0, 0
 	for _, block in blocks do
 		-- Each block's district sets its skyline. Downtown (or a block with no district) reads
 		-- City.BuildingHeight, so downtown's draws from rng are the same as ever; Uptown's blocks come
@@ -1003,55 +1166,147 @@ local function buildDowntown(parent: Instance, cells, blocks, place: (Vector3) -
 		local heights = if district and districtName ~= DEFAULT_DISTRICT then district.BuildingHeight else CITY.BuildingHeight
 		local x1, z1, x2, z2 = block[1] + margin, block[2] + margin, block[3] - margin, block[4] - margin
 		local lotW, lotD = (x2 - x1) / 2, (z2 - z1) / 2
+
+		-- First every quadrant's dice, in exactly the order (and number) the skyline has always
+		-- drawn them: a park or a tower, and the tower's size, colour, glass and billboard.
+		local quads = {}
 		for lx = 0, 1 do
 			for lz = 0, 1 do
 				local cx, cz = x1 + lotW * (lx + 0.5), z1 + lotD * (lz + 0.5)
-				local centre = place(Vector3.new(cx, 0, cz))
+				local q: { [string]: any } = { lx = lx, lz = lz, cx = cx, cz = cz, centre = place(Vector3.new(cx, 0, cz)) }
 				local radius = math.sqrt(lotW * lotW + lotD * lotD) / 2
-				if not nearAnyRoad(cells, centre, radius - math.min(lotW, lotD) / 2 + 1) then
+				if not nearAnyRoad(cells, q.centre, radius - math.min(lotW, lotD) / 2 + 1) then
 					if rng:NextNumber() < 0.18 then
-						-- A pocket park.
-						part(parent, "Park", Vector3.new(lotW - 6, 0.6, lotD - 6), CFrame.new(centre + Vector3.new(0, 0.3, 0)) * rotation, GRASS, Enum.Material.Grass)
+						q.kind = "park"
+						q.trees = {}
 						for _ = 1, 3 do
-							local offset = Vector3.new(rng:NextNumber(-0.3, 0.3) * lotW, 0, rng:NextNumber(-0.3, 0.3) * lotD)
-							local base = place(Vector3.new(cx, 0, cz) + offset)
-							part(parent, "Trunk", Vector3.new(1.2, 8, 1.2), CFrame.new(base + Vector3.new(0, 4, 0)), Color3.fromRGB(105, 75, 50), Enum.Material.Wood)
-							local leaves = part(parent, "Leaves", Vector3.new(9, 9, 9), CFrame.new(base + Vector3.new(0, 10, 0)), Color3.fromRGB(60, 120, 55), Enum.Material.Grass)
-							leaves.Shape = Enum.PartType.Ball
+							table.insert(q.trees, Vector3.new(rng:NextNumber(-0.3, 0.3) * lotW, 0, rng:NextNumber(-0.3, 0.3) * lotD))
 						end
 					else
-						local w = (lotW - 6) * rng:NextNumber(0.75, 1)
-						local d = (lotD - 6) * rng:NextNumber(0.75, 1)
-						local h = rng:NextNumber(heights[1], heights[2])
-						local color = BUILDING_COLORS[rng:NextInteger(1, #BUILDING_COLORS)]
-						local material = if rng:NextNumber() < 0.35 then Enum.Material.Glass else Enum.Material.Concrete
-						local body = part(parent, "Building", Vector3.new(w, h, d), CFrame.new(centre + Vector3.new(0, h / 2, 0)) * rotation, color, material)
-						-- On the tower itself: scenery code reads DemoScenery's direct children by name
-						-- (window lights, wet roads), so the parts can't move into per-district models.
-						body:SetAttribute("District", districtName)
-						if material == Enum.Material.Glass then
-							body.Reflectance = 0.15
-						end
-						-- Dark window bands and a roof cap, so towers don't read as plain boxes.
-						for band = 1, math.floor(h / 14) do
-							local y = band * 14 - 5
-							local strip_ = part(parent, "Windows", Vector3.new(w + 0.4, 3, d + 0.4), CFrame.new(centre + Vector3.new(0, y, 0)) * rotation, Color3.fromRGB(40, 55, 75), Enum.Material.Glass)
-							strip_.Reflectance = 0.3
-							decor(strip_)
-						end
-						part(parent, "Roof", Vector3.new(w - 2, 2, d - 2), CFrame.new(centre + Vector3.new(0, h + 1, 0)) * rotation, DARK_CONCRETE, Enum.Material.Concrete)
-						if billboard < #BILLBOARDS and h > 60 and rng:NextNumber() < 0.5 then
+						q.kind = "tower"
+						q.w = (lotW - 6) * rng:NextNumber(0.75, 1)
+						q.d = (lotD - 6) * rng:NextNumber(0.75, 1)
+						q.h = rng:NextNumber(heights[1], heights[2])
+						q.color = BUILDING_COLORS[rng:NextInteger(1, #BUILDING_COLORS)]
+						q.material = if rng:NextNumber() < 0.35 then Enum.Material.Glass else Enum.Material.Concrete
+						if billboard < #BILLBOARDS and q.h > 60 and rng:NextNumber() < 0.5 then
 							billboard += 1
-							local boardCFrame = CFrame.new(centre + Vector3.new(0, h + 8, 0)) * rotation
-							local board = part(parent, "Billboard", Vector3.new(math.min(w - 2, 34), 10, 0.6), boardCFrame, Color3.fromRGB(240, 235, 220))
-							decor(board)
-							sign(board, Enum.NormalId.Front, BILLBOARDS[billboard], Color3.fromRGB(30, 30, 30))
-							sign(board, Enum.NormalId.Back, BILLBOARDS[billboard], Color3.fromRGB(30, 30, 30))
+							q.billboard = BILLBOARDS[billboard]
 						end
+					end
+				end
+				table.insert(quads, q)
+			end
+		end
+
+		-- Then the car parks: a tower without a billboard (so no joke goes missing) with another
+		-- tower beside it (sharing an edge), and a street on one of its outer sides to open onto.
+		-- The side along the neighbour's frontage comes first, so the tower and its car park face
+		-- the same street.
+		if carParks and carParks.Enabled then
+			local function towerAt(lx: number, lz: number)
+				for _, q in quads do
+					if q.lx == lx and q.lz == lz and q.kind == "tower" then
+						return q
+					end
+				end
+				return nil
+			end
+			local candidates = {}
+			for _, q in quads do
+				if q.kind == "tower" and not q.billboard and not q.keep then
+					table.insert(candidates, q)
+				end
+			end
+			for i = #candidates, 2, -1 do
+				local j = lotRng:NextInteger(1, i)
+				candidates[i], candidates[j] = candidates[j], candidates[i]
+			end
+			local made = 0
+			for _, q in candidates do
+				if made >= carParks.PerBlock then
+					break
+				end
+				if q.keep or q.kind ~= "tower" then
+					continue -- another car park's tower, so it stays one
+				end
+				local besideX = towerAt(1 - q.lx, q.lz) -- across the block's middle in x
+				local besideZ = towerAt(q.lx, 1 - q.lz)
+				local sides = {}
+				local xSide: { [string]: any } = { dir = Vector3.new(if q.lx == 0 then -1 else 1, 0, 0), half = lotW / 2, across = lotD - 6, deep = lotW - 6 }
+				local zSide: { [string]: any } = { dir = Vector3.new(0, 0, if q.lz == 0 then -1 else 1), half = lotD / 2, across = lotW - 6, deep = lotD - 6 }
+				if besideX then
+					zSide.neighbour = besideX
+					table.insert(sides, zSide) -- the neighbour is along x: both front the z street
+				end
+				if besideZ then
+					xSide.neighbour = besideZ
+					table.insert(sides, xSide)
+				end
+				for _, side in sides do
+					local look = rotation:VectorToWorldSpace(side.dir)
+					local probe = q.centre + look * (side.half + 2)
+					-- Under 150 studs on a side, or WorldBuilder takes the pad for ground.
+					if side.across < 150 and side.deep < 150 and nearStreet(cells, probe, 6) then
+						q.kind = "carpark"
+						q.frame = CFrame.lookAt(q.centre, q.centre + look)
+						q.across, q.deep = side.across, side.deep
+						side.neighbour.keep = true
+						made += 1
+						break
 					end
 				end
 			end
 		end
+
+		-- Build.
+		for _, q in quads do
+			local centre = q.centre
+			if q.kind == "park" then
+				part(parent, "Park", Vector3.new(lotW - 6, 0.6, lotD - 6), CFrame.new(centre + Vector3.new(0, 0.3, 0)) * rotation, GRASS, Enum.Material.Grass)
+				for _, offset in q.trees do
+					local base = place(Vector3.new(q.cx, 0, q.cz) + offset)
+					part(parent, "Trunk", Vector3.new(1.2, 8, 1.2), CFrame.new(base + Vector3.new(0, 4, 0)), Color3.fromRGB(105, 75, 50), Enum.Material.Wood)
+					local leaves = part(parent, "Leaves", Vector3.new(9, 9, 9), CFrame.new(base + Vector3.new(0, 10, 0)), Color3.fromRGB(60, 120, 55), Enum.Material.Grass)
+					leaves.Shape = Enum.PartType.Ball
+				end
+			elseif q.kind == "carpark" then
+				local ok, result = pcall(buildCarPark, parent, cells, q.frame, q.across, q.deep, lotRng)
+				if ok then
+					carParkCount += 1
+					carParkParts += result
+				else
+					warn("[RoadRage] DemoMapBuilder: a city car park failed, so it's skipped: " .. tostring(result))
+				end
+			elseif q.kind == "tower" then
+				local w, d, h, material = q.w, q.d, q.h, q.material
+				local body = part(parent, "Building", Vector3.new(w, h, d), CFrame.new(centre + Vector3.new(0, h / 2, 0)) * rotation, q.color, material)
+				-- On the tower itself: scenery code reads DemoScenery's direct children by name
+				-- (window lights, wet roads), so the parts can't move into per-district models.
+				body:SetAttribute("District", districtName)
+				if material == Enum.Material.Glass then
+					body.Reflectance = 0.15
+				end
+				-- Dark window bands and a roof cap, so towers don't read as plain boxes.
+				for band = 1, math.floor(h / 14) do
+					local y = band * 14 - 5
+					local strip_ = part(parent, "Windows", Vector3.new(w + 0.4, 3, d + 0.4), CFrame.new(centre + Vector3.new(0, y, 0)) * rotation, Color3.fromRGB(40, 55, 75), Enum.Material.Glass)
+					strip_.Reflectance = 0.3
+					decor(strip_)
+				end
+				part(parent, "Roof", Vector3.new(w - 2, 2, d - 2), CFrame.new(centre + Vector3.new(0, h + 1, 0)) * rotation, DARK_CONCRETE, Enum.Material.Concrete)
+				if q.billboard then
+					local boardCFrame = CFrame.new(centre + Vector3.new(0, h + 8, 0)) * rotation
+					local board = part(parent, "Billboard", Vector3.new(math.min(w - 2, 34), 10, 0.6), boardCFrame, Color3.fromRGB(240, 235, 220))
+					decor(board)
+					sign(board, Enum.NormalId.Front, q.billboard, Color3.fromRGB(30, 30, 30))
+					sign(board, Enum.NormalId.Back, q.billboard, Color3.fromRGB(30, 30, 30))
+				end
+			end
+		end
+	end
+	if carParkCount > 0 then
+		print(string.format("[RoadRage] City car parks: %d (%d parts)", carParkCount, carParkParts))
 	end
 end
 
