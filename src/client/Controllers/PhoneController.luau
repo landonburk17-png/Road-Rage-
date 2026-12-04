@@ -19,8 +19,8 @@
 	  - The 📱 button (UI.Hud.phone.button), P on a keyboard, LB on a gamepad (Config.Phone). While a
 	    "📸 Post this?" pops up beside the closed phone, LB posts it (the popup says so).
 	  - The phone: a status bar with the game clock (WorldClock), the home screen of app icons
-	    (PhoneCatalog.Apps), each app's screen and the home bar. Only the Feed (Controllers/Phone/Feed)
-	    works in step 1; the other apps show "coming soon".
+	    (PhoneCatalog.Apps), each app's screen and the home bar. The Feed (Controllers/Phone/Feed) and the Camera (Phone/Camera)
+	    work; the other apps show "coming soon".
 	  - While the phone is closed: the "📸 Post this?" draft pops up where the phone would be (one tap
 	    posts it), notifications show as small banners there, and the button shakes and shows an
 	    unread badge. On a phone screen a banner never stacks under the draft (it would reach the
@@ -48,6 +48,7 @@ local Remotes = require(Shared:WaitForChild("Remotes"))
 local WorldClock = require(Shared:WaitForChild("WorldClock"))
 local UI = require(script.Parent:WaitForChild("UI"))
 local Feed = require(script.Parent:WaitForChild("Phone"):WaitForChild("Feed"))
+local Camera = require(script.Parent:WaitForChild("Phone"):WaitForChild("Camera"))
 
 local Phone = {}
 
@@ -241,11 +242,17 @@ local function showScreen(which: string)
 	app = which
 	refs.home.Visible = which == "Home"
 	refs.feed.Visible = which == "Feed"
-	refs.soon.Visible = which ~= "Home" and which ~= "Feed"
+	refs.camera.Visible = which == "Camera"
+	refs.soon.Visible = which ~= "Home" and which ~= "Feed" and which ~= "Camera"
 	if which == "Feed" and isOpen then
 		Feed.show()
 	else
 		Feed.hide()
+	end
+	if which == "Camera" and isOpen then
+		Camera.show()
+	else
+		Camera.hide()
 	end
 	if refs.soon.Visible then
 		for _, entry in PhoneCatalog.Apps do
@@ -495,6 +502,7 @@ function Phone.close()
 		refs.phone.Visible = false
 		refs.toast.Visible = false
 		Feed.hide()
+		Camera.hide()
 		refreshPopup()
 	end
 end
@@ -642,6 +650,9 @@ local function build()
 	refs.home = buildHome(area, areaWidth)
 	refs.feed = UI.new("Frame", { Name = "Feed", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Visible = false, Parent = area })
 	refs.soon = buildComingSoon(area)
+	-- 📷 The Camera app (Phone/Camera): snap the jam, then the draft opens on the Feed to add text.
+	refs.camera = UI.new("Frame", { Name = "Camera", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Visible = false, Parent = area })
+	Camera.build(refs.camera, areaWidth, p.size.Y - 2 * BEZEL - (STATUS_HEIGHT + 2 + HOME_BAR), { compact = COMPACT })
 
 	-- Home bar: back to the home screen.
 	local homeBar = UI.new("TextButton", {
@@ -773,6 +784,11 @@ function Phone.start(ctx)
 	Remotes.event("PhoneEvent").OnClientEvent:Connect(function(kind: any, data: any)
 		if typeof(kind) == "string" then
 			Feed.handle(kind, data)
+			-- Your own 📷 snap came back as a draft: over to the Feed, where it waits for your text.
+			if kind == "draft" and type(data) == "table" and data.kind == "snap" and isOpen and app == "Camera" then
+				showScreen("Feed")
+				Feed.showDraft() -- the feed tab, even if the 🔔 tab was the last one open
+			end
 		end
 	end)
 	Remotes.event("PhoneAction"):FireServer("sync")

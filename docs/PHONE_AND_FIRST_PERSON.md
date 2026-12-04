@@ -124,6 +124,28 @@ and never covers the road ahead. One button or key (for example P / up on the d-
 Texts and Calls come last because they are the only apps that are chat under Roblox's rules, so
 they carry age checks and per-pair permission checks. Everything above them works for every player.
 
+### 📷 Camera (built 2026-12-04)
+
+Files: `Config.PhoneCamera`, `src/shared/PhoneSnap.luau`, `src/server/Services/PhoneCamera.luau`
+(PhoneService's `"snap"` action), `src/client/Controllers/Phone/Camera.luau`, `Phone/SnapText.luau`.
+
+- **A snap is a HonkGram post of kind `"snap"`, rebuilt from game data like every post.** The phone
+  sends only ids (`{ m = "back" | "selfie", a = aim, z = zoom, f = filter }`); the server measures the
+  cars around the player's car (players' cars, NPC traffic), keeps the ones inside the zoom's frame
+  and range, and stores them in `post.x.snap` (camera from / to and each car's spot on the stage).
+  `PhoneCatalog.stageFor` turns that into a Stage, so `Phone/Stage` draws it with no special code.
+  Nothing on a player's screen is captured or sent.
+- **The viewfinder** runs the same `PhoneSnap.capture` on the phone, from what it can see, every
+  `PreviewSeconds` with fewer full cars. It's a preview: the server's numbers win.
+- **Text.** The snap comes back as the player's own draft (`PhoneService.offer(..., own = true)`:
+  no draft gap, lives `DraftSeconds`, auto-drafts don't replace it) and the Feed opens it with the
+  caption box ready (never focused). The words are the existing typed caption (filter, one a
+  minute, `CanUsersChatAsync` per pair), and on a snap they're drawn on the photo (`Phone/SnapText`)
+  instead of in the box under it. That is the one place a player's words go in a picture, and only
+  the filtered copy each viewer was sent.
+- **Captions** are the game narrating (`PhoneSnap.Moment`) and never use `{them}`: other players in
+  the shot are actors, so they're tagged, notified and can untag, like every post.
+
 ### The Feed (the most important app)
 
 The Feed is what keeps players opening the phone. Put the most work here: it must work well, be
