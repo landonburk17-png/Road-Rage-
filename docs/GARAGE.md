@@ -65,6 +65,21 @@ Read on 2026-12-03 at create.roblox.com/docs/production/monetization/paid-random
 
 Receipts go through the game's one `ProcessReceipt`: `SabotageService.processReceipt` hands crate products to `GarageService.processReceipt`, which records the purchase id and adds the crate in a single `UpdateAsync`, and only then answers `PurchaseGranted`.
 
+## The delivery
+
+Getting a car should feel like getting a real one, so every new car has a full-screen delivery (`src/client/Controllers/CarReveal.luau`, numbers in `Config.Collection.Reveal`), whether it came out of a crate, was bought at the dealership or arrived with a game pass:
+
+1. **Arrive.** The car turns on a turntable as a dark silhouette.
+2. **Climb.** The light behind it steps up one rarity at a time (grey, green, blue, purple, gold) and holds a beat on the last one. The longer it climbs, the better the car.
+3. **Reveal.** A flash, the car in full colour, its name. Epic and Legendary cars, and a car that completes a set, throw confetti.
+4. **Papers.** Registered to you, its number in your collection, its set progress, top speed and toughness, then DRIVE IT (and CUSTOMIZE when the customization module is in the build).
+
+A duplicate gets a quick version that ends on the cash it was traded in for. Opening several crates plays the delivery for the best new car, then turns the result cards over. A tap skips to the reveal, and DRIVE IT only appears after a moment so a skip tap can't press it.
+
+It is presentation only: the server has rolled the crate and granted the car before it plays, and the climb shows the rarity that was rolled. If it can't play, the old in-book reveal and the "NEW CAR" popup take over. Three sounds are optional (`Config.Sounds.RevealRise`, `RevealHit`, `RevealBig`; empty = silent): use Roblox-made audio only.
+
+Pillar: *clip-able in 10 seconds*. The clip: the light climbs past purple, holds, turns gold, and the Legendary appears in a burst of confetti.
+
 ## The dealership
 
 Every crate car also has a cash price (`Config.Collection.Dealership.Price`, or `price` on its catalog row): $4,000 Common, $9,000 Uncommon, $20,000 Rare, $45,000 Epic, $100,000 Legendary. Driving pays about $140 a minute while the car is moving, so that is roughly an hour in the jam for a Common and twenty for a Legendary. Two cars are 25% off each UTC day, the same two for everyone ("is the Flatline on sale today?").
@@ -146,7 +161,7 @@ One record per player in DataStore `RoadRage_Garage_v1` (a separate store in Stu
 ## Check in Studio
 
 1. Press Play and open GARAGE: tabs CARS, CRATES and CHALLENGES. CARS shows eleven set sections plus Originals (no Showroom Exclusives until one of its cars has a pass id), with today's deals on top.
-2. On a new save, stay three minutes: "Commuter Crate earned" appears (after the first one, a crate comes every 15 minutes of playtime, so a save that already has its first crate waits longer; the CRATES tab shows the countdown). Open it on the CRATES tab and watch the reveal; DRIVE IT respawns you in the car with a plate over it.
+2. On a new save, stay three minutes: "Commuter Crate earned" appears (after the first one, a crate comes every 15 minutes of playtime, so a save that already has its first crate waits longer; the CRATES tab shows the countdown). Open it on the CRATES tab and watch the delivery (silhouette, the light climbing to the car's rarity, the reveal, the papers; a tap skips); DRIVE IT respawns you in the car with a plate over it.
 3. On CRATES, tap DETAILS on each tier: every car is listed with its percent and each sheet adds up to 100%. Cars you own say "cash", and the top line gives your own odds.
 4. Tap GET on the Turbo crate, then TEST BUY (Studio only) and open it. Open several at once and check a duplicate pays cash.
 5. On CHALLENGES, honk until a honk challenge finishes (if one is active today) and check the reward arrives.

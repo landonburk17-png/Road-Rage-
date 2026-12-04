@@ -31,6 +31,10 @@ table.insert(EVENTS, "RideEvent")
 table.insert(EVENTS, "PhoneAction")
 table.insert(EVENTS, "PhoneEvent")
 
+-- Car customization (CustomizeService): client -> server (action, carId, slot, option) with action
+-- "buy" or "equip"; server -> client ("state", data) and ("result", ok, text).
+table.insert(EVENTS, "Customize")
+
 local folder: Instance
 if RunService:IsServer() then
 	folder = ReplicatedStorage:FindFirstChild(FOLDER_NAME) or Instance.new("Folder")

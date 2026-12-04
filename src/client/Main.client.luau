@@ -25,6 +25,7 @@ local ORDER = {
 	"LobbyController",
 	"PhoneController",
 	"FirstPersonController",
+	"CustomizeController",
 }
 
 local loaded = {}

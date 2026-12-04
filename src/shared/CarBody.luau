@@ -50,6 +50,7 @@ local FINISHES = {
 	Chrome = { Enum.Material.SmoothPlastic, 0.55 },
 	Gold = { Enum.Material.SmoothPlastic, 0.42 },
 }
+CarBody.FINISHES = FINISHES -- read by CarMods (customization) for the Finish slot
 local SMALL = 1.1 -- parts with no side longer than this cast no shadow (door handles, lamps)
 
 -- The prepared mesh model for a car, if the server has one ready: the car's own, else its body's.
@@ -125,6 +126,7 @@ function CarBody.build(model, spec, root)
 			piece.Material = if NEON[role] then Enum.Material.Neon else Enum.Material.SmoothPlastic
 			piece.Reflectance = ROLE_REFLECTANCE[role] or 0
 		end
+		piece:SetAttribute("Role", role) -- CarMods (customization) repaints by role
 		piece.TopSurface = Enum.SurfaceType.Smooth
 		piece.BottomSurface = Enum.SurfaceType.Smooth
 		piece.Massless = true

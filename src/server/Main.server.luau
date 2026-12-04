@@ -36,6 +36,7 @@ local ORDER = {
 	"CyclistService",
 	"StateService",
 	"PhoneService",
+	"CustomizeService", -- paint, rims, underglow, horn, tuning per car (dresses cars through GarageService)
 }
 
 local services = {}
