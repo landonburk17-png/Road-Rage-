@@ -205,7 +205,17 @@ end
 -- all becomes Bolts 1:1, and cash starts at StarterCash. Runs on every profile, temporary ones too
 -- (those are never saved, so they simply split again next time).
 local function splitBolts(profile)
-	if not boltsOn or profile.boltsSplit then
+	if not boltsOn then
+		-- Rollback: a save that was split gets its Bolts back as cash, so nothing is stranded in a
+		-- balance nobody can see. (Turning Bolts on again splits it once more.)
+		if profile.boltsSplit then
+			profile.cash += profile.bolts
+			profile.bolts = 0
+			profile.boltsSplit = false
+		end
+		return
+	end
+	if profile.boltsSplit then
 		return
 	end
 	profile.bolts += profile.cash

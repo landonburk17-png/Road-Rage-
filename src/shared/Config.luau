@@ -914,7 +914,9 @@ Config.Collection = {
 				odds = { Rare = 48, Epic = 39, Legendary = 13 } },
 		} :: { [string]: { label: string, color: Color3, productId: number?, cashPrice: number?, odds: { [string]: number } } },
 		-- A car you already own comes out as cash instead (a tenth of its dealership price).
-		DuplicateCash = { Common = 100, Uncommon = 250, Rare = 600, Epic = 1500, Legendary = 3500 },
+		-- Kept well under every cash crate's price (GarageService warns at startup otherwise), so buying
+		-- crates you can only get duplicates from never makes money.
+		DuplicateCash = { Common = 50, Uncommon = 125, Rare = 300, Epic = 750, Legendary = 1750 },
 		-- Free crates for playing: the first after `First` seconds of total playtime, then one every `Every`.
 		Playtime = { Tier = "Commuter", First = 180, Every = 1800, DailyCap = 4 }, -- every 30 min, 4 a day (cars got harder, 2026-12-04)
 		OpenMax = 10, -- crates opened by one request

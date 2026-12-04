@@ -90,6 +90,12 @@ function HostBridge.spendBolts(player: Player, amount: number): boolean
 	return DataService.spendBolts(player, math.floor(amount))
 end
 
+-- Saves the wallet soon. The host calls it after taking cash for something saved elsewhere (a crate
+-- in the garage's store), so a crash can't keep both the crate and the cash.
+function HostBridge.saveWallet(player: Player)
+	DataService.saveAsync(player)
+end
+
 function HostBridge.ownsCar(player: Player, carId: string): boolean
 	return typeof(carId) == "string" and DataService.ownsCar(player, carId)
 end

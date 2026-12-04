@@ -122,8 +122,9 @@ local function tick(now: number)
 				DataService.addBolts(player, amount)
 				-- The slow, free path to cars: a little real cash per active minute (two currencies).
 				local split = DataService.hasBolts(player)
-				if split and (PC.HardCash or 0) > 0 then
-					DataService.addCash(player, PC.HardCash)
+				local hard = PC.HardCash or 0
+				if split and hard > 0 then
+					DataService.addCash(player, hard)
 				end
 				DataService.bump(player, "jamMinutes")
 				e.paidCount += 1
@@ -131,14 +132,14 @@ local function tick(now: number)
 				if e.paidCount == 1 then
 					Effect:FireClient(player, "Toast", {
 						text = if split
-							then string.format("🔩 Jam pay +%d Bolts and +$%d. Every minute you play pays, more next to other drivers", amount, PC.HardCash)
+							then string.format("🔩 Jam pay +%d Bolts and +$%d. Every minute you play pays, more next to other drivers", amount, hard)
 							else string.format("💵 Jam pay +$%d. You earn cash every minute you play, more next to other drivers", amount),
 					})
 					e.sinceToast = 0
 				elseif e.paidCount % PC.ToastEvery == 0 then
 					Effect:FireClient(player, "Toast", {
 						text = if split
-							then string.format("🔩 Jam pay +%d Bolts and +$%d for the last %d minutes", e.sinceToast, PC.HardCash * PC.ToastEvery, PC.ToastEvery)
+							then string.format("🔩 Jam pay +%d Bolts and +$%d for the last %d minutes", e.sinceToast, hard * PC.ToastEvery, PC.ToastEvery)
 							else string.format("💵 Jam pay +$%d for the last %d minutes", e.sinceToast, PC.ToastEvery),
 					})
 					e.sinceToast = 0

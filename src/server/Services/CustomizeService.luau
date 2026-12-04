@@ -280,7 +280,7 @@ local function buy(player, s, carId, slotId, optionId)
 	s.busy = true
 	if not spend(price) then
 		s.busy = false
-		result(player, false, "Not enough cash")
+		result(player, false, if boltsOn then "Not enough Bolts" else "Not enough cash")
 		return
 	end
 	local previous = car.on[slotId]

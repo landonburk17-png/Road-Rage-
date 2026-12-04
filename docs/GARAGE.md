@@ -42,7 +42,7 @@ That is 10 Common, 11 Uncommon, 13 Rare, 13 Epic and 7 Legendary in crates and a
 
 - Every car of a rarity is equally likely, so with today's catalog a Commuter crate gives each Common 6%, each Uncommon about 2.545%, each Rare about 0.692%, each Epic about 0.185% and each Legendary about 0.086% (the book prints the exact four-decimal figures). `CarCatalog.cratePool` works these out; the book shows them and the server rolls on the same list.
 - **Playtime crates:** the first Commuter crate after 3 minutes of total playtime, then one every 30 minutes, at most 4 a day. Playtime is active time only: it runs while JamPayService's anti-AFK test says you are playing (driving, honking, quick chat, a lobby action in the last 150 s), so does "Play for N minutes".
-- **Duplicates** pay cash instead (a tenth of the car's dealership price: $100 Common to $3,500 Legendary), so no crate is wasted and it feeds the dealership.
+- **Duplicates** pay cash instead ($50 Common to $1,750 Legendary, kept under every cash crate's price), so no crate is wasted and it feeds the dealership.
 - **Opening** happens in the book, one crate or up to ten at once. The best pull shows over your car for the players around you, and an Epic or Legendary is announced to the server.
 
 ### Roblox's paid random items rules (they apply to Turbo and Gold)

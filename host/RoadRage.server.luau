@@ -128,7 +128,7 @@ end
 Garage.Changed:Connect(function(p) if states[p] and p.Parent==Players then sync(p) end end)
 -- Collection rewards (daily streak, spotted cars, finished sets) are paid into whichever wallet is live.
 -- Crates sold for cash (Config.Collection.Crates tiers with a cashPrice): the garage asks this wallet.
-Garage.setWallet(function(q,amount) local t=states[q];if not t or type(amount)~='number' or amount~=amount or amount<=0 then return false end;if spendCash(q,t,amount) then sync(q);return true end;return false end,function(q,amount) local t=states[q];if t and type(amount)=='number' and amount==amount and amount>0 then addCash(q,t,amount) end end)
+Garage.setWallet(function(q,amount) local t=states[q];if not t or type(amount)~='number' or amount~=amount or amount<=0 then return false end;if spendCash(q,t,amount) then if unified then HostBridge.saveWallet(q) end;sync(q);return true end;return false end,function(q,amount) local t=states[q];if t and type(amount)=='number' and amount==amount and amount>0 then addCash(q,t,amount) end end)
 Garage.Reward:Connect(function(p,amount,msg) local s=states[p];if s and p.Parent==Players then addCash(p,s,amount);if msg then send(p,msg) end end end)
 Garage.Notice:Connect(function(p,msg) if p then if p.Parent==Players then send(p,msg) end else remote:FireAllClients('notice',msg) end end)
 Players.PlayerAdded:Connect(join);for _,p in ipairs(Players:GetPlayers()) do task.spawn(join,p) end
