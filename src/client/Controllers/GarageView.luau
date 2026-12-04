@@ -29,7 +29,7 @@ local UI = require(script.Parent.UI)
 local Catalog = require(RS.RoadRage.CarCatalog)
 local Config = require(RS.RoadRage.Config)
 local Body = require(RS.RoadRage.CarBody)
-local CarReveal = require(script.Parent.CarReveal)
+local Customize = require(script.Parent.CustomizeController) -- the paint shop, opened from an owned car
 local C = UI.Colors
 local CC = Config.Collection
 local CRATES = CC.Crates
@@ -997,7 +997,7 @@ function GarageView.new(gui, legacy, request, onClose)
 	local index, model, angle = 1, nil, 0.65
 	local state, selected, oldOwned, cash, received = nil, nil, {}, 0, 0
 	local confirming, confirmAt = nil, 0
-	local primary, pass
+	local primary, pass, customize
 	-- Tabs and overlays exist only with the collection on.
 	local tab, tabs = "cars", {}
 	local cratesPage, challengesPage, sheet, reveal
@@ -1186,11 +1186,15 @@ function GarageView.new(gui, legacy, request, onClose)
 			primary.BackgroundColor3 = if short then C.PanelLight elseif asking then C.Rage else C.Robux
 		end
 		pass.Visible = state ~= nil and not kept(e) and e.collection and car.passId ~= nil and car.passId > 0
+		if customize then
+			customize.Visible = state ~= nil and e.collection and has and Customize.available(e.id) and not pass.Visible
+		end
 	end
 
 	local function display()
 		if model then model:Destroy() end
 		model = buildModel(entries[index], viewport)
+		if entries[index].collection and owned(entries[index]) then Customize.dress(model, entries[index].id) end
 		angle = 0.65
 		confirming = nil
 		update()
@@ -1231,6 +1235,18 @@ function GarageView.new(gui, legacy, request, onClose)
 		local e = entries[index]
 		if state and not kept(e) then request("carPass", e.id) end
 	end)
+	-- An owned collection car can be customized (paint, rims, underglow, tuning): same spot as the
+	-- pass button, which only shows for cars you don't own.
+	customize = button(carsPage, "Customize", "🎨 CUSTOMIZE", RIGHT_X, Y.pass, RIGHT_W, Y.passH, C.Accent, function()
+		local e = entries[index]
+		if state and e.collection and owned(e) then
+			Customize.open(e.id, function()
+				if panel.Visible then display() end -- show the car as it was just built
+			end)
+		end
+	end)
+	customize.TextColor3 = C.Ink
+	customize.Visible = false
 
 	-- Cards, grouped by set. Thumbnails are built a few per frame the first time the book opens.
 	local sections = {}

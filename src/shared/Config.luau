@@ -1264,4 +1264,130 @@ Config.UI = {
 	MaxScale = 1.3,
 }
 
+Config.Customize = {
+	-- 🎨 CUSTOMIZE (CustomizeService, CustomizeController, shared CarMods; design in docs/CUSTOMIZE.md):
+	-- paint, finish, stripes, rims, trim, window tint, underglow, horn and three tuning upgrades,
+	-- bought PER CAR with cash. A new car starts stock, so the money a player has sunk into one car is
+	-- what keeps them in it. Everything is cash (no Robux, nothing random), every option shows its
+	-- price, and owned options swap back and forth for free. Enabled = false hides the button and
+	-- leaves every car stock.
+	Enabled = true,
+	ConfirmOver = 5000, -- buys of this much or more take two taps (a slip can't spend $12,000)
+	SaveEvery = 60, -- seconds between saves of equipped options (purchases save at once)
+	-- Tuning never makes a crate car faster than this (studs/s). The fastest crate car is 105 and the
+	-- game-pass cars start at 108, so a pass car stays the fastest car in the game and a tuned car
+	-- never beats one. Pass cars still get the acceleration and grip upgrades.
+	SpeedCap = 106,
+
+	-- The slots, in the order the panel shows them. `kind`:
+	--   paint   colour of the bodywork        finish  material of the bodywork (paint parts)
+	--   accent  stripes and second colour     rim     wheel rims        trim  chrome trim
+	--   tint    window glass                  glow    neon underglow    horn  the honk
+	--   tune    an upgrade bought in order (level 2 needs level 1); equipping a lower level is free
+	-- Every option: id (stable after release: it is what the save holds), label, price.
+	Slots = {
+		{ id = "paint", label = "Paint", icon = "🎨", kind = "paint", options = {
+			{ id = "white", label = "Arctic White", price = 600, color = Color3.fromRGB(240, 240, 236) },
+			{ id = "black", label = "Midnight Black", price = 600, color = Color3.fromRGB(24, 26, 32) },
+			{ id = "silver", label = "Silver", price = 600, color = Color3.fromRGB(176, 184, 194) },
+			{ id = "graphite", label = "Graphite", price = 600, color = Color3.fromRGB(72, 78, 88) },
+			{ id = "red", label = "Rage Red", price = 900, color = Color3.fromRGB(214, 34, 40) },
+			{ id = "orange", label = "Traffic Cone", price = 900, color = Color3.fromRGB(255, 122, 26) },
+			{ id = "yellow", label = "Taxi Yellow", price = 900, color = Color3.fromRGB(255, 200, 30) },
+			{ id = "lime", label = "Hi-Vis Lime", price = 1200, color = Color3.fromRGB(150, 230, 40) },
+			{ id = "green", label = "Racing Green", price = 900, color = Color3.fromRGB(20, 92, 56) },
+			{ id = "teal", label = "Lagoon", price = 1200, color = Color3.fromRGB(20, 170, 160) },
+			{ id = "blue", label = "Police Blue", price = 900, color = Color3.fromRGB(30, 80, 200) },
+			{ id = "sky", label = "Sky Blue", price = 1200, color = Color3.fromRGB(90, 180, 255) },
+			{ id = "purple", label = "Grape Soda", price = 1200, color = Color3.fromRGB(120, 50, 200) },
+			{ id = "pink", label = "Bubblegum", price = 1500, color = Color3.fromRGB(255, 110, 190) },
+			{ id = "maroon", label = "Merlot", price = 1500, color = Color3.fromRGB(110, 20, 36) },
+			{ id = "sand", label = "Desert Sand", price = 1500, color = Color3.fromRGB(214, 186, 130) },
+			{ id = "olive", label = "Army Surplus", price = 1500, color = Color3.fromRGB(96, 104, 52) },
+			{ id = "gold", label = "Champagne", price = 2500, color = Color3.fromRGB(226, 196, 120) },
+		} },
+		{ id = "finish", label = "Finish", icon = "✨", kind = "finish", options = {
+			-- `finish` names an entry of CarBody's finishes (material + reflectance).
+			{ id = "gloss", label = "Gloss", price = 500, finish = "Gloss" },
+			{ id = "matte", label = "Matte", price = 1500, finish = "Matte" },
+			{ id = "metallic", label = "Metallic", price = 2500, finish = "Metallic" },
+			{ id = "pearl", label = "Pearl", price = 4000, finish = "Pearl" },
+			{ id = "chrome", label = "Mirror Chrome", price = 9000, finish = "Chrome" },
+			{ id = "gold", label = "Solid Gold", price = 14000, finish = "Gold" },
+		} },
+		{ id = "accent", label = "Stripes", icon = "🏁", kind = "accent", options = {
+			{ id = "white", label = "White", price = 700, color = Color3.fromRGB(244, 241, 230) },
+			{ id = "black", label = "Black", price = 700, color = Color3.fromRGB(26, 28, 34) },
+			{ id = "red", label = "Red", price = 700, color = Color3.fromRGB(220, 40, 44) },
+			{ id = "orange", label = "Orange", price = 700, color = Color3.fromRGB(255, 130, 30) },
+			{ id = "yellow", label = "Yellow", price = 700, color = Color3.fromRGB(255, 206, 40) },
+			{ id = "blue", label = "Blue", price = 700, color = Color3.fromRGB(40, 110, 230) },
+			{ id = "cyan", label = "Cyan", price = 1000, color = Color3.fromRGB(40, 220, 240) },
+			{ id = "pink", label = "Hot Pink", price = 1000, color = Color3.fromRGB(255, 70, 170) },
+			{ id = "gold", label = "Gold Leaf", price = 2000, color = Color3.fromRGB(230, 184, 70) },
+		} },
+		{ id = "rims", label = "Rims", icon = "⚙️", kind = "rim", options = {
+			{ id = "black", label = "Gloss Black", price = 1000, color = Color3.fromRGB(28, 30, 36), reflectance = 0.15 },
+			{ id = "white", label = "White", price = 1000, color = Color3.fromRGB(240, 240, 240), reflectance = 0.1 },
+			{ id = "gunmetal", label = "Gunmetal", price = 1200, color = Color3.fromRGB(84, 90, 100), reflectance = 0.3 },
+			{ id = "bronze", label = "Bronze", price = 1800, color = Color3.fromRGB(150, 100, 50), reflectance = 0.3 },
+			{ id = "red", label = "Candy Red", price = 1800, color = Color3.fromRGB(210, 30, 40), reflectance = 0.25 },
+			{ id = "blue", label = "Electric Blue", price = 1800, color = Color3.fromRGB(30, 120, 255), reflectance = 0.25 },
+			{ id = "chrome", label = "Mirror Chrome", price = 3000, color = Color3.fromRGB(230, 236, 242), reflectance = 0.6 },
+			{ id = "gold", label = "Gold", price = 4500, color = Color3.fromRGB(232, 186, 60), reflectance = 0.45 },
+		} },
+		{ id = "trim", label = "Trim", icon = "🔩", kind = "trim", options = {
+			{ id = "blackout", label = "Blackout", price = 1500, color = Color3.fromRGB(30, 32, 38), reflectance = 0.1 },
+			{ id = "body", label = "Body Colour", price = 2000, bodyColor = true, reflectance = 0.1 },
+			{ id = "gold", label = "Gold", price = 4000, color = Color3.fromRGB(232, 186, 60), reflectance = 0.45 },
+		} },
+		{ id = "tint", label = "Windows", icon = "🕶️", kind = "tint", options = {
+			{ id = "clear", label = "Clear", price = 500, color = Color3.fromRGB(150, 190, 210), transparency = 0.35 },
+			{ id = "dark", label = "Dark Tint", price = 900, color = Color3.fromRGB(14, 18, 24), transparency = 0.05 },
+			{ id = "limo", label = "Limo Black", price = 1500, color = Color3.fromRGB(4, 4, 6), transparency = 0 },
+			{ id = "blue", label = "Blue Mirror", price = 1500, color = Color3.fromRGB(40, 90, 170), transparency = 0.1, reflectance = 0.4 },
+			{ id = "amber", label = "Amber", price = 1500, color = Color3.fromRGB(190, 110, 20), transparency = 0.15 },
+		} },
+		{ id = "glow", label = "Underglow", icon = "💡", kind = "glow", options = {
+			-- Epic and Legendary cars come with one; this recolours it, and gives every other car one.
+			{ id = "blue", label = "Blue", price = 4000, color = Color3.fromRGB(40, 120, 255) },
+			{ id = "red", label = "Red", price = 4000, color = Color3.fromRGB(255, 40, 50) },
+			{ id = "green", label = "Green", price = 4000, color = Color3.fromRGB(40, 255, 110) },
+			{ id = "purple", label = "Purple", price = 4000, color = Color3.fromRGB(170, 60, 255) },
+			{ id = "pink", label = "Pink", price = 4000, color = Color3.fromRGB(255, 70, 200) },
+			{ id = "white", label = "White", price = 4000, color = Color3.fromRGB(235, 245, 255) },
+			{ id = "orange", label = "Orange", price = 4000, color = Color3.fromRGB(255, 140, 30) },
+			{ id = "rainbow", label = "Rainbow", price = 9000, color = Color3.fromRGB(255, 60, 60), rainbow = true },
+		} },
+		{ id = "horn", label = "Horn", icon = "📯", kind = "horn", options = {
+			-- What the honk bubble over the car says (everyone sees it, sound on or off), and the
+			-- pitch of Config.Sounds.Horn when one is set. Stock is "📯 HONK!".
+			{ id = "beep", label = "Beep Beep", price = 1500, text = "BEEP BEEP!", color = Color3.fromRGB(120, 220, 255), pitch = 1.5 },
+			{ id = "truck", label = "Big Rig", price = 2000, text = "🚚 BWAAAMP", color = Color3.fromRGB(255, 160, 60), pitch = 0.6 },
+			{ id = "air", label = "Air Horn", price = 2500, text = "📢 BRRRAAP!", color = Color3.fromRGB(255, 90, 80), pitch = 0.85 },
+			{ id = "duck", label = "Rubber Duck", price = 3000, text = "🦆 QUACK!", color = Color3.fromRGB(255, 220, 60), pitch = 1.8 },
+			{ id = "ahooga", label = "Ahooga", price = 3500, text = "AHOOO-GA!", color = Color3.fromRGB(200, 255, 120), pitch = 0.75 },
+			{ id = "tune", label = "Party Tune", price = 5000, text = "🎺 DA-DA-DA-DAAA", color = Color3.fromRGB(255, 120, 230), pitch = 1.2 },
+		} },
+		{ id = "engine", label = "Engine", icon = "🔥", kind = "tune", options = {
+			-- speed: studs/s added to top speed, never past SpeedCap.
+			{ id = "1", label = "Stage 1", price = 3000, speed = 2 },
+			{ id = "2", label = "Stage 2", price = 7000, speed = 4 },
+			{ id = "3", label = "Stage 3", price = 15000, speed = 6 },
+		} },
+		{ id = "turbo", label = "Turbo", icon = "💨", kind = "tune", options = {
+			-- accel: how hard the car pulls toward its top speed (1 = stock).
+			{ id = "1", label = "Stage 1", price = 2500, accel = 1.08 },
+			{ id = "2", label = "Stage 2", price = 6000, accel = 1.16 },
+			{ id = "3", label = "Stage 3", price = 12000, accel = 1.25 },
+		} },
+		{ id = "tires", label = "Tires", icon = "🌀", kind = "tune", options = {
+			-- grip: how fast sideways slide is caught (1 = stock). Steering stays the same.
+			{ id = "1", label = "Sport", price = 2000, grip = 1.1 },
+			{ id = "2", label = "Track", price = 5000, grip = 1.2 },
+			{ id = "3", label = "Slicks", price = 10000, grip = 1.3 },
+		} },
+	},
+}
+
 return Config
