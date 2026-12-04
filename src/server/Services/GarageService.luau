@@ -733,6 +733,11 @@ local function addPlate(player, model, root)
 		label.Text = string.format("★ %d", points)
 		label.TextColor3 = Color3.fromRGB(204, 220, 255)
 	end
+	-- VIP pass (PassService sets the attribute): a gold plate and a VIP tag.
+	if player:GetAttribute("RoadRageVIP") == true then
+		label.Text = "👑 VIP  ·  " .. label.Text
+		label.TextColor3 = Config.Passes.VIP.PlateColor
+	end
 	label.Parent = plate
 	plate.Parent = root
 end
@@ -1012,6 +1017,28 @@ function Garage.request(player, what, a, b)
 		return "Something went wrong. Try again."
 	end
 	return message
+end
+
+-- A free crate a game pass gives once per UTC day (PassService: VIP's daily crate). Written like a
+-- purchase under the id "<key>-<day>", so it lands once per day however many servers ask. Only an
+-- earned tier may be given this way. Returns true when this call added it.
+function Garage.grantDaily(player, key, tierId)
+	if not CC.Enabled or type(key) ~= "string" or not EARNED_TIERS[tierId] or not CR.Tiers[tierId] then return false end
+	local waited = 0
+	while waited < 20 and player.Parent == Players and not (sessions[player] and sessions[player].ready) do
+		waited += task.wait(0.25)
+	end
+	local s = sessions[player]
+	if not s or not s.ready or s.leftAt or not usable(s) then return false end
+	local purchaseId, now = key .. "-" .. today(), os.time()
+	local saved, _, granted = write(player, s, function(record)
+		return Ledger.purchase(record, purchaseId, tierId, now, CR.MaxStoredReceipts)
+	end)
+	if saved and granted then
+		changed:Fire(player)
+		return true
+	end
+	return false
 end
 
 -- The crate tier a developer product sells, or nil when the product isn't one of ours.

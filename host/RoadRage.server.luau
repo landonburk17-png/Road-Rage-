@@ -228,7 +228,7 @@ Run.Heartbeat:Connect(function(dt)
  CarRig.step(r,throttle,steer,spec.speed,(s.braked or 0)>now)
  if s.smoke then s.smoke.Enabled=s.hp<spec.hp*.35 end
  if r.Position.Y< -15 or r.CFrame.UpVector.Y<.15 and math.abs(v.Y)<3 then destroyCar(p)
- elseif now-s.lastReward>=5 then s.lastReward=now;if planar.Magnitude>10 and now-s.lastInput<.6 and (s.input[1]~=0 or s.input[2]~=0) then local pay=Garage.drivePay(p,12);if unified then HostBridge.addBolts(p,pay) else addCash(p,s,pay) end end end -- real input only: Auto Drive moving the car doesn't pay. Merged: driving pays 🔩 Bolts (cash before the two-currency split)
+ elseif now-s.lastReward>=5 then s.lastReward=now;if planar.Magnitude>10 and now-s.lastInput<.6 and (s.input[1]~=0 or s.input[2]~=0) then local pay=Garage.drivePay(p,12);if unified then HostBridge.earnBolts(p,pay) else addCash(p,s,pay) end end end -- real input only: Auto Drive moving the car doesn't pay. Merged: driving pays 🔩 Bolts (cash before the two-currency split)
  end end
  if autosave>60 then autosave=0;for p in pairs(states) do task.spawn(save,p) end end
 end)

@@ -63,6 +63,7 @@ local function defaultProfile()
 		cash = Config.Sabotage.StartingCash,
 		bolts = 0, -- 🔩 the easy currency (Config.Economy.Bolts); filled from cash once by splitBolts
 		boltsSplit = false,
+		starterPack = false, -- bought the one-time Starter Pack (Config.Passes.StarterPack)
 		shields = Config.Sabotage.StartingShields,
 		tokens = table.clone(Config.Sabotage.StartingTokens),
 		jamMinutes = 0, -- minutes of jam pay earned (Config.JamPay)
@@ -413,6 +414,27 @@ function DataService.spendBolts(player: Player, amount: number): boolean
 	profile.bolts -= math.floor(amount)
 	boltsChanged:Fire(player, profile.bolts)
 	return true
+end
+
+-- Bolts EARNED by playing (jam pay, driving, chorus, buddies, carpool): the VIP multiplier applies
+-- here and only here, never to refunds or purchases (those use addBolts).
+local boltsMultiplier = nil -- function(player): number, set by PassService
+function DataService.setBoltsMultiplier(fn)
+	boltsMultiplier = fn
+end
+
+function DataService.earnBolts(player: Player, amount: number)
+	if typeof(amount) ~= "number" or amount ~= amount or amount <= 0 then
+		return
+	end
+	local scale = 1
+	if boltsMultiplier and DataService.hasBolts(player) then
+		local ok, result = pcall(boltsMultiplier, player)
+		if ok and typeof(result) == "number" and result == result then
+			scale = math.clamp(result, 1, 5)
+		end
+	end
+	DataService.addBolts(player, math.floor(amount * scale + 0.5))
 end
 
 -- True when this profile keeps two balances (the HUD then shows both).

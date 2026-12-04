@@ -455,9 +455,33 @@ local function newCratesPage(panel, top, request, showOdds)
 	UI.new("UIPadding", { PaddingLeft = UDim.new(0, 3), PaddingTop = UDim.new(0, 3), Parent = list })
 	UI.new("UIGridLayout", { CellSize = UDim2.fromOffset(316, 140), CellPadding = UDim2.fromOffset(8, 8),
 		FillDirectionMaxCells = 2, SortOrder = Enum.SortOrder.LayoutOrder, Parent = list })
-	local nextLine = label(frame, 4, 302, PAGE_W - 8, 18, 13, C.Text)
+	-- Offers (Config.Passes): the VIP pass and the one-time Starter Pack, bottom right, only once
+	-- they exist in Creator Hub and only while the player doesn't have them. The Starter Pack is
+	-- cash and Bolts, nothing random; VIP's daily gift is a free crate tier.
+	local player = game:GetService("Players").LocalPlayer
+	local PASSES = Config.Passes or {}
+	local offerW = 104
+	local vipId = if PASSES.VIP and type(PASSES.VIP.id) == "number" then PASSES.VIP.id else 0
+	local starterId = if PASSES.StarterPack and type(PASSES.StarterPack.productId) == "number" then PASSES.StarterPack.productId else 0
+	local vipButton = button(frame, "VIP", "👑 VIP", PAGE_W - offerW * 2 - 6, 302, offerW, 34, C.Robux, function()
+		if vipId > 0 then pcall(function() MarketplaceService:PromptGamePassPurchase(player, vipId) end) end
+	end)
+	local starterButton = button(frame, "StarterPack", "🎁 STARTER", PAGE_W - offerW, 302, offerW, 34, C.Robux, function()
+		if starterId > 0 then pcall(function() MarketplaceService:PromptProductPurchase(player, starterId) end) end
+	end)
+	fit(vipButton, 13)
+	fit(starterButton, 13)
+	local function showOffers()
+		vipButton.Visible = vipId > 0 and player:GetAttribute("Pass_VIP") ~= true
+		starterButton.Visible = starterId > 0 and player:GetAttribute("StarterPackBought") == false
+	end
+	player:GetAttributeChangedSignal("Pass_VIP"):Connect(showOffers)
+	player:GetAttributeChangedSignal("StarterPackBought"):Connect(showOffers)
+	showOffers()
+	local textW = if vipId > 0 or starterId > 0 then PAGE_W - offerW * 2 - 16 else PAGE_W - 8
+	local nextLine = label(frame, 4, 302, textW, 18, 13, C.Text)
 	nextLine.TextTruncate = Enum.TextTruncate.AtEnd
-	local hint = label(frame, 4, 320, PAGE_W - 8, 16, 10, C.Muted, UI.BodyFont)
+	local hint = label(frame, 4, 320, textW, 16, 10, C.Muted, UI.BodyFont)
 	hint.TextTruncate = Enum.TextTruncate.AtEnd
 	hint.Text = "Free crates also come from daily and weekly challenges and the daily streak. A car you already own pays cash."
 

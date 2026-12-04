@@ -674,7 +674,7 @@ local function pay(player: Player, amount: number, now: number)
 	local give = math.min(amount, RC.MaxCashPerMinute - window.amount)
 	if give > 0 then
 		window.amount += give
-		DataService.addBolts(player, give) -- the carpool drip is play money: 🔩 Bolts
+		DataService.earnBolts(player, give) -- the carpool drip is play money: 🔩 Bolts
 	end
 end
 

@@ -83,6 +83,13 @@ function HostBridge.addBolts(player: Player, amount: number)
 	end
 end
 
+-- Bolts earned by playing (the host's driving pay): the VIP multiplier applies (DataService.earnBolts).
+function HostBridge.earnBolts(player: Player, amount: number)
+	if validAmount(amount) then
+		DataService.earnBolts(player, math.floor(amount))
+	end
+end
+
 function HostBridge.spendBolts(player: Player, amount: number): boolean
 	if not validAmount(amount) then
 		return false

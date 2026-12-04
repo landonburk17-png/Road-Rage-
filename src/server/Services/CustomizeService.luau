@@ -36,6 +36,7 @@ local CarMods = require(Shared.CarMods)
 local Remotes = require(Shared.Remotes)
 local CarRig = require(script.Parent.CarRig)
 local GarageService = require(script.Parent.GarageService)
+local PassService = require(script.Parent:WaitForChild("PassService")) -- Pro Paint options
 local HostBridge = require(script.Parent.Parent:WaitForChild("HostBridge"))
 local RateLimiter = require(script.Parent.Parent:WaitForChild("Util"):WaitForChild("RateLimiter"))
 
@@ -266,6 +267,12 @@ local function buy(player, s, carId, slotId, optionId)
 				return
 			end
 		end
+	end
+	-- A pass-only option (Pro Paint) once that pass exists: owning the pass is needed to buy it.
+	-- Options already bought stay yours either way.
+	if type(option.pass) == "string" and PassService.isLive(option.pass) and not PassService.has(player, option.pass) then
+		result(player, false, "This one comes with the Pro Paint pass")
+		return
 	end
 	local spend, refund = wallet(player)
 	if not spend then
