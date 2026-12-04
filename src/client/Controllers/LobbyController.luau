@@ -383,8 +383,12 @@ end
 -- Entering and leaving the lobby view
 --------------------------------------------------------------------------------------------------
 
+-- Panels the lobby's GARAGE button opens on top of it, never hidden: the paint shop builds its
+-- ScreenGui on first use and switches it on in the same frame, before a deferred hide would run.
+local KEEP_GUIS = { RoadRageCustomize = true }
+
 local function hideGui(child: Instance)
-	if child:IsA("ScreenGui") and child ~= gui and child.Enabled then
+	if child:IsA("ScreenGui") and child ~= gui and child.Enabled and not KEEP_GUIS[child.Name] then
 		hiddenGuis[child] = true
 		child.Enabled = false
 	end
