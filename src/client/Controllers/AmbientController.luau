@@ -9,7 +9,8 @@
 	  - Commuter trains run along the rail line WorldBuilder laid beside the jam (TrainPath), and
 	    blow the horn if Config.Sounds.TrainHorn is set. They're faster than you. That's the joke.
 	  - Boats go up and down the river (RiverA / RiverB).
-	  - People walk the downtown sidewalks while you're near downtown (Sidewalks).
+	  - People walk the city sidewalks while you're near downtown or uptown (Sidewalks; the boxes
+	    DowntownMin/Max and UptownMin/Max).
 
 	Only runs while the camera is over the map (MapMin / MapMax), so the party lobby stays quiet.
 	Phones and low graphics settings get about half as much.
@@ -589,7 +590,42 @@ local function runPedestrians(count: number)
 	if #segments == 0 then
 		return
 	end
-	local downMin, downMax = data and data:GetAttribute("DowntownMin"), data and data:GetAttribute("DowntownMax")
+	-- Every city's box, with the walks that belong to it. Sidewalks holds both cities' walks, and the
+	-- cities are 1,000+ studs apart, so only one is ever in view: the whole crowd walks in that one
+	-- (it moves over when the camera reaches the other), instead of most of it walking out of sight.
+	local cities = {}
+	for _, prefix in { "Downtown", "Uptown" } do
+		local minV, maxV = data and data:GetAttribute(prefix .. "Min"), data and data:GetAttribute(prefix .. "Max")
+		if typeof(minV) == "Vector3" and typeof(maxV) == "Vector3" then
+			table.insert(cities, { min = minV, max = maxV, segments = {} })
+		end
+	end
+	if #cities == 0 then
+		return -- no city box: the crowd would never be shown
+	end
+	-- Each walk goes to the city whose box is nearest its middle (0 when inside it).
+	for _, segment in segments do
+		local middle = (segment[1] + segment[2]) / 2
+		local best, bestDistance = nil, math.huge
+		for _, city in cities do
+			local dx = math.max(city.min.X - middle.X, 0, middle.X - city.max.X)
+			local dz = math.max(city.min.Z - middle.Z, 0, middle.Z - city.max.Z)
+			local distance = dx * dx + dz * dz
+			if distance < bestDistance then
+				best, bestDistance = city, distance
+			end
+		end
+		table.insert(best.segments, segment)
+	end
+	for i = #cities, 1, -1 do
+		if #cities[i].segments == 0 then
+			table.remove(cities, i)
+		end
+	end
+	if #cities == 0 then
+		return
+	end
+	local current = cities[1]
 	local people = {}
 	local crowd = newModel("Pedestrians")
 	for _ = 1, count do
@@ -600,7 +636,7 @@ local function runPedestrians(count: number)
 		local head = newPart(m, "Head", Vector3.new(1.2, 1.2, 1.2), CFrame.new(), SKIN[rng:NextInteger(1, #SKIN)], nil, Enum.PartType.Ball)
 		local left = newPart(m, "Leg", Vector3.new(0.75, 2, 0.8), CFrame.new(), pants)
 		local right = newPart(m, "Leg", Vector3.new(0.75, 2, 0.8), CFrame.new(), pants)
-		local segment = segments[rng:NextInteger(1, #segments)]
+		local segment = current.segments[rng:NextInteger(1, #current.segments)]
 		table.insert(people, {
 			torso = torso,
 			head = head,
@@ -620,15 +656,29 @@ local function runPedestrians(count: number)
 		if frame % 2 == 1 then
 			return
 		end
-		-- Only while the camera is near downtown.
+		-- Only while the camera is near a city.
 		local origin = camera.CFrame.Position
-		local near = typeof(downMin) == "Vector3" and typeof(downMax) == "Vector3"
-			and origin.X > downMin.X - 350 and origin.X < downMax.X + 350 and origin.Z > downMin.Z - 350 and origin.Z < downMax.Z + 350
+		local near = nil
+		for _, city in cities do
+			local downMin, downMax = city.min, city.max
+			if origin.X > downMin.X - 350 and origin.X < downMax.X + 350 and origin.Z > downMin.Z - 350 and origin.Z < downMax.Z + 350 then
+				near = city
+				break
+			end
+		end
 		if not near then
 			if crowd.Parent then
 				crowd.Parent = nil
 			end
 			return
+		end
+		if near ~= current then
+			-- Arrived at the other city: everyone starts somewhere on its walks (nobody was watching).
+			current = near
+			for _, person in people do
+				person.segment = current.segments[rng:NextInteger(1, #current.segments)]
+				person.t = rng:NextNumber(0, 1)
+			end
 		end
 		if not crowd.Parent then
 			crowd.Parent = folder
@@ -642,7 +692,7 @@ local function runPedestrians(count: number)
 				-- At the corner: turn round, or pick another sidewalk that starts near here.
 				local here = if person.t > 1 then b else a
 				local options = {}
-				for _, other in segments do
+				for _, other in current.segments do
 					if (other[1] - here).Magnitude < 40 then
 						table.insert(options, { other, 0, 1 })
 					elseif (other[2] - here).Magnitude < 40 then

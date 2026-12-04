@@ -47,6 +47,13 @@
 	    corner onto the crossing street, runs off a ramp into a street, or merges from an on-ramp into
 	    the highway, waiting for a gap (the car behind the gap holds back to let it in). Downtown has
 	    its own car budget, so it never takes cars from the jam (or the jam from it).
+	    Districts: every ramp and street belongs to a city (road.district, Config.City.Districts:
+	    Downtown, Uptown). Each district is a budget of its own (its MaxCars) and switches on only
+	    while a driver is within City.TrafficRadius of one of its roads, so a second city costs
+	    nothing while nobody is near it. Without Districts (an old Config) or a District attribute,
+	    every ramp and street is one "Downtown" budget of City.MaxCars, exactly as before.
+	    Gated exits get cars only past their gate (gateS + City.GateSpawnMargin on), so they're seen
+	    driving into the city but never queue at the gate or beside the jam.
 	    setSignal() holds NPCs at a stop line: CityService uses it for traffic lights and exit gates.
 ]]
 
@@ -180,10 +187,18 @@ local templates = {} -- optional custom NPC car models: ServerStorage.RoadRage.N
 local jamRoads = {} -- [road] = true: highways while the jam is on (stop-and-go cap, fender benders)
 local lastJamSpots = setmetatable({}, { __mode = "k" }) -- [Player] = { road, lane, s, at }: last spot on a jam road
 local hardCap = MAX_CARS_HARD -- forced spawns (paid convoys) only stop here; raised when the map has a downtown
--- Live NPCs per budget: the jam (highways) and downtown (ramps and streets) each have their own cap,
--- so a busy downtown never thins the jam out. A car moves between them when it changes road.
-local groupCount = { highway = 0, downtown = 0 }
-local GROUP_CAP = { highway = MAX_CARS, downtown = CITY.MaxCars }
+-- Live NPCs per budget: the jam (highways) and each district (its ramps and streets: "Downtown",
+-- "Uptown"...) have their own cap, so a busy city never thins the jam out, nor one city the other.
+-- A car moves between them when it changes road. loadRoads adds a budget for every district on the map.
+local DOWNTOWN = "Downtown" -- the district of a ramp or street that names none (and the garages')
+local gateSpawnMargin: number? = nil -- Config.City.GateSpawnMargin, raised for long cars (see gateMargin)
+local groupCount = { highway = 0, [DOWNTOWN] = 0 }
+-- Each district's ramps and streets, and a flat box round them grown by City.TrafficRadius (from
+-- loadRoads): activeDistricts only projects a driver onto a district's lanes when they're inside its
+-- box, so a driver out on the loop, near no city, costs one box test per district.
+local districtRoads = {} -- [group] = { road }
+local districtBoxes = {} -- [group] = { minX, maxX, minZ, maxZ }
+local GROUP_CAP = { highway = MAX_CARS, [DOWNTOWN] = CITY.MaxCars }
 local signalBlockers = {} -- ["<road>@<s>"] = blocker: red lights and closed gates (setSignal)
 -- Garage doors (the "Garage doors" section near the end of this file; numbers in Config.City.Garages).
 local GARAGES = CITY.Garages
@@ -197,8 +212,38 @@ local function newId(): number
 	return nextId
 end
 
+-- A district's car budget: Config.City.Districts[name].MaxCars, or City.MaxCars for Downtown on a
+-- config without Districts.
+local function districtCap(name: string): number
+	local districts = CITY.Districts
+	local entry = if typeof(districts) == "table" then districts[name] else nil
+	if typeof(entry) == "table" and typeof(entry.MaxCars) == "number" then
+		return math.max(0, entry.MaxCars)
+	end
+	return CITY.MaxCars
+end
+
+-- The budget a road's cars count toward: "highway", or its district. A district the Config doesn't
+-- list (or no Districts at all) is Downtown, so a map can never invent an unbudgeted city.
 local function groupOf(road): string
-	return if road.kind == "highway" then "highway" else "downtown"
+	if road.kind == "highway" then
+		return "highway"
+	end
+	local name = road.district
+	local districts = CITY.Districts
+	if typeof(name) == "string" and name ~= "highway" and typeof(districts) == "table" and districts[name] ~= nil then
+		return name
+	end
+	return DOWNTOWN
+end
+
+-- Every live NPC, whatever its budget (the forced-spawn ceiling counts them all).
+local function totalCars(): number
+	local total = 0
+	for _, count in groupCount do
+		total += count
+	end
+	return total
 end
 
 --------------------------------------------------------------------------------------------------
@@ -212,16 +257,39 @@ local function loadRoads()
 	roads = RoadNetwork.getRoads()
 	mainRoad = RoadNetwork.getMainRoad()
 	local hasCity = false
+	local cityCaps = 0 -- the sum of the caps of every district on the map
+	GROUP_CAP[DOWNTOWN] = districtCap(DOWNTOWN) -- (always there: garages and setDowntownReserve use it)
+	local seen = {}
+	districtRoads, districtBoxes = {}, {}
 	for _, road in roads do
 		if road.kind == "highway" then
 			jamRoads[road] = if JAM then true else nil
 		else
 			hasCity = true
+			local group = groupOf(road)
+			if not seen[group] then
+				seen[group] = true
+				groupCount[group] = groupCount[group] or 0
+				GROUP_CAP[group] = districtCap(group)
+				cityCaps += GROUP_CAP[group]
+				districtRoads[group] = {}
+				districtBoxes[group] = { math.huge, -math.huge, math.huge, -math.huge }
+			end
+			table.insert(districtRoads[group], road)
+			local box = districtBoxes[group]
+			for _, lane in road.lanes do
+				for _, point in lane.path.points do
+					box[1] = math.min(box[1], point.X - CITY.TrafficRadius)
+					box[2] = math.max(box[2], point.X + CITY.TrafficRadius)
+					box[3] = math.min(box[3], point.Z - CITY.TrafficRadius)
+					box[4] = math.max(box[4], point.Z + CITY.TrafficRadius)
+				end
+			end
 		end
 	end
 	-- (Garage cars may take downtown a few over its cap, so the forced-spawn ceiling rises with them.)
 	local garageExtra = if hasCity and GARAGES.Enabled then GARAGES.ExtraCars else 0
-	hardCap = math.max(TC.MaxCarsHard, MAX_CARS + (if hasCity then CITY.MaxCars else 0) + garageExtra + 10)
+	hardCap = math.max(TC.MaxCarsHard, MAX_CARS + cityCaps + garageExtra + 10)
 end
 
 local function loadTemplates()
@@ -453,7 +521,7 @@ local function spawnCar(lane, s: number, personality, force: boolean?, opts)
 	s = LaneMath.wrap(lane.path, s) -- every spawner comes through here: car.s is stored canonical
 	local group = groupOf(lane.road)
 	if force then
-		if groupCount.highway + groupCount.downtown >= hardCap then
+		if totalCars() >= hardCap then
 			return nil
 		end
 	elseif groupCount[group] >= GROUP_CAP[group] + (if opts and opts.extraCap then opts.extraCap else 0) then
@@ -2079,10 +2147,11 @@ local function updateTracks(now: number)
 					lastJamSpots[player] = { road = best.road, lane = best.lane, s = best.s, at = now }
 				elseif best.road.kind == "ramp" then
 					-- On a ramp lane right beside the jam (they share its asphalt): still in the jam, level
-					-- with where they are, so parking there never lets the memory run out.
-					local jamRoad, jamS = TrafficService.jamSpot(best)
+					-- with where they are, so parking there never lets the memory run out. In the jam lane
+					-- nearest them: the right one beside a right-hand ramp, lane 1 beside a left-hand one.
+					local jamRoad, jamS, jamLane = TrafficService.jamSpot(best)
 					if jamRoad then
-						lastJamSpots[player] = { road = jamRoad, lane = jamRoad.lanes[#jamRoad.lanes], s = jamS, at = now }
+						lastJamSpots[player] = { road = jamRoad, lane = jamLane or jamRoad.lanes[#jamRoad.lanes], s = jamS, at = now }
 					end
 				end
 			end
@@ -2095,37 +2164,68 @@ end
 -- Traffic bubble: spawn and despawn around drivers
 --------------------------------------------------------------------------------------------------
 
--- Is any driver downtown, or close enough to see it? Then every downtown road has traffic at once
--- (they're short and all linked), so cars never vanish as they turn onto a street that's switched off.
-local function downtownActive(): boolean
+-- How far past a gate (road.gateS) NPCs may spawn: Config.City.GateSpawnMargin, but never less than
+-- half the longest car that could spawn plus 4 studs, so a car centred there never overlaps the
+-- gate's Block (1 stud thick at gateS) whatever bodies or templates the game has. Worked out once,
+-- on first use (templates are loaded by then).
+local function gateMargin(): number
+	if gateSpawnMargin then
+		return gateSpawnMargin
+	end
+	local longest = 0
+	for _, body in BODY do
+		longest = math.max(longest, body.length)
+	end
+	for _, template in templates do
+		local size = template:GetExtentsSize()
+		longest = math.max(longest, size.X, size.Z)
+	end
+	local margin = math.max(CITY.GateSpawnMargin or 25, longest / 2 + 4)
+	gateSpawnMargin = margin
+	return margin
+end
+
+-- Which districts have a driver in them, or close enough to see them: { [group] = true }. Every road
+-- of an active district has traffic at once (they're short and all linked), so cars never vanish as
+-- they turn onto a street that's switched off. Each district is asked on its own: a driver near
+-- downtown doesn't fill the other city, and nobody near either leaves both empty.
+local function activeDistricts()
+	local active = {}
 	for _, track in tracks do
 		if track.road.kind ~= "highway" then
-			return true
+			active[groupOf(track.road)] = true
 		end
-		if track.position then
-			for _, road in roads do
-				if road.kind ~= "highway" then
-					for _, lane in road.lanes do
-						local _, distance = LaneMath.project(lane.path, track.position)
-						if distance < CITY.TrafficRadius then
-							return true
+		local position = track.position
+		if position then
+			for group, box in districtBoxes do
+				if not active[group] and position.X > box[1] and position.X < box[2] and position.Z > box[3] and position.Z < box[4] then
+					for _, road in districtRoads[group] do
+						for _, lane in road.lanes do
+							local _, distance = LaneMath.project(lane.path, position)
+							if distance < CITY.TrafficRadius then
+								active[group] = true
+								break
+							end
+						end
+						if active[group] then
+							break
 						end
 					end
 				end
 			end
 		end
 	end
-	return false
+	return active
 end
 
 -- Which stretches of a road need traffic right now ({ from, to } each; on a loop `from` is canonical
 -- and `to` = from + width may pass L: read them through inWindow / LaneMath.inSpan). A highway keeps the jam around each driver on it
 -- (and beside drivers on a ramp or downtown street nearby, so it doesn't vanish next to them).
--- Downtown roads have traffic along their whole length while downtown is active (downtownActive).
-local function windowsFor(road, now: number, cityActive: boolean)
+-- City roads have traffic along their whole length while their district is active (activeDistricts).
+local function windowsFor(road, now: number, cityActive)
 	local windows, playerS = {}, {}
 	local highway = road.kind == "highway"
-	if not highway and cityActive then
+	if not highway and cityActive[groupOf(road)] then
 		table.insert(windows, { 0, road.length })
 	end
 	for _, track in tracks do
@@ -2976,7 +3076,7 @@ local function manage(now: number)
 	local multiplier = if now < densityUntil then densityMultiplier else 1
 
 	local bubbles = {}
-	local cityActive = downtownActive()
+	local cityActive = activeDistricts()
 	for _, road in roads do
 		bubbles[road] = windowsFor(road, now, cityActive)
 	end
@@ -2997,36 +3097,51 @@ local function manage(now: number)
 		end
 	end
 
-	-- 2) How many cars does each stretch of lane want? Highways (the jam) and downtown each scale to
-	-- their own budget, and the jam is topped up first, so downtown never thins the jam out.
+	-- 2) How many cars does each stretch of lane want? Highways (the jam) and each district scale to
+	-- their own budget, and the jam is topped up first, so a city never thins the jam out.
 	local highways = { budget = GROUP_CAP.highway, wanted = 0, requests = {} }
-	-- (Less the slots kept for garage cars, so they replace mid-street pop-ins instead of adding to them.)
-	local downtown = { budget = math.max(0, GROUP_CAP.downtown - downtownReserve), wanted = 0, requests = {} }
+	local cities = {} -- [group] = { budget, wanted, requests, name }
+	local cityOrder = {}
 	for _, road in roads do
-		-- Nothing ever appears past an exit gate: the exit stays empty until it opens for someone.
-		if road.gateS then
-			continue
+		-- An exit gate: nothing ever appears before it (a car there would queue at the shut gate,
+		-- beside the jam on its asphalt, and the exit lane must stay free for a player sent through).
+		-- Past it the exit is an ordinary city road, so cars are seen driving into the city: they
+		-- spawn gateMargin() beyond the Block (never touching it) and only ever drive away from it.
+		local floorS = if road.gateS then road.gateS + gateMargin() else 5
+		local group = highways
+		if road.kind ~= "highway" then
+			local name = groupOf(road)
+			group = cities[name]
+			if not group then
+				-- (Less, downtown, the slots kept for garage cars, so they replace mid-street pop-ins
+				-- instead of adding to them.)
+				local reserve = if name == DOWNTOWN then downtownReserve else 0
+				group = { budget = math.max(0, (GROUP_CAP[name] or 0) - reserve), wanted = 0, requests = {}, name = name }
+				cities[name] = group
+				table.insert(cityOrder, name)
+			end
 		end
-		local group = if road.kind == "highway" then highways else downtown
 		local spacing = if road.kind == "street" then CITY.StreetSpacing elseif road.kind == "ramp" then CITY.RampSpacing else SPACING
 		local bubble = bubbles[road]
 		for _, lane in road.lanes do
 			for _, w in bubble.windows do
-				-- (A loop lane has no ends and no links: its window is used as it is, and `to` may pass L.)
+				-- (A loop lane has no ends and no links: its window is used as it is, and `to` may pass L.
+				-- Only highways can be loops, and they have no gates.)
 				local loop = lane.path.loop
-				local from = if loop then w[1] else math.max(5, w[1])
+				local from = if loop then w[1] else math.max(floorS, w[1])
 				local to = if loop then w[2] else math.min(lane.linkFrom - 30, w[2]) -- never inside a turn or a merge
 				if to > from then
 					local wanted = (to - from) / spacing * multiplier
 					group.wanted += wanted
-					-- A downtown lane is one short request: count every car on it, the ones queued
-					-- at the lights past `to` too, or the queue keeps growing.
-					local whole = group == downtown
+					-- A city lane is one short request: count every car on it, the ones queued
+					-- at the lights past `to` too, or the queue keeps growing. (Past the gate on an
+					-- exit: nothing is ever before it.)
+					local whole = group ~= highways
 					table.insert(group.requests, {
 						lane = lane,
 						from = from,
 						to = to,
-						countFrom = if whole then 0 else from,
+						countFrom = if whole then (if road.gateS then from else 0) else from,
 						countTo = if whole then lane.path.length else to,
 						wanted = wanted,
 						playerS = bubble.playerS,
@@ -3037,15 +3152,21 @@ local function manage(now: number)
 		end
 	end
 
-	-- 3) Top up the emptiest stretches, a few cars per pass.
+	-- 3) Top up the emptiest stretches, a few cars per pass: the jam first, then each district (in name
+	-- order, the same on every server).
 	local spawned = 0
-	for _, group in { highways, downtown } do
+	table.sort(cityOrder)
+	local order = { highways }
+	for _, name in cityOrder do
+		table.insert(order, cities[name])
+	end
+	for _, group in order do
 		local scale = if group.wanted > group.budget then group.budget / group.wanted else 1
 		for _, request in group.requests do
 			if spawned >= TC.SpawnPerTick then
 				return
 			end
-			if group == downtown and downtownReserve > 0 and groupCount.downtown >= group.budget then
+			if group.name == DOWNTOWN and downtownReserve > 0 and groupCount[DOWNTOWN] >= group.budget then
 				break -- the rest of downtown's budget is the garages'
 			end
 			if countIn(request.lane, request.countFrom, request.countTo) < math.floor(request.wanted * scale) then
@@ -3076,33 +3197,36 @@ end
 -- right beside one where the two share asphalt (an exit's lane before its gate, an on-ramp's last
 -- stretch), the spot level with them on that jam road. nil anywhere else. So stepping onto a ramp lane
 -- isn't a way round anything that's measured along the jam (paid obstacles, buddy progress).
-function TrafficService.jamSpot(track): (any, number?)
+-- Third result: the jam lane they're in, or the one nearest them (lane 1 beside a left-hand ramp, the
+-- right lane beside a right-hand one): the lane a ramp driver is level with.
+function TrafficService.jamSpot(track): (any, number?, any)
 	if not track then
-		return nil, nil
+		return nil, nil, nil
 	end
 	if jamRoads[track.road] then
-		return track.road, track.s
+		return track.road, track.s, track.lane
 	end
 	if track.road.kind ~= "ramp" then
-		return nil, nil
+		return nil, nil, nil
 	end
 	return TrafficService.jamSpotAt(track.position or (LaneMath.sample(track.lane.path, track.s)))
 end
 
 -- The spot (road, s) on the nearest jam-road lane within 2.5 lane widths of a world position (height
 -- counted, so a road above or below doesn't match), or nil. For a car off the lanes right beside the
--- jam (a ramp lane, the shoulder, the verge).
-function TrafficService.jamSpotAt(position: Vector3): (any, number?)
-	local bestRoad, bestS, bestDistance = nil, nil, Config.Map.LaneWidth * 2.5
+-- jam (a ramp lane, the shoulder, the verge). Third result: that nearest lane (the edge lane on the
+-- side they're on, whichever side of the road that is).
+function TrafficService.jamSpotAt(position: Vector3): (any, number?, any)
+	local bestRoad, bestS, bestLane, bestDistance = nil, nil, nil, Config.Map.LaneWidth * 2.5
 	for road in jamRoads do
 		for _, lane in road.lanes do
 			local s, distance = LaneMath.project(lane.path, position)
 			if distance < bestDistance then
-				bestRoad, bestS, bestDistance = road, s, distance
+				bestRoad, bestS, bestLane, bestDistance = road, s, lane, distance
 			end
 		end
 	end
-	return bestRoad, bestS
+	return bestRoad, bestS, bestLane
 end
 
 -- Where a player last was on a jam road (road, s, lane), if it was within maxAge seconds; nil
@@ -4118,13 +4242,15 @@ function TrafficService.spawnFromDoor(id: string): (boolean, string?)
 	if not GARAGES.Enabled then
 		return false, "garages are off"
 	end
-	if groupCount.downtown >= GROUP_CAP.downtown + GARAGES.ExtraCars then
+	-- (The door's street is in a district, Downtown on today's map: that district's budget and activity.)
+	local district = groupOf(entry.lane.road)
+	if (groupCount[district] or 0) >= (GROUP_CAP[district] or 0) + GARAGES.ExtraCars then
 		return false, "downtown is full"
 	end
 	if groupCount.highway >= GROUP_CAP.highway + GARAGES.HighwaySlack then
 		return false, "the jam is over its budget"
 	end
-	if not downtownActive() then
+	if not activeDistricts()[district] then
 		return false, "nobody is near downtown"
 	end
 	local now = os.clock()
@@ -4201,7 +4327,7 @@ function TrafficService.setDowntownReserve(slots: number)
 	if typeof(slots) ~= "number" or slots ~= slots then
 		return
 	end
-	downtownReserve = math.clamp(math.floor(slots), 0, GROUP_CAP.downtown)
+	downtownReserve = math.clamp(math.floor(slots), 0, GROUP_CAP[DOWNTOWN])
 end
 
 --------------------------------------------------------------------------------------------------
