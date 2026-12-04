@@ -47,7 +47,7 @@ Buying the top option of every slot on one car costs about $105,000, roughly the
 ## Cash
 
 - **Economies merged** (`Config.Economy.Unified`): the add-on wallet, through HostBridge.
-- **Economies separate** (today): the host script's wallet, through three hooks it registers with `HostBridge.registerHost`: `spendCash(player, amount) -> boolean`, `addCash(player, amount)` and `getCash(player) -> number`. Without them the panel opens, previews work, and the buy button says NOT AVAILABLE.
+- **Economies separate** (today): the host script's wallet, through three hooks it registers with `HostBridge.registerHost`: `spendCash(player, amount) -> boolean`, `addCash(player, amount)` and `getCash(player) -> number`. `ServerScriptService.RoadRage` registers them (added 2026-12-04 with Landon's OK; in Studio, where the host wallet isn't loaded from the store, spending is allowed so the shop can be tested). Without them the panel opens, previews work, and the buy button says NOT AVAILABLE.
 
 The cash is taken first, then the purchase is written at once. If the write fails, the part is taken back and the cash refunded; if the player left while it was saving (their wallet is already saved), the part is kept and saved again instead. While the economies are separate, the cash and the parts live in two stores, so a server crash between the two saves can leave a player with the part and their cash back: it only ever goes in the player's favour.
 
