@@ -222,6 +222,12 @@ function Composer.canType(): boolean?
 	return if TX.Enabled then state.can else false
 end
 
+-- Is the one-a-minute gate closed (or SEND still waiting on the server's answer), and how many
+-- seconds are left on it? Feed's POST checks it before sending a draft's typed caption.
+function Composer.gateClosed(): (boolean, number)
+	return gateLeft() > 0 or waiting(), gateLeft()
+end
+
 -- Where "Tap W to take the wheel back" goes (the phone's toast).
 function Composer.setToast(hook: (string) -> ())
 	toastHook = hook

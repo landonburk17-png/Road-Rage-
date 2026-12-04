@@ -42,8 +42,9 @@
 	  - Only writers Roblox lets chat (TextChatService:CanUserChatAsync, JamService's cache) can
 	    submit, and a viewer gets a piece of text only if Roblox lets that pair chat
 	    (CanUsersChatAsync(writer, viewer), cached; an unknown pair gets it a moment later through
-	    "said"), they can see the post, and neither shut the other out (blocks, tune out). Players who
-	    can't type get "textState" { can = false } and keep reactions.
+	    "said", and so does a pair whose cached "no" turns to yes: recheckHeld), they can see the
+	    post, and neither shut the other out (blocks, tune out). Players who can't type get
+	    "textState" { can = false } and keep reactions.
 	  - Filtered on the server only (Util/TextFilter: FilterStringAsync + GetNonChatStringForBroadcast,
 	    because the whole server sees the feed), one call per submission, never retried. Only the filtered string is
 	    kept or sent, to anyone, the author included; a failure publishes nothing. Text lives in
@@ -154,6 +155,7 @@ local upAt = {} -- [Player] = os.clock() their phone last reported it's up (Phon
 local textReadyAt = {} -- [Player] = os.clock() their next caption or comment may go (Config.Phone.Text.Gap)
 local nextCommentId = 0
 local pairWaits = {} -- ["writerId:viewerId"] = { [post] = true }: text held back until Roblox answers for the pair
+local pairHeld = {} -- ["writerId:viewerId"] = { writer, viewer, posts = { [post] = true } }: text hidden by a cached "no" (watchTextState sends it if the answer turns to yes)
 local canSent = {} -- [Player] = the "can" their phone was last sent in "textState" (watchTextState resends on a change)
 local textHidden = {} -- [Player] = { [UserId] = true }: blocks whose comments were already taken off both phones
 
@@ -552,7 +554,43 @@ local function textAllowed(writerId: number, viewer: Player, post): boolean
 		whenPairKnown(writer, viewer, post)
 		return false
 	end
+	if not known then
+		-- A "no" may be a passing web error (cached ChatPermissionRetrySeconds, then asked again):
+		-- remember what it hid, so recheckHeld sends it if the fresh answer is yes.
+		local key = writer.UserId .. ":" .. viewer.UserId
+		local held = pairHeld[key]
+		if not held then
+			held = { writer = writer, viewer = viewer, posts = {} }
+			pairHeld[key] = held
+		end
+		held.posts[post] = true
+	end
 	return known
+end
+
+-- From watchTextState: re-reads each held-back pair's answer (cachedChatWith asks Roblox again in the
+-- background once it is stale) and sends the hidden text once it turns to yes. Never yields.
+local function recheckHeld()
+	for key, held in pairHeld do
+		local writer, viewer = held.writer, held.viewer
+		if writer.Parent ~= Players or viewer.Parent ~= Players then
+			pairHeld[key] = nil
+			continue
+		end
+		for post in held.posts do
+			if postsById[post.id] ~= post then
+				held.posts[post] = nil -- gone: nothing to send
+			end
+		end
+		if not next(held.posts) then
+			pairHeld[key] = nil
+		elseif JamService.cachedChatWith(writer, viewer) == true then
+			pairHeld[key] = nil
+			for post in held.posts do
+				sendSaid(post, viewer)
+			end
+		end
+	end
 end
 
 -- The author's typed caption as `viewer` may see it, or nil.
@@ -712,7 +750,8 @@ end
 -- Every Config.Phone.Text.StateCheckSeconds: a phone whose "can" changed since it was last told
 -- (Roblox answered after an error, or a parent changed a setting) hears it, so one failed
 -- CanUserChatAsync at join doesn't switch typing off for the whole session. cachedChat also asks
--- Roblox again in the background once the cached answer is stale.
+-- Roblox again in the background once the cached answer is stale. Text a pair's cached "no" hid is
+-- re-checked here too (recheckHeld), so one failed CanUsersChatAsync doesn't hide it for good.
 local function watchTextState()
 	while true do
 		task.wait(TX.StateCheckSeconds)
@@ -723,6 +762,7 @@ local function watchTextState()
 				sendTextState(player)
 			end
 		end
+		recheckHeld()
 	end
 end
 
@@ -1078,7 +1118,8 @@ local function runText(player: Player, text: string, valid: () -> boolean, apply
 	local now = os.clock()
 	local readyAt = textReadyAt[player] or 0
 	if now < readyAt then
-		textNote(player, string.format(Text.textWait, math.ceil(readyAt - now)))
+		-- A draft's caption (failText set) says it was posted without it, so it's added from the post.
+		textNote(player, failText or string.format(Text.textWait, math.ceil(readyAt - now)))
 		sendTextState(player)
 		return
 	end

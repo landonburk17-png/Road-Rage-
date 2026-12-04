@@ -28,7 +28,8 @@
 	  - The draft: when the server offers you a moment ("📸 Post this?"), it's pinned on top with a
 	    countdown, POST, ✏️ and X. ✏️ opens an optional caption box (PhoneAction "compose" gives the
 	    draft Config.Phone.Text.ComposeSeconds); POST sends the caption with the draft, and the post
-	    goes up at once while the caption follows once filtered. While the phone is closed the shell
+	    goes up at once while the caption follows once filtered (a POST while the minute's gate is
+	    shut keeps the caption and says when; a second POST posts without it). While the phone is closed the shell
 	    pops the same card up beside the phone button (renderPopup, no caption box), so posting is
 	    one tap either way.
 	  - 🔔 Activity: your notifications ("Jake 😂'd your post", "📸 Brake Checker posted about you").
@@ -546,6 +547,42 @@ local function captionBox(frame: Frame, post, inner: number)
 	refreshVisible()
 end
 
+-- ✏️ Add / Edit caption in your own post's footer, while the edit window is open and the phone may
+-- type. Also called from "textState": a card built while "can" was unknown or false gets it later.
+local function addEditButton(card, post)
+	local frame, footer = card.frame, card.footer
+	local editLeft = if type(post.editUntil) == "number" then post.editUntil - os.clock() else 0
+	if not footer or editLeft <= 0 or Composer.canType() ~= true or footer:FindFirstChild("EditCaption") then
+		return
+	end
+	local edit = UI.new("TextButton", {
+		Name = "EditCaption",
+		Text = if post.t then "✏️ Edit caption" else "✏️ Add caption",
+		Font = UI.BodyFont,
+		TextSize = textSize(11),
+		TextColor3 = C.Good,
+		BackgroundTransparency = 1,
+		Size = UDim2.fromOffset(0, 14),
+		AutomaticSize = Enum.AutomaticSize.X,
+		LayoutOrder = 1,
+		Parent = footer,
+	})
+	edit.Activated:Connect(function()
+		captionBox(frame, posts[post.id] or post, card.inner)
+	end)
+	-- The window closes on the server; take the button (and an open box) away with it.
+	task.delay(editLeft, function()
+		if edit.Parent then
+			edit:Destroy()
+			local open = frame:FindFirstChild("Composer")
+			if open then
+				open:Destroy()
+			end
+			refreshVisible()
+		end
+	end)
+end
+
 local function buildCard(post)
 	removeCard(post.id)
 	local width = refs.cardWidth
@@ -625,34 +662,9 @@ local function buildCard(post)
 			LayoutOrder = 9,
 			Parent = frame,
 		}, { UI.list(Enum.FillDirection.Horizontal, 12, { HorizontalAlignment = Enum.HorizontalAlignment.Right }) })
-		local editLeft = if mine and type(post.editUntil) == "number" then post.editUntil - os.clock() else 0
-		if editLeft > 0 and Composer.canType() == true then
-			local edit = UI.new("TextButton", {
-				Name = "EditCaption",
-				Text = if post.t then "✏️ Edit caption" else "✏️ Add caption",
-				Font = UI.BodyFont,
-				TextSize = textSize(11),
-				TextColor3 = C.Good,
-				BackgroundTransparency = 1,
-				Size = UDim2.fromOffset(0, 14),
-				AutomaticSize = Enum.AutomaticSize.X,
-				LayoutOrder = 1,
-				Parent = footer,
-			})
-			edit.Activated:Connect(function()
-				captionBox(frame, posts[post.id] or post, inner)
-			end)
-			-- The window closes on the server; take the button (and an open box) away with it.
-			task.delay(editLeft, function()
-				if edit.Parent then
-					edit:Destroy()
-					local open = frame:FindFirstChild("Composer")
-					if open then
-						open:Destroy()
-					end
-					refreshVisible()
-				end
-			end)
+		card.footer = footer
+		if mine then
+			addEditButton(card, post)
 		end
 		local action = UI.new("TextButton", {
 			Name = "Action",
@@ -838,6 +850,15 @@ local function sendDraft(typed: string?)
 	local caption = typed
 	if caption == nil and draftComposer and draftComposer.box.Parent then
 		caption = draftComposer.text()
+		-- Typed before a comment closed the one-a-minute gate: the first POST keeps it and says when,
+		-- like SEND does. A second POST posts anyway (the gate can outlast the draft) and the server
+		-- says the caption didn't go, so it can be added from the post.
+		local closed, left = Composer.gateClosed()
+		if caption ~= "" and closed and Composer.canType() == true and not draft.gateWarned then
+			draft.gateWarned = true
+			api.toast(string.format(PhoneCatalog.Text.textWait, math.ceil(left)))
+			return
+		end
 		draftComposer.clear() -- what was typed doesn't stay on screen; the filtered copy comes back
 	end
 	draft.sending = true
@@ -1506,6 +1527,9 @@ function Feed.handle(kind: string, data: any)
 			local post = posts[id]
 			if post then
 				Comments.paintCard(card, post)
+				if isMine(post) then
+					addEditButton(card, post) -- built while "can" wasn't true yet: the window may still be open
+				end
 			end
 		end
 		Comments.refreshOpen()
