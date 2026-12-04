@@ -1436,6 +1436,17 @@ function Feed.show()
 	buildDraftStill()
 end
 
+-- The Feed tab at the top, where the pinned draft is (a 📷 snap just came back as one).
+function Feed.showDraft()
+	if not refs.list then
+		return
+	end
+	shown = true
+	showTab("feed")
+	refs.list.CanvasPosition = Vector2.zero
+	buildDraftStill()
+end
+
 -- Posts the waiting draft (the gamepad's button while the popup shows).
 function Feed.post()
 	sendDraft()

@@ -15,6 +15,7 @@
 ]]
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TextService = game:GetService("TextService")
 
 local Shared = ReplicatedStorage:WaitForChild("RoadRage")
 local Config = require(Shared:WaitForChild("Config"))
@@ -62,9 +63,15 @@ function SnapText.paint(holder: Instance?, text: string?)
 		Parent = holder,
 	}, {
 		UI.padding(3, 8),
-		-- At most half the photo, so a long caption never runs under a phone's caption shade.
-		UI.new("UISizeConstraint", { MaxSize = Vector2.new(math.huge, math.max(size + 8, math.floor(height * 0.5))) }),
 	})
+	-- At most half the photo (so it never runs under a phone's caption shade), in whole lines, with
+	-- "..." on the last one when it doesn't all fit.
+	local lineH = math.ceil(size * 1.2)
+	local maxLines = math.max(1, math.floor((math.floor(height * 0.5) - 6) / lineH))
+	local wide = math.max(20, holder.Size.X.Offset - 16)
+	local ok, fit = pcall(TextService.GetTextSize, TextService, text, size, UI.Font, Vector2.new(wide, 10000))
+	local lines = if ok then math.max(1, math.ceil(fit.Y / lineH - 0.05)) else maxLines
+	local textH = math.min(lines, maxLines) * lineH
 	local label = UI.label({
 		Name = "Words",
 		Text = text,
@@ -75,8 +82,7 @@ function SnapText.paint(holder: Instance?, text: string?)
 		TextSize = size,
 		Font = UI.Font,
 		TextColor3 = Color3.new(1, 1, 1),
-		Size = UDim2.fromScale(1, 0),
-		AutomaticSize = Enum.AutomaticSize.Y,
+		Size = UDim2.new(1, 0, 0, textH),
 		ZIndex = holder.ZIndex + 16,
 		Parent = band,
 	})

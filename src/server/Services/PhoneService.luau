@@ -1382,7 +1382,8 @@ local function onSnap(player: Player, choice)
 		return
 	end
 	local now = os.clock()
-	if now - (snapAt[player] or -math.huge) < CAM.SnapGap then
+	-- Half a second of slack: the phone counts the gap from the tap, this from arrival.
+	if now - (snapAt[player] or -math.huge) < CAM.SnapGap - 0.5 then
 		notice(player, PhoneSnap.Text.wait)
 		return
 	end

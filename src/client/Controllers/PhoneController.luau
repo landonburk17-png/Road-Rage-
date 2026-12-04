@@ -787,6 +787,7 @@ function Phone.start(ctx)
 			-- Your own 📷 snap came back as a draft: over to the Feed, where it waits for your text.
 			if kind == "draft" and type(data) == "table" and data.kind == "snap" and isOpen and app == "Camera" then
 				showScreen("Feed")
+				Feed.showDraft() -- the feed tab, even if the 🔔 tab was the last one open
 			end
 		end
 	end)
