@@ -52,6 +52,12 @@
 	  - A player named in a post stays out of other players' posts for Config.Phone.TagGap.
 	  - When a player leaves, their posts go with them and they become "someone" in the rest.
 	  - Players in the party lobby get no drafts. Nothing here changes driving.
+	  - Phone up / down ("up", a boolean, its own RateLimiter: Config.DriverAvatar.UpPerSecond) sets
+	    the Player attribute PhoneUp, which every device's DriverAvatarController reads to put a phone
+	    in that player's avatar's hand. It's only ever true while the player has a car (their own or
+	    the one they ride in) and isn't in the party lobby, and the phone refreshes it while open, so a
+	    PhoneUp nobody refreshed for Config.DriverAvatar.UpStaleSeconds is dropped. It's cosmetic:
+	    nothing on the server reads it.
 	  - Every string in PhoneCatalog is checked at startup (PhoneCatalog.check): emoji newer than
 	    Emoji 12.0, symbols Roblox fonts can't draw, and player names in picture text.
 ]]
@@ -76,6 +82,7 @@ local VehicleService = require(script.Parent:WaitForChild("VehicleService"))
 local WorldClock = require(Shared:WaitForChild("WorldClock"))
 
 local PC = Config.Phone
+local DA = Config.DriverAvatar
 
 local PhoneService = {}
 
@@ -97,13 +104,16 @@ local recentCaptions = {} -- [kind .. "/" .. key] = { caption indexes used latel
 local recentLooks = {} -- the looks of the last Config.Phone.LookMemory published posts, oldest first
 local seenEvents = {} -- [roadside event id] = true...
 local seenOrder = {} -- ...oldest first, so the set stays small
+local upAt = {} -- [Player] = os.clock() their phone last reported it's up (PhoneUp)
 
 local actionLimit = RateLimiter.new(PC.ActionsPerSecond, 1)
 local reactLimit = RateLimiter.new(PC.ReactsPerSecond, 1)
+local upLimit = RateLimiter.new(if DA then DA.UpPerSecond else 2, 1)
 
 local PhoneEvent = nil -- RemoteEvent, set in start()
 
-local ACTIONS = { sync = true, post = true, dismiss = true, react = true, untag = true, delete = true, blocks = true }
+local ACTIONS = { sync = true, post = true, dismiss = true, react = true, untag = true, delete = true, blocks = true, up = true }
+local PHONE_UP = "PhoneUp" -- Player attribute (DriverAvatarController reads it)
 local MAX_BLOCKS = 100 -- UserIds in one "blocks" report (only players in this server count anyway)
 local SEEN_EVENTS_KEPT = 32
 local LOOK_TRIES = 8 -- re-rolls before a look part that repeats a recent post is accepted anyway
@@ -916,9 +926,59 @@ local function onDelete(player: Player, postId: number)
 	PhoneEvent:FireAllClients("remove", { id = postId })
 end
 
+-- Can `player`'s phone show as up on their avatar? Only with a car (their own, or the one they ride
+-- in: getPresence) and outside the party lobby.
+local function canShowUp(player: Player): boolean
+	return player.Parent == Players and not LobbyService.isInLobby(player) and VehicleService.getPresence(player) ~= nil
+end
+
+local function setUp(player: Player, on: boolean)
+	if on then
+		upAt[player] = os.clock()
+	else
+		upAt[player] = nil
+	end
+	if (player:GetAttribute(PHONE_UP) == true) ~= on then
+		player:SetAttribute(PHONE_UP, if on then true else nil)
+	end
+end
+
+-- PhoneAction "up": the phone opened (true) or closed (false). Its own limiter, so reaction taps
+-- can't crowd it out; a dropped one heals itself (the phone re-sends while the attribute disagrees).
+local function onUp(player: Player, on: boolean)
+	if not DA or not DA.Enabled then
+		return
+	end
+	setUp(player, on and canShowUp(player))
+end
+
+-- Every Config.DriverAvatar.UpCheckSeconds: PhoneUp goes for anyone who went into the lobby, lost
+-- their car, or whose phone stopped refreshing it.
+local function watchPhoneUp()
+	while true do
+		task.wait(DA.UpCheckSeconds)
+		local now = os.clock()
+		for player, at in upAt do
+			if not canShowUp(player) or now - at > DA.UpStaleSeconds then
+				if player.Parent == Players then
+					setUp(player, false)
+				else
+					upAt[player] = nil
+				end
+			end
+		end
+	end
+end
+
 -- Every PhoneAction: (action, arg). Unknown actions and malformed arguments are dropped.
 local function onAction(player: Player, action: any, arg: any)
 	if not PC.Enabled or typeof(action) ~= "string" or not ACTIONS[action] then
+		return
+	end
+	if action == "up" then
+		if typeof(arg) == "boolean" and upLimit:allow(player) then
+			onUp(player, arg)
+		end
 		return
 	end
 	if not actionLimit:allow(player) then
@@ -1174,6 +1234,7 @@ end
 -- A player left: their posts go with them, and they read "someone" in everyone else's.
 local function onLeave(player: Player)
 	drafts[player], draftAt[player], kindAt[player], postAt[player] = nil, nil, nil, nil
+	upAt[player] = nil
 	syncAt[player], blocks[player] = nil, nil
 	local userId = player.UserId
 	mentionAt[userId], tagAt[userId] = nil, nil
@@ -1223,6 +1284,9 @@ function PhoneService.start()
 
 	Players.PlayerRemoving:Connect(onLeave)
 	task.spawn(flushReactions)
+	if DA and DA.Enabled then
+		task.spawn(watchPhoneUp)
+	end
 
 	-- A few NPC posts from "earlier", so the first phone opened in a new server isn't empty.
 	local now = workspace:GetServerTimeNow()

@@ -12,6 +12,12 @@
 	      own reason ("toggle"), so closing the phone doesn't kick a player out of a view they chose.
 	  FirstPerson.isActive(): boolean
 	      True while any of the first-person view shows (the blend in or out included).
+	  FirstPerson.isBusy(): boolean
+	      True from the frame first person is asked for until everything it hid is put back
+	      (DriverAvatarController leaves the viewed car's glass alone meanwhile).
+	  FirstPerson.wheel(): (CFrame?, number)
+	      The cockpit steering wheel's centre and radius while it shows (your avatar's left hand
+	      goes on its rim).
 
 	How it fits the other cameras
 	  - The host's chase camera writes the camera at RenderPriority Camera + 1. This binds at
@@ -29,7 +35,8 @@
 	RideIn attribute, from the passenger Seat RideService welded in (Config.FirstPerson.PassengerOffset
 	if it can't be found). The eyes are worked out from the car's own visible parts, so it works for
 	part-built (CarBody) and mesh (CarModels) bodies alike: behind the windscreen (the frontmost wide
-	glass, so always in the cab), under the roof above it and above the hood line.
+	glass, so always in the cab), under the roof above it and above the hood line. The measuring is
+	CarCabin's, shared with DriverAvatarController, so the seated avatars' eyes are where this camera is.
 
 	Only on this device, and only while it shows:
 	  - Your car's roof, pillars, windscreen and rear are hidden with LocalTransparencyModifier
@@ -48,6 +55,7 @@ local RunService = game:GetService("RunService")
 
 local Shared = ReplicatedStorage:WaitForChild("RoadRage")
 local Config = require(Shared:WaitForChild("Config"))
+local CarCabin = require(script.Parent:WaitForChild("CarCabin"))
 
 local FirstPerson = {}
 
@@ -66,7 +74,7 @@ local cur = {
 	root = nil, -- its Chassis (PrimaryPart)
 	passenger = false,
 	seat = nil, -- the RideService Seat a passenger sits in
-	geo = nil, -- measure()
+	geo = nil, -- CarCabin.measure()
 	eye = Vector3.zero, -- camera position in the chassis frame
 	driverEye = Vector3.zero, -- the driver's eyes in the chassis frame (the cockpit is laid out from them)
 	paint = Color3.new(0.5, 0.5, 0.5),
@@ -85,6 +93,7 @@ local hidden = {} -- [BasePart | Decal] = its LocalTransparencyModifier before w
 local hiddenFade = 0
 
 local cockpit = nil -- { folder, parts = { [name] = BasePart }, list = { BasePart }, base = { number }, cframes = { CFrame } }
+local wheelFrame = nil -- the steering wheel's centre this frame (CFrame, world), for DriverAvatarController
 local hand = nil -- { parts, list, offsets, cframes, width }
 local lastRect = nil -- the phone frame's last rect (the hand lowers from there when the phone closes)
 local handRaise = nil -- set by this frame's step when the hand shows: placed later, from the final camera
@@ -116,34 +125,9 @@ local function inLobby(): boolean
 	return state ~= nil and state.lobby ~= nil and state.lobby.inLobby == true
 end
 
--- The same lookup as the host's getCar: a RageCars model with this DriverId and a PrimaryPart.
-local function carOf(userId: number): Model?
-	local folder = workspace:FindFirstChild("RageCars")
-	if not folder then
-		return nil
-	end
-	for _, model in folder:GetChildren() do
-		if model:IsA("Model") and model:GetAttribute("DriverId") == userId and model.PrimaryPart then
-			return model
-		end
-	end
-	return nil
-end
-
--- Your own car, else the car you ride in (as the host camera picks it).
+-- Your own car, else the car you ride in (as the host camera picks it; CarCabin.viewCar).
 local function findCar(): (Model?, boolean)
-	local own = carOf(player.UserId)
-	if own then
-		return own, false
-	end
-	local ride = player:GetAttribute("RideIn")
-	if typeof(ride) == "number" then
-		local car = carOf(ride)
-		if car then
-			return car, true
-		end
-	end
-	return nil, false
+	return CarCabin.viewCar(player)
 end
 
 local function passengerSeat(car: Model): Seat?
@@ -157,150 +141,15 @@ local function passengerSeat(car: Model): Seat?
 end
 
 --------------------------------------------------------------------------------------------------
--- Measuring a car (in the chassis frame)
+-- Measuring a car (in the chassis frame): CarCabin, shared with DriverAvatarController so the
+-- seated avatars' eyes and this camera agree.
 --------------------------------------------------------------------------------------------------
-
-local function vmin(a: Vector3, b: Vector3): Vector3
-	return Vector3.new(math.min(a.X, b.X), math.min(a.Y, b.Y), math.min(a.Z, b.Z))
-end
-
-local function vmax(a: Vector3, b: Vector3): Vector3
-	return Vector3.new(math.max(a.X, b.X), math.max(a.Y, b.Y), math.max(a.Z, b.Z))
-end
-
--- Glass: made of Glass, see-through, or named like glass (CarBlueprints' "Windscreen", the host
--- cars' "Window cabin", a mesh car's "windshield"), but not the frames and trims around it.
-local function isGlass(part: BasePart): boolean
-	if part.Material == Enum.Material.Glass or (part.Transparency > 0.05 and part.Transparency < 0.95) then
-		return true
-	end
-	local HO = FC.HeadOffset
-	local name = string.lower(part.Name)
-	for _, word in HO.NotGlassNames do
-		if string.find(name, word, 1, true) then
-			return false
-		end
-	end
-	for _, word in HO.GlassNames do
-		if string.find(name, word, 1, true) then
-			return true
-		end
-	end
-	return false
-end
-
--- Every visible part's box in the chassis frame, and the body's bounds. Invisible parts (the
--- chassis, CarRig's colliders, seats, the hidden characters) don't count.
-local function measure(descendants: { Instance }, root: BasePart)
-	local rootCF = root.CFrame
-	local boxes = {}
-	local lo, hi = nil, nil
-	local biggest, paint = 0, nil
-	for _, part in descendants do
-		if part:IsA("BasePart") and part ~= root and part.Transparency < 1 and not part:IsA("Seat") and not part:IsA("VehicleSeat") then
-			local rel = rootCF:ToObjectSpace(part.CFrame)
-			local h = part.Size * 0.5
-			local r, u, b = rel.RightVector, rel.UpVector, rel.LookVector
-			local extent = Vector3.new(
-				math.abs(r.X) * h.X + math.abs(u.X) * h.Y + math.abs(b.X) * h.Z,
-				math.abs(r.Y) * h.X + math.abs(u.Y) * h.Y + math.abs(b.Y) * h.Z,
-				math.abs(r.Z) * h.X + math.abs(u.Z) * h.Y + math.abs(b.Z) * h.Z
-			)
-			local centre = rel.Position
-			local boxLo, boxHi = centre - extent, centre + extent
-			-- rel and size: the part's own oriented box, to tell when the eyes are inside a shell.
-			table.insert(boxes, { part = part, lo = boxLo, hi = boxHi, centre = centre, rel = rel, size = part.Size, glass = isGlass(part) })
-			lo = if lo then vmin(lo, boxLo) else boxLo
-			hi = if hi then vmax(hi, boxHi) else boxHi
-			-- The car's paint: the colour of its biggest part (the body shell), for the dash trim.
-			local volume = part.Size.X * part.Size.Y * part.Size.Z
-			if volume > biggest then
-				biggest, paint = volume, part.Color
-			end
-		end
-	end
-	if not lo or not hi then
-		-- Nothing visible yet (the body is still arriving): the chassis box, a typical car's height.
-		local size = root.Size
-		lo = Vector3.new(-size.X / 2, -size.Y / 2, -size.Z / 2)
-		hi = Vector3.new(size.X / 2, lo.Y + 2.8, size.Z / 2)
-	end
-	local size = hi - lo
-	-- The windscreen: the frontmost glass that spans a good part of the width (side windows of
-	-- part-built cars are full-width boxes too, but they start further back).
-	local screen = nil
-	for _, box in boxes do
-		if box.glass and box.hi.X - box.lo.X >= size.X * FC.HeadOffset.ScreenMinWidth and (not screen or box.lo.Z < screen.lo.Z) then
-			screen = box
-		end
-	end
-	-- front (where the hood ends) and hood (the hood line) are filled in by computeEyes.
-	return { boxes = boxes, lo = lo, hi = hi, size = size, count = #descendants, paint = paint, screen = screen, front = 0, hood = -math.huge }
-end
-
--- Eye height above the chassis centre at (x, z), and the hood line it was kept above. Partway up
--- the windscreen (or a fraction of the body's height without one), HeadRoom under the roof right
--- above the head, but never under the hood line: a glass cabin that starts at the beltline isn't a
--- roof, and the eyes of a low car must still see over its own bonnet.
-local function eyeHeight(geo, x: number, z: number): (number, number)
-	local HO = FC.HeadOffset
-	local lo, height, screen = geo.lo, geo.size.Y, geo.screen
-	local roofFrom = if screen then screen.lo.Y + HO.RoofAboveScreen else lo.Y + height * HO.CeilingFrom
-	local roof = math.huge
-	for _, box in geo.boxes do
-		local bottom = box.lo.Y
-		if box ~= screen and bottom > roofFrom and bottom < roof and x >= box.lo.X and x <= box.hi.X and z >= box.lo.Z and z <= box.hi.Z then
-			-- Without a windscreen to measure from, only a thin opaque panel counts as a roof.
-			if screen or (not box.glass and box.hi.Y - bottom <= height * HO.RoofMaxThickness) then
-				roof = bottom
-			end
-		end
-	end
-	local y = if screen then screen.lo.Y + (screen.hi.Y - screen.lo.Y) * HO.ScreenEyeFraction else lo.Y + height * HO.Up
-	if roof < math.huge then
-		y = math.min(y, roof - HO.HeadRoom)
-	end
-	-- The hood line: the highest top of the wide, opaque parts ahead of the windscreen.
-	local hood = -math.huge
-	for _, box in geo.boxes do
-		local top = box.hi.Y
-		if not box.glass and box.centre.Z < geo.front and box.hi.X - box.lo.X >= geo.size.X * HO.HoodMinWidth and top < y + HO.HoodSearchAbove and top > hood then
-			hood = top
-		end
-	end
-	if screen then
-		y = math.max(y, screen.lo.Y + HO.MinAboveScreen)
-	end
-	if hood > -math.huge then
-		y = math.max(y, hood + HO.MinAboveHood)
-	end
-	if roof < math.huge then
-		y = math.min(y, roof - HO.MinHeadRoom)
-	end
-	return math.max(y, lo.Y + HO.MinUp), hood
-end
 
 local function computeEyes()
 	local geo = cur.geo
-	local lo, size, screen = geo.lo, geo.size, geo.screen
-	local cx, cz = lo.X + size.X / 2, lo.Z + size.Z / 2
-	local HO = FC.HeadOffset
-	-- The driver sits behind the windscreen (so in the cab, whatever is behind it), else near the middle.
-	local dx = cx + size.X * HO.Side
-	local dz = if screen then math.min(screen.hi.Z + HO.BehindScreen, screen.lo.Z + HO.MaxFromScreenFront) else cz + size.Z * HO.Back
-	geo.front = if screen then screen.lo.Z else dz - HO.NoScreenFront
-	local dy, hood = eyeHeight(geo, dx, dz)
-	geo.hood = hood
-	cur.driverEye = Vector3.new(dx, dy, dz)
+	cur.driverEye = CarCabin.driverEye(geo)
 	if cur.passenger then
-		local x, z
-		if cur.seat then
-			local rel = cur.root.CFrame:PointToObjectSpace(cur.seat.Position)
-			x, z = rel.X, rel.Z
-		else
-			x, z = cx + size.X * FC.PassengerOffset.Side, cz + size.Z * FC.PassengerOffset.Back
-		end
-		cur.eye = Vector3.new(x, (eyeHeight(geo, x, z)), z)
+		cur.eye = (CarCabin.passengerEye(geo, cur.root, cur.seat))
 	else
 		cur.eye = cur.driverEye
 	end
@@ -418,6 +267,7 @@ local function destroyCockpit()
 		cockpit.folder:Destroy()
 		cockpit = nil
 	end
+	wheelFrame = nil
 end
 
 -- `frame`: the driver's eyes, oriented with the (damped) car. `speed` in studs/s.
@@ -441,6 +291,7 @@ local function placeCockpit(frame: CFrame, speed: number, fade: number)
 	parts.Speedo.Color = K.SpeedoSlow:Lerp(K.SpeedoFast, fraction)
 	-- The wheel: tilted back, turned by `steer` (left turns turn it anticlockwise, as you see it).
 	local wheel = frame * CFrame.new(0, -K.WheelDrop, -K.WheelDistance) * CFrame.Angles(-math.rad(K.WheelTilt), 0, 0) * CFrame.Angles(0, 0, steer)
+	wheelFrame = wheel
 	local n = cockpit.segments
 	for s = 1, n do
 		put(wheel * CFrame.Angles(0, 0, (s - 0.5) * 2 * math.pi / n) * CFrame.new(K.WheelRadius, 0, 0))
@@ -574,7 +425,7 @@ local function rescan(now: number)
 	local descendants = car:GetDescendants()
 	local seat = if cur.passenger then passengerSeat(car) else nil
 	if not cur.geo or #descendants ~= cur.geo.count or seat ~= cur.seat then
-		cur.geo = measure(descendants, root)
+		cur.geo = CarCabin.measure(descendants, root)
 		cur.seat = seat
 		computeEyes()
 		sizeCockpit()
@@ -754,6 +605,23 @@ end
 
 function FirstPerson.isActive(): boolean
 	return alpha > 0
+end
+
+-- True from the frame first person is asked for until it has fully let go (everything it hid put
+-- back). DriverAvatarController leaves the viewed car's glass alone while this holds, so the two
+-- never record each other's LocalTransparencyModifier as the original.
+function FirstPerson.isBusy(): boolean
+	return alpha > 0 or (FC.Enabled == true and not broken and next(reasons) ~= nil)
+end
+
+-- The cockpit steering wheel's centre (world CFrame: the rim lies in its XY plane, +Z toward the
+-- driver) and its radius, while the cockpit shows; nil otherwise. Placed at Camera + 2, so read it
+-- later in the frame. DriverAvatarController puts your own avatar's left hand on its rim.
+function FirstPerson.wheel(): (CFrame?, number)
+	if cockpit and wheelFrame then
+		return wheelFrame, FC.Cockpit.WheelRadius
+	end
+	return nil, FC.Cockpit.WheelRadius
 end
 
 -- The hand, from the camera as it will render (after every camera step this frame).
