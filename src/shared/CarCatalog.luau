@@ -304,7 +304,16 @@ if enabled then
 	end
 end
 
+-- What one of the host's original cars costs: Config.Collection.OriginalPrices wins over the host's
+-- own price, so the originals sit on the same curve as the dealership. Both the host script (which
+-- takes the cash) and the book (which shows the price) ask here.
+local function originalPrice(id: string, hostPrice: number?): number?
+	local price = Config.Collection.OriginalPrices[id]
+	return if type(price) == "number" then price else hostPrice
+end
+
 return {
+	originalPrice = originalPrice,
 	order = cars,
 	cratePool = cratePool,
 	byId = byId,

@@ -383,11 +383,50 @@ end
 -- Entering and leaving the lobby view
 --------------------------------------------------------------------------------------------------
 
+-- Panels the lobby's GARAGE button opens on top of it, never hidden: the paint shop builds its
+-- ScreenGui on first use and switches it on in the same frame, before a deferred hide would run.
+local KEEP_GUIS = { RoadRageCustomize = true }
+
 local function hideGui(child: Instance)
-	if child:IsA("ScreenGui") and child ~= gui and child.Enabled then
+	if child:IsA("ScreenGui") and child ~= gui and child.Enabled and not KEEP_GUIS[child.Name] then
 		hiddenGuis[child] = true
 		child.Enabled = false
 	end
+end
+
+-- Opens the collection book over the lobby (the GARAGE button). The host's HUD script makes the
+-- RoadRageOpenGarage event; the book's ScreenGui is RoadRageGarage.
+local garageWatch: RBXScriptConnection? = nil
+local function openGarage()
+	local playerGui = player:FindFirstChildOfClass("PlayerGui")
+	local open = player:FindFirstChild("RoadRageOpenGarage")
+	local layer = playerGui and playerGui:FindFirstChild("RoadRageGarage")
+	local book = layer and layer:FindFirstChild("CollectionBook")
+	if not open or not open:IsA("BindableEvent") or not layer or not layer:IsA("ScreenGui") or not book or not book:IsA("GuiObject") then
+		showNotice("The garage is still loading…")
+		return
+	end
+	layer.Enabled = true -- the lobby hid it on the way in; exitLobby turns it on again anyway
+	open:Fire()
+	if not book.Visible then
+		return
+	end
+	screen.Visible = false
+	if garageWatch then
+		garageWatch:Disconnect()
+	end
+	garageWatch = book:GetPropertyChangedSignal("Visible"):Connect(function()
+		if book.Visible then
+			return
+		end
+		if garageWatch then
+			garageWatch:Disconnect()
+			garageWatch = nil
+		end
+		if showing then
+			screen.Visible = true
+		end
+	end)
 end
 
 local function enterLobby()
@@ -896,6 +935,15 @@ local function build()
 	rideButton.Position = UDim2.new(0.5, 0, 1, -(bottom + S.main.Y + 8))
 	rideButton.Visible = false
 	rideButton.Parent = screen
+
+	-- GARAGE: the bay already shows your car, so this is where you pick one, open crates and
+	-- customize before driving. The book belongs to the host HUD, which the lobby hides, so its
+	-- layer is switched back on and the lobby steps aside until the book closes.
+	local garageButton = button("🚗 GARAGE", STEEL, UDim2.fromOffset(S.side.X, S.side.Y), openGarage)
+	garageButton.Name = "Garage"
+	garageButton.AnchorPoint = Vector2.new(1, 1)
+	garageButton.Position = UDim2.new(1, -m, 1, -bottom - (S.main.Y - S.side.Y) / 2)
+	garageButton.Parent = screen
 
 	-- Emotes
 	local emotes = UI.new("Frame", {

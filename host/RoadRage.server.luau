@@ -183,7 +183,7 @@ remote.OnServerEvent:Connect(function(p,action,a,b,c)
 			if not Garage.owns(p, a) then return end
 		end
 	elseif not ownsLegacy(p, s, a) then
-		if not spendCash(p, s, car.price) then send(p, "Not enough cash"); return end
+		if not spendCash(p, s, Catalog.originalPrice(a, car.price) or car.price) then send(p, "Not enough cash"); return end
 		unlockLegacy(p, s, a)
 	end
 	if s.selected ~= a and Garage.equip(p, a) then

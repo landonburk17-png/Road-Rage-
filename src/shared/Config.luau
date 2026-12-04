@@ -851,6 +851,17 @@ Config.Collection = {
 		Cash = { 300, 400, 500, 600, 800, 1000, 2000 }, -- day 1..7, then it repeats
 		Crates = { [3] = "Commuter", [7] = "RushHour" } :: { [number]: string }, -- a free crate on these days of the 7-day cycle
 	},
+	-- The five original Road_Rage_V2 cars, priced on the dealership's rarity curve. Their host prices
+	-- ($650 to $2,500) undercut the whole book: Menace has the top speed of our Legendaries (105) for
+	-- $1,200. These win over ReplicatedStorage.RoadRageConfig.Cars[id].price (CarCatalog.originalPrice).
+	-- A car missing here keeps its host price. Cars players already own stay theirs.
+	OriginalPrices = {
+		Starter = 0, -- Rust Bucket: everyone's first car
+		Mini = 4000, -- Toddler: Common money (speed 80)
+		Truck = 9000, -- Road Bully: Uncommon money (180 HP)
+		Tank = 20000, -- Tank: Rare money (350 HP, the toughest car in the game)
+		Sport = 45000, -- Menace: Epic money (speed 105, as fast as a Legendary)
+	} :: { [string]: number },
 	-- The dealership: every crate car can also be bought for cash. Playing pays about $4,000 an hour
 	-- alone ($6,000 next to other players, see Economy.DrivePayScale), so a Common is about an hour
 	-- in the jam and a Legendary about a day of play: much slower than crates, but you pick the car.

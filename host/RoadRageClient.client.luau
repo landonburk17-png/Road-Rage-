@@ -96,6 +96,8 @@ refresh=function()
 end
 button(panel,'Close','X',UDim2.fromOffset(32,30),UDim2.new(1,-42,0,10),steel,function() mode=nil;refresh() end)
 for i,name in ipairs({'GARAGE',unified and 'SHOP' or 'CHAOS','CASH','RESET'}) do button(dock,name,name,UDim2.fromOffset(82,36),UDim2.fromOffset(8+(i-1)*87,9),(name=='CHAOS' or name=='SHOP') and Color3.fromRGB(146,67,40) or steel,function() if name=='RESET' then remote:FireServer('reset') elseif name=='SHOP' then mode=nil;refresh();local open=p:FindFirstChild('RoadRageOpenShop');if open then open:Fire() else flash('Shop is still loading...') end else if mode==name or (name=='GARAGE' and mode=='CAR PREVIEW') then mode=nil else mode=name end;refresh() end end) end
+-- The party lobby hides this HUD, so its GARAGE button opens the book through this event.
+local openGarage=Instance.new('BindableEvent');openGarage.Name='RoadRageOpenGarage';openGarage.Event:Connect(function() mode='GARAGE';refresh() end);openGarage.Parent=p
 -- Server notices (streak, crates, challenges). The party lobby switches this HUD off, and the first
 -- ones arrive right at join, so they wait here and show when the HUD is back. The book repeats a
 -- notice over its own pages, because the toast is drawn underneath it.
@@ -168,6 +170,8 @@ if not unified then button(dock,'SHOP','SHOP',UDim2.fromOffset(tile,tile),UDim2.
 if UIS.TouchEnabled then button(dock,'CAM','CAM',UDim2.fromOffset(tile,tile),UDim2.new(),steel,function() cameraMode=3-cameraMode end) end
 local menu={{'GARAGE','🚗',steel},{'SHOP','💢',T.Purple,addon.Controls.Shop.Name},{'CHAOS','💥',T.Orange},{'CASH','💵',UI.darken(green,.4)},{'RESET','🔄',steel},{'CAM','📷',steel}}
 for order,item in ipairs(menu) do local b=dock:FindFirstChild(item[1]);if b then UI.dressTile(b,tile,item[2],item[1],item[4]);b.LayoutOrder=order;b.BackgroundColor3=item[3] end end
+-- Merged economy with no Robux cash packs set up yet: CASH would only say "Coming soon", so it goes.
+if unified and next(economy.CashPacks or {})==nil then local b=dock:FindFirstChild('CASH');if b then b:Destroy() end end
 -- Collapsible: a tab on the bar's edge slides it off the left of the screen and back. Computers start
 -- open and phones tucked away (UI.Hud.menu.startOpen); the choice holds until you leave the game,
 -- because this ScreenGui survives respawns.

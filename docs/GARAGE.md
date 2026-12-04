@@ -171,3 +171,7 @@ One record per player in DataStore `RoadRage_Garage_v1` (a separate store in Stu
 9. Look at an Epic or Legendary: underglow, sparkles, the gold and chrome finishes.
 10. Saving needs API access: Game Settings → Security → Enable Studio Access to API Services. Rejoin and check cars, crates, challenge progress and the streak are still there.
 11. Real Robux crates and game passes need a published place with real product and pass ids.
+
+## Original cars and the lobby (2026-12-04)
+- The five original Road_Rage_V2 cars sit on the dealership curve: `Config.Collection.OriginalPrices` wins over the host's `RoadRageConfig.Cars[id].price` (Rust Bucket free, Toddler $4,000, Road Bully $9,000, Tank $20,000, Menace $45,000). `CarCatalog.originalPrice` is asked by both the host's `buyCar` and the book. Players keep originals they already own.
+- The party lobby's 🚗 GARAGE button opens the book over your bay: the host HUD script makes `Players.LocalPlayer.RoadRageOpenGarage` (a BindableEvent), and `LobbyController` re-enables the `RoadRageGarage` ScreenGui and hides its own screen until the book closes.
