@@ -15,13 +15,37 @@ off through their window. Press V (or a HUD button on touch) and back out the sa
 Suggested files: `src/client/Controllers/FirstPersonController.luau`, `Config.FirstPerson`
 (key, field of view, head offset, look-around limits, blend time).
 
+**Built so far (2026-12-04, not yet run in Studio): first person with the phone.** Opening the phone
+glides the camera into your seat (`Config.FirstPerson.WithPhone`, `BlendIn` / `BlendOut`) and closing
+it glides back out, Landon's "use the phone in first person while driving, like GTA". It's a view
+only: no handling, speed or input change. `FirstPersonController` (bound at `Camera + 2`) blends from
+the host camera's CFrame / FOV / Focus to an eye point measured from each car's own visible parts
+(left of centre, behind the windscreen so always in the cab, under the roof and above the hood line;
+`Config.FirstPerson.HeadOffset`), with a small lean, head bob and look into bends from the car's
+yaw rate. The host's own FOV is put back at `Camera - 1` so its smoothing never starts from ours.
+Your car's roof, pillars, windscreen and rear and your character are hidden locally
+(`LocalTransparencyModifier`, put back on the way out); everything ahead of the windscreen stays, and
+so does a one-piece mesh shell the eyes sit inside. A client-only cockpit under the camera (dash
+with a strip of the car's paint, a steering wheel turned by the car's yaw rate, a speedometer glow, a
+decorative rear-view mirror that shows nothing) and a 3D forearm and hand under the 2D phone
+(`PhoneController.frameRect()` says where the phone is, placed at `Camera + 4`, after the shakes, so
+it stays under the phone on screen) complete the shot. Opening the party lobby closes the phone. Passengers look from the
+Seat RideService welded in. Inactive in the party lobby and without a car.
+
+**The V toggle is still to build**, and it reuses the same controller: call
+`FirstPersonController.request("toggle", on)` from a V key / touch button / gamepad binding.
+Reasons are a set (the phone holds `"phone"`), so first person shows while either holds it and
+closing the phone doesn't drop a player out of a view they toggled on. Look-around (mouse drag /
+right stick) would go in the controller's head rotation (`lookYaw`), limited by new `Config.FirstPerson`
+numbers.
+
 How the cameras work today, so you don't fight them:
 
 - The host script `StarterPlayerScripts.RoadRageClient` owns the chase camera. It binds
   `RageChaseCamera` at `Enum.RenderPriority.Camera.Value + 1`, sets `CameraType = Scriptable` and
   writes `CFrame` / `FieldOfView` every frame. Its C key toggles near/far chase. Passengers: it
   follows the car of the player in their `RideIn` attribute.
-- `EffectsController` adds shake and FOV punches at `Camera + 2` and undoes them at `Camera - 1`.
+- `EffectsController` adds shake and FOV punches at `Camera + 3` (after first person) and undoes them at `Camera - 1`.
 - `LobbyController` takes the camera at `Camera + 2` while you're in the party lobby.
 - `AutoDriveController` doesn't touch the camera, so first person keeps working under Auto Drive.
 
@@ -46,8 +70,9 @@ Watch out for:
 
 ## 2. The in-car phone (GTA 5's phone-while-driving)
 
-**The rule that defines it: no driving penalty.** Holding the phone never changes handling, speed,
-input or the camera. The only cost is split attention, so a skilled player can steer through the
+**The rule that defines it: no driving penalty.** Holding the phone never changes handling, speed
+or input. (Since 2026-12-04 the camera does move: into first person while the phone is open, a view
+only. See section 1.) The only cost is split attention, so a skilled player can steer through the
 stop-and-go while filming the guy beside them. That's the skill, and that's the clip.
 
 **The clip (pillar 4):** you pull the phone up, frame the rival in the next lane mid-rage, snap it,
