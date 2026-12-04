@@ -319,8 +319,10 @@ local function findShortcuts()
 	local outs, ins = {}, {}
 	for _, road in RoadNetwork.getRoads() do
 		if road.kind == "ramp" then
-			local path = road.lanes[1].path
-			local link = road.lanes[1].links[1]
+			-- A multi-lane ramp hands over from one lane only (road.exitLane): measure with that one.
+			local feed = road.lanes[road.exitLane or 1]
+			local path = feed.path
+			local link = feed.links[1]
 			local district = road.district or "Downtown"
 			if link and link.lane.road == main then
 				-- Measured against the lane it merges into: the right lane for a right-hand on-ramp,

@@ -658,7 +658,10 @@ local function noseWalls(parent: Instance, cells, builts, ramp)
 					-- exit's start, downstream of an on-ramp's end, where the barrier is whole again.
 					local a = offsetPoint(endSample, side * (ramp.asphaltHalf + 1), 0)
 					-- (On a loop, 30 studs back from just past the seam is near the end of the list.)
-					local frame = frameAt(highway.samples, nearest.s + (if atStart then -30 else 30), if highway.loop then highway.length else nil)
+					-- A wider ramp (Uptown's four-lane links) gets a longer wall at the same angle, so
+					-- it tapers into the loop instead of ending square across the shoulder.
+					local reach = 30 * math.max(1, ramp.asphaltHalf / (CITY.RampShoulder + LANE_WIDTH / 2))
+					local frame = frameAt(highway.samples, nearest.s + (if atStart then -reach else reach), if highway.loop then highway.length else nil)
 					local b = frame.Position + frame.RightVector * side * (highway.asphaltHalf + 1)
 					local flat = Vector3.new(b.X - a.X, 0, b.Z - a.Z)
 					-- Two ramps can meet end to end on one shoulder (Uptown On-ramp W ends where the
