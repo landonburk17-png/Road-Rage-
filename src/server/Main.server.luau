@@ -38,6 +38,7 @@ local ORDER = {
 	"PhoneService",
 	"TextsService", -- the phone's private chats on TextChatService (needs PhoneService: registerAction, shutsOut)
 	"CustomizeService", -- paint, rims, underglow, horn, tuning per car (dresses cars through GarageService)
+	"PassService", -- game passes (VIP, Pro Paint) and the Starter Pack (Config.Passes)
 }
 
 local services = {}

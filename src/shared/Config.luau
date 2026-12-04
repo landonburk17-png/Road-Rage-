@@ -848,6 +848,25 @@ Config.Economy = {
 	MaxStoredReceipts = 50, -- newest cash-pack purchase ids kept in the profile for idempotency
 }
 
+Config.Passes = {
+	-- 🎫 Game passes and the Starter Pack (PassService; design: docs/MONETIZATION.md). An id of 0 means
+	-- not created yet: that pass is simply not offered and changes nothing. Create each one in
+	-- Creator Hub (Monetization > Passes / Developer Products) and paste its id here.
+	-- The Showroom exclusive cars are passes too, but their ids live on their CarCatalog rows (passId).
+	VIP = {
+		id = 0,
+		BoltsMultiplier = 2, -- 🔩 Bolts earned by playing (jam pay, driving, chorus, buddies, carpool); never refunds
+		DailyCrate = "Commuter", -- one free crate per UTC day (an earned tier, never a paid one)
+		PlateColor = Color3.fromRGB(255, 205, 70), -- the collection plate over a VIP's car turns gold
+	},
+	-- Pro Paint: the Customize options marked `pass = "ProPaint"` (chrome and gold finishes, rainbow
+	-- underglow) need this pass to BUY. With id 0 they are ordinary options.
+	ProPaint = { id = 0 },
+	-- Starter Pack: a one-time Developer Product. Cash and Bolts only (nothing random, so it is not a
+	-- paid random item). Shown on the CRATES page until the account has bought it.
+	StarterPack = { productId = 0, Cash = 2500, Bolts = 5000 },
+}
+
 Config.Collection = {
 	-- Car collecting (docs/GARAGE.md). Cars come out of crates, or are bought outright at the
 	-- dealership for cash, which takes much longer. Daily and weekly challenges, the daily streak and
@@ -1703,8 +1722,8 @@ Config.Customize = {
 			{ id = "matte", label = "Matte", price = 1500, finish = "Matte" },
 			{ id = "metallic", label = "Metallic", price = 2500, finish = "Metallic" },
 			{ id = "pearl", label = "Pearl", price = 4000, finish = "Pearl" },
-			{ id = "chrome", label = "Mirror Chrome", price = 9000, finish = "Chrome" },
-			{ id = "gold", label = "Solid Gold", price = 14000, finish = "Gold" },
+			{ id = "chrome", label = "Mirror Chrome", price = 9000, finish = "Chrome", pass = "ProPaint" },
+			{ id = "gold", label = "Solid Gold", price = 14000, finish = "Gold", pass = "ProPaint" },
 		} },
 		{ id = "accent", label = "Stripes", icon = "🏁", kind = "accent", options = {
 			{ id = "white", label = "White", price = 700, color = Color3.fromRGB(244, 241, 230) },
@@ -1748,7 +1767,7 @@ Config.Customize = {
 			{ id = "pink", label = "Pink", price = 4000, color = Color3.fromRGB(255, 70, 200) },
 			{ id = "white", label = "White", price = 4000, color = Color3.fromRGB(235, 245, 255) },
 			{ id = "orange", label = "Orange", price = 4000, color = Color3.fromRGB(255, 140, 30) },
-			{ id = "rainbow", label = "Rainbow", price = 9000, color = Color3.fromRGB(255, 60, 60), rainbow = true },
+			{ id = "rainbow", label = "Rainbow", price = 9000, color = Color3.fromRGB(255, 60, 60), rainbow = true, pass = "ProPaint" },
 		} },
 		{ id = "horn", label = "Horn", icon = "📯", kind = "horn", options = {
 			-- What the honk bubble over the car says (everyone sees it, sound on or off), and the

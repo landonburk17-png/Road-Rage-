@@ -677,7 +677,7 @@ end
 -- Robux cash packs (merged economy). The purchase id is saved inside the player's profile
 -- together with the new balance, and we only say PurchaseGranted once that save succeeds,
 -- so a pack can never be granted twice or lost.
-local function grantCashPack(receiptInfo, amount: number)
+local function grantCashPack(receiptInfo, amount: number, bolts: number?, starter: boolean?)
 	local key = receiptInfo.PlayerId .. "_" .. receiptInfo.PurchaseId
 	if grantedThisSession[key] then
 		return Enum.ProductPurchaseDecision.PurchaseGranted
@@ -698,18 +698,37 @@ local function grantCashPack(receiptInfo, amount: number)
 	end
 	receiptsInFlight[key] = true
 	DataService.setSpendLock(player, true)
+	local profile = DataService.get(player)
+	local wasStarter = profile and profile.starterPack
 	DataService.addCash(player, amount)
+	if bolts and bolts > 0 then
+		DataService.addBolts(player, bolts)
+	end
+	if starter and profile then
+		profile.starterPack = true
+	end
 	DataService.addReceipt(player, purchaseId)
 	local saved = DataService.saveNow(player)
 	DataService.setSpendLock(player, false)
 	receiptsInFlight[key] = nil
 	if not saved then
 		DataService.addCash(player, -amount)
+		if bolts and bolts > 0 then
+			DataService.addBolts(player, -bolts)
+		end
+		if starter and profile then
+			profile.starterPack = wasStarter
+		end
 		DataService.removeReceipt(player, purchaseId)
 		return Enum.ProductPurchaseDecision.NotProcessedYet
 	end
 	grantedThisSession[key] = true
-	toast(player, string.format("💵 +$%d added to your wallet. Thanks!", amount))
+	if starter then
+		player:SetAttribute("StarterPackBought", true)
+		toast(player, string.format("🎁 Starter Pack: +$%d and +%d Bolts. Thanks!", amount, bolts or 0))
+	else
+		toast(player, string.format("💵 +$%d added to your wallet. Thanks!", amount))
+	end
 	return Enum.ProductPurchaseDecision.PurchaseGranted
 end
 
@@ -767,6 +786,11 @@ function SabotageService.processReceipt(receiptInfo)
 	-- that isn't one of its cash packs, and when the add-on owns ProcessReceipt this IS the handler.
 	if GarageService.crateProduct(receiptInfo.ProductId) then
 		return GarageService.processReceipt(receiptInfo)
+	end
+	-- The one-time Starter Pack (Config.Passes.StarterPack): cash + Bolts, nothing random.
+	local starter = Config.Passes and Config.Passes.StarterPack
+	if EC.Unified and starter and type(starter.productId) == "number" and starter.productId > 0 and receiptInfo.ProductId == starter.productId then
+		return grantCashPack(receiptInfo, math.floor(starter.Cash or 0), math.floor(starter.Bolts or 0), true)
 	end
 	local packAmount = if EC.Unified then EC.CashPacks[receiptInfo.ProductId] else nil
 	if typeof(packAmount) == "number" and packAmount > 0 then

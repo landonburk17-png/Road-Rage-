@@ -18,6 +18,7 @@
 	the road and in previews, and `dress(model, carId)` lets the book show your car as you built it. ]]
 local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
+local MarketplaceService = game:GetService("MarketplaceService")
 local RS = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
@@ -50,6 +51,15 @@ local started = false
 local BOLTS = Config.Economy.Bolts
 local function inBolts()
 	return state ~= nil and state.bolts == true
+end
+
+-- A Pro Paint option once that pass exists, for a player without it (the server checks too).
+local function needsPass(option): number?
+	local key = option and option.pass
+	local pass = type(key) == "string" and Config.Passes and Config.Passes[key]
+	if type(pass) ~= "table" or type(pass.id) ~= "number" or pass.id <= 0 then return nil end
+	if Players.LocalPlayer:GetAttribute("Pass_" .. key) == true then return nil end
+	return pass.id
 end
 
 local function money(amount)
@@ -252,6 +262,8 @@ local function build()
 		elseif slot.kind == "tune" and (CarMods.index(slotId, choice) or 1) > 1
 			and not ownsOption(slot.options[(CarMods.index(slotId, choice) or 1) - 1].id) then
 			action.Text, action.BackgroundColor3 = "BUY " .. string.upper(slot.options[CarMods.index(slotId, choice) - 1].label) .. " FIRST", C.PanelLight
+		elseif needsPass(option) then
+			action.Text, action.BackgroundColor3 = "GET THE PRO PAINT PASS", C.Robux
 		elseif not canBuy then
 			action.Text, action.BackgroundColor3 = "NOT AVAILABLE", C.PanelLight
 		elseif cash < option.price then
@@ -362,6 +374,11 @@ local function build()
 			return
 		end
 		local option = CarMods.option(slotId, choice)
+		local passId = needsPass(option)
+		if passId then
+			pcall(function() MarketplaceService:PromptGamePassPurchase(Players.LocalPlayer, passId) end)
+			return
+		end
 		if not option or not state or not state.canBuy or cash < option.price then return end
 		if option.price >= CFG.ConfirmOver and os.clock() >= confirmAt then
 			confirmAt = os.clock() + 3 -- big spends take a second tap

@@ -71,7 +71,19 @@ Road_Rage_V2 had its own cash, CHAOS menu and ProcessReceipt. Since 2026-12-04 (
 - Each player's `RoadRageV1` save is added to their add-on profile once (1:1, `LegacyCashRate`). It's only read, never written, so turning `Unified` off rolls back to pre-merge balances.
 - Robux cash packs move to `Config.Economy.CashPacks`. The purchase id is saved inside the profile with the new balance, and `PurchaseGranted` is returned only after that save succeeds. With the switch on, the host script stops installing its `ProcessReceipt` and the add-on owns it. With it off, the host handler forwards every non-cash-pack product to `SabotageService.processReceipt`.
 
-## Game passes to add next (not built yet)
+## Game passes (built 2026-12-04, `Config.Passes`, `PassService`)
+Each is off until its id is filled in from Creator Hub; an id of 0 is never offered.
+
+| Pass / product | What it gives | Fairness note |
+|---|---|---|
+| 👑 **VIP** (pass) | x2 🔩 Bolts earned by playing (`DataService.earnBolts`, never refunds), a free Commuter crate every UTC day (`GarageService.grantDaily`, once per day across servers), a gold 👑 plate | Speeds up the item currency only; the crate is a free tier, so not a paid random item |
+| 🎨 **Pro Paint** (pass) | Unlocks buying the Customize options marked `pass = "ProPaint"`: Mirror Chrome and Solid Gold finishes, Rainbow underglow (still priced in Bolts) | Cosmetic only |
+| 🏎️ **Showroom cars** (one pass each) | The four `passOnly` cars in `CarCatalog` (Phantom Lane, Overlord, Redline Zero, Umbra): fill each row's `passId` | Faster than crate cars (Landon's call); speed matters little in the jam |
+| 🎁 **Starter Pack** (developer product, offered once) | $2,500 cash + 5,000 Bolts, granted by the one ProcessReceipt (idempotent, saved before PurchaseGranted) | Nothing random in it |
+
+Offers show on the GARAGE's CRATES page (VIP, STARTER) and in the paint shop (Pro Paint options say GET THE PRO PAINT PASS).
+
+## More passes to consider (not built)
 
 | Pass | Why it sells | Fairness note |
 |---|---|---|

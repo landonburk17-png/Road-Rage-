@@ -119,7 +119,7 @@ local function tick(now: number)
 			local active = hasCar and now - e.lastActive <= PC.ActiveWindow
 			if active then
 				local amount = PC.Cash + (if e.hadNeighbour then PC.NeighbourBonus else 0)
-				DataService.addBolts(player, amount)
+				amount = DataService.earnBolts(player, amount) -- what was paid, after VIP's x2
 				-- The slow, free path to cars: a little real cash per active minute (two currencies).
 				local split = DataService.hasBolts(player)
 				local hard = PC.HardCash or 0
