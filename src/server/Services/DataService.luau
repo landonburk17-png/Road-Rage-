@@ -99,6 +99,35 @@ local function reconcile(saved)
 				end
 				profile.tokens = tokens
 			end
+		elseif key == "ownedCars" or key == "legacyReceipts" then
+			-- [string] = true sets. Without this every rejoin lost bought cars and re-ran the
+			-- RoadRageV1 migration (and its cash) because migratedV1 below fell back to false.
+			if type(value) == "table" then
+				local set = table.clone(default)
+				for id, flag in value do
+					if type(id) == "string" and flag == true then
+						set[id] = true
+					end
+				end
+				profile[key] = set
+			end
+		elseif key == "receipts" then
+			if type(value) == "table" then
+				local list = {}
+				for _, id in value do
+					if type(id) == "string" then
+						table.insert(list, id)
+					end
+				end
+				while #list > EC.MaxStoredReceipts do
+					table.remove(list, 1)
+				end
+				profile.receipts = list
+			end
+		elseif type(default) == "boolean" or type(default) == "string" then
+			if type(value) == type(default) then
+				profile[key] = value -- migratedV1, selectedCar
+			end
 		elseif isCount(value) and type(default) == "number" then
 			profile[key] = math.floor(value)
 		end
@@ -167,7 +196,9 @@ local function migrateLegacy(player: Player, profile)
 		if ok then
 			break
 		end
-		task.wait(attempt)
+		if attempt < 3 then
+			task.wait(attempt)
+		end
 	end
 	if not ok then
 		warn("[RoadRage] Couldn't read the old save for " .. player.Name .. " - will retry the merge next join.")
@@ -195,6 +226,9 @@ local function migrateLegacy(player: Player, profile)
 				end
 			end
 		end
+	elseif old == nil then
+		-- Never played the old game: the $500 it would have started them with.
+		profile.cash += EC.NewPlayerBonus
 	end
 	profile.migratedV1 = true
 end
@@ -209,7 +243,9 @@ local function load(player: Player)
 			if ok then
 				break
 			end
-			task.wait(attempt)
+			if attempt < 3 then
+				task.wait(attempt)
+			end
 		end
 	end
 	if not player.Parent then

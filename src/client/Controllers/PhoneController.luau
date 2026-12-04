@@ -23,8 +23,11 @@
 	  - Hidden in the party lobby. On computers it moves up above RideController's ride card while
 	    that's showing, so the two never overlap.
 
-	Network: PhoneEvent (server -> here -> Feed.handle) and PhoneAction intents (Feed). Nothing is
-	sent just for opening or closing the phone.
+	Network: PhoneEvent (server -> here -> Feed.handle) and PhoneAction intents (Feed). Opening and
+	closing sends PhoneAction "up" (true / false) so everyone's DriverAvatarController can put a
+	phone in your avatar's hand (PhoneService sets the Player attribute PhoneUp). It's re-sent when the
+	attribute disagrees (a dropped message, a respawn) and refreshed while open
+	(Config.DriverAvatar.UpResendSeconds / UpRefreshSeconds), never faster than UpPerSecond.
 ]]
 
 local GuiService = game:GetService("GuiService")
@@ -61,6 +64,8 @@ local unread = 0
 local bannerQueue = {}
 local bannerBusy = false
 local bannerToken = 0 -- bumped when the banners are cleared, so an old banner's timer doesn't start the next
+local upSent = false -- the phone state last sent as PhoneAction "up"
+local upSentAt = -math.huge
 
 --------------------------------------------------------------------------------------------------
 -- Small pieces
@@ -422,6 +427,25 @@ function Phone.frameRect(): Rect?
 	return Rect.new(position, position + size)
 end
 
+-- Tells the server the phone is up or down (for everyone's view of your avatar) when that changed,
+-- when the PhoneUp attribute still disagrees after a while, and now and then while it's open.
+local function sendUp()
+	local DA = Config.DriverAvatar
+	if not DA or not DA.Enabled then
+		return
+	end
+	local want = isOpen
+	local now = os.clock()
+	local shown = player:GetAttribute("PhoneUp") == true
+	local due = want ~= upSent
+		or (want ~= shown and now - upSentAt >= DA.UpResendSeconds)
+		or (want and now - upSentAt >= DA.UpRefreshSeconds)
+	if due and now - upSentAt >= 1 / math.max(DA.UpPerSecond, 0.1) then
+		upSent, upSentAt = want, now
+		Remotes.event("PhoneAction"):FireServer("up", want)
+	end
+end
+
 -- The camera goes into the driver's seat while the phone is open (a view only).
 local function firstPerson(on: boolean)
 	local view = controllers and controllers.FirstPersonController
@@ -438,6 +462,7 @@ function Phone.open(which: string?, gamepad: boolean?)
 	end
 	isOpen = true
 	firstPerson(true)
+	sendUp()
 	clearBanners()
 	refs.phone.Visible = true
 	UI.pop(refs.phone, 0.9)
@@ -456,6 +481,7 @@ end
 function Phone.close()
 	isOpen = false
 	firstPerson(false)
+	sendUp()
 	if refs.phone then
 		local selected = GuiService.SelectedObject
 		if selected and selected:IsDescendantOf(refs.phone) then
@@ -721,6 +747,7 @@ local function watch()
 			refs.popup.Position = offsetBy(basePanel, lift)
 		end
 
+		sendUp() -- catches up a change that came too soon after the last one, and heals a dropped one
 		if isOpen then
 			refs.clock.Text = clockText()
 			if refs.bigClock and app == "Home" then

@@ -173,7 +173,8 @@ local function build()
 	-- Positions come from UI.Hud, the one layout every HUD script shares.
 	local root = UI.canvas(gui)
 
-	-- Money pill (top left): the host's cash, our 💢 cash (until the economies merge), shields and
+	-- Money pill (top left): the host's $ cash (the one wallet since the merge), our 💢 cash (only
+	-- with Config.Economy.Unified off), shields and
 	-- revenge tokens, in one place.
 	local wallet = UI.glass({
 		Name = "Wallet",

@@ -1052,7 +1052,7 @@ function EVENTS.StandstillOver(data)
 	if data.chorus and #data.chorus > 0 then
 		hud().banner("📯 HONK CHORUS! The jam breaks loose", C.Good, 2.5)
 		if (data.cash or 0) > 0 then
-			hud().toast(string.format("📯 You were in the chorus: +💢%d", data.cash), C.Cash)
+			hud().toast(string.format("📯 You were in the chorus: +$%d", data.cash), C.Cash)
 		end
 		hud().feed("📯 Honk chorus: " .. table.concat(data.chorus, ", "), C.Warning)
 	else
@@ -1185,7 +1185,7 @@ function EVENTS.MatchEnded(data)
 end
 
 function EVENTS.Buddy(data)
-	hud().toast(string.format("🤝 Jam buddies with %s! +💢%d for sticking together", data.name, data.cash), C.Cash)
+	hud().toast(string.format("🤝 Jam buddies with %s! +$%d for sticking together", data.name, data.cash), C.Cash)
 end
 
 --------------------------------------------------------------------------------------------------
