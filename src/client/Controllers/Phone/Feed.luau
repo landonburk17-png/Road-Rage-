@@ -55,6 +55,7 @@ local Remotes = require(Shared:WaitForChild("Remotes"))
 local UI = require(script.Parent.Parent:WaitForChild("UI"))
 local Formats = require(script.Parent:WaitForChild("Formats"))
 local Composer = require(script.Parent:WaitForChild("Composer"))
+local SnapText = require(script.Parent:WaitForChild("SnapText"))
 local Comments = require(script.Parent:WaitForChild("Comments"))
 
 local Feed = {}
@@ -1010,8 +1011,9 @@ local function buildDraftCard(parent: Instance, width: number, popup: boolean): 
 			LayoutOrder = 2,
 			Parent = row,
 		})
-		pen.Activated:Connect(function()
-			if not draft or draft.sending then
+		local snap = SnapText.isSnap(draft)
+		local function openCaption(focus: boolean)
+			if not draft or draft.sending or not frame.Parent then
 				return
 			end
 			if not draftComposer or not draftComposer.box.Parent then
@@ -1026,15 +1028,33 @@ local function buildDraftCard(parent: Instance, width: number, popup: boolean): 
 					width = inner,
 					compact = compact,
 					max = TX.CaptionMax,
-					placeholder = "Add a caption (optional)",
+					placeholder = if snap then "Add text to your snap (optional)" else "Add a caption (optional)",
 					onSend = function(text: string)
 						sendDraft(text)
 					end,
 				})
+				if snap then
+					-- A snap's words go on the photo: show them there as they're typed (this phone only;
+					-- the post shows the server's filtered copy).
+					local box = draftComposer.box
+					box:GetPropertyChangedSignal("Text"):Connect(function()
+						SnapText.paint(holder, box.Text)
+					end)
+				end
 				refreshVisible()
 			end
-			draftComposer.focus()
+			if focus then
+				draftComposer.focus()
+			end
+		end
+		pen.Activated:Connect(function()
+			openCaption(true)
 		end)
+		if snap then
+			-- The 📷 Camera's own snap opens with its text box ready (never focused: a phone's
+			-- keyboard only comes up on a tap).
+			task.defer(openCaption, false)
+		end
 	end
 	local close = UI.button({
 		Name = "Dismiss",
@@ -1413,6 +1433,17 @@ end
 function Feed.show()
 	shown = true
 	showTab(tab)
+	buildDraftStill()
+end
+
+-- The Feed tab at the top, where the pinned draft is (a 📷 snap just came back as one).
+function Feed.showDraft()
+	if not refs.list then
+		return
+	end
+	shown = true
+	showTab("feed")
+	refs.list.CanvasPosition = Vector2.zero
 	buildDraftStill()
 end
 

@@ -665,6 +665,9 @@ local function build()
 	refs.feed = UI.new("Frame", { Name = "Feed", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Visible = false, Parent = area })
 	refs.texts = UI.new("Frame", { Name = "Texts", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Visible = false, Parent = area })
 	refs.soon = buildComingSoon(area)
+	-- 📷 The Camera app (Phone/Camera): snap the jam, then the draft opens on the Feed to add text.
+	refs.camera = UI.new("Frame", { Name = "Camera", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Visible = false, Parent = area })
+	Camera.build(refs.camera, areaWidth, p.size.Y - 2 * BEZEL - (STATUS_HEIGHT + 2 + HOME_BAR), { compact = COMPACT })
 
 	-- Home bar: back to the home screen.
 	local homeBar = UI.new("TextButton", {
@@ -813,6 +816,11 @@ function Phone.start(ctx)
 			Texts.handle(data)
 		elseif typeof(kind) == "string" then
 			Feed.handle(kind, data)
+			-- Your own 📷 snap came back as a draft: over to the Feed, where it waits for your text.
+			if kind == "draft" and type(data) == "table" and data.kind == "snap" and isOpen and app == "Camera" then
+				showScreen("Feed")
+				Feed.showDraft() -- the feed tab, even if the 🔔 tab was the last one open
+			end
 		end
 	end)
 	Remotes.event("PhoneAction"):FireServer("sync")

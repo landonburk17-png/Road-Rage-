@@ -38,6 +38,7 @@ local PhoneCatalog = require(Shared:WaitForChild("PhoneCatalog"))
 local Remotes = require(Shared:WaitForChild("Remotes"))
 local UI = require(script.Parent.Parent:WaitForChild("UI"))
 local Composer = require(script.Parent:WaitForChild("Composer"))
+local SnapText = require(script.Parent:WaitForChild("SnapText"))
 
 local Comments = {}
 
@@ -122,7 +123,12 @@ function Comments.paintCard(card, post)
 	clear(card.talk)
 
 	-- The author's own caption, in a box under their name, so it never reads as the game talking.
+	-- On a 📷 snap (their own picture) it goes on the photo instead (Phone/SnapText).
 	local said = typedCaption(post)
+	if SnapText.isSnap(post) then
+		SnapText.paint(card.holder, said and said.s)
+		said = nil
+	end
 	card.said.Visible = said ~= nil
 	if said then
 		local text = string.format("<font color=\"%s\"><b>✏️ %s</b></font>  %s", UI.hex(C.Accent), ctx.escape(said.n), ctx.escape(said.s))

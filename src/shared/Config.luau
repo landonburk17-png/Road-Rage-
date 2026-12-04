@@ -1195,6 +1195,49 @@ Config.Phone = {
 	},
 }
 
+-- 📷 The phone's Camera app (shared/PhoneSnap, client Phone/Camera, PhoneService "snap"). A snap is
+-- never a screenshot: the server writes down where the cars around you are and every phone rebuilds
+-- the picture from that (the HonkGram still). The snap becomes a draft with the caption box open;
+-- the words you add are the HonkGram typed caption (Config.Phone.Text: filtered, one a minute) and,
+-- on a snap, they're drawn over the photo. Distances are studs in your car's frame (-Z the nose,
+-- +X right); the stage scales sideways so a lane is 12 studs, like every HonkGram still.
+Config.PhoneCamera = {
+	Enabled = true,
+	SnapGap = 4, -- seconds between one player's snaps (on top of the PhoneAction RateLimiter)
+	DraftSeconds = 45, -- a snap waits this long for POST (the caption box makes it Text.ComposeSeconds)
+	MaxCars = 6, -- fully built cars in a snap (the nearest in frame); each is ~90 parts on every phone
+	MaxFiller = 10, -- further cars in frame, drawn as cheap boxy traffic
+	MaxRise = 7, -- studs above or below your car: a car further up or down is on another road
+	RoadHalfWidth = 24, -- stage studs either side of the centreline a car may stand (the drawn road)
+	-- The drawn road runs from z RoadBehind (behind you) to RoadAhead (in front): cars past its ends
+	-- would float on grass, so they're left out (Phone/Scenery's ROAD_LENGTH / ROAD_Z).
+	RoadBehind = 135,
+	RoadAhead = -600,
+	StageLane = 12, -- stage studs between lane centres (Phone/Scenery's road)
+	-- The back camera: the driver's eye, and where each aim looks (degrees, + turns left).
+	Eye = Vector3.new(-1.1, 3.4, 0.4),
+	Aims = { ahead = 0, left = 80, right = -80, behind = 180 } :: { [string]: number },
+	AimOrder = { "ahead", "left", "right", "behind" },
+	Pitch = -4, -- degrees the back camera looks down
+	-- The selfie: held out of the driver's window in front of the car, looking back at it and the jam.
+	SelfieFrom = Vector3.new(-5.5, 4.6, -11),
+	SelfieTo = Vector3.new(0, 2.2, 1.5),
+	-- Zoom: the shot's field of view and how far it looks for cars.
+	Zooms = {
+		x1 = { label = "1x", fov = 60, range = 110 },
+		x2 = { label = "2x", fov = 32, range = 170 },
+		x4 = { label = "4x", fov = 16, range = 260 },
+	} :: { [string]: { label: string, fov: number, range: number } },
+	ZoomOrder = { "x1", "x2", "x4" },
+	Aspect = 1.8, -- widest picture a snap is drawn at (computers' cards); the in-frame test uses it
+	-- The live viewfinder (client only): rebuilt this often from what this phone sees, with at most
+	-- PreviewCars full cars (the posted snap uses MaxCars, measured on the server).
+	PreviewSeconds = 0.8,
+	PreviewCars = 4,
+	-- The words on a snap: drawn over the photo in a band this far down it (0 top, 1 bottom).
+	TextBandY = 0.42,
+}
+
 -- First person (FirstPersonController, brief: docs/PHONE_AND_FIRST_PERSON.md section 1). A view and
 -- nothing else: handling, speed and input never change. The phone asks for it while it's open, like
 -- GTA's phone-while-driving. Distances are studs in the car's frame (-Z is the nose, +X the right).

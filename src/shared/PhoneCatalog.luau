@@ -53,6 +53,7 @@
 local Config = require(script.Parent:WaitForChild("Config"))
 local DriverPersonalities = require(script.Parent:WaitForChild("DriverPersonalities"))
 local SabotageCatalog = require(script.Parent:WaitForChild("SabotageCatalog"))
+local PhoneSnap = require(script.Parent:WaitForChild("PhoneSnap")) -- the 📷 Camera's snaps
 
 local rgb = Color3.fromRGB
 
@@ -139,12 +140,12 @@ export type Look = { f: string, s: string, t: string, c: string, w: string }
 local PhoneCatalog = {}
 
 --------------------------------------------------------------------------------------------------
--- Apps (home screen order). Only the Feed is built (step 1 of the brief); the rest say "coming soon".
+-- Apps (home screen order). The Feed and the Camera are built; the rest say "coming soon".
 --------------------------------------------------------------------------------------------------
 
 PhoneCatalog.Apps = {
 	{ id = "Feed", name = "HonkGram", emoji = "📰", color = rgb(255, 92, 120), ready = true, blurb = "What the jam is posting" },
-	{ id = "Camera", name = "Camera", emoji = "📷", color = rgb(58, 70, 92), ready = false, blurb = "Snap the jam, flip to selfie" },
+	{ id = "Camera", name = "Camera", emoji = "📷", color = rgb(58, 70, 92), ready = true, blurb = "Snap the jam, flip to selfie" },
 	{ id = "Map", name = "Map", emoji = "🗺️", color = rgb(56, 170, 110), ready = false, blurb = "Where you are, who's near, open exits" },
 	{ id = "Radio", name = "Radio", emoji = "📻", color = rgb(142, 86, 255), ready = false, blurb = "Something to crawl along to" },
 	{ id = "Garage", name = "Garage", emoji = "🏆", color = rgb(255, 176, 46), ready = false, blurb = "Your collection at a glance" },
@@ -1251,6 +1252,15 @@ PhoneCatalog.Looks = {
 	},
 } :: { [string]: { f: { Weighted }, t: { Weighted } } }
 
+-- 📷 Camera snaps (shared/PhoneSnap): the moment, its look, its zoom shots and a fallback stage. A
+-- snap's real stage is built from the post itself (stageFor below).
+Moments.snap = PhoneSnap.Moment :: any
+PhoneCatalog.Looks.snap = PhoneSnap.Looks :: any
+PhoneCatalog.Stages.snap = PhoneSnap.FallbackStage :: any
+for id, shot in PhoneSnap.Shots do
+	PhoneCatalog.Shots[id] = shot :: any
+end
+
 -- NPC accounts' signature looks, on their own timer posts (kind "npc") only. Each list is ADDED to
 -- the base weights (Looks.npc.f / .t, the npcSolo stage's shots): an id already there gains the
 -- weight. thumb: an instant-camera (polaroid) picture gets a thumb over the lens.
@@ -1551,8 +1561,15 @@ local function stageForKind(kind: any): (string, Stage)
 	return "npcSolo", PhoneCatalog.Stages.npcSolo
 end
 
--- The stage a post is drawn on (the same lookup Phone/Stage has always used).
+-- The stage a post is drawn on (the same lookup Phone/Stage has always used). A snap carries its
+-- own: the cars where the server measured them (PhoneSnap.stageFor).
 function PhoneCatalog.stageFor(post: any): (string, Stage)
+	if type(post) == "table" and post.kind == PhoneSnap.KIND then
+		local stage = PhoneSnap.stageFor(post)
+		if stage then
+			return "snap", stage :: Stage
+		end
+	end
 	return stageForKind(type(post) == "table" and post.kind or nil)
 end
 
