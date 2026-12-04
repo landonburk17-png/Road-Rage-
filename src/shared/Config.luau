@@ -847,6 +847,17 @@ Config.Collection = {
 		Cash = { Common = 25, Uncommon = 50, Rare = 100, Epic = 250, Legendary = 600 }, -- once per car
 	},
 	PlateDistance = 70, -- studs from which the plate over a car can be read
+	-- The delivery: the full-screen moment a car becomes yours (client CarReveal). The light climbs one
+	-- rarity at a time and stops at the car's own. Presentation only: the server has already granted the car.
+	Reveal = {
+		Enabled = true, -- false = the small in-book reveal and the "NEW CAR" popup
+		IntroSeconds = 0.7, -- the silhouette on its turntable before the climb starts
+		StepSeconds = 0.55, -- per rarity step of the climb (a Legendary climbs five)
+		HoldSeconds = 0.6, -- extra beat on the last step, before the car is shown
+		DuplicateStepSeconds = 0.18, -- a duplicate's climb is quick
+		ButtonDelay = 0.9, -- DRIVE IT appears this long after the reveal, so a skip tap can't press it
+		ConfettiRank = 4, -- confetti from this rarity rank up (4 = Epic), and for a car that completes a set
+	},
 	-- Real (mesh) car models (CarModels.luau lists them, Services/CarModelLoader prepares them).
 	-- Enabled = false: every car uses its part-built body.
 	Models = {
@@ -1237,6 +1248,9 @@ Config.Sounds = {
 	Thunder = "", -- storms (WorldController)
 	Rain = "", -- a loop while it rains
 	Moo = "", -- the cow roadside event (it also says MOO! in a speech bubble)
+	RevealRise = "", -- the delivery: each step of the rarity climb (played a little higher each time)
+	RevealHit = "", -- the delivery: the car is shown
+	RevealBig = "", -- the delivery: an Epic or Legendary is shown
 	Bell = "", -- a cyclist's bell (it also shows a 🔔 speech bubble)
 }
 
