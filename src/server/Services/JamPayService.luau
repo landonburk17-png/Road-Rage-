@@ -28,6 +28,7 @@ local AutoDriveService = require(script.Parent:WaitForChild("AutoDriveService"))
 local DataService = require(script.Parent:WaitForChild("DataService"))
 local GarageService = require(script.Parent:WaitForChild("GarageService")) -- free playtime crates use our anti-AFK test
 local JamService = require(script.Parent:WaitForChild("JamService"))
+local RideService = require(script.Parent:WaitForChild("RideService")) -- passengers have no car of their own
 local TrafficService = require(script.Parent:WaitForChild("TrafficService"))
 local VehicleService = require(script.Parent:WaitForChild("VehicleService"))
 
@@ -156,6 +157,10 @@ function JamPayService.init()
 		GarageService.setActivityCheck(function(player)
 			-- A player the pay loop hasn't seen yet has only just joined: their first minutes count.
 			if players[player] == nil or JamPayService.isActive(player) then
+				return true
+			end
+			-- A passenger has no car of their own, so the car moving never marks them: ask the ride.
+			if RideService.isPassengerActive(player) then
 				return true
 			end
 			local lobby = lobbyActive[player]

@@ -519,9 +519,13 @@ local function newCratesPage(panel, top, request, showOdds)
 			nextLine.Text = ""
 		else
 			local today, cap = math.floor(num(nextCrate.today, 0)), math.floor(num(nextCrate.cap, 0))
-			local left = num(nextCrate.seconds, 0) - (num(state.seconds, 0) + (os.clock() - received))
+			-- Playtime only runs while you play: an idle player's countdown holds where it is.
+			local idle = state.idle == true
+			local left = num(nextCrate.seconds, 0) - (num(state.seconds, 0) + (if idle then 0 else os.clock() - received))
 			if cap > 0 and today >= cap then
 				nextLine.Text = "Daily free crates done. More from challenges."
+			elseif idle and left > 0 then
+				nextLine.Text = string.format("⏸ Next free crate in %s: paused while you're idle. Drive, honk or chat to resume", timeLabel(left))
 			elseif left > 0 then
 				nextLine.Text = string.format("📦 Next free crate in %s  (%d of %d today)", timeLabel(left), today, cap)
 			else
@@ -1097,7 +1101,7 @@ function GarageView.new(gui, legacy, request, onClose)
 		local long, short, progress
 		if car.minutes then
 			-- Only with the collection switched off: the six cars unlock by total playtime.
-			local seconds = if state then num(state.seconds, 0) + math.floor(os.clock() - received) else 0
+			local seconds = if state then num(state.seconds, 0) + (if state.idle == true then 0 else math.floor(os.clock() - received)) else 0
 			local goal = car.minutes * 60
 			long = string.format("Play for %d minutes in total  (%s / %s)", car.minutes, timeLabel(math.min(seconds, goal)), timeLabel(goal))
 			short = string.format("%d / %d min", math.min(car.minutes, math.floor(seconds / 60)), car.minutes)

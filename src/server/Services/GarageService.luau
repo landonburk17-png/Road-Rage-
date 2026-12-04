@@ -105,7 +105,7 @@ local function countPlaytime(player, s)
 	local now = os.clock()
 	local dt = math.clamp(now - (s.tickAt or now), 0, 5) -- a stalled loop never pays a lump
 	s.tickAt = now
-	if dt <= 0 then return end
+	if dt <= 0 then return false end
 	local active = true
 	if activityCheck then
 		local ok, result = pcall(activityCheck, player)
@@ -114,6 +114,13 @@ local function countPlaytime(player, s)
 	if active then
 		s.played += dt
 	end
+	-- Tell the book when playtime pauses or resumes, so its countdown stops or runs again.
+	local idle = not active
+	if idle ~= (s.idle == true) then
+		s.idle = idle
+		return true
+	end
+	return false
 end
 
 -- Lifetime counters: what was saved plus what this visit added.
@@ -643,7 +650,8 @@ function Garage.snapshot(player)
 	-- `owned` is what counts (earned cars and bought passes); `trial` lists pass cars on a free trial,
 	-- which can be driven but aren't part of the collection.
 	-- temporary: nothing is being saved (a failed load, or Studio's in-memory record).
-	local snapshot = { seconds = s.base + elapsed(s), owned = counted(s), temporary = not s.real }
+	-- idle: playtime is paused (the book stops its crate countdown instead of running it to 0:00).
+	local snapshot = { seconds = s.base + elapsed(s), owned = counted(s), temporary = not s.real, idle = s.idle == true }
 	-- A crate treats only saved cars as duplicates; a bought game-pass car is owned but not saved. The
 	-- odds sheet reads this list, so each player's odds match what the roll will do.
 	if next(s.pass) ~= nil then
@@ -1077,7 +1085,7 @@ function Garage.start()
 			day = today()
 			for player, s in sessions do
 				if s.ready and not s.leftAt then
-					countPlaytime(player, s)
+					if countPlaytime(player, s) then changed:Fire(player) end
 					local played = s.base + elapsed(s)
 					if s.recheck or newDay or (s.nextGoal and played >= s.nextGoal) then
 						if evaluate(player, s) then changed:Fire(player) end

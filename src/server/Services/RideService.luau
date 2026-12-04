@@ -816,6 +816,12 @@ function RideService.getState(player: Player)
 	}
 end
 
+-- True while this passenger rides and the server saw them play lately (honk, yell, react, ride
+-- intent) within Config.Ride.IdleSeconds. JamPayService uses it so riding counts as playtime.
+function RideService.isPassengerActive(player: Player): boolean
+	return rideOf[player] ~= nil and os.clock() - (lastActive[player] or 0) <= RC.IdleSeconds
+end
+
 -- The driver this player rides with, or nil (VehicleService.getRideDriver asks here).
 function RideService.getDriver(player: Player): Player?
 	return rideOf[player]

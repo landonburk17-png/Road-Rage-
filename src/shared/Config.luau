@@ -996,7 +996,8 @@ Config.Ride = {
 	-- Rewards: passengers don't get JamPay (they aren't in a car of their own), so they get a carpool
 	-- drip of the same size (Config.JamPay.Cash per minute) in the add-on wallet. Only while the car moves in the jam with its driver at
 	-- the wheel (not Auto Drive), and only for passengers the server saw playing lately (honks,
-	-- reactions, yelling). Playtime crates count session time, so riding counts there with no code.
+	-- reactions, yelling). Playtime crates count active time: a passenger counts as active on the same
+	-- test (RideService.isPassengerActive, asked by JamPayService's garage activity check).
 	PayEvery = 5,
 	PayPerTick = 2,
 	DriverBonusPerRider = 1,
