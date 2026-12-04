@@ -37,7 +37,8 @@
 	  RoadNetwork.project(position) -> { road, lane, s, distance } | nil
 	  RoadNetwork.featureAt(road, s) -> "bridge" | "tunnel" | "overpass" | "underpass" | "raised" | "city" | nil
 	A road is { name, kind, main, lanes = { lane }, length, loop?, features, signals = { { s, group } },
-	gateS?, district? }; district is a ramp's or street's city ("Downtown" by default), nil on a highway;
+	gateS?, district?, exitLane? }; district is a ramp's or street's city ("Downtown" by default), nil on a highway;
+	exitLane, on a multi-lane ramp, is the one lane that hands over at its end;
 	a lane is { road, index, name, path (LaneMath.Path), speedLimit, links, linkFrom }.
 	lane.links lists where a car at the end of the lane can go next: { lane, fromS, toS, turn, side,
 	corner?, waitS }. A car hands over from this lane at fromS to link.lane at toS. turn is 1 (right),
@@ -455,6 +456,29 @@ local function resolveLinks()
 				lane.links = { computeLink(lane, target.lanes[index]) }
 			elseif road.kind == "street" and not road.nextName then
 				lane.links = streetLinks(road, lane)
+			end
+		end
+		-- A multi-lane ramp funnelling into a road that starts where it ends (Uptown's four-lane
+		-- links run into a one-lane street or ramp): only the lane lined up with it (a straight-on
+		-- link, side 0) hands over. The others would be "merges" onto a lane that hasn't started yet,
+		-- so a car would jump to its start and slide sideways across kerbs and lights. They lead
+		-- nowhere instead, and road.exitLane tells TrafficService to move cars over to that lane
+		-- before the end.
+		if target and road.kind == "ramp" and #road.lanes > 1 then
+			local aligned = nil
+			for _, lane in road.lanes do
+				local link = lane.links[1]
+				if link and link.side == 0 and not link.corner then
+					aligned = aligned or lane.index
+				end
+			end
+			if aligned then
+				road.exitLane = aligned
+				for _, lane in road.lanes do
+					if lane.index ~= aligned then
+						lane.links = {}
+					end
+				end
 			end
 		end
 	end

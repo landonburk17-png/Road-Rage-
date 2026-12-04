@@ -853,6 +853,9 @@ end
 
 -- lap: simStep calls this after the car has advanced. car.leader was listed in the frame the car had
 -- before that, so in the step it crosses a loop's seam its s is one lap (`lap`) behind that frame.
+-- How far before the end of a multi-lane ramp cars start working over to its exit lane.
+local EXIT_LANE_REACH = 450
+
 local function considerLaneChange(car, occupancy, now: number, lap: number)
 	if car.escort or car.toLane or now < car.noLaneChangeUntil or now < car.crashedUntil or now < car.stallUntil or now < car.partedUntil or now < car.squeezeUntil then
 		return
@@ -875,11 +878,23 @@ local function considerLaneChange(car, occupancy, now: number, lap: number)
 	local currentAccel = accelBehind(car, leader, car.desired, sFrame)
 	local safeDecel = 4 + (1 - p.politeness) * 26 -- rude drivers accept making you slam the brakes
 	local keep = if p.keepLane then resolveKeepLane(p.keepLane, #lanes) else nil
+	-- A multi-lane ramp whose end only one lane can leave by (road.exitLane, see RoadNetwork):
+	-- over its last stretch every car must work over to that lane, and a car in it stays put.
+	local exitLane = car.lane.road.exitLane
+	local toward = 0
+	if exitLane and car.s > car.lane.path.length - EXIT_LANE_REACH then
+		if index == exitLane then
+			return
+		end
+		toward = if exitLane > index then 1 else -1
+		forced = true
+		keep = nil
+	end
 
 	local best, bestGain = nil, -math.huge
 	for _, offset in { -1, 1 } do
 		local target = lanes[index + offset]
-		if target then
+		if target and (toward == 0 or offset == toward) then
 			local ahead, behind = neighbours(occupancy[target], car.s, car)
 			local ok = true
 			local gain = 0

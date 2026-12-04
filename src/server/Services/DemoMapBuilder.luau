@@ -615,7 +615,25 @@ local function buildRamp(parent: Instance, cells, built): (number, number)
 		end
 	end
 	local side = if count[1] > count[-1] then 1 else -1
-	return math.clamp(lastJoined[side] + 14, 20, math.max(20, length - 45)), side
+	-- The gate goes past the end of the run of contact that starts at the ramp's start, wherever
+	-- that ends: a short ramp (Uptown Exit E, 300 studs) can still be beside the highway past 70% of
+	-- its length. Two clear samples in a row end the run, so one odd sample doesn't. The 70% window
+	-- above only picks the side (the far end may meet an intersection on either side).
+	local joined, seen, clear = 0, false, 0
+	for i, sample in samples do
+		if blocked[side][i] then
+			joined, seen, clear = sample.s, true, 0
+		elseif seen then
+			clear += 1
+			if clear >= 2 then
+				break
+			end
+		end
+	end
+	if not seen then
+		joined = lastJoined[side]
+	end
+	return math.clamp(joined + 14, 20, math.max(20, length - 45)), side
 end
 
 -- Where a ramp starts (an exit) or ends (an on-ramp) on the highway's shoulder, the highway's
@@ -1185,7 +1203,14 @@ function DemoMapBuilder.buildIfMissing(): boolean
 		local right = if reverse then -frame.RightVector else frame.RightVector
 		local laneOffset = if built.kind == "street" then LANE_WIDTH / 2 else 0
 		table.insert(list, { s = stopS, group = group })
-		stopLine(scenery, frame.Position + right * laneOffset, travel)
+		if built.kind == "ramp" and built.lanes > 1 then
+			-- A four-lane road (Uptown's links): a stop line across every lane.
+			for i = 1, built.lanes do
+				stopLine(scenery, frame.Position + right * (-built.lanesWidth / 2 + (i - 0.5) * LANE_WIDTH), travel)
+			end
+		else
+			stopLine(scenery, frame.Position + right * laneOffset, travel)
+		end
 		signalHead(signalsFolder, frame.Position, travel, right, built.asphaltHalf + (if built.kind == "street" then 3 else 2.5), group)
 	end
 	for _, a in streets do
