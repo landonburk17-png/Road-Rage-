@@ -1,9 +1,11 @@
 --[[
 	PhoneController: the in-car phone's shell (brief: docs/PHONE_AND_FIRST_PERSON.md, section 2).
 
-	The rule that defines it: no driving penalty. Opening the phone never changes handling, speed,
-	input or the camera. It binds no actions (only listens for its own key, like InputController) and
-	never touches the mouse or the camera. It takes the gamepad's UI selection only when it was opened
+	The rule that defines it: no driving penalty. Opening the phone never changes handling, speed or
+	input. It binds no actions (only listens for its own key, like InputController) and never touches
+	the mouse. The camera moves to first person while it's open (FirstPersonController.request("phone"),
+	Config.FirstPerson.WithPhone), GTA-style: a view only, with a 3D hand under this 2D phone
+	(Phone.frameRect tells it where), and no handling change. It takes the gamepad's UI selection only when it was opened
 	with the gamepad's button, and gives it back when it closes. It sits in a corner
 	(UI.Hud.phone: bottom left on computers, over the menu column on phones) and never covers the road
 	ahead. The only cost is split attention, which is the skill.
@@ -403,6 +405,31 @@ function Phone.isOpen(): boolean
 	return isOpen
 end
 
+-- The open phone's rect in viewport pixels (what Camera:ViewportPointToRay takes), or nil while it's
+-- closed or hidden. FirstPersonController puts the hand holding it just under its bottom edge.
+function Phone.frameRect(): Rect?
+	local phone = refs.phone
+	if not isOpen or not phone or not phone.Visible or not refs.gui or not refs.gui.Enabled then
+		return nil
+	end
+	local position, size = phone.AbsolutePosition, phone.AbsoluteSize
+	if size.X <= 0 or size.Y <= 0 then
+		return nil
+	end
+	if not refs.gui.IgnoreGuiInset then
+		position += (GuiService:GetGuiInset()) -- the top-left inset only: AbsolutePosition starts under it
+	end
+	return Rect.new(position, position + size)
+end
+
+-- The camera goes into the driver's seat while the phone is open (a view only).
+local function firstPerson(on: boolean)
+	local view = controllers and controllers.FirstPersonController
+	if Config.FirstPerson and Config.FirstPerson.WithPhone and view and view.request then
+		view.request("phone", on)
+	end
+end
+
 -- `gamepad`: opened with the gamepad's button, so the gamepad gets the phone's UI selection (its
 -- buttons are otherwise out of reach). Nothing else here ever takes the selection.
 function Phone.open(which: string?, gamepad: boolean?)
@@ -410,6 +437,7 @@ function Phone.open(which: string?, gamepad: boolean?)
 		return
 	end
 	isOpen = true
+	firstPerson(true)
 	clearBanners()
 	refs.phone.Visible = true
 	UI.pop(refs.phone, 0.9)
@@ -427,6 +455,7 @@ end
 
 function Phone.close()
 	isOpen = false
+	firstPerson(false)
 	if refs.phone then
 		local selected = GuiService.SelectedObject
 		if selected and selected:IsDescendantOf(refs.phone) then
@@ -662,11 +691,15 @@ local function watch()
 		local lobby = controllers.LobbyController
 		local inLobby = (state and state.lobby and state.lobby.inLobby == true)
 			or (lobby ~= nil and lobby.isShowing ~= nil and lobby.isShowing() == true)
+		-- Close it on the way into the lobby whatever the gui's Enabled says: LobbyController hides
+		-- every ScreenGui (this one too) the moment it shows, so the toggle below never sees the change,
+		-- and a phone left open would bring first person back the moment the player drives off.
+		if inLobby and isOpen then
+			Phone.close()
+		end
 		if refs.gui.Enabled == inLobby then
 			refs.gui.Enabled = not inLobby
-			if inLobby then
-				Phone.close()
-			else
+			if not inLobby then
 				refreshPopup()
 			end
 		end

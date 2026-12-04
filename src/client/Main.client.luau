@@ -22,6 +22,7 @@ local ORDER = {
 	"AutoDriveController",
 	"LobbyController",
 	"PhoneController",
+	"FirstPersonController",
 }
 
 local loaded = {}

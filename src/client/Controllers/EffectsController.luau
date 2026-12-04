@@ -425,8 +425,9 @@ function EffectsController.start(ctx)
 			appliedCameraOffset = CFrame.identity
 		end
 	end)
-	-- Camera + 2 runs after games that bind their own camera at Camera + 1 (Road_Rage_V2's chase cam).
-	RunService:BindToRenderStep("RoadRageCameraFx", Enum.RenderPriority.Camera.Value + 2, function()
+	-- Camera + 3 runs after games that bind their own camera at Camera + 1 (Road_Rage_V2's chase cam)
+	-- and after FirstPersonController and the lobby camera (Camera + 2), so shakes land on top of them.
+	RunService:BindToRenderStep("RoadRageCameraFx", Enum.RenderPriority.Camera.Value + 3, function()
 		local camera = workspace.CurrentCamera
 		if not camera then
 			return

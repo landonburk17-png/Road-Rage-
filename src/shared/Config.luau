@@ -1063,6 +1063,122 @@ Config.Phone = {
 	CompactCaptionSize = 11, -- text size of the caption on the shade
 }
 
+-- First person (FirstPersonController, brief: docs/PHONE_AND_FIRST_PERSON.md section 1). A view and
+-- nothing else: handling, speed and input never change. The phone asks for it while it's open, like
+-- GTA's phone-while-driving. Distances are studs in the car's frame (-Z is the nose, +X the right).
+Config.FirstPerson = {
+	Enabled = true,
+	WithPhone = true, -- opening the phone moves the camera into the seat (closing it glides back out)
+	BlendIn = 0.35, -- seconds from the chase camera into the seat
+	BlendOut = 0.3, -- seconds back out
+	FieldOfView = 78, -- degrees (vertical), a little wider than the chase camera's 69-77
+	FovPerSpeed = 0.04, -- extra degrees per stud/s of speed...
+	MaxSpeedFov = 4, -- ...up to this many
+
+	-- Where the driver's eyes are, worked out from each car's own parts (part-built and mesh bodies).
+	-- The cab is found from its windscreen (the frontmost wide glass), so a long rear body (Tow, Mixer,
+	-- IceCream) never puts the driver behind the cab: the eyes sit behind the windscreen, partway up
+	-- the glass, HeadRoom under the roof above them and never below the hood line. Without any glass
+	-- (an open buggy, a mesh car whose glass isn't named) they fall back to fractions of the body's box.
+	HeadOffset = {
+		Side = -0.2, -- fraction of the width (negative = left: the driver's side)
+		-- Glass is a part made of Glass, see-through, or named with one of these words (and none of
+		-- NotGlassNames: the frames and trims around the glass).
+		GlassNames = { "glass", "window", "screen", "shield", "canopy", "cabin", "sunroof" },
+		NotGlassNames = { "frame", "post", "rib", "spine", "tail", "line", "split", "lower", "trim", "pillar", "seal", "wiper" },
+		ScreenMinWidth = 0.3, -- fraction of the width a glass part needs to count as the windscreen
+		BehindScreen = 0.75, -- studs behind the windscreen's rear edge...
+		MaxFromScreenFront = 1.9, -- ...but never more than this behind its front (a whole glass cabin)
+		ScreenEyeFraction = 0.55, -- how far up the windscreen the eyes are
+		MinAboveScreen = 0.25, -- studs above the windscreen's base, at least
+		RoofAboveScreen = 0.3, -- a roof's bottom is at least this far above the windscreen's base
+		HoodMinWidth = 0.3, -- fraction of the width: narrower parts ahead (scoops, lamps, mirrors) aren't the hood
+		HoodSearchAbove = 0.5, -- studs above the eyes: higher parts ahead (a blower, a cab-over) aren't the hood
+		MinAboveHood = 0.15, -- studs the eyes stay above the hood line
+		HeadRoom = 0.4, -- studs kept between the eyes and the roof above them...
+		MinHeadRoom = 0.15, -- ...or at least this, when the hood line pushes them up
+		MinUp = 1.2, -- studs above the body's lowest point, whatever the roof says
+		-- With no windscreen:
+		Up = 0.75, -- fraction of the body's height above its lowest point
+		Back = 0.05, -- fraction of the length behind the centre
+		CeilingFrom = 0.6, -- only parts whose bottom is above this fraction of the height count as a roof...
+		RoofMaxThickness = 0.25, -- ...and only opaque ones at most this fraction of the height thick
+		NoScreenFront = 1, -- studs ahead of the eyes where the hood starts
+	},
+	-- Passengers (Config.Ride) look from the Seat RideService welded in; if it can't be found, from here.
+	PassengerOffset = { Side = 0.2, Back = 0.05 },
+
+	-- Head motion. Small on purpose: it's a phone call, not a roller coaster.
+	LookAhead = 30, -- studs: the head aims at the road this far ahead along the curve the car is on
+	MaxLookYaw = 14, -- degrees the head may turn into a bend
+	LookDown = 3, -- degrees the eyes sit below level, so the hood shows
+	TurnSmoothing = 6, -- 1/s: how fast the lean, look and wheel follow the car's turning
+	OrientationSmoothing = 22, -- 1/s: damps physics jitter in the car's rotation (higher = stiffer)
+	Lean = 0.12, -- head roll (radians) per rad/s of yaw rate, into the turn
+	MaxLean = 5, -- degrees
+	BobAmount = 0.03, -- studs of up-and-down at BobFullSpeed
+	SwayAmount = 0.02, -- studs of side-to-side at BobFullSpeed
+	BobFrequency = 1.6, -- bobs per second
+	BobFullSpeed = 50, -- studs/s
+
+	-- Your own car, hidden locally (LocalTransparencyModifier) where it would block the view: parts
+	-- from the windscreen back that reach above eye height minus this fraction of the body's height
+	-- (roof, pillars, windscreen, seats), and parts whose centre is more than HideBehind studs behind
+	-- the eyes. Everything ahead of the windscreen (hood, fenders, a blower) stays, and so does a
+	-- one-piece mesh shell the eyes sit inside (its faces are one-sided: from inside, its roof and
+	-- pillars don't draw but its hood does). Hiding fades in between these points of the blend, as
+	-- the camera passes the roof.
+	HideAboveFraction = 0.06,
+	HideBehind = 0.3,
+	HideFadeStart = 0.35,
+	HideFadeEnd = 0.8,
+	RescanSeconds = 0.5, -- how often the car is re-checked for added or removed parts
+
+	-- The cockpit only you see (built under the camera while first person shows). Positions are from
+	-- the driver's eyes, so passengers see the same dashboard from their seat.
+	Cockpit = {
+		DashColor = Color3.fromRGB(28, 31, 40),
+		DashDrop = 0.5, -- studs below the eyes (the top of the dash)
+		DashDistance = 1.5, -- studs ahead of the eyes (its centre)
+		DashDepth = 0.8,
+		DashThickness = 0.28,
+		DashWidth = 0.86, -- fraction of the body's width
+		TrimHeight = 0.05, -- a strip of the car's paint along the dash's edge
+		WheelColor = Color3.fromRGB(22, 24, 30),
+		WheelRadius = 0.3,
+		WheelThickness = 0.07,
+		WheelDrop = 0.62, -- studs below the eyes (its centre)
+		WheelDistance = 1.05,
+		WheelTilt = 25, -- degrees the top leans away from you
+		WheelSegments = 6, -- parts in the rim
+		Wheelbase = 0.6, -- fraction of the length: turns the car's yaw rate into a steering angle
+		SteeringRatio = 10, -- wheel turns per road-wheel turn
+		MaxWheelTurn = 140, -- degrees
+		MinSteerSpeed = 4, -- studs/s: below this the wheel reads the turn as if at this speed
+		SpeedoMax = 100, -- studs/s at the end of the needle's sweep (Rage Mode reaches about 91)
+		SpeedoSlow = Color3.fromRGB(56, 224, 138),
+		SpeedoFast = Color3.fromRGB(255, 70, 64),
+		MirrorAbove = 0.38, -- studs above the eyes, at the car's centreline
+		MirrorDistance = 1.15,
+		MirrorColor = Color3.fromRGB(20, 22, 28),
+		MirrorGlass = Color3.fromRGB(150, 172, 190),
+	},
+
+	-- The hand holding the phone: a 3D forearm and hand under the 2D phone, so its thumb and fingers
+	-- show at the phone's lower corners and the arm runs off the bottom of the screen.
+	Hand = {
+		Distance = 1.8, -- studs in front of the camera
+		Tilt = 18, -- degrees the hand leans back (the phone is held up toward the face)
+		Roll = 6, -- degrees
+		ForearmLength = 2.6,
+		RaiseDrop = 2.6, -- studs below the phone it starts from (off screen) and lowers to on close
+		BlendIn = 0.3, -- seconds to raise it
+		BlendOut = 0.2, -- seconds to lower it
+		SkinColor = Color3.fromRGB(204, 142, 105), -- when the character has no BodyColors
+		SleeveColor = Color3.fromRGB(52, 64, 92), -- when the character wears a Shirt (its colour isn't readable)
+	},
+}
+
 Config.Cyclists = {
 	-- NPC bicyclists in the jam (CyclistService). Smug lycra villains who ride the right-hand edge of
 	-- a lane, past your mirror, faster than the jam, ringing their bell at you. Swerve into one and
