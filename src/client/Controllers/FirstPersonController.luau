@@ -51,6 +51,11 @@
 	    turning, a speedometer glow, a rear-view mirror) and the forearm and hand holding the phone are
 	    parts under the camera, which nobody else can see. The rear-view mirror is decoration: it shows
 	    nothing, so first person never reveals anything the chase camera hides.
+	  - The phone itself can be in that hand (Landon 2026-12-04: "the phone is modeled in their hand
+	    with the current phone's UI"): Controllers/HeldPhone builds a 3D handset whose screen covers
+	    the 2D phone's rect exactly and moves the phone's own UI onto it (a SurfaceGui), falling back
+	    to the flat phone where a SurfaceGui can't do the job (Config.FirstPerson.PhoneModel). The
+	    hand is then laid out around the handset, nearer the camera and scaled to match (same picture).
 	  - The hand holding the phone is the one on the phone's side of the screen (Landon 2026-12-04:
 	    "move the phone to being operated out of the left hand"). The phone sits on the left on
 	    computers (bottom left) and phones (top left), so it's the left hand, its forearm running off
@@ -65,6 +70,7 @@ local RunService = game:GetService("RunService")
 local Shared = ReplicatedStorage:WaitForChild("RoadRage")
 local Config = require(Shared:WaitForChild("Config"))
 local CarCabin = require(script.Parent:WaitForChild("CarCabin"))
+local HeldPhone = require(script.Parent:WaitForChild("HeldPhone"))
 
 local FirstPerson = {}
 
@@ -108,6 +114,8 @@ local lastRect = nil -- the phone frame's last rect (the hand lowers from there 
 local lastSide = nil -- -1 / 1: the hand the phone was last held in (FirstPerson.phoneSide)
 local handRaise = nil -- set by this frame's step when the hand shows: placed later, from the final camera
 local restoreFov = nil -- the host's own FieldOfView, put back before the host's camera runs next frame
+local handMotion = { yaw = 0, up = 0 } -- the car's yaw rate and vertical speed, for the held phone's sway
+local heldWant = nil -- this frame: { holding, rect, settled } for HeldPhone.update
 
 local function ease(t: number): number
 	t = math.clamp(t, 0, 1)
@@ -359,7 +367,7 @@ local function buildHand(camera: Camera)
 		parts[name] = part
 		table.insert(list, part)
 	end
-	hand = { folder = folder, parts = parts, list = list, offsets = {}, cframes = table.create(#list, CFrame.identity), width = 0, side = 0 }
+	hand = { folder = folder, parts = parts, list = list, offsets = {}, cframes = table.create(#list, CFrame.identity), width = 0, side = 0, scale = 0 }
 	folder.Parent = camera
 end
 
@@ -371,11 +379,13 @@ local function destroyHand()
 end
 
 -- Sizes and offsets for a phone `w` studs wide at the hand's distance, held in the hand on `side`
--- (-1 left, 1 right), only when either changes. The frame: origin at the phone's bottom centre,
+-- (-1 left, 1 right), only when either changes. `scale`: the hand's distance over Hand.Distance
+-- (HeldPhone holds its handset nearer: the forearm shrinks with it, so the picture is the same; the
+-- rest already scales with `w`). The frame: origin at the phone's bottom centre,
 -- X right, Y up, +Z toward the camera. The palm is behind the phone facing you, so the thumb shows
 -- on the hand's own side (a left hand's thumb at the phone's left edge) and the fingers curl round
 -- the far edge; everything off the centre mirrors with `side`.
-local function layoutHand(w: number, side: number)
+local function layoutHand(w: number, side: number, scale: number)
 	local H = FC.Hand
 	local p, o = hand.parts, hand.offsets
 	p.Palm.Size = Vector3.new(w * 0.78, w * 0.62, w * 0.16)
@@ -388,7 +398,7 @@ local function layoutHand(w: number, side: number)
 	o[4] = CFrame.new(-side * w * 0.48, -w * 0.02, -w * 0.04) * CFrame.Angles(0, 0, math.rad(-18 * side))
 	-- The forearm leaves the wrist down, toward you and out to the hand's side of the screen (a
 	-- left hand's arm runs off the bottom-left).
-	local thick, length = w * 0.5, H.ForearmLength
+	local thick, length = w * 0.5, H.ForearmLength * scale
 	local wrist = Vector3.new(0, -w * 0.18, -w * 0.1)
 	local dir = Vector3.new(H.ForearmOut * side, -1, 0.45).Unit
 	p.Forearm.Size = Vector3.new(thick, thick, length)
@@ -403,24 +413,31 @@ local function layoutHand(w: number, side: number)
 			part.Color = if name == "Sleeve" then sleeve else skin
 		end
 	end
-	hand.width, hand.side = w, side
+	hand.width, hand.side, hand.scale = w, side, scale
 end
 
-local function placeHand(camera: Camera, rect: Rect, raise: number)
+local function placeHand(camera: Camera, rect: Rect, raise: number, dt: number)
 	local H = FC.Hand
 	local viewport = camera.ViewportSize
 	if viewport.Y <= 0 then
 		return
 	end
-	local w = rect.Width / viewport.Y * 2 * H.Distance * math.tan(math.rad(camera.FieldOfView) / 2)
 	local side = sideOf(rect, viewport)
-	if math.abs(w - hand.width) > hand.width * 0.02 or side ~= hand.side then
-		layoutHand(w, side)
+	-- The 3D handset, when HeldPhone has one: the hand goes round it (its frame, width and scale).
+	local frame, w, scale = HeldPhone.place(camera, rect, raise, side, handMotion.yaw, handMotion.up, dt)
+	if not frame then
+		w = rect.Width / viewport.Y * 2 * H.Distance * math.tan(math.rad(camera.FieldOfView) / 2)
+		scale = 1
 	end
-	local ray = camera:ViewportPointToRay(rect.Min.X + rect.Width / 2, rect.Max.Y, 0)
-	local anchor = ray.Origin + ray.Direction * H.Distance
-	local drop = (1 - raise) * H.RaiseDrop
-	local frame = CFrame.new(anchor) * camera.CFrame.Rotation * CFrame.new(0, -drop, 0) * CFrame.Angles(-math.rad(H.Tilt), 0, math.rad(H.Roll * side))
+	if math.abs(w - hand.width) > hand.width * 0.02 or side ~= hand.side or math.abs(scale - hand.scale) > hand.scale * 0.02 then
+		layoutHand(w, side, scale)
+	end
+	if not frame then
+		local ray = camera:ViewportPointToRay(rect.Min.X + rect.Width / 2, rect.Max.Y, 0)
+		local anchor = ray.Origin + ray.Direction * H.Distance
+		local drop = (1 - raise) * H.RaiseDrop
+		frame = CFrame.new(anchor) * camera.CFrame.Rotation * CFrame.new(0, -drop, 0) * CFrame.Angles(-math.rad(H.Tilt), 0, math.rad(H.Roll * side))
+	end
 	for index, offset in hand.offsets do
 		hand.cframes[index] = frame * offset
 	end
@@ -433,6 +450,7 @@ end
 
 -- Back to the plain chase camera: everything put back, everything built removed.
 local function teardown()
+	HeldPhone.release() -- the phone's UI back to its flat spot first
 	restoreHidden()
 	destroyCockpit()
 	destroyHand()
@@ -492,7 +510,7 @@ local function rescan(now: number)
 	setHidden(wanted)
 end
 
-local function step(dt: number)
+local function stepView(dt: number)
 	handRaise = nil
 	local want = FC.Enabled and not broken and next(reasons) ~= nil
 	if not want and alpha <= 0 then
@@ -549,6 +567,7 @@ local function step(dt: number)
 	local forward = velocity:Dot(rootCF.LookVector)
 	local speed = Vector3.new(velocity.X, 0, velocity.Z).Magnitude
 	local yawRate = root.AssemblyAngularVelocity:Dot(rootCF.UpVector) -- > 0 turning left
+	handMotion.yaw, handMotion.up = yawRate, velocity.Y
 	local K = FC.Cockpit
 	local signed = if forward >= 0 then math.max(forward, K.MinSteerSpeed) else math.min(forward, -K.MinSteerSpeed)
 	local curvature = yawRate / signed -- 1/studs, > 0 bending left
@@ -613,10 +632,20 @@ local function step(dt: number)
 		-- Placed in placeHandLate, after EffectsController's shakes and flips, so it stays with the
 		-- 2D phone on screen instead of moving with the world.
 		handRaise = ease(handAlpha) * e
+		heldWant = { holding = true, rect = rect, settled = alpha >= 1 }
 	elseif hand then
 		destroyHand()
 		lastRect = nil
 	end
+end
+
+-- The view, then the phone in the hand: told every frame whether the hand is up, so every way out
+-- of the view above (lobby, no car, the glide out, the phone closing) also puts its UI back flat.
+local function step(dt: number)
+	heldWant = nil
+	stepView(dt)
+	local want = heldWant
+	HeldPhone.update(workspace.CurrentCamera, want ~= nil, want and want.rect, want ~= nil and want.settled)
 end
 
 --------------------------------------------------------------------------------------------------
@@ -666,10 +695,10 @@ function FirstPerson.phoneSide(): number?
 end
 
 -- The hand, from the camera as it will render (after every camera step this frame).
-local function placeHandLate(_dt: number)
+local function placeHandLate(dt: number)
 	local camera = workspace.CurrentCamera
 	if handRaise and hand and lastRect and camera and hand.folder.Parent == camera then
-		placeHand(camera, lastRect, handRaise)
+		placeHand(camera, lastRect, handRaise, dt)
 	end
 end
 
@@ -695,6 +724,7 @@ function FirstPerson.start(ctx)
 	if not FC or not FC.Enabled then
 		return
 	end
+	HeldPhone.start(ctx)
 	local CAMERA = Enum.RenderPriority.Camera.Value
 	-- Camera - 1: put the host's own FieldOfView back before its chase camera (Camera + 1) smooths
 	-- from it. Only after a frame where this changed it.
