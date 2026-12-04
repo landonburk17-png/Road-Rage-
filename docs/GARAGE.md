@@ -82,7 +82,7 @@ Pillar: *clip-able in 10 seconds*. The clip: the light climbs past purple, holds
 
 ## The dealership
 
-Every crate car also has a cash price (`Config.Collection.Dealership.Price`, or `price` on its catalog row): $1,000 Common, $2,500 Uncommon, $6,000 Rare, $15,000 Epic, $35,000 Legendary. Cash is the car currency since the two-currency split (see "Two currencies" below): free play pays about $5 a minute ($300 an hour) plus challenges and the streak, so a Common is about 3 hours and a Legendary over 100; Robux cash packs are the fast way. Two cars are 25% off each UTC day, the same two for everyone ("is the Flatline on sale today?").
+Every crate car also has a cash price (`Config.Collection.Dealership.Price`, or `price` on its catalog row): $1,000 Common, $2,500 Uncommon, $6,000 Rare, $15,000 Epic, $35,000 Legendary. Cash is the car currency since the two-currency split (see "Two currencies" below): playtime pays no cash (Landon, 2026-12-04: cash is the hard, mostly paid currency); a daily player gets about $1,200 a week from the streak calendar and challenges, so a Common takes about a week and a Legendary over half a year. Robux cash packs are the fast way, free crates the free way. Two cars are 25% off each UTC day, the same two for everyone ("is the Flatline on sale today?").
 
 ## Challenges
 
@@ -104,7 +104,7 @@ The counters come from the add-on's services through `GarageService.addStat(play
 
 ## Other reasons to come back
 
-- **Daily streak.** The first join of each UTC day pays cash ($50 rising to $400 on day 7, then repeating), with a Commuter crate on days 3 and 5 and a Rush Hour crate on day 7. The CHALLENGES tab shows it as a 7-day DAILY REWARDS calendar. Missing one day keeps the streak (`Streak.GraceDays`).
+- **Daily streak.** The first join of each UTC day pays cash ($25 rising to $150 on day 7, $475 a week, then repeating), with a Commuter crate on days 3 and 5 and a Rush Hour crate on day 7. The CHALLENGES tab shows it as a 7-day DAILY REWARDS calendar. Missing one day keeps the streak (`Streak.GraceDays`).
 - **Car spotting.** Stay within 45 studs of another player's collection car for 4 seconds: the first time you see a car it pays cash once ($5 Common to $100 Legendary), and every sighting counts for the "park next to" challenges.
 - **Sets.** Finishing a set pays $2,500 once and adds 5% to driving pay (🔩 Bolts) for good (55% at most: all 11 sets count; raise `MaxDriveBonus` with each new set). Game-pass cars never count toward a set, so a pass never buys set rewards.
 
@@ -179,7 +179,7 @@ One record per player in DataStore `RoadRage_Garage_v1` (a separate store in Stu
 - The party lobby's 🚗 GARAGE button opens the book over your bay: the host HUD script makes `Players.LocalPlayer.RoadRageOpenGarage` (a BindableEvent), and `LobbyController` re-enables the `RoadRageGarage` ScreenGui and hides its own screen until the book closes.
 
 ## Two currencies (2026-12-04, Landon)
-- **💵 Cash** is the car currency: dealership cars, the original cars and crates. It comes from Robux cash packs (`Config.Economy.CashPacks`) or slowly from play: `Config.JamPay.HardCash` ($5) per active minute, challenges, the streak, sets, duplicates and spotting. Everyone starts with `Economy.Bolts.StarterCash` ($1,000).
+- **💵 Cash** is the car currency: dealership cars, the original cars and crates. It comes from Robux cash packs (`Config.Economy.CashPacks`) or slowly: challenges, the streak calendar, sets, duplicates and spotting. Playtime itself pays only Bolts (`Config.JamPay.HardCash = 0`). Everyone starts with `Economy.Bolts.StarterCash` ($1,000).
 - **🔩 Bolts** (`Config.Economy.Bolts`) are the item currency: jam pay, the host's driving pay, the honk chorus, jam buddies and the carpool pay Bolts, and Bolts buy sabotage items (their `cashPrice`) and customization. Bolts never buy cars or crates.
 - **Crates for cash** (`cashPrice` on a tier): Rush Hour $400, Turbo $1,000, Gold $2,500. Cash can be bought with Robux, so these are paid random items: the BUY button is only in the odds sheet, and PolicyService-restricted accounts can't buy (they still open the Rush Hour crates they earn). `GarageService` takes the cash through the host's `Garage.setWallet` hooks and refunds it if the crate can't be saved.
 - **Switching over:** a save from before the split moves its whole cash balance into Bolts once (`boltsSplit` in `RoadRage_Player_v1`) and gets the starter cash. `Bolts.Enabled = false` is the rollback (one wallet again; Bolts already split stay in the save, unused).

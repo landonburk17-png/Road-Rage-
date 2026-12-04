@@ -778,10 +778,11 @@ Config.JamPay = {
 	MoveStuds = 6, -- your car moving this far along the road (by you, not Auto Drive) counts as input
 	InputDeadzone = 0.05, -- host drive input smaller than this is a resting stick, not input
 	ToastEvery = 5, -- after the first payout, one toast per this many payouts (not every minute)
-	-- With Config.Economy.Bolts on, Cash and NeighbourBonus above are paid in 🔩 Bolts, and the same
-	-- active minute also pays this much real 💵 cash: the slow, free way to cars and crates
-	-- (about $300 an hour of real play).
-	HardCash = 5,
+	-- With Config.Economy.Bolts on, Cash and NeighbourBonus above are paid in 🔩 Bolts. HardCash is real
+	-- 💵 cash paid on top per active minute. 0 since 2026-12-04 (Landon): cash is the hard, mostly paid
+	-- currency, so playtime pays Bolts only. Free cash comes from the streak, challenges, sets,
+	-- duplicates and spotting (about $1,200 a week for a daily player).
+	HardCash = 0,
 }
 
 Config.Sabotage = {
@@ -833,8 +834,8 @@ Config.Economy = {
 	-- ReplicatedStorage.RoadRageConfig.Products when you merge.
 	CashPacks = {} :: { [number]: number },
 	-- Two currencies (Landon, 2026-12-04). 💵 cash is the HARD currency: cars (dealership) and crates,
-	-- bought with Robux (CashPacks) or earned slowly (JamPay.HardCash, challenges, the streak, sets,
-	-- duplicates). 🔩 Bolts are the EASY currency: everything play used to pay (jam pay, the host's
+	-- bought with Robux (CashPacks) or earned slowly (challenges, the streak, sets, duplicates;
+	-- playtime itself pays no cash since JamPay.HardCash = 0). 🔩 Bolts are the EASY currency: everything play used to pay (jam pay, the host's
 	-- driving pay, honk chorus, carpool) now pays Bolts, and Bolts buy sabotage items, paint and mods.
 	-- Bolts never buy cars or crates. Existing balances move into Bolts 1:1 once (DataService
 	-- splitBolts) and cash starts at StarterCash. Enabled = false: one wallet again (the rollback).
@@ -883,7 +884,7 @@ Config.Collection = {
 	-- Daily streak: the first join of each UTC day counts. Missing GraceDays days keeps the streak.
 	Streak = {
 		GraceDays = 1,
-		Cash = { 50, 75, 100, 125, 150, 200, 400 }, -- 💵 cash, day 1..7, then it repeats
+		Cash = { 25, 25, 50, 50, 75, 100, 150 }, -- 💵 cash, day 1..7, then it repeats ($475 a week)
 		-- The daily reward calendar (shown on the CHALLENGES tab): cash every day, plus a free crate on
 		-- these days of the 7-day cycle.
 		Crates = { [3] = "Commuter", [5] = "Commuter", [7] = "RushHour" } :: { [number]: string },
@@ -900,8 +901,9 @@ Config.Collection = {
 		Sport = 15000, -- Menace: Epic money (speed 105, as fast as a Legendary)
 	} :: { [string]: number },
 	-- The dealership: every crate car can also be bought for 💵 cash, the car currency (two-currency
-	-- split, 2026-12-04). Free play pays about $300 an hour (JamPay.HardCash) plus challenges and the
-	-- streak, so a Common is about 3 hours and a Legendary over 100: cash packs are the fast way.
+	-- split, 2026-12-04). Playtime pays no cash (JamPay.HardCash = 0): a daily player gets about $1,200 a
+	-- week from the streak and challenges, so a Common takes about a week and a Legendary over half a
+	-- year. Cash packs are the fast way; free crates are the free way to cars.
 	-- A CarCatalog row's own `price` wins over this table.
 	Dealership = {
 		Price = { Common = 1000, Uncommon = 2500, Rare = 6000, Epic = 15000, Legendary = 35000 },
@@ -966,10 +968,10 @@ Config.Collection = {
 				{ id = "d_honk", stat = "honks", goal = 25, text = "Honk 25 times", crate = "Commuter" },
 				{ id = "d_chat", stat = "chats", goal = 2, text = "Meet 2 chat partners", crate = "Commuter" },
 				{ id = "d_rage", stat = "rages", goal = 1, text = "Go into Rage Mode", crate = "Commuter" },
-				{ id = "d_sabotage", stat = "sabotages", goal = 2, text = "Land 2 sabotages", cash = 150 },
+				{ id = "d_sabotage", stat = "sabotages", goal = 2, text = "Land 2 sabotages", cash = 75 },
 				{ id = "d_spot", stat = "spots", goal = 2, text = "Park next to 2 players' cars", crate = "Commuter" },
-				{ id = "d_minutes", stat = "minutes", goal = 20, text = "Play for 20 minutes", cash = 100 },
-				{ id = "d_crates", stat = "crates", goal = 2, text = "Open 2 crates", cash = 100 },
+				{ id = "d_minutes", stat = "minutes", goal = 20, text = "Play for 20 minutes", cash = 50 },
+				{ id = "d_crates", stat = "crates", goal = 2, text = "Open 2 crates", cash = 50 },
 			},
 		},
 		Weekly = {
@@ -981,7 +983,7 @@ Config.Collection = {
 				{ id = "w_sabotage", stat = "sabotages", goal = 15, text = "Land 15 sabotages", crate = "RushHour" },
 				{ id = "w_spot", stat = "spots", goal = 10, text = "Park next to 10 players' cars", crate = "RushHour" },
 				{ id = "w_minutes", stat = "minutes", goal = 120, text = "Play for 2 hours", crate = "RushHour" },
-				{ id = "w_crates", stat = "crates", goal = 15, text = "Open 15 crates", cash = 600 },
+				{ id = "w_crates", stat = "crates", goal = 15, text = "Open 15 crates", cash = 300 },
 			},
 		},
 	} :: { [string]: { Count: number, Fixed: { { id: string, stat: string, goal: number, text: string, cash: number?, crate: string? } }?, Pool: { { id: string, stat: string, goal: number, text: string, cash: number?, crate: string? } } } },
