@@ -593,6 +593,14 @@ local function buildRamp(parent: Instance, cells, built): (number, number)
 	local blocked = barriers(parent, cells, built)
 	edgeLines(parent, cells, built)
 	local length = samples[#samples].s
+	-- Dashed lane dividers on a multi-lane ramp, spaced like the loop's.
+	for i = 1, built.lanes - 1 do
+		local x = -built.lanesWidth / 2 + i * LANE_WIDTH
+		for s = 10, length - 10, 40 do
+			local dash = part(parent, "Dash", Vector3.new(0.5, 0.1, 12), frameAt(samples, s) * CFrame.new(x, 0.03, 0), WHITE)
+			decor(dash)
+		end
+	end
 	local lastJoined = { [-1] = 0, [1] = 0 }
 	local count = { [-1] = 0, [1] = 0 }
 	for i, sample in samples do
@@ -1096,7 +1104,9 @@ function DemoMapBuilder.buildIfMissing(): boolean
 		end
 		local lanes = if kind == "street" then 2 else (spec.lanes or DEMO.Lanes)
 		local lanesWidth = lanes * LANE_WIDTH
-		local shoulder = if kind == "highway" then DEMO.Shoulder elseif kind == "ramp" then CITY.RampShoulder else 0
+		-- A ramp of more than one lane is a road like the loop (Uptown's four-lane links): it gets the
+		-- loop's shoulder too, and its dashed dividers in buildRamp.
+		local shoulder = if kind == "highway" or (kind == "ramp" and lanes > 1) then DEMO.Shoulder elseif kind == "ramp" then CITY.RampShoulder else 0
 		local asphaltHalf = lanesWidth / 2 + shoulder
 		local firstLeg = if spec.points then Vector3.new(spec.points[2].x - spec.points[1].x, 0, spec.points[2].z - spec.points[1].z) else -Vector3.zAxis
 		table.insert(builts, {
@@ -1203,6 +1213,36 @@ function DemoMapBuilder.buildIfMissing(): boolean
 		end
 	end
 
+	-- Exit detection (step 4). A ramp leads into the streets when its Next is a street twin
+	-- ("<street>_<dir>") or another ramp that does; depth guards a Next cycle.
+	local specsByName = {}
+	for _, built in builts do
+		specsByName[built.name] = built.spec
+	end
+	local function leadsToStreet(nextName: string?, depth: number): boolean
+		if not nextName or depth > 4 then
+			return false
+		end
+		for _, street in streets do
+			if string.sub(nextName, 1, #street.name + 1) == street.name .. "_" then
+				return true
+			end
+		end
+		local nextSpec = specsByName[nextName]
+		return nextSpec ~= nil and nextSpec.kind == "ramp" and leadsToStreet(nextSpec.next, depth + 1)
+	end
+	-- Does this ramp start on the main road's shoulder (sharing its asphalt, at the same level)?
+	local function startsBesideMain(built): boolean
+		local first = built.samples[1].position
+		for _, sample in mainBuilt.samples do
+			local offset = sample.position - first
+			if math.abs(offset.Y) < SAME_LEVEL and Vector3.new(offset.X, 0, offset.Z).Magnitude < mainBuilt.asphaltHalf + built.asphaltHalf + 4 then
+				return true
+			end
+		end
+		return false
+	end
+
 	-- 4) Road models with lanes and attributes.
 	local streetNext = map.streetNext or {}
 	for _, built in builts do
@@ -1228,13 +1268,11 @@ function DemoMapBuilder.buildIfMissing(): boolean
 				road:SetAttribute("Features", string.format("city:0-%d", math.ceil(built.length)))
 				road:SetAttribute("Signals", signalString(built.signals))
 				road:SetAttribute("District", spec.district or DEFAULT_DISTRICT)
-				local isExit = false
-				for _, street in streets do
-					local nextName = spec.next or ""
-					if string.sub(nextName, 1, #street.name + 1) == street.name .. "_" then
-						isExit = true
-					end
-				end
+				-- An exit is a ramp that leaves the main road (it starts on its shoulder) and leads into
+				-- the streets, straight away or through more ramps (Uptown's exits widen into four-lane
+				-- roads before the grid). Only that first ramp is gated and signed: the roads after it are
+				-- behind the gate already.
+				local isExit = startsBesideMain(built) and leadsToStreet(spec.next, 0)
 				if isExit and CITY.ExitsGated then
 					local gateS = gateAt[built]
 					road:SetAttribute("Gate", gateS)
