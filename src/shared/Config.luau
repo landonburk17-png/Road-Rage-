@@ -1035,6 +1035,10 @@ Config.Phone = {
 	TickerSeconds = 9, -- seconds for the news format's ticker to cross the picture once
 	-- Compact feed on phones: the still is full width and the caption sits on a shade over its bottom.
 	CompactStillRatio = 0.62, -- still height / width
+	-- A phone's draft card (pinned in the feed, or the popup while the phone is closed): its still
+	-- is shorter so the whole card stays inside the feed's ~146 px and the popup (top at y 44)
+	-- ends above the revenge pill at y 214. Card = 80 px + still; 0.4 x 204 px gives a 161 px popup.
+	CompactDraftStillRatio = 0.4,
 	CompactShade = 0.32, -- fraction of the still's height the caption shade covers (stickers keep out)
 	CompactCaptionSize = 11, -- text size of the caption on the shade
 }

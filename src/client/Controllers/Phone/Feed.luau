@@ -17,7 +17,7 @@
 	    notifications from them are dropped, and the server is told ("blocks") so it keeps the two of
 	    you out of each other's posts.
 	  - The draft: when the server offers you a moment ("📸 Post this?"), it's pinned on top with a
-	    countdown, POST and ✕. While the phone is closed the shell pops the same card up beside the
+	    countdown, POST and X. While the phone is closed the shell pops the same card up beside the
 	    phone button (renderPopup), so posting is one tap either way.
 	  - 🔔 Activity: your notifications ("Jake 😂'd your post", "📸 Brake Checker posted about you").
 
@@ -268,11 +268,15 @@ end
 --   Phone (UI.Hud.phone.compact): the picture full width with the caption on a dark shade over its
 --   bottom (about two lines; Formats keeps stickers, HUD and card text above the shade), and a tap
 --   on the picture opens the whole caption under it. Uses LayoutOrders `order` and `order + 1`.
-local function body(parent: Instance, post, order: number, innerWidth: number): (Frame, number, number)
+-- `draftCard` ("pinned" or "popup") is a phone's draft card: a shorter still (Config.Phone.
+-- CompactDraftStillRatio), so the card fits the phone's feed and the popup ends above the revenge
+-- pill, and no tap-to-expand in the popup (the whole caption would push it down onto the pill).
+local function body(parent: Instance, post, order: number, innerWidth: number, draftCard: string?): (Frame, number, number)
 	local compact = api.compact
 	local mode = Formats.captionMode(post)
 	local stillW = innerWidth
-	local stillH = math.floor(innerWidth * (if compact then PC.CompactStillRatio else STILL_RATIO))
+	local ratio = if not compact then STILL_RATIO elseif draftCard then PC.CompactDraftStillRatio else PC.CompactStillRatio
+	local stillH = math.floor(innerWidth * ratio)
 	local holder = UI.new("Frame", {
 		Name = "Still",
 		Size = UDim2.fromOffset(stillW, stillH),
@@ -352,6 +356,10 @@ local function body(parent: Instance, post, order: number, innerWidth: number): 
 		ZIndex = holder.ZIndex + 21,
 		Parent = shade,
 	})
+
+	if draftCard == "popup" then
+		return holder, stillW, stillH
+	end
 
 	-- A tap on the picture opens (and closes) the whole caption under it.
 	local full = UI.label({
@@ -692,7 +700,7 @@ local function dismissDraft()
 	end
 end
 
--- A draft card: headline, still, caption, countdown, POST and ✕. Used pinned in the feed and as the
+-- A draft card: headline, still, caption, countdown, POST and X. Used pinned in the feed and as the
 -- shell's popup while the phone is closed.
 local function buildDraftCard(parent: Instance, width: number, popup: boolean): Frame
 	local inner = width - 16
@@ -723,7 +731,10 @@ local function buildDraftCard(parent: Instance, width: number, popup: boolean): 
 		LayoutOrder = 1,
 		Parent = frame,
 	})
-	local holder, w, h = body(frame, draft, 2, inner)
+	-- On a phone the countdown and POST / X come right under the title, above the picture, so they
+	-- are in view at once in the phone's short feed (setDraft scrolls to the card's top).
+	local compact = api.compact
+	local holder, w, h = body(frame, draft, if compact then 4 else 2, inner, if popup then "popup" else "pinned")
 	if popup then
 		-- A frame later, so the moment itself (Rage Mode, a sabotage landing) doesn't hitch.
 		local post = draft
@@ -735,7 +746,7 @@ local function buildDraftCard(parent: Instance, width: number, popup: boolean): 
 		buildDraftStill()
 	end
 
-	local _, fill = UI.bar({ Name = "Countdown", Size = UDim2.new(1, 0, 0, 4), LayoutOrder = 4, Parent = frame }, C.Accent)
+	local _, fill = UI.bar({ Name = "Countdown", Size = UDim2.new(1, 0, 0, 4), LayoutOrder = if compact then 3 else 4, Parent = frame }, C.Accent)
 	local remaining = math.max(0, draft.expiresAt - os.clock())
 	fill.Size = UDim2.fromScale(remaining / math.max(draft.seconds, 1), 1)
 	TweenService:Create(fill, TweenInfo.new(remaining, Enum.EasingStyle.Linear), { Size = UDim2.fromScale(0, 1) }):Play()
@@ -745,7 +756,7 @@ local function buildDraftCard(parent: Instance, width: number, popup: boolean): 
 		Name = "Buttons",
 		Size = UDim2.new(1, 0, 0, buttonHeight),
 		BackgroundTransparency = 1,
-		LayoutOrder = 5,
+		LayoutOrder = if compact then 2 else 5,
 		Parent = frame,
 	}, { UI.list(Enum.FillDirection.Horizontal, 6) })
 	-- On a gamepad the popup's buttons are out of reach, so its button posts it (PhoneController).

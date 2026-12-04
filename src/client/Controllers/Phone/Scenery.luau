@@ -265,13 +265,15 @@ function PROPS.Cow(model: Model)
 	part(model, Vector3.new(3.05, 0.9, 1.2), at(0, 2.4, 1.4), black)
 end
 
+-- Low enough (about 17 studs tall in all) that the zoom and side shots frame all of it with
+-- PROP_AIM below.
 function PROPS.UFO(model: Model)
-	local y = GROUND + 22
+	local y = GROUND + 14
 	shaped(model, Enum.PartType.Cylinder, Vector3.new(1.2, 14, 14), CFrame.new(0, y, 0) * FLAT, rgb(170, 175, 185))
-	shaped(model, Enum.PartType.Ball, Vector3.new(6, 6, 6), CFrame.new(0, y + 1, 0), rgb(140, 220, 255), nil, 0.2)
+	shaped(model, Enum.PartType.Ball, Vector3.new(5, 5, 5), CFrame.new(0, y + 0.8, 0), rgb(140, 220, 255), nil, 0.2)
 	shaped(model, Enum.PartType.Cylinder, Vector3.new(0.4, 15, 15), CFrame.new(0, y - 0.3, 0) * FLAT, rgb(120, 255, 160), NEON)
-	shaped(model, Enum.PartType.Cylinder, Vector3.new(20, 8, 8), CFrame.new(0, GROUND + 11, 0) * FLAT, rgb(170, 255, 190), NEON, 0.8)
-	Scenery.lod(model, CFrame.new(0, 12, 0) * CFrame.Angles(math.rad(35), 0, math.rad(10)), rgb(196, 40, 28))
+	shaped(model, Enum.PartType.Cylinder, Vector3.new(13, 8, 8), CFrame.new(0, GROUND + 7.5, 0) * FLAT, rgb(170, 255, 190), NEON, 0.8)
+	Scenery.lod(model, CFrame.new(0, 6.5, 0) * CFrame.Angles(math.rad(35), 0, math.rad(10)), rgb(196, 40, 28))
 end
 
 function PROPS.PoliceChase(model: Model)
@@ -308,17 +310,35 @@ function PROPS.Parade(model: Model)
 	end
 end
 
--- Hot-air balloons float over the grass at x 40..60 whatever the prop's own spot.
+-- Hot-air balloons drifting low over the roadside, just past the prop's spot (x 21..31 on the
+-- roadside stage), low enough for the zoom and side shots to frame them with PROP_AIM below.
 function PROPS.Balloons(model: Model, at: Vector3)
 	local colors = { rgb(220, 40, 40), rgb(250, 210, 40), rgb(40, 110, 230) }
 	for index, color in colors do
-		local spot = Vector3.new(40 + (index - 1) * 10 - at.X, 25 + (index - 1) * 5, (index - 2) * 14)
+		local spot = Vector3.new(math.max(21, at.X - 3) - at.X + (index - 1) * 5, 8 + (index - 1) * 3, (index - 2) * 8)
 		shaped(model, Enum.PartType.Ball, Vector3.new(6, 6, 6), CFrame.new(spot), color)
 		part(model, Vector3.new(1.5, 1.5, 1.5), CFrame.new(spot - Vector3.new(0, 4.4, 0)), rgb(140, 100, 60))
 	end
 end
 
 Scenery.PROPS = PROPS
+
+-- Where each roadside event's prop mostly is, from its spot: Stage shrinks the event's emoji
+-- sticker to a badge only when this point is in the picture.
+Scenery.PROP_FOCUS = {
+	Cow = Vector3.new(0, 2.5, 0),
+	UFO = Vector3.new(0, 9, 0),
+	PoliceChase = Vector3.new(0, 1.2, 0),
+	Breakdown = Vector3.new(0, 1.5, 0),
+	Parade = Vector3.new(0, 2.5, 0),
+	Balloons = Vector3.new(2, 10, 0),
+}
+-- Studs a shot framed on a roadside event (zoom, side, telephoto) raises its camera and target,
+-- for events taller than a car.
+Scenery.PROP_AIM = {
+	UFO = 7.5,
+	Balloons = 8,
+}
 
 local propTemplates = {} -- [name] = { model, marks }
 
@@ -341,11 +361,12 @@ end
 -- Builds a stage's props (PhoneCatalog Prop entries, with "event" already swapped for the event's
 -- name by Stage) into `scene`. `placed` maps each role to its car's stage spot (x, y, z), for props
 -- that stand over a car. Unknown names are skipped. Returns
--- { marks = { { kind, at: Vector3 } }, built = { [name] = true } }: marks are 2D things Stage
--- projects (the breakdown's smoke puffs), built says which props were drawn (Stage shrinks the
--- roadside event's emoji sticker to a badge when its prop is there).
+-- { marks = { { kind, at: Vector3 } }, built = { [name] = true }, focus = { [name] = Vector3 } }:
+-- marks are 2D things Stage projects (the breakdown's smoke puffs), built says which props were
+-- drawn, and focus where a drawn roadside event's prop mostly is (PROP_FOCUS), so Stage shrinks the
+-- event's emoji sticker to a badge only when the prop is in the picture.
 function Scenery.buildProps(scene: Instance, props: { any }?, placed: { [string]: Vector3 }, seed: number, _night: boolean)
-	local result = { marks = {}, built = {} }
+	local result = { marks = {}, built = {}, focus = {} }
 	for _, entry in props or {} do
 		local name = if type(entry) == "table" then (entry.name or entry[1]) else nil
 		if type(name) == "string" and PROPS[name] then
@@ -362,6 +383,10 @@ function Scenery.buildProps(scene: Instance, props: { any }?, placed: { [string]
 				model:PivotTo(CFrame.new(at))
 				model.Parent = scene
 				result.built[name] = true
+				local focus = Scenery.PROP_FOCUS[name]
+				if focus then
+					result.focus[name] = at + focus
+				end
 				for _, mark in template.marks do
 					table.insert(result.marks, { kind = mark.kind, at = at + mark.at })
 				end

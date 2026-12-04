@@ -752,6 +752,10 @@ PhoneCatalog.Stages = {
 			{ text = "{eventEmoji}", at = Vector3.new(24, 6, -14), size = 46, rot = -6 },
 			{ text = "😳", over = "me", up = 5, size = 24, rot = 8 },
 		},
+		-- The classic shot (also what the news format and the split format's REALITY panel use)
+		-- frames both the player's car and the event, and the UFO's disc.
+		from = Vector3.new(-10, 14, 30),
+		to = Vector3.new(12, 2, -10),
 		shots = { { "classic", 1 }, { "zoom", 3 }, { "side", 2 }, { "drone", 1 } },
 		subjectAt = Vector3.new(24, 0, -14),
 		sound = { "WHOA!", "NO WAY!" },
@@ -781,7 +785,9 @@ PhoneCatalog.Stages = {
 			{ text = "{npcEmoji}", over = "me", up = 5, size = 34, rot = -10 },
 			{ text = "😱", over = "them", up = 5, size = 26, rot = 8 },
 		},
-		shots = { { "classic", 2 }, { "tele", 1 }, { "dashcam", 3 } },
+		-- No telephoto: from behind, the player's car hides the NPC (Stage falls back to classic if a
+		-- forced telephoto, the split format's, can't see the subject).
+		shots = { { "classic", 2 }, { "dashcam", 3 } },
 		pov = "them",
 		sound = { "HONK HONK", "SCREECH!" },
 		props = { prop("skid", "me") },

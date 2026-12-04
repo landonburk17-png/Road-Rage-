@@ -142,7 +142,9 @@ local function text(ctx, props: { [string]: any }, base: number): TextLabel
 	constraint.MaxTextSize = math.max(7, math.floor(base * ctx.w / DESIGN_WIDTH))
 	constraint.MinTextSize = 7
 	constraint.Parent = label
-	label.Parent = ctx.root
+	if not ctx.quiet then -- quiet: a filter's corner texts are left out (the meme format)
+		label.Parent = ctx.root
+	end
 	return label
 end
 
@@ -592,6 +594,8 @@ end
 --   safeHolder   the same cover as a fraction of the holder's height (Stage passes both; the
 --                instant camera's handwritten line sits in the holder, under the root)
 --   pill         false: no filter label pill (default: only on the photo format)
+--   filterText   false: the filter draws its tint, grain and lines but none of its texts (the meme
+--                format, whose lines sit where "PLAY" or "CAM 03" would)
 function Overlays.decorate(holder: Frame, info, post, w: number, h: number, opts)
 	opts = opts or {}
 	local look = info.look or {}
@@ -611,6 +615,7 @@ function Overlays.decorate(holder: Frame, info, post, w: number, h: number, opts
 		safe = safe,
 		safeHolder = math.clamp(tonumber(opts.safeHolder) or safe, 0, 0.6),
 		track = info.track,
+		quiet = false, -- true while a filter draws for opts.filterText == false
 	}
 
 	grade(ctx, info)
@@ -620,7 +625,9 @@ function Overlays.decorate(holder: Frame, info, post, w: number, h: number, opts
 
 	local filter = FILTERS[look.t]
 	if filter then
+		ctx.quiet = opts.filterText == false
 		filter(ctx, info, post, seed)
+		ctx.quiet = false
 		local spec = PhoneCatalog.Filters[look.t]
 		local showPill = if opts.pill == nil then look.f == "photo" else opts.pill == true
 		if showPill and spec and spec.label ~= "" and not shot.hud then

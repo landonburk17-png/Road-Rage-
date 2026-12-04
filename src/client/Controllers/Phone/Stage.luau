@@ -289,12 +289,12 @@ end
 -- Geometry
 --------------------------------------------------------------------------------------------------
 
--- Does the segment a -> b pass through part `p` (its oriented box)?
+-- Does the segment a -> b pass through the oriented box (cframe, size)?
 local AXES = { "X", "Y", "Z" }
-local function segmentHits(p: BasePart, a: Vector3, b: Vector3): boolean
-	local la = p.CFrame:PointToObjectSpace(a)
-	local lb = p.CFrame:PointToObjectSpace(b)
-	local half = p.Size / 2
+local function boxHits(cframe: CFrame, size: Vector3, a: Vector3, b: Vector3): boolean
+	local la = cframe:PointToObjectSpace(a)
+	local lb = cframe:PointToObjectSpace(b)
+	local half = size / 2
 	local t0, t1 = 0, 1
 	for _, axis in AXES do
 		local s = (la :: any)[axis]
@@ -317,6 +317,27 @@ local function segmentHits(p: BasePart, a: Vector3, b: Vector3): boolean
 		end
 	end
 	return true
+end
+
+-- Does the segment a -> b pass through part `p`?
+local function segmentHits(p: BasePart, a: Vector3, b: Vector3): boolean
+	return boxHits(p.CFrame, p.Size, a, b)
+end
+
+-- The eight corners of a unit box (scaled by half its size).
+local CORNERS = {}
+for _, x in { -1, 1 } do
+	for _, y in { -1, 1 } do
+		for _, z in { -1, 1 } do
+			table.insert(CORNERS, Vector3.new(x, y, z))
+		end
+	end
+end
+
+-- The box a car of any kind fills, around its stage spot (x, y, z): roughly a full car or a filler.
+local CAR_BOX = Vector3.new(5.2, 3.3, 9.4)
+local function carBox(cframe: CFrame): CFrame
+	return cframe * CFrame.new(0, GROUND + CAR_BOX.Y / 2, 0)
 end
 
 -- The look this still is drawn with: the post's (checked by resolveLook), with opts.look's fields
@@ -502,17 +523,87 @@ function Stage.build(holder: Frame, post, width: number, height: number, opts)
 		or (if firstCar then Vector3.new(firstCar.x, firstCar.y, firstCar.z) else Vector3.zero)
 	local povRole = stage.pov or "me"
 	local P = carSpot(povRole) or S
-	local from, to
-	if shot.base == "classic" then
-		from = stage.from or PhoneCatalog.DEFAULT_FROM
-		to = stage.to or PhoneCatalog.DEFAULT_TO
-	else
-		local point = if shot.base == "pov" then P else S
-		from = point + (shot.from or Vector3.new(15, 9, 19))
-		to = point + (shot.to or Vector3.zero)
+	local actors = if type(post.actors) == "table" then post.actors else {}
+	local roles = if type(post.roles) == "table" then post.roles else {}
+	local extra = if type(post.x) == "table" then post.x else {}
+	local eventName = if type(extra.event) == "string" and Scenery.PROPS[extra.event] then extra.event else nil
+
+	-- Points on the subject a shot has to see: its middle, its nose and its tail.
+	local subjectPoints = { S + Vector3.new(0, 1.6, 0), S + Vector3.new(0, 1.2, -3), S + Vector3.new(0, 1.2, 3) }
+	local function hidesSubject(cframe: CFrame, size: Vector3, eye: Vector3): boolean
+		for _, point in subjectPoints do
+			if boxHits(cframe, size, eye, point) then
+				return true
+			end
+		end
+		return false
 	end
-	if shot.lift then
-		to += Vector3.new(0, stage.lift or 0, 0)
+
+	local function shotCamera(which): (Vector3, Vector3)
+		local from, to
+		if which.base == "classic" then
+			from = stage.from or PhoneCatalog.DEFAULT_FROM
+			to = stage.to or PhoneCatalog.DEFAULT_TO
+		else
+			local point = if which.base == "pov" then P else S
+			from = point + (which.from or Vector3.new(15, 9, 19))
+			to = point + (which.to or Vector3.zero)
+		end
+		if which.lift then
+			to += Vector3.new(0, stage.lift or 0, 0)
+		end
+		-- A tall roadside event (the UFO, the balloons): shots framed on it rise with it.
+		local aim = if stage.subjectAt and eventName and which.base == "subject" and not which.up
+			then Scenery.PROP_AIM[eventName] or 0 else 0
+		if aim > 0 then
+			from += Vector3.new(0, aim, 0)
+			to += Vector3.new(0, aim, 0)
+		end
+		return from, to
+	end
+	local function hiddenFor(which): string?
+		if which.hide == "subject" and not stage.subjectAt then
+			return subjectRole
+		elseif which.hide == "pov" then
+			return povRole
+		end
+		return nil
+	end
+	-- How many of the subject's points another stage car hides from `eye`.
+	local function carsBlocking(eye: Vector3, hiddenRole: string?): number
+		local count = 0
+		for _, car in stage.cars do
+			if car.role ~= subjectRole and car.role ~= hiddenRole then
+				local box = carBox(carCFrame(car))
+				for _, point in subjectPoints do
+					if boxHits(box, CAR_BOX, eye, point) then
+						count += 1
+					end
+				end
+			end
+		end
+		return count
+	end
+
+	local from, to = shotCamera(shot)
+	local hidden = hiddenFor(shot)
+	if shot.base == "subject" and not shot.hide and not shot.up and not stage.subjectAt then
+		-- Another stage car between the camera and the subject (the attacker in the next lane on a
+		-- side shot): shoot from the other side if that one is clear, else fall back to the classic
+		-- shot, which every stage frames to show everyone.
+		local blocking = carsBlocking(from, hidden)
+		if blocking > 0 then
+			local mirror = Vector3.new(-1, 1, 1)
+			local mirroredFrom, mirroredTo = S + (from - S) * mirror, S + (to - S) * mirror
+			if carsBlocking(mirroredFrom, hidden) == 0 then
+				from, to = mirroredFrom, mirroredTo
+			else
+				look.s = "classic"
+				shot = PhoneCatalog.Shots.classic
+				from, to = shotCamera(shot)
+				hidden = nil
+			end
+		end
 	end
 	local cameraCFrame = CFrame.lookAt(from, to, shot.up or Vector3.yAxis)
 	local level = cameraCFrame -- before the Dutch tilt (for the horizon)
@@ -539,13 +630,11 @@ function Stage.build(holder: Frame, post, width: number, height: number, opts)
 	local function project(point: Vector3): Vector2?
 		return projectWith(cameraCFrame, point)
 	end
-
-	local hidden = nil
-	if shot.hide == "subject" and not stage.subjectAt then
-		hidden = subjectRole
-	elseif shot.hide == "pov" then
-		hidden = povRole
+	local function inFrame(point: Vector3): boolean
+		local spot = project(point)
+		return spot ~= nil and spot.X >= 0 and spot.X <= 1 and spot.Y >= 0 and spot.Y <= 1
 	end
+
 	local lod = shot.lod == true
 
 	-- Scene: road and set, props, cars, traffic.
@@ -554,21 +643,28 @@ function Stage.build(holder: Frame, post, width: number, height: number, opts)
 	local anchors = Scenery.buildSet(scene, look.c, night, seed)
 	local set = scene:FindFirstChild("Set")
 
-	local actors = if type(post.actors) == "table" then post.actors else {}
-	local roles = if type(post.roles) == "table" then post.roles else {}
-	local extra = if type(post.x) == "table" then post.x else {}
 	local spots = {} -- [role] = Vector3 stage spot (hidden roles too), for props
 	local taken = {} -- every car's spot on the road, so extra traffic doesn't overlap one
+	local occluders = {} -- { cframe, size } of every car built, for the gantry sign's text
 	for _, car in stage.cars do
 		local spot = Vector3.new(car.x, car.y, car.z)
 		spots[car.role] = spot
 		table.insert(taken, spot)
+		if car.role ~= hidden then
+			table.insert(occluders, { carBox(carCFrame(car)), CAR_BOX })
+		end
 	end
+	-- Background traffic the camera would look through to reach the subject (the car right behind
+	-- it on a telephoto shot) isn't built: the picture is about the subject.
+	local filler = {}
 	for _, at in stage.filler do
-		table.insert(taken, at)
+		if not hidesSubject(carBox(CFrame.new(at)), CAR_BOX, cameraPos) then
+			table.insert(filler, at)
+			table.insert(taken, at)
+			table.insert(occluders, { carBox(CFrame.new(at)), CAR_BOX })
+		end
 	end
 
-	local eventName = if type(extra.event) == "string" and Scenery.PROPS[extra.event] then extra.event else nil
 	local props = {}
 	for _, entry in stage.props or {} do
 		local name = entry.name or entry[1]
@@ -611,7 +707,7 @@ function Stage.build(holder: Frame, post, width: number, height: number, opts)
 	end
 	local paint = PhoneCatalog.Paint
 	local brake = if night or shot.extraFiller == "tele" then BRAKE_BRIGHT else rgb(150, 30, 30)
-	for index, at in stage.filler do
+	for index, at in filler do
 		local color = fogged(paint[(seed + index * 3) % #paint + 1], at)
 		if lod then
 			Scenery.lod(scene, CFrame.new(at), color)
@@ -640,6 +736,7 @@ function Stage.build(holder: Frame, post, width: number, height: number, opts)
 			end
 		end
 		table.insert(taken, at)
+		table.insert(occluders, { carBox(CFrame.new(at)), CAR_BOX })
 	end
 	if shot.extraFiller == "tele" then
 		-- The "wall of brake lights": lane 0 ahead of the subject, lanes -12 / 12 behind it.
@@ -656,7 +753,7 @@ function Stage.build(holder: Frame, post, width: number, height: number, opts)
 				break
 			end
 			local jittered = at + Vector3.new(0, 0, roll(seed + index * 104729, 50, 5) - 3)
-			if free(jittered.X, jittered.Z) then
+			if free(jittered.X, jittered.Z) and not hidesSubject(carBox(CFrame.new(jittered)), CAR_BOX, cameraPos) then
 				count += 1
 				extraCar(jittered, index, true)
 			end
@@ -755,7 +852,33 @@ function Stage.build(holder: Frame, post, width: number, height: number, opts)
 		c.Parent = parent
 	end
 
-	-- The gantry sign's text (SurfaceGuis don't draw in a ViewportFrame).
+	-- Does a car stand in front of the screen rectangle (minX, minY)-(maxX, maxY), nearer the camera
+	-- than `distance`? A 2D label there would be drawn over it.
+	local function carInFront(minX: number, minY: number, maxX: number, maxY: number, distance: number): boolean
+		for _, entry in occluders do
+			local cframe, size = entry[1], entry[2]
+			if (cframe.Position - cameraPos).Magnitude < distance then
+				local lowX, lowY, highX, highY = math.huge, math.huge, -math.huge, -math.huge
+				local seen = true
+				for _, corner in CORNERS do
+					local spot = project((cframe * CFrame.new(corner * size / 2)).Position)
+					if not spot then
+						seen = false
+						break
+					end
+					lowX, lowY = math.min(lowX, spot.X), math.min(lowY, spot.Y)
+					highX, highY = math.max(highX, spot.X), math.max(highY, spot.Y)
+				end
+				if seen and lowX < maxX and highX > minX and lowY < maxY and highY > minY then
+					return true
+				end
+			end
+		end
+		return false
+	end
+
+	-- The gantry sign's text (SurfaceGuis don't draw in a ViewportFrame). It is an opaque 2D label
+	-- over the viewport, so it's left out when a car (a Rage Mode flyer) is in front of the sign.
 	local sign = anchors.sign
 	local signTexts = PhoneCatalog.SignTexts
 	if sign and #signTexts > 0 then
@@ -770,7 +893,13 @@ function Stage.build(holder: Frame, post, width: number, height: number, opts)
 			and centre.X > 0 and centre.X < 1 and centre.Y > 0 and centre.Y < bottom then
 			local across = Vector2.new((right.X - left.X) * rootW, (right.Y - left.Y) * rootH)
 			local tall = Vector2.new((low.X - top.X) * rootW, (low.Y - top.Y) * rootH).Magnitude
-			if across.Magnitude >= 30 then
+			local signDistance = ((cf * CFrame.new(0, 0, face)).Position - cameraPos).Magnitude
+			local covered = carInFront(
+				math.min(left.X, right.X, top.X, low.X), math.min(left.Y, right.Y, top.Y, low.Y),
+				math.max(left.X, right.X, top.X, low.X), math.max(left.Y, right.Y, top.Y, low.Y),
+				signDistance
+			)
+			if across.Magnitude >= 30 and not covered then
 				local board = label(root, {
 					Name = "Sign",
 					AnchorPoint = Vector2.new(0.5, 0.5),
@@ -839,8 +968,9 @@ function Stage.build(holder: Frame, post, width: number, height: number, opts)
 			end
 			if spot and spot.X >= 0 and spot.X <= 1 and spot.Y >= 0 and spot.Y <= 1 then
 				local px = (sticker.size or 28) * scale
-				if sticker.text == "{eventEmoji}" and eventName and propResult.built[eventName] then
-					px = 20 * scale -- the event's 3D prop is there: the emoji is just a badge
+				local eventFocus = eventName and propResult.focus[eventName]
+				if sticker.text == "{eventEmoji}" and eventFocus and inFrame(eventFocus) then
+					px = 20 * scale -- the event's 3D prop is in the picture: the emoji is just a badge
 				end
 				px = math.max(px, smallest)
 				local box = px * 1.2

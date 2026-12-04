@@ -262,7 +262,17 @@ function BUILDERS.meme(holder: Frame, post, look, w: number, h: number, opts)
 	if drawLook.t == "polaroid" then
 		drawLook.t = "none" -- no white instant-camera border round a meme
 	end
-	local info = Stage.build(holder, post, w, h, stageOpts(opts, { look = drawLook, stickers = false, burst = false, pill = false }))
+	local shot = PhoneCatalog.Shots[drawLook.s]
+	if shot and shot.hud then
+		-- The meme lines sit where a dashcam or zoom HUD puts its text, as with news.
+		drawLook.s = "classic"
+		if shot.filter == false then
+			drawLook.t = "none"
+		end
+	end
+	-- filterText false: the filter keeps its tint, grain and scanlines but not its corner texts
+	-- ("PLAY", "CAM 03"), which would sit under the white meme lines.
+	local info = Stage.build(holder, post, w, h, stageOpts(opts, { look = drawLook, stickers = false, burst = false, pill = false, filterText = false }))
 	local fields = PhoneCatalog.fields(post)
 	local frame = formatFrame(holder, false)
 	local z = frame.ZIndex
