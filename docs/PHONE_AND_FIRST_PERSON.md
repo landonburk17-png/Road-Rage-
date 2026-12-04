@@ -32,6 +32,28 @@ decorative rear-view mirror that shows nothing) and a 3D forearm and hand under 
 it stays under the phone on screen) complete the shot. Opening the party lobby closes the phone. Passengers look from the
 Seat RideService welded in. Inactive in the party lobby and without a car.
 
+**Drivers you can see (2026-12-04, not yet run in Studio).** Landon: "put the player model in the
+car with one hand on the wheel and one on the phone", seen by everyone. `DriverAvatarController`
+builds, on each device, a local copy of every nearby player's avatar (the host keeps the real one
+hidden for voice) and seats it in their car: both hands on the wheel, or, while that player's phone
+is open, the right hand holding a small phone (black body, glowing screen), the left on top of the
+wheel and the head tipped down. The phone tells the server it's up or down with PhoneAction `"up"`
+(a boolean; its own rate limit); PhoneService sets the Player attribute `PhoneUp`, only while the
+player has a car and isn't in the lobby, and drops it if the phone stops refreshing it. Passengers sit
+in the cabin slot of their RideService seat (front passenger mirrors the driver, rear riders sit
+behind under the roof: `CarCabin.seatEye`, since the Seats themselves are only placed to spread
+voices), hands in the lap. The wheel other drivers hold is placed from their own shoulders and arm
+length, so the hands reach the rim at any scale; the phone is sized from the head. Copies carry no
+sound (Audio API instances and Wires are stripped too, or a cloned Wire would replay the real mic),
+and a copy made before the avatar's appearance loaded is made again once it loads. The car-measuring code moved from FirstPersonController
+into `Controllers/CarCabin` (same numbers, same behaviour) so the avatar's eyes are exactly where first
+person's camera is; `Model:ScaleTo` fits the avatar under the roof. Cars with a visible avatar get
+see-through glass on each device (`Config.DriverAvatar.GlassSeeThrough`), left alone on the car first
+person looks from while it's busy (`FirstPerson.isBusy()`). Your own copy shows in the chase camera;
+in first person its head (and, with the phone open, its right arm) isn't drawn, and its left hand goes
+on the cockpit wheel (`FirstPerson.wheel()`), the copy sliding forward when its scaled arm can't
+reach that fixed wheel (`FirstPersonMaxShift`). Numbers: `Config.DriverAvatar`.
+
 **The V toggle is still to build**, and it reuses the same controller: call
 `FirstPersonController.request("toggle", on)` from a V key / touch button / gamepad binding.
 Reasons are a set (the phone holds `"phone"`), so first person shows while either holds it and

@@ -1179,6 +1179,118 @@ Config.FirstPerson = {
 	},
 }
 
+-- Drivers you can see (DriverAvatarController, brief: docs/PHONE_AND_FIRST_PERSON.md). Every
+-- device builds its own local copy of each nearby player's avatar and seats it in their car, hands
+-- on the wheel; while that player's phone is open (Player attribute PhoneUp, set by PhoneService from
+-- the PhoneAction "up") the right hand holds a phone and the head tips down to it. Nothing here goes
+-- over the network but the phone's up/down, and nothing changes on the server or on the real cars.
+-- Distances are studs, angles degrees. Fractions of "seated height" are of the avatar's eye height
+-- above its hips once scaled, so they fit any avatar size.
+Config.DriverAvatar = {
+	Enabled = true,
+	Range = 220, -- studs from the camera: cars further away get no avatar...
+	RangeSlack = 30, -- ...and one already shown goes only past Range + this (no flicker at the edge)
+	MaxAvatars = 16, -- nearest first
+	ScanSeconds = 0.5, -- how often cars, riders and distances are re-checked
+	BuildsPerScan = 2, -- avatar copies built per scan (each is a clone of a whole character)
+	RetrySeconds = 3, -- after a copy couldn't be built (no character yet, streamed out), try again after this
+	AppearanceWait = 8, -- seconds to wait for a character's appearance before copying it anyway
+	-- (such a copy is made again once the appearance loads)
+	RestyleDelay = 1, -- seconds after clothing / accessories / body colours change before the copy is made again
+	CabinCheckSeconds = 1, -- how often a car is re-measured for added or removed parts
+	NearDistance = 80, -- studs: avatars further away than this...
+	FarPoseSeconds = 0.2, -- ...update their pose only this often (they still move with the car every frame)
+
+	-- Fitting the avatar into the cabin (Model:ScaleTo). Its eyes go where first person's eyes are
+	-- (CarCabin), so the scale is what puts its hips HipAboveBottom studs above the body's lowest
+	-- point, then smaller if its head would reach through the roof.
+	HipAboveBottom = 1.0,
+	MinScale = 0.35,
+	MaxScale = 1.0, -- never bigger than the real avatar
+	RoofClearance = 0.05, -- studs between the top of the head and the roof
+	EyeAboveHeadCentre = 0.12, -- fraction of the head's height
+	EyeAheadOfHeadCentre = 0.3, -- fraction of the head's depth
+	RescaleTolerance = 0.03, -- a new car only rescales the copy when the fit changes by more than this
+	HideHatsThroughRoof = true, -- accessories that would poke through the roof aren't drawn
+
+	-- The seated pose (body-relative: pitch + lifts a limb forward).
+	Recline = 8, -- the torso leans back
+	HipPitch = 88, -- thighs forward from hanging straight down (Recline is taken off it)
+	KneeBend = 82, -- lower legs back down (R15 only: R6 has no knees)
+	LegSpread = 6, -- each thigh turns out by this
+	ElbowOut = 0.5, -- elbows point down and this much out to the side (arm IK pole)
+	ElbowBack = 0.35, -- ...and this much back
+
+	-- Hands on the wheel. The wheel is placed from the copy's own arms, so the hands reach it at any
+	-- scale: its centre ahead of and below the shoulders by fractions of the arm's length (shoulder
+	-- to hand), its radius a fraction of half the shoulder width (at most 0.4 of the arm), tilted by
+	-- Config.FirstPerson.Cockpit.WheelTilt; then it's moved in or out until every grip below is
+	-- between GripMinReach and GripReach of the arm's length from its shoulder. Angles on the rim:
+	-- 90 = top.
+	WheelAheadOfReach = 0.72,
+	WheelDropOfReach = 0.38,
+	WheelRadiusOfShoulders = 0.8,
+	GripReach = 0.92, -- the furthest a hand reaches, as a fraction of the arm (a little bend left in the elbow)
+	GripMinReach = 0.5, -- the nearest (a two-bone arm folds this far)
+	GripMinReachStraight = 0.9, -- an R6 arm can't bend: the rim stays between this and its full length
+	LeftGrip = 150,
+	RightGrip = 30,
+	PhoneGrip = 95, -- the left hand on the wheel while the right holds the phone
+	ShowWheel = true, -- a small wheel part in front of other drivers (not when the body has its own)
+	WheelColor = Color3.fromRGB(22, 24, 30),
+	WheelThickness = 0.23, -- fraction of the wheel's radius
+	-- Your own copy in first person holds first person's cockpit wheel instead (Config.FirstPerson.
+	-- Cockpit: a fixed distance from the camera). When its arm can't reach that rim, the copy slides
+	-- toward it (its head isn't drawn then), at most this far, settling at this rate (1/s).
+	FirstPersonMaxShift = 1.2,
+	FirstPersonShiftRate = 10,
+	SteerPerYawRate = 1.6, -- wheel turn (radians) per rad/s of the car's yaw rate...
+	MaxSteer = 70, -- ...up to this
+	HeadYawPerSteer = 0.12, -- the head looks into the turn a little
+	SteerSmoothing = 6, -- 1/s
+
+	-- The phone in the right hand, at chest height under the chin. Positions are fractions of seated
+	-- height (eyes above hips) from the eyes; sizes are fractions of the head's height (a Roblox hand
+	-- is about as wide as the whole head, so it's no yardstick for a phone).
+	PhoneAhead = 0.24,
+	PhoneBelow = 0.42,
+	PhoneSide = 0.08, -- toward the right hand's side
+	PhoneSize = Vector3.new(0.28, 0.5, 0.05),
+	PhoneColor = Color3.fromRGB(18, 19, 24),
+	ScreenColor = Color3.fromRGB(120, 200, 255), -- Neon, so it glows on their face at night
+	HeadDown = 26, -- the head tips toward the phone
+	BlendSeconds = 0.25, -- between the wheel and phone poses
+	PhoneShowsAt = 0.35, -- blend point where the phone appears in the hand
+
+	-- Passengers (Config.Ride): their copy sits in the cabin slot of their Seat's RideSeat (1 front
+	-- passenger, mirroring the driver; 2 / 3 rear left / right), not at the Seat itself (RideService
+	-- places Seats only to spread voices). Rear seats sit RearSeatPitch of the body's length behind the
+	-- driver's eyes, but at least RearRoofMargin studs inside the end of the roof (CarCabin.seatEye).
+	RearSeatPitch = 0.16,
+	RearRoofMargin = 0.35,
+	-- Hands in the lap: fractions of seated height from between the hips.
+	LapAhead = 0.42,
+	LapUp = 0.1,
+	LapSide = 0.13,
+
+	-- Your own copy. Inside first person its head and head accessories aren't drawn (the camera is
+	-- there), and while the phone is open its right arm isn't either (first person's own hand holds
+	-- the 2D phone): only the left hand on the cockpit wheel shows.
+	HideHeadWithin = 1.6, -- studs from the camera to its eyes
+
+	-- See-through glass: a car with a visible avatar has its glass drawn this transparent on this
+	-- device only (LocalTransparencyModifier), so the drivers show. Lights are never changed.
+	GlassSeeThrough = 0.45,
+	NotGlassNames = { "light", "lamp", "beacon", "siren", "sign" },
+
+	-- Phone up/down (PhoneController -> PhoneAction "up" -> PhoneService -> Player attribute PhoneUp).
+	UpResendSeconds = 2, -- the phone re-sends its state when the attribute disagrees for this long
+	UpRefreshSeconds = 30, -- and re-sends "up" this often while open...
+	UpStaleSeconds = 90, -- ...so the server can drop a PhoneUp nobody refreshed for this long
+	UpPerSecond = 2, -- "up" messages per player per second (RateLimiter)
+	UpCheckSeconds = 1, -- how often the server clears PhoneUp for players in the lobby or without a car
+}
+
 Config.Cyclists = {
 	-- NPC bicyclists in the jam (CyclistService). Smug lycra villains who ride the right-hand edge of
 	-- a lane, past your mirror, faster than the jam, ringing their bell at you. Swerve into one and
