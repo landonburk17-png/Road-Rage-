@@ -237,6 +237,9 @@ function VehicleService.applyServerPhysics(player: Player, kind: string, params)
 			root.AssemblyLinearVelocity *= 0.6
 			local yawRate = Config.CarRig.SpinYaw * (if math.random() < 0.5 then -1 else 1)
 			return CarRig.spin(root, params.spinDuration or 1.2, yawRate)
+		elseif kind == "speedCap" and (params.maxSpeed or 30) <= 5 then
+			-- EMP (a near-stop): the rig brakes instead of fighting a velocity clamp every frame.
+			return CarRig.brake(root, params.duration or 4)
 		end
 	end
 	if kind == "spin" then

@@ -72,7 +72,17 @@ end
 -- Guardrails
 --------------------------------------------------------------------------------------------------
 
+-- Players somewhere sabotage can't reach (the party lobby). LobbyService registers its check here;
+-- SabotageService can't require LobbyService (it requires JamService, which requires us).
+local shelter: ((Player) -> boolean)? = nil
+function SabotageService.setShelter(check: (Player) -> boolean)
+	shelter = check
+end
+
 local function protectionReason(target: Player, now: number): string?
+	if shelter and shelter(target) then
+		return target.DisplayName .. " is in the garage lobby"
+	end
 	if now - (joinedAt[target] or 0) < NEW_PLAYER_PROTECTION then
 		return target.DisplayName .. " just joined - they're protected for a moment"
 	end

@@ -180,6 +180,7 @@ function CarRig.step(root: BasePart, throttle: number, steer: number, topSpeed: 
 	rig.grounded = grounded
 
 	-- Speed: a boost beats a CHAOS stop, which beats Auto Drive, which beats the pedals.
+	braked = braked or now < (rig.brakeUntil or 0) -- the shop's EMP (CarRig.brake)
 	local boosting = now < rig.boostUntil
 	local auto = now < rig.autoUntil
 	local look = cf.LookVector
@@ -261,6 +262,16 @@ function CarRig.boost(root: BasePart, extraSpeed: number, duration: number): boo
 	end
 	rig.boostSpeed = math.max(rig.boostSpeed, extraSpeed * RC.BoostSpeedScale)
 	rig.boostUntil = math.max(rig.boostUntil, now + duration)
+	return true
+end
+
+-- Stops the car for `duration` seconds, like the old CHAOS Brake / EMP (a boost still wins).
+function CarRig.brake(root: BasePart, duration: number): boolean
+	local rig = rigs[root]
+	if not rig then
+		return false
+	end
+	rig.brakeUntil = math.max(rig.brakeUntil or 0, os.clock() + duration)
 	return true
 end
 
