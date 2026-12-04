@@ -914,6 +914,9 @@ function LobbyService.init()
 end
 
 function LobbyService.start()
+	-- Nobody parked in a bay can be sabotaged (a Server Nuke used to blow up lobby cars too).
+	-- Required here, not at the top: SabotageService is required by JamService, which we require.
+	require(script.Parent:WaitForChild("SabotageService")).setShelter(LobbyService.isInLobby)
 	if not LC.Enabled then
 		return
 	end

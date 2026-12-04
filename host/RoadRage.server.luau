@@ -104,7 +104,7 @@ local function join(p)
  local joinedAt = os.clock()
  local s={cash=500,owned={Starter=true},selected='Starter',legacySelected='Starter',hp=100,cool={},loaded=false};states[p]=s
  if unified then
-	s.loaded=HostBridge.waitForProfile(p)
+	s.loaded=HostBridge.waitForProfile(p,45) -- the wallet load + one-time RoadRageV1 merge can take a while under throttling
 	if states[p]~=s or p.Parent~=Players then return end
 	if not s.loaded then warn("[RoadRage] Wallet for "..p.Name.." didn't load in time; spawning the starter car this session") end
 	local saved=HostBridge.getSelectedCar(p);if Config.Cars[saved] and HostBridge.ownsCar(p,saved) then s.selected=saved end
@@ -226,7 +226,7 @@ Run.Heartbeat:Connect(function(dt)
  CarRig.step(r,throttle,steer,spec.speed,(s.braked or 0)>now)
  if s.smoke then s.smoke.Enabled=s.hp<spec.hp*.35 end
  if r.Position.Y< -15 or r.CFrame.UpVector.Y<.15 and math.abs(v.Y)<3 then destroyCar(p)
- elseif now-s.lastReward>=5 then s.lastReward=now;if planar.Magnitude>10 then addCash(p,s,Garage.drivePay(p,12)) end end
+ elseif now-s.lastReward>=5 then s.lastReward=now;if planar.Magnitude>10 and now-s.lastInput<.6 and (s.input[1]~=0 or s.input[2]~=0) then addCash(p,s,Garage.drivePay(p,12)) end end -- real input only: Auto Drive moving the car doesn't pay
  end end
  if autosave>60 then autosave=0;for p in pairs(states) do task.spawn(save,p) end end
 end)

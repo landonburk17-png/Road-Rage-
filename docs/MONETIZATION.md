@@ -37,9 +37,9 @@ The pitch is pay-to-get-ahead and pay-to-sabotage. That can turn into a pay-to-b
 | 💣 Explode\* | Sabotage | 99 | 1,200 | 60 s | Target within 180 studs explodes (host `destroyCar`) |
 | ☢️ Server Nuke\* | Chaos | 199 | 6,000 | 300 s (+180 s server-wide) | 5 s countdown, then every unprotected, uninsured car explodes |
 
-\* Ported from Road_Rage_V2's CHAOS menu. Hidden until `Config.Economy.Unified` is on (see "Merging the two economies" below). Old CHAOS Spin is the existing Oil Slick.
+\* Ported from Road_Rage_V2's CHAOS menu. Shown while `Config.Economy.Unified` is on, which it is since 2026-12-04 (see "Merging the two economies" below). Old CHAOS Spin is the existing Oil Slick.
 
-Jam pay gives 20 💢 a minute you actually play, 30 next to another player, so the cheap sabotages cost a few minutes in the jam. Tune it in `Config.JamPay` and the catalog.
+Since the merge everything is paid in one $ wallet: jam pay gives $20 a minute you actually play ($30 next to another player) on top of the host's $12 per 5 s of driving, so a cheap sabotage costs about a minute in the jam. Tune it in `Config.JamPay` and the catalog.
 
 **Shop copy rule:** every blockable item shows "🛡️ Insurance can block & reflect this." (the shop adds it automatically). Product descriptions in Creator Hub should say the same. Buyers must know a sabotage can bounce back.
 
@@ -62,8 +62,8 @@ Roblox allows **one** `MarketplaceService.ProcessReceipt` handler per game.
 - The handler is idempotent. Granted purchase IDs are recorded in the `RoadRage_Purchases_v1` DataStore, plus an in-memory guard. A failure returns `NotProcessedYet` so Roblox retries.
 
 ## Merging the two economies
-Road_Rage_V2 has its own cash, CHAOS menu and ProcessReceipt. The add-on has the prep to replace them with one wallet, one shop and one ProcessReceipt:
-- `Config.Economy.Unified = false` keeps everything as it was. The host scripts in `host/` already read the switch, so turning it on is the only step (see `docs/ECONOMY_MERGE_HOST_EDITS.md`).
+Road_Rage_V2 had its own cash, CHAOS menu and ProcessReceipt. Since 2026-12-04 (`Config.Economy.Unified = true`) there is one wallet, one shop and one ProcessReceipt:
+- Setting `Config.Economy.Unified = false` is the rollback: the host scripts in `host/` go back to their own wallet and CHAOS menu (see `docs/ECONOMY_MERGE_HOST_EDITS.md`).
 - The host's `ServerScriptService.RoadRage` uses `ServerScriptService.RoadRageServer.HostBridge` for cash and cars and registers its `destroyCar` with `HostBridge.registerHost`.
 - Each player's `RoadRageV1` save is added to their add-on profile once (1:1, `LegacyCashRate`). It's only read, never written, so turning `Unified` off rolls back to pre-merge balances.
 - Robux cash packs move to `Config.Economy.CashPacks`. The purchase id is saved inside the profile with the new balance, and `PurchaseGranted` is returned only after that save succeeds. With the switch on, the host script stops installing its `ProcessReceipt` and the add-on owns it. With it off, the host handler forwards every non-cash-pack product to `SabotageService.processReceipt`.
