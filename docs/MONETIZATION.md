@@ -39,7 +39,7 @@ The pitch is pay-to-get-ahead and pay-to-sabotage. That can turn into a pay-to-b
 
 \* Ported from Road_Rage_V2's CHAOS menu. Shown while `Config.Economy.Unified` is on, which it is since 2026-12-04 (see "Merging the two economies" below). Old CHAOS Spin is the existing Oil Slick.
 
-Since the merge everything is paid in one $ wallet: jam pay gives $20 a minute you actually play ($30 next to another player) on top of the host's $12 per 5 s of driving, so a cheap sabotage costs about a minute in the jam. Tune it in `Config.JamPay` and the catalog.
+Since the merge everything is paid in one $ wallet: jam pay gives $20 a minute you actually play ($50 next to another player) on top of the host's driving pay ($12 per 5 s of driving, halved by `Config.Economy.DrivePayScale`), about $4,000 an hour alone and $6,000 with others, so a cheap sabotage costs a few minutes in the jam. Tune it in `Config.JamPay` and the catalog.
 
 **Shop copy rule:** every blockable item shows "🛡️ Insurance can block & reflect this." (the shop adds it automatically). Product descriptions in Creator Hub should say the same. Buyers must know a sabotage can bounce back.
 

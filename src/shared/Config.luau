@@ -768,11 +768,12 @@ Config.JamPay = {
 	-- seconds in a car you get cash, plus NeighbourBonus if you spent that time next to another
 	-- player (Config.Jam.ChatRadius). Only if you actually played in the last ActiveWindow seconds
 	-- (drove, honked, yelled, Rage Mode, quick chat...). Auto Drive moving your car doesn't count.
-	-- The old commute paid roughly 15-35 a minute; this pays 20-30 (on top of the host's drive pay).
+	-- Pays 20 a minute alone and 50 next to another player, on top of the host's drive pay
+	-- (Config.Economy.DrivePayScale). Being next to people is the game, so it pays the most.
 	Enabled = true,
 	Interval = 60,
 	Cash = 20,
-	NeighbourBonus = 10,
+	NeighbourBonus = 30, -- was 10 until the 2026-12-04 balance pass
 	ActiveWindow = 150, -- seconds since your last input that still count as playing
 	MoveStuds = 6, -- your car moving this far along the road (by you, not Auto Drive) counts as input
 	InputDeadzone = 0.05, -- host drive input smaller than this is a resting stick, not input
@@ -818,6 +819,12 @@ Config.Economy = {
 	-- StartingCash, so a brand-new player gets this once on top and starts with the same total.
 	NewPlayerBonus = 500,
 	StartingCar = "Starter", -- everyone owns this car (Road_Rage_V2's Rust Bucket)
+	-- The host pays $12 for every 5 seconds of real driving (over 10 studs/s with input). In the jam
+	-- that was about $95 a minute and drowned out every other reward, so it is scaled here
+	-- (GarageService.drivePay, which the host already calls). Rough income after the 2026-12-04
+	-- balance pass, from the jam's crawl speeds: about $65 a minute alone, $95 next to another
+	-- player (JamPay), about $4,000 / $6,000 an hour. Measure it in a playtest and tune this.
+	DrivePayScale = 0.5,
 	-- Robux cash packs: [developer product id] = cash granted. Copy these from
 	-- ReplicatedStorage.RoadRageConfig.Products when you merge.
 	CashPacks = {} :: { [number]: number },
@@ -834,18 +841,19 @@ Config.Collection = {
 	RarityPoints = { Common = 1, Uncommon = 2, Rare = 4, Epic = 8, Legendary = 15 }, -- collection score per car
 	AnnounceRank = 4, -- a new car of this rarity rank or above (4 = Epic) is announced to the server
 	-- Sets: finishing one pays cash once and raises the cash you earn for driving, for good.
-	SetCashReward = 2500,
+	SetCashReward = 10000, -- a set ends in an Epic or Legendary: worth about two hours of driving
 	SetDriveBonus = 0.05, -- +5% driving cash per completed set
 	MaxDriveBonus = 0.55, -- every crate set counts: 11 x 5% since the 2026-12-03 car expansion. Raise it with each new set,
 	-- or the book and the set notice promise a bonus the cap swallows.
 	-- Daily streak: the first join of each UTC day counts. Missing GraceDays days keeps the streak.
 	Streak = {
 		GraceDays = 1,
-		Cash = { 150, 200, 250, 300, 400, 500, 1000 }, -- day 1..7, then it repeats
+		Cash = { 300, 400, 500, 600, 800, 1000, 2000 }, -- day 1..7, then it repeats
 		Crates = { [3] = "Commuter", [7] = "RushHour" } :: { [number]: string }, -- a free crate on these days of the 7-day cycle
 	},
-	-- The dealership: every crate car can also be bought for cash. Driving pays about $140 a minute
-	-- while moving, so a Common is roughly an hour in the jam and a Legendary roughly twenty.
+	-- The dealership: every crate car can also be bought for cash. Playing pays about $4,000 an hour
+	-- alone ($6,000 next to other players, see Economy.DrivePayScale), so a Common is about an hour
+	-- in the jam and a Legendary about a day of play: much slower than crates, but you pick the car.
 	-- A CarCatalog row's own `price` wins over this table.
 	Dealership = {
 		Price = { Common = 4000, Uncommon = 9000, Rare = 20000, Epic = 45000, Legendary = 100000 },
@@ -892,13 +900,13 @@ Config.Collection = {
 		Daily = {
 			Count = 3,
 			Pool = {
-				{ id = "d_honk", stat = "honks", goal = 25, text = "Honk 25 times", cash = 300 },
+				{ id = "d_honk", stat = "honks", goal = 25, text = "Honk 25 times", cash = 900 },
 				{ id = "d_chat", stat = "chats", goal = 2, text = "Meet 2 chat partners", crate = "Commuter" },
-				{ id = "d_rage", stat = "rages", goal = 1, text = "Go into Rage Mode", cash = 400 },
-				{ id = "d_sabotage", stat = "sabotages", goal = 2, text = "Land 2 sabotages", cash = 400 },
+				{ id = "d_rage", stat = "rages", goal = 1, text = "Go into Rage Mode", cash = 1200 },
+				{ id = "d_sabotage", stat = "sabotages", goal = 2, text = "Land 2 sabotages", cash = 1200 },
 				{ id = "d_spot", stat = "spots", goal = 2, text = "Park next to 2 players' cars", crate = "Commuter" },
 				{ id = "d_minutes", stat = "minutes", goal = 20, text = "Play for 20 minutes", crate = "Commuter" },
-				{ id = "d_crates", stat = "crates", goal = 2, text = "Open 2 crates", cash = 300 },
+				{ id = "d_crates", stat = "crates", goal = 2, text = "Open 2 crates", cash = 900 },
 			},
 		},
 		Weekly = {
@@ -906,11 +914,11 @@ Config.Collection = {
 			Pool = {
 				{ id = "w_honk", stat = "honks", goal = 300, text = "Honk 300 times", crate = "RushHour" },
 				{ id = "w_chat", stat = "chats", goal = 10, text = "Meet 10 chat partners", crate = "RushHour" },
-				{ id = "w_rage", stat = "rages", goal = 8, text = "Go into Rage Mode 8 times", cash = 3000 },
-				{ id = "w_sabotage", stat = "sabotages", goal = 15, text = "Land 15 sabotages", cash = 3000 },
+				{ id = "w_rage", stat = "rages", goal = 8, text = "Go into Rage Mode 8 times", cash = 9000 },
+				{ id = "w_sabotage", stat = "sabotages", goal = 15, text = "Land 15 sabotages", cash = 9000 },
 				{ id = "w_spot", stat = "spots", goal = 10, text = "Park next to 10 players' cars", crate = "RushHour" },
 				{ id = "w_minutes", stat = "minutes", goal = 120, text = "Play for 2 hours", crate = "RushHour" },
-				{ id = "w_crates", stat = "crates", goal = 15, text = "Open 15 crates", cash = 2500 },
+				{ id = "w_crates", stat = "crates", goal = 15, text = "Open 15 crates", cash = 7500 },
 			},
 		},
 	} :: { [string]: { Count: number, Pool: { { id: string, stat: string, goal: number, text: string, cash: number?, crate: string? } } } },
@@ -988,7 +996,8 @@ Config.Ride = {
 	-- Rewards: passengers don't get JamPay (they aren't in a car of their own), so they get a carpool
 	-- drip of the same size (Config.JamPay.Cash per minute) in the add-on wallet. Only while the car moves in the jam with its driver at
 	-- the wheel (not Auto Drive), and only for passengers the server saw playing lately (honks,
-	-- reactions, yelling). Playtime crates count session time, so riding counts there with no code.
+	-- reactions, yelling). Playtime crates count active time: a passenger counts as active on the same
+	-- test (RideService.isPassengerActive, asked by JamPayService's garage activity check).
 	PayEvery = 5,
 	PayPerTick = 2,
 	DriverBonusPerRider = 1,

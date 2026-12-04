@@ -84,8 +84,43 @@ local function today()
 	return os.time() // DAY
 end
 
+-- Playtime this visit, in whole seconds. It is ACTIVE time: the 1-second loop in Garage.start adds
+-- a second only while the activity check (set by JamPayService, which already decides who is really
+-- playing for jam pay) says the player is playing, so an idle player earns no playtime crates and
+-- no "Play for N minutes" progress. With no check registered every second counts.
 local function elapsed(s)
-	return math.max(0, math.floor((s.leftAt or os.clock()) - s.joined))
+	return math.max(0, math.floor(s.played or 0))
+end
+
+local activityCheck = nil -- function(player): boolean, or nil = all time counts
+
+-- JamPayService registers its anti-AFK test here. (GarageService must not require road or traffic
+-- services, because the host script loads it before the add-on boots, so the check comes to it.)
+function Garage.setActivityCheck(fn)
+	activityCheck = fn
+end
+
+-- Adds the time since the last call to this visit's playtime, if the player is playing.
+local function countPlaytime(player, s)
+	local now = os.clock()
+	local dt = math.clamp(now - (s.tickAt or now), 0, 5) -- a stalled loop never pays a lump
+	s.tickAt = now
+	if dt <= 0 then return false end
+	local active = true
+	if activityCheck then
+		local ok, result = pcall(activityCheck, player)
+		active = not ok or result == true -- a broken check must not freeze everyone's playtime
+	end
+	if active then
+		s.played += dt
+	end
+	-- Tell the book when playtime pauses or resumes, so its countdown stops or runs again.
+	local idle = not active
+	if idle ~= (s.idle == true) then
+		s.idle = idle
+		return true
+	end
+	return false
 end
 
 -- Lifetime counters: what was saved plus what this visit added.
@@ -447,7 +482,7 @@ end
 -- The garage then loads read-only: nothing is counted, paid or saved, and the player keeps their cars.
 function Garage.load(player, joinedAt, walletOk)
 	local s = {
-		joined = joinedAt, visit = HttpService:GenerateGUID(false), owned = {}, base = 0, pass = {},
+		joined = joinedAt, played = 0, tickAt = os.clock(), visit = HttpService:GenerateGUID(false), owned = {}, base = 0, pass = {},
 		stats = {}, visitStats = {}, spotted = {}, setsPaid = {}, streak = { day = 0, count = 0, best = 0, paid = 0 },
 		fresh = {}, near = {}, sighted = {}, setCount = 0,
 		-- Crates: `crates` is what the last write stored; `marks` are reward crates (a challenge flag
@@ -583,11 +618,14 @@ function Garage.addStat(player, key, amount)
 	s.dirty, s.recheck = true, true
 end
 
--- Driving cash with the set bonus applied. The host calls it for its $12-per-5-seconds pay.
+-- Driving cash: the host's $12-per-5-seconds pay, scaled by Config.Economy.DrivePayScale (so the
+-- balance lives in Config, not in the host script), with the set bonus applied.
 function Garage.drivePay(player, amount)
+	if typeof(amount) ~= "number" or amount ~= amount then return 0 end
+	local scale = Config.Economy.DrivePayScale or 1
 	local s = sessions[player]
-	if not s or not s.ready or not CC.Enabled then return amount end
-	return math.floor(amount * (1 + math.min(CC.MaxDriveBonus, s.setCount * CC.SetDriveBonus)) + 0.5)
+	local bonus = if s and s.ready and CC.Enabled then math.min(CC.MaxDriveBonus, s.setCount * CC.SetDriveBonus) else 0
+	return math.max(0, math.floor(amount * scale * (1 + bonus) + 0.5))
 end
 
 -- One list of challenges for the book: { { id, text, goal, progress, done, cash, crate } }.
@@ -612,7 +650,8 @@ function Garage.snapshot(player)
 	-- `owned` is what counts (earned cars and bought passes); `trial` lists pass cars on a free trial,
 	-- which can be driven but aren't part of the collection.
 	-- temporary: nothing is being saved (a failed load, or Studio's in-memory record).
-	local snapshot = { seconds = s.base + elapsed(s), owned = counted(s), temporary = not s.real }
+	-- idle: playtime is paused (the book stops its crate countdown instead of running it to 0:00).
+	local snapshot = { seconds = s.base + elapsed(s), owned = counted(s), temporary = not s.real, idle = s.idle == true }
 	-- A crate treats only saved cars as duplicates; a bought game-pass car is owned but not saved. The
 	-- odds sheet reads this list, so each player's odds match what the roll will do.
 	if next(s.pass) ~= nil then
@@ -1046,6 +1085,7 @@ function Garage.start()
 			day = today()
 			for player, s in sessions do
 				if s.ready and not s.leftAt then
+					if countPlaytime(player, s) then changed:Fire(player) end
 					local played = s.base + elapsed(s)
 					if s.recheck or newDay or (s.nextGoal and played >= s.nextGoal) then
 						if evaluate(player, s) then changed:Fire(player) end
