@@ -458,18 +458,23 @@ local function resolveLinks()
 				lane.links = streetLinks(road, lane)
 			end
 		end
-		-- A multi-lane ramp funnelling into a road that starts where it ends (Uptown's four-lane
-		-- links run into a one-lane street or ramp): only the lane lined up with it (a straight-on
-		-- link, side 0) hands over. The others would be "merges" onto a lane that hasn't started yet,
-		-- so a car would jump to its start and slide sideways across kerbs and lights. They lead
-		-- nowhere instead, and road.exitLane tells TrafficService to move cars over to that lane
-		-- before the end.
+		-- A multi-lane ramp has one lane that hands over at its end: the lane closest to what it
+		-- joins (Uptown's four-lane links: the lane lined up with the one-lane street they run into,
+		-- or the lane on the loop's shoulder that merges into it). The others would "merge" across
+		-- the lanes beside them, or onto a street that hasn't started yet, so a car would jump to its
+		-- start and slide sideways across kerbs and lights. They lead nowhere instead, and
+		-- road.exitLane tells TrafficService to move cars over to that lane before the end.
 		if target and road.kind == "ramp" and #road.lanes > 1 then
-			local aligned = nil
+			local aligned, best = nil, math.huge
 			for _, lane in road.lanes do
 				local link = lane.links[1]
-				if link and link.side == 0 and not link.corner then
-					aligned = aligned or lane.index
+				-- (By where each lane ends, whatever kind its link is: if they all turn, the lane
+				-- that ends nearest the target lane still turns into it, and the rest don't.)
+				if link then
+					local _, distance = LaneMath.project(link.lane.path, (LaneMath.sample(lane.path, lane.path.length)))
+					if distance < best then
+						aligned, best = lane.index, distance
+					end
 				end
 			end
 			if aligned then
