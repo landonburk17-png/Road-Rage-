@@ -19,8 +19,8 @@
 	  - The 📱 button (UI.Hud.phone.button), P on a keyboard, LB on a gamepad (Config.Phone). While a
 	    "📸 Post this?" pops up beside the closed phone, LB posts it (the popup says so).
 	  - The phone: a status bar with the game clock (WorldClock), the home screen of app icons
-	    (PhoneCatalog.Apps), each app's screen and the home bar. The Feed (Controllers/Phone/Feed) and
-	    Texts (Controllers/Phone/Texts: private chats that Roblox's TextChannelWindow draws, so an open
+	    (PhoneCatalog.Apps), each app's screen and the home bar. The Feed (Controllers/Phone/Feed), the
+	    Camera (Phone/Camera) and Texts (Controllers/Phone/Texts: private chats that Roblox's TextChannelWindow draws, so an open
 	    chat also holds the driving keys through Composer) work; the other apps show "coming soon".
 	  - While the phone is closed: the "📸 Post this?" draft pops up where the phone would be (one tap
 	    posts it), notifications show as small banners there, and the button shakes and shows an
@@ -50,6 +50,7 @@ local Remotes = require(Shared:WaitForChild("Remotes"))
 local WorldClock = require(Shared:WaitForChild("WorldClock"))
 local UI = require(script.Parent:WaitForChild("UI"))
 local Feed = require(script.Parent:WaitForChild("Phone"):WaitForChild("Feed"))
+local Camera = require(script.Parent:WaitForChild("Phone"):WaitForChild("Camera"))
 local Texts = require(script.Parent:WaitForChild("Phone"):WaitForChild("Texts"))
 
 local Phone = {}
@@ -252,11 +253,17 @@ local function showScreen(which: string)
 	refs.home.Visible = which == "Home"
 	refs.feed.Visible = which == "Feed"
 	refs.texts.Visible = which == "Texts"
-	refs.soon.Visible = which ~= "Home" and which ~= "Feed" and which ~= "Texts"
+	refs.camera.Visible = which == "Camera"
+	refs.soon.Visible = which ~= "Home" and which ~= "Feed" and which ~= "Texts" and which ~= "Camera"
 	if which == "Feed" and isOpen then
 		Feed.show()
 	else
 		Feed.hide()
+	end
+	if which == "Camera" and isOpen then
+		Camera.show()
+	else
+		Camera.hide()
 	end
 	if which == "Texts" and isOpen then
 		Texts.show()
@@ -516,6 +523,7 @@ function Phone.close()
 		refs.phone.Visible = false
 		refs.toast.Visible = false
 		Feed.hide()
+		Camera.hide()
 		Texts.hide()
 		refreshPopup()
 	end
