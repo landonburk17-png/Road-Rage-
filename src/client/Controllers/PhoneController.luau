@@ -19,8 +19,9 @@
 	  - The 📱 button (UI.Hud.phone.button), P on a keyboard, LB on a gamepad (Config.Phone). While a
 	    "📸 Post this?" pops up beside the closed phone, LB posts it (the popup says so).
 	  - The phone: a status bar with the game clock (WorldClock), the home screen of app icons
-	    (PhoneCatalog.Apps), each app's screen and the home bar. Only the Feed (Controllers/Phone/Feed)
-	    works in step 1; the other apps show "coming soon".
+	    (PhoneCatalog.Apps), each app's screen and the home bar. The Feed (Controllers/Phone/Feed) and
+	    Texts (Controllers/Phone/Texts: private chats that Roblox's TextChannelWindow draws, so an open
+	    chat also holds the driving keys through Composer) work; the other apps show "coming soon".
 	  - While the phone is closed: the "📸 Post this?" draft pops up where the phone would be (one tap
 	    posts it), notifications show as small banners there, and the button shakes and shows an
 	    unread badge. On a phone screen a banner never stacks under the draft (it would reach the
@@ -28,7 +29,8 @@
 	  - Hidden in the party lobby. On computers it moves up above RideController's ride card while
 	    that's showing, so the two never overlap.
 
-	Network: PhoneEvent (server -> here -> Feed.handle) and PhoneAction intents (Feed). Opening and
+	Network: PhoneEvent (server -> here -> Feed.handle, or Texts.handle for kind "texts") and
+	PhoneAction intents (Feed, Texts). Chat messages never use them: they're TextChatService's. Opening and
 	closing sends PhoneAction "up" (true / false) so everyone's DriverAvatarController can put a
 	phone in your avatar's hand (PhoneService sets the Player attribute PhoneUp). It's re-sent when the
 	attribute disagrees (a dropped message, a respawn) and refreshed while open
@@ -48,6 +50,7 @@ local Remotes = require(Shared:WaitForChild("Remotes"))
 local WorldClock = require(Shared:WaitForChild("WorldClock"))
 local UI = require(script.Parent:WaitForChild("UI"))
 local Feed = require(script.Parent:WaitForChild("Phone"):WaitForChild("Feed"))
+local Texts = require(script.Parent:WaitForChild("Phone"):WaitForChild("Texts"))
 
 local Phone = {}
 
@@ -66,6 +69,7 @@ local isOpen = false
 local app = "Home" -- the screen showing: "Home", or an app id from PhoneCatalog.Apps
 local lift = 0 -- design pixels the phone is raised by (above the ride card)
 local unread = 0
+local textsUnread = 0 -- unread chat messages (Texts counts them from TextChatService, names only)
 local bannerQueue = {}
 local bannerBusy = false
 local bannerToken = 0 -- bumped when the banners are cleared, so an old banner's timer doesn't start the next
@@ -115,12 +119,18 @@ end
 
 -- The red count on the 📱 button and the Feed icon ("📸" while a draft is waiting).
 local function refreshBadges()
-	local text = if Feed.hasDraft() then "📸" elseif unread > 0 then tostring(math.min(unread, 99)) else ""
+	local feed = if Feed.hasDraft() then "📸" elseif unread > 0 then tostring(math.min(unread, 99)) else ""
+	local total = unread + textsUnread
+	local text = if Feed.hasDraft() then "📸" elseif total > 0 then tostring(math.min(total, 99)) else ""
 	refs.badge.Text = text
 	refs.badge.Visible = text ~= "" and not isOpen
 	if refs.feedBadge then
-		refs.feedBadge.Text = text
-		refs.feedBadge.Visible = text ~= ""
+		refs.feedBadge.Text = feed
+		refs.feedBadge.Visible = feed ~= ""
+	end
+	if refs.textsBadge then
+		refs.textsBadge.Text = tostring(math.min(textsUnread, 99))
+		refs.textsBadge.Visible = textsUnread > 0
 	end
 end
 
@@ -241,11 +251,17 @@ local function showScreen(which: string)
 	app = which
 	refs.home.Visible = which == "Home"
 	refs.feed.Visible = which == "Feed"
-	refs.soon.Visible = which ~= "Home" and which ~= "Feed"
+	refs.texts.Visible = which == "Texts"
+	refs.soon.Visible = which ~= "Home" and which ~= "Feed" and which ~= "Texts"
 	if which == "Feed" and isOpen then
 		Feed.show()
 	else
 		Feed.hide()
+	end
+	if which == "Texts" and isOpen then
+		Texts.show()
+	else
+		Texts.hide() -- an open chat gives the driving keys back
 	end
 	if refs.soon.Visible then
 		for _, entry in PhoneCatalog.Apps do
@@ -331,8 +347,8 @@ local function buildHome(area: Frame, width: number)
 			Size = UDim2.new(1, 0, 0, nameHeight),
 			Parent = slot,
 		})
-		if entry.id == "Feed" then
-			refs.feedBadge = UI.chip({
+		if entry.id == "Feed" or entry.id == "Texts" then
+			local chip = UI.chip({
 				Text = "",
 				BackgroundColor3 = C.Rage,
 				BackgroundTransparency = 0,
@@ -344,6 +360,11 @@ local function buildHome(area: Frame, width: number)
 				ZIndex = 3,
 				Parent = icon,
 			})
+			if entry.id == "Feed" then
+				refs.feedBadge = chip
+			else
+				refs.textsBadge = chip
+			end
 		end
 		icon.Activated:Connect(function()
 			showScreen(entry.id)
@@ -495,6 +516,7 @@ function Phone.close()
 		refs.phone.Visible = false
 		refs.toast.Visible = false
 		Feed.hide()
+		Texts.hide()
 		refreshPopup()
 	end
 end
@@ -641,6 +663,7 @@ local function build()
 	local areaWidth = p.size.X - 2 * BEZEL - 2 * padding
 	refs.home = buildHome(area, areaWidth)
 	refs.feed = UI.new("Frame", { Name = "Feed", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Visible = false, Parent = area })
+	refs.texts = UI.new("Frame", { Name = "Texts", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Visible = false, Parent = area })
 	refs.soon = buildComingSoon(area)
 
 	-- Home bar: back to the home screen.
@@ -696,6 +719,13 @@ local function build()
 		Parent = root,
 	}, { UI.list(Enum.FillDirection.Vertical, 6, { VerticalAlignment = Enum.VerticalAlignment.Bottom }) })
 
+	local function toast(text: string)
+		if isOpen then
+			banner(text)
+		else
+			hudToast(text)
+		end
+	end
 	Feed.build(refs.feed, areaWidth, {
 		compact = COMPACT,
 		draftChanged = refreshPopup,
@@ -704,13 +734,21 @@ local function build()
 			refreshBadges()
 		end,
 		banner = banner,
-		toast = function(text: string)
-			if isOpen then
-				banner(text)
-			else
-				hudToast(text)
-			end
+		toast = toast,
+		-- A comment's "↩️ Text": a private chat with its writer in Texts (never a reply under it).
+		openTexts = function(userId: number, postId: number?)
+			Phone.open("Texts")
+			Texts.openWith(userId, postId)
 		end,
+	})
+	Texts.build(refs.texts, areaWidth, {
+		compact = COMPACT,
+		badge = function(count: number)
+			textsUnread = count
+			refreshBadges()
+		end,
+		banner = banner,
+		toast = toast,
 	})
 end
 
@@ -771,7 +809,9 @@ function Phone.start(ctx)
 	end
 	build()
 	Remotes.event("PhoneEvent").OnClientEvent:Connect(function(kind: any, data: any)
-		if typeof(kind) == "string" then
+		if kind == "texts" then
+			Texts.handle(data)
+		elseif typeof(kind) == "string" then
 			Feed.handle(kind, data)
 		end
 	end)

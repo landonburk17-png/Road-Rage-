@@ -34,7 +34,8 @@
 	"comments or bulletin boards" outside TextChatService only as player-editable text, never as a
 	substitute for chat, so every rule below keeps it that way:
 	  - Flat only: no replies, threads, quotes, @mentions or text addressed to one player (that's a
-	    DM, for the later Texts app on TextChatService). NPCs never answer comments.
+	    DM: the Texts app, TextsService, on TextChatService; a comment's "↩️ Text" opens one there).
+	    NPCs never answer comments.
 	  - One submission per player per Config.Phone.Text.Gap (60 s), shared by captions and comments,
 	    enforced here (textReadyAt) and spent before anything yields, like quick chat. A send that
 	    didn't go out (filter or permission failure) costs only Text.Retry. Clearing a caption or
@@ -172,6 +173,8 @@ local ACTIONS = {
 	sync = true, post = true, dismiss = true, react = true, untag = true, delete = true, blocks = true, up = true,
 	compose = true, caption = true, comment = true, uncomment = true, comments = true, -- typed text
 }
+-- Actions other services own (TextsService: "textsList", "textsOpen"), through registerAction.
+local extraActions = {} -- [action] = handler(player, arg)
 local PHONE_UP = "PhoneUp" -- Player attribute (DriverAvatarController reads it)
 local MAX_BLOCKS = 100 -- UserIds in one "blocks" report (only players in this server count anyway)
 local SEEN_EVENTS_KEPT = 32
@@ -1564,7 +1567,7 @@ end
 
 -- Every PhoneAction: (action, arg). Unknown actions and malformed arguments are dropped.
 local function onAction(player: Player, action: any, arg: any)
-	if not PC.Enabled or typeof(action) ~= "string" or not ACTIONS[action] then
+	if not PC.Enabled or typeof(action) ~= "string" or not (ACTIONS[action] or extraActions[action]) then
 		return
 	end
 	if action == "up" then
@@ -1574,6 +1577,11 @@ local function onAction(player: Player, action: any, arg: any)
 		return
 	end
 	if not actionLimit:allow(player) then
+		return
+	end
+	local extra = extraActions[action]
+	if extra and not ACTIONS[action] then
+		extra(player, arg) -- the owner validates its own argument and adds its own limits
 		return
 	end
 	if action == "sync" then
@@ -1894,6 +1902,47 @@ local function onLeave(player: Player)
 			end
 		end
 	end
+end
+
+--------------------------------------------------------------------------------------------------
+-- Public (for TextsService)
+--------------------------------------------------------------------------------------------------
+
+-- Lets another service own a PhoneAction intent (TextsService: "textsList", "textsOpen"). The
+-- handler runs after PhoneAction's type check of the action name and its RateLimiter, and must still
+-- validate its own argument. Built-in actions can't be taken over.
+function PhoneService.registerAction(action: string, handler: (Player, any) -> ())
+	if not ACTIONS[action] then
+		extraActions[action] = handler
+	end
+end
+
+-- Does `listener` want nothing from `other`: blocked them on Roblox (their phone's report) or tuned
+-- them out in the jam? One way only, so a caller can act on the side that did it and never tell the
+-- other (a tune out is never announced to the muted player).
+function PhoneService.shutsOut(listener: Player, other: Player): boolean
+	return hasBlocked(listener, other.UserId) or JamService.isTunedOut(listener, other)
+end
+
+-- Did `userId` leave a comment on this post (still there) that `viewer` can see? A comment's
+-- "↩️ Text" opens a private chat with its writer, so TextsService checks the comment is real, and
+-- that it was really on the requester's phone (the post is visible to them and there's no block
+-- either way), before counting the two as met. Never yields.
+function PhoneService.hasCommentBy(postId: any, userId: number, viewer: Player): boolean
+	local post = if isId(postId) then postsById[postId] else nil
+	if not post or not canSee(viewer, post) then
+		return false
+	end
+	local writer = Players:GetPlayerByUserId(userId)
+	if not writer or shutOut(viewer, writer) or shutOut(writer, viewer) then
+		return false
+	end
+	for _, comment in post.comments do
+		if comment.u == userId then
+			return true
+		end
+	end
+	return false
 end
 
 function PhoneService.init()

@@ -1156,7 +1156,7 @@ Config.Phone = {
 	-- only while they stay player-editable text, not chat: filtered (TextService, broadcast), at most
 	-- one submission per player per minute (server side, one gate shared by captions and comments),
 	-- and no replies. Never lower Gap under 60 and never add replies, threads, @mentions or DMs here:
-	-- that is chat and belongs on TextChatService (the later Texts app).
+	-- that is chat and belongs on TextChatService (the Texts app, Config.Phone.Texts below).
 	Text = {
 		Enabled = true,
 		Gap = 60, -- seconds between one player's submissions (caption or comment, one shared gate)
@@ -1171,6 +1171,27 @@ Config.Phone = {
 		TypeIdleSeconds = 15, -- a text box with no keystroke this long lets go (the driving keys come back)
 		AnswerWait = 10, -- seconds a phone greys its boxes out after SEND while waiting for the server's answer
 		StateCheckSeconds = 10, -- how often the server re-checks each phone's "can type" (a failed check heals)
+	},
+
+	-- Texts (Services/TextsService, Controllers/Phone/Texts; docs/PHONE_AND_FIRST_PERSON.md "Texts"):
+	-- private messages between two players, as real chat on TextChatService. The server makes one
+	-- private TextChannel per pair (SetDirectChatRequester, CanUsersDirectChatAsync first) and Roblox
+	-- filters, delivers and draws every message (a TextChannelWindow inside the phone). Nothing here
+	-- limits how fast messages go: that's Roblox's chat. These numbers only pace our own requests.
+	Texts = {
+		Enabled = true,
+		MaxContacts = 30, -- people one player keeps in their contact list this session (oldest met go first)
+		ContactScanSeconds = 2, -- how often the server notes who is next to whom (JamService neighbours)
+		MaxThreads = 8, -- private chats one player has open at once; a new one closes their oldest
+		OpensPerMinute = 10, -- "open a chat" requests per player per minute (each may ask Roblox)
+		ListsPerTenSeconds = 6, -- contact list requests per player per 10 s
+		ListRefreshSeconds = 5, -- the phone asks for the list again this often while it's showing
+		CheckSeconds = 3, -- how often the server re-checks every open chat (blocks, tune out, lobby)
+		DirectCacheSeconds = 300, -- a CanUsersDirectChatAsync answer is kept this long
+		DirectRetrySeconds = 30, -- ...or this long when Roblox's call failed
+		ChecksAtOnce = 4, -- background permission checks running at once (for the contact list)
+		OpenWait = 10, -- seconds the phone shows "Opening..." before giving up on the server's answer
+		HoldKeysInChat = true, -- an open chat takes W A S D and the arrows (Composer's guard) until you go back
 	},
 }
 

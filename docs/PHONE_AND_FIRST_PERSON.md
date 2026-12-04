@@ -118,7 +118,7 @@ and never covers the road ahead. One button or key (for example P / up on the d-
 | 🏆 Garage | Your collection at a glance; opens the existing GarageView. | return loop |
 | ⭐ Rate a driver | Rate the player you just sat next to (thumbs up / honk). Feeds the frenemy loop. | 2, 3 |
 | 🚗 Ride invite | From a contact: "ride with me" (calls into RideService, same rules as the lobby's invite). A game notice, not a chat message. | 2 |
-| 💬 Texts / contacts | Typed messages to nearby players and people you've met in the jam. **Build last.** | 2, 5 |
+| 💬 Texts / contacts | Private chats with people you've met (jam neighbours, your party, your ride, a comment's writer), as real chat on TextChatService. **Built 2026-12-04**: see "Texts" below. | 2, 5 |
 | 📞 Calls | Voice call a contact anywhere on the map: you hear each other as if you were in the next lane. **Build last, after Texts.** | 2 |
 
 Texts and Calls come last because they are the only apps that are chat under Roblox's rules, so
@@ -183,9 +183,11 @@ caption on your own post (✏️ on the draft card, or "✏️ Add caption" on y
 (create.roblox.com/docs/chat/guidelines) allow "comments or bulletin boards" outside
 TextChatService as **player-editable text**, which must not become a substitute for chat. So:
 
-- **No conversation features.** No replies, threads, quoting, comment-on-a-comment, @mentions,
-  "reply to X" or text addressed to one player: replies count as chat, and so do DMs. NPCs never
-  answer comments. Anything conversational belongs to the Texts app on TextChatService (a later PR).
+- **No conversation features in comments.** No replies, threads, quoting, comment-on-a-comment,
+  @mentions, "reply to X" or text addressed to one player inside HonkGram: Roblox's guidelines say
+  "Don't let comments support a reply feature", because replies are chat. NPCs never answer
+  comments. Conversation happens in the Texts app, which is real chat on TextChatService: a
+  comment's "↩️ Text" opens a private chat (DM) with its writer there (see "Texts" below).
 - **One submission a minute per player, on the server** (`Config.Phone.Text.Gap = 60`), one gate
   shared by captions and comments (`PhoneService` `textReadyAt`, spent before anything yields).
   A send that didn't go out (filter or permission failure) costs `Text.Retry` (5 s) instead.
@@ -231,6 +233,60 @@ TextChatService as **player-editable text**, which must not become a substitute 
   hands the host's binding a Cancel is undocumented: check it in Studio. The proper fix is one
   line in the host's `RoadRageClient` (`UIS.TextBoxFocused:Connect(function() table.clear(keys)
   end)`), for Landon to paste.
+
+#### Texts: private chats on TextChatService (2026-12-04)
+
+Landon approved player messages on 2026-12-04. Typed captions and flat comments (above) are
+player-editable text; private messages are chat, so they follow the chat rules instead
+(create.roblox.com/docs/chat/guidelines and /chat/platform-integrated-chat):
+
+- **Roblox owns the messages.** `Services/TextsService` makes one private `TextChannel` per pair
+  (`RRText_<lowId>_<highId>` under `TextChatService.RoadRageTexts`; names must be unique) and adds
+  both players with `AddUserAsync`. Messages never touch our remotes, `Util/TextFilter` or server
+  memory; nothing reads `TextChatMessage.Text`, calls `SendAsync` or stores a DM. Roblox filters
+  each message for each recipient, applies blocks and parental controls, and handles muting,
+  reporting and (later) history.
+- **Roblox draws them, in the phone.** Platform-integrated chat (opt-in now, every game opted in
+  from February 2027, required from May 2027) hides message text from game code and stops custom
+  UIs drawing it. So an open chat is a `TextChannelWindow` (Roblox's own GuiObject, input bar
+  included) inside the phone, one per chat, shown and hidden by `Controllers/Phone/Texts`. Our UI
+  is only the frame: the contact list, unread counts (from `TextChatService.MessageReceived`: who
+  and which channel, never the words), the header, 🚫 Block and a pointer to Roblox's Report. A
+  device that can't make a `TextChannelWindow` says the chat is in Roblox's chat window, where
+  custom channels also show by default, and while that chat is on screen in the open phone it
+  points Roblox's chat bar (`ChatInputBarConfiguration.TargetTextChannel`) at the chat, and back
+  where it was when the chat leaves the screen, so a reply can't land in public chat by mistake.
+- **Before a chat opens** (PhoneAction `textsOpen`, `Config.Phone.Texts.OpensPerMinute` plus the
+  PhoneAction limiter): the pair met this session (jam neighbours within voice range, the same
+  car, the same party, or "↩️ Text" on a comment the other really wrote), neither is in the party
+  lobby unless they're in the same party, the requester hasn't blocked or tuned out the other,
+  `CanUserChatAsync` is true for both (JamService's cache) and `CanUsersDirectChatAsync(requester,
+  { other })` says yes (cached `DirectCacheSeconds`; a failed call refuses live and allows in
+  Studio, like JamService). Then `SetDirectChatRequester(requester)` before anyone is added; a nil
+  `AddUserAsync` (chat off) means no chat. Never trust a client's UserId: it must be a player in
+  the server the requester has met.
+- **While it's open**, every `CheckSeconds` (and per message through `ShouldDeliverCallback`
+  where the engine allows it): a player who blocks or tunes out the other, or goes into the lobby
+  away from them, is taken out of the channel. Only their own phone hears about it; a tune out is
+  never announced to the muted player. After a block or tune out you're back only when one of you
+  opens the chat again; after the lobby you're put back on your own once you leave it (while the
+  other is still in the chat). Leaving closes your chats; more than `MaxThreads` closes your oldest.
+- **Comment replies are DMs.** The guidelines forbid a reply feature on comments. A public
+  channel per comment thread would be group chat between strangers that can't be marked as
+  direct chat, and it would vanish while the comments stay. So comments stay flat and "↩️ Text"
+  on someone's comment opens a private chat with them.
+- **No chat, no problem.** Players Roblox doesn't let chat see why on the Texts screen and keep
+  everything else; contacts who can't be texted say so.
+- **Typing and driving.** The window's input bar is Roblox's, so its focus can't be watched like
+  our text boxes. While a chat is open on a keyboard device, Composer's typing guard
+  (`Composer.holdDriving`) takes W A S D and the arrows above the host's driving keys until you go
+  back or close the phone (`HoldKeysInChat`). The host-side fix in "Typed text" above covers
+  this too.
+- **Settings only Studio can change** (ask Landon): `ChatWindowConfiguration.TextChannelDisplayMode
+  = DefaultTextChannels` keeps DMs out of the default chat window (scripts can't set it; leaving it
+  shows them in both, which is still compliant, but a player who sees a DM there and answers in
+  Roblox's chat bar sends that answer to the public channel, so DefaultTextChannels is recommended); turning on `PlatformIntegratedChat` to test now;
+  whether the default `/whisper` command (`CreateDefaultCommands`) should stay.
 
 Build it in steps: (1) phone shell, Feed with auto-drafts, NPC accounts, reactions and notifications
 in one server; (2) replays; (3) followers and rewards; (4) trending billboards and revenge.
@@ -284,12 +340,14 @@ insets, the GPS card and sponsored posts.
   (`QuickChat.luau`) already uses 10. The phone adds none: Texts and comments are typed, game
   captions are game-written.
 - **Texts are typed, and they are chat.** Roblox counts phones and messaging UIs as chat, so Texts
-  must run on `TextChatService` (for example one private `TextChannel` per conversation, drawn in
-  our own phone UI), which also filters the text. Before opening a conversation, check the pair on
-  the server with `TextChatService:CanUsersDirectChatAsync` (age check, age groups, blocks, privacy
-  settings). A pair that can't chat still gets the contact, emoji reactions (👍 😂 😤), likes and ride
-  invites, but no words. Check the current chat guidelines (create.roblox.com/docs/chat/guidelines)
-  before building; Roblox changes these rules often.
+  run on `TextChatService`: one private `TextChannel` per pair, made by the server, and Roblox
+  delivers, filters (per recipient) and draws every message in a `TextChannelWindow` inside the
+  phone. Before a chat opens, the server checks the pair with
+  `TextChatService:CanUsersDirectChatAsync` (age check, age groups, blocks, privacy settings) and
+  marks the channel with `SetDirectChatRequester`. A pair that can't chat still gets the contact,
+  honks, emotes and HonkGram reactions, but no words. The details are in "Texts" below. Check the
+  current chat guidelines (create.roblox.com/docs/chat/guidelines) before changing it; Roblox
+  changes these rules often.
 - **Calls use Roblox voice chat, never our own audio.** A call connects two players' existing voice
   chat streams with the Audio API (each caller's `AudioDeviceInput` wired to an emitter only the other
   can hear, the same kind of routing the jam already uses for window muffling and lobby voice). Both

@@ -28,8 +28,10 @@ table.insert(EVENTS, "RideEvent")
 
 -- The in-car phone (PhoneService): PhoneAction carries every phone intent as (action, arg): sync,
 -- post, dismiss, react, untag, delete, blocks, up, and typed text (compose, caption, comment,
--- uncomment, comments). PhoneEvent carries posts, drafts, reactions, notifications and the typed
--- text each phone may see (filtered on the server).
+-- uncomment, comments), and the Texts app's textsList / textsOpen (TextsService, through
+-- PhoneService.registerAction). PhoneEvent carries posts, drafts, reactions, notifications, the typed
+-- text each phone may see (filtered on the server) and "texts" (contacts and chat channels by name).
+-- Chat messages themselves never use these: they travel on TextChatService's private channels.
 table.insert(EVENTS, "PhoneAction")
 table.insert(EVENTS, "PhoneEvent")
 

@@ -27,6 +27,10 @@
 	    Touch pedals and gamepads can't stick (the host has no gamepad driving).
 	  - A box lets go after Config.Phone.Text.TypeIdleSeconds without a keystroke, right after a
 	    send, and when the phone closes (Composer.releaseAll), so the driving keys come back.
+	  - The same guard for other phone screens: Composer.holdDriving(name, on). The Texts app holds
+	    the keys while a chat is open, because its input bar belongs to Roblox's TextChannelWindow
+	    and we can't see when it has focus. The keys are bound while a box has focus OR any screen
+	    holds them, and come back only when neither does.
 	  - Nothing here focuses a box on its own: only a tap, a click or a gamepad A does, so a phone's
 	    keyboard never pops up by surprise. On consoles A opens the on-screen keyboard; its Done
 	    counts as Enter.
@@ -62,7 +66,9 @@ local REFRESH_EVERY = 0.5 -- seconds between countdown repaints
 -- Nothing guesses the 60 s here: a send the server refused before the gate costs nothing.
 local state = { can = nil :: boolean?, readyAt = 0, waitingUntil = 0 }
 local live = {} -- [composer] = true: boxes on screen, repainted together
-local guardOn = false
+local guardOn = false -- the typing binding is in place
+local typing = false -- one of these boxes has focus
+local holds = {} -- [name] = true: other phone screens holding the keys (Composer.holdDriving)
 local heldAtFocus = {} -- [KeyCode] = true: driving keys down when typing started
 local toastHook: ((string) -> ())? = nil
 local loopRunning = false
@@ -75,25 +81,23 @@ local function sink()
 	return Enum.ContextActionResult.Sink
 end
 
-local function holdKeys()
-	if guardOn then
+-- Binds or unbinds to match: bound while a box has focus or another screen holds the keys.
+local function syncGuard()
+	local want = typing or next(holds) ~= nil
+	if want == guardOn then
 		return
 	end
-	guardOn = true
-	table.clear(heldAtFocus)
-	for _, key in DRIVE_KEYS do
-		if UserInputService:IsKeyDown(key) then
-			heldAtFocus[key] = true
+	guardOn = want
+	if want then
+		table.clear(heldAtFocus)
+		for _, key in DRIVE_KEYS do
+			if UserInputService:IsKeyDown(key) then
+				heldAtFocus[key] = true
+			end
 		end
-	end
-	ContextActionService:BindActionAtPriority(TYPING_ACTION, sink, false, TYPING_PRIORITY, table.unpack(DRIVE_KEYS))
-end
-
-local function releaseKeys()
-	if not guardOn then
+		ContextActionService:BindActionAtPriority(TYPING_ACTION, sink, false, TYPING_PRIORITY, table.unpack(DRIVE_KEYS))
 		return
 	end
-	guardOn = false
 	ContextActionService:UnbindAction(TYPING_ACTION)
 	-- A driving key that was down when typing started may now be wrong in the host either way: if
 	-- our binding handed it a Cancel, a key still held reads "released" until pressed again; if it
@@ -103,6 +107,16 @@ local function releaseKeys()
 		toastHook("⌨️ Tap " .. first.Name .. " to take the wheel back")
 	end
 	table.clear(heldAtFocus)
+end
+
+local function holdKeys()
+	typing = true
+	syncGuard()
+end
+
+local function releaseKeys()
+	typing = false
+	syncGuard()
 end
 
 --------------------------------------------------------------------------------------------------
@@ -178,7 +192,7 @@ local function ensureLoop()
 	task.spawn(function()
 		while next(live) do
 			-- Belt and braces: the keys are never held with no box focused.
-			if guardOn and UserInputService:GetFocusedTextBox() == nil then
+			if typing and UserInputService:GetFocusedTextBox() == nil then
 				releaseKeys()
 			end
 			for composer in live do
@@ -231,6 +245,14 @@ end
 -- Where "Tap W to take the wheel back" goes (the phone's toast).
 function Composer.setToast(hook: (string) -> ())
 	toastHook = hook
+end
+
+-- Another phone screen takes the driving keys while it shows (on = true) or gives them back. The
+-- Texts app holds them while a chat is open: Roblox draws that chat's input bar, so its focus can't
+-- be watched like a box's.
+function Composer.holdDriving(name: string, on: boolean)
+	holds[name] = if on then true else nil
+	syncGuard()
 end
 
 -- Lets go of any of these boxes that has focus (the phone closed).
@@ -447,7 +469,7 @@ function Composer.new(opts)
 		live[composer] = nil
 		-- A box destroyed while it had focus may never send FocusLost: give the keys back.
 		local focused = UserInputService:GetFocusedTextBox()
-		if guardOn and (focused == nil or focused == box) then
+		if typing and (focused == nil or focused == box) then
 			releaseKeys()
 		end
 	end)

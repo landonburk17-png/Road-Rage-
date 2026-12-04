@@ -14,6 +14,9 @@
 	holds them on the post (post.text, post.comments) and sends each phone only what that viewer may
 	see; the Feed draws them apart from the game's caption, under the writer's name. The strings in
 	Text below are game notices about them and never carry a player's typed words.
+	Comments stay flat: "↩️ Text" on a comment opens a private chat with its writer in the Texts app,
+	which is real chat on TextChatService (TextsService), never a reply under the comment. The Texts
+	strings below are notices only: Roblox draws every message itself.
 
 	A post travels as data, not text: { kind, actors, roles, cap, tags, x } (see PhoneService). Both
 	sides build the same caption from it with `render`, so when someone untags themselves the server
@@ -147,7 +150,7 @@ PhoneCatalog.Apps = {
 	{ id = "Garage", name = "Garage", emoji = "🏆", color = rgb(255, 176, 46), ready = false, blurb = "Your collection at a glance" },
 	{ id = "Rate", name = "Rate", emoji = "⭐", color = rgb(255, 122, 30), ready = false, blurb = "Rate the driver you sat next to" },
 	{ id = "Ride", name = "Ride", emoji = "🚗", color = rgb(46, 112, 255), ready = false, blurb = "Invite a friend into your car" },
-	{ id = "Texts", name = "Texts", emoji = "💬", color = rgb(64, 200, 255), ready = false, blurb = "Message drivers you've met" },
+	{ id = "Texts", name = "Texts", emoji = "💬", color = rgb(64, 200, 255), ready = true, blurb = "Message drivers you've met" },
 	{ id = "Calls", name = "Calls", emoji = "📞", color = rgb(56, 224, 138), ready = false, blurb = "Call a friend across the map" },
 } :: { App }
 
@@ -205,6 +208,32 @@ PhoneCatalog.Text = {
 	textGone = "✏️ That post is gone",
 	textEmpty = "✏️ Type something first",
 	textLong = "✏️ That's too long",
+
+	-- Texts (private chats on TextChatService). Names only: Roblox draws the messages, never us.
+	-- A refusal never says WHO shut whom out (a tune out is never announced to the muted player).
+	textsTitle = "💬 Texts",
+	textsEmpty = "No contacts yet. Drivers you sit next to in the jam, your party and your ride show up here.",
+	textsChatOff = "💬 Chat is off for your account, so Texts can't open. Honks, emotes and HonkGram reactions still work 😂",
+	textsNoChat = "💬 Texts need Roblox's chat (TextChatService) in this game. Honks and emotes still work",
+	textsCant = "💬 You can't text them right now. Honks and emotes still work",
+	textsShutOut = "💬 You blocked or tuned out this driver",
+	textsGone = "💬 They left the server",
+	textsGarage = "💬 One of you is in the garage lobby: only your party can text there",
+	textsTooFast = "💬 Slow down a little, then try again",
+	textsOpening = "💬 Opening...",
+	textsTimeout = "💬 That didn't open. Try again in a moment",
+	textsClosed = "💬 Chat closed",
+	textsFromYou = "💬 %s texted you",
+	textsInChat = "💬 Your chat with %s shows in Roblox's chat window (the chat button, top left). While this screen is open, the chat bar there sends to them only",
+	textsKeys = "⌨️ Driving keys pause while a chat is open. ‹ Back to drive",
+	textsReport = "🚩 Report: open the Roblox menu and pick Report",
+	textsStatusOpen = "chat open",
+	textsStatusTap = "tap to text",
+	textsStatusWait = "checking...",
+	textsStatusNo = "can't text",
+	textsStatusGarage = "in the garage",
+	textsComment = "↩️ Text",
+	textsBlock = "🚫 Block",
 }
 
 --------------------------------------------------------------------------------------------------

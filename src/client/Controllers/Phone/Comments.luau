@@ -10,7 +10,10 @@
 	    Config.Phone.Text.CommentsShown on a computer) and "💬 N comments", which opens the sheet.
 	  - The comments sheet: covers the feed inside the phone. Back, the box to add a comment at the
 	    TOP (a phone's keyboard covers the bottom of the screen), then every comment, oldest first.
-	    Flat on purpose: no reply button, no quoting, no @mentions (Roblox's rules for comments).
+	    Flat on purpose: no reply button, no quoting, no @mentions (Roblox's rules for comments:
+	    "Don't let comments support a reply feature"). "↩️ Text" on someone else's comment opens a
+	    private chat with its writer in the Texts app instead (real chat on TextChatService,
+	    TextsService), so any conversation happens there, never under the comment.
 	    Each comment can be removed by its writer, the post's author or anyone the post names or
 	    named before untagging (the server's cm flag; PhoneAction "uncomment"),
 	    hidden on this phone only (🙈), and its writer blocked through Roblox (🚫, StarterGui
@@ -31,6 +34,7 @@ local StarterGui = game:GetService("StarterGui")
 
 local Shared = ReplicatedStorage:WaitForChild("RoadRage")
 local Config = require(Shared:WaitForChild("Config"))
+local PhoneCatalog = require(Shared:WaitForChild("PhoneCatalog"))
 local Remotes = require(Shared:WaitForChild("Remotes"))
 local UI = require(script.Parent.Parent:WaitForChild("UI"))
 local Composer = require(script.Parent:WaitForChild("Composer"))
@@ -289,7 +293,11 @@ local function renderSheet()
 			BackgroundTransparency = 1,
 			LayoutOrder = 2,
 			Parent = row,
-		}, { UI.list(Enum.FillDirection.Horizontal, 10, { HorizontalAlignment = Enum.HorizontalAlignment.Right }) })
+		}, {
+			-- Up to four buttons (Remove, Text, Hide, Block): a tighter gap keeps them inside the
+			-- compact phone's ~200 px.
+			UI.list(Enum.FillDirection.Horizontal, if ctx.api.compact then 6 else 10, { HorizontalAlignment = Enum.HorizontalAlignment.Right }),
+		})
 		local postId, commentId, writer = post.id, comment.i, comment.u
 		if writer == player.UserId or mineOwn then
 			smallButton(actions, "🗑️ Remove", C.Muted, 1, function()
@@ -303,6 +311,12 @@ local function renderSheet()
 				ctx.repaint(postId)
 			end)
 			if Players:GetPlayerByUserId(writer) then
+				local openTexts = ctx.api.openTexts
+				if openTexts and Config.Phone.Texts.Enabled then
+					smallButton(actions, PhoneCatalog.Text.textsComment, C.Blue, 0, function()
+						openTexts(writer, postId)
+					end)
+				end
 				smallButton(actions, "🚫 Block", C.Rage, 3, function()
 					block(writer)
 				end)
