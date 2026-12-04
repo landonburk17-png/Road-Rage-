@@ -126,10 +126,13 @@ local TrafficService = require(script.Parent:WaitForChild("TrafficService"))
 local VehicleService = require(script.Parent:WaitForChild("VehicleService"))
 local TextFilter = require(script.Parent.Parent:WaitForChild("Util"):WaitForChild("TextFilter"))
 local WorldClock = require(Shared:WaitForChild("WorldClock"))
+local PhoneSnap = require(Shared:WaitForChild("PhoneSnap"))
+local PhoneCamera = require(script.Parent:WaitForChild("PhoneCamera")) -- the 📷 Camera's snaps
 
 local PC = Config.Phone
 local DA = Config.DriverAvatar
 local TX = PC.Text
+local CAM = Config.PhoneCamera
 
 local PhoneService = {}
 
@@ -158,6 +161,7 @@ local pairWaits = {} -- ["writerId:viewerId"] = { [post] = true }: text held bac
 local pairHeld = {} -- ["writerId:viewerId"] = { writer, viewer, posts = { [post] = true } }: text hidden by a cached "no" (watchTextState sends it if the answer turns to yes)
 local canSent = {} -- [Player] = the "can" their phone was last sent in "textState" (watchTextState resends on a change)
 local textHidden = {} -- [Player] = { [UserId] = true }: blocks whose comments were already taken off both phones
+local snapAt = {} -- [Player] = os.clock() of their last 📷 snap (Config.PhoneCamera.SnapGap)
 
 local actionLimit = RateLimiter.new(PC.ActionsPerSecond, 1)
 local reactLimit = RateLimiter.new(PC.ReactsPerSecond, 1)
@@ -171,6 +175,7 @@ local PhoneEvent = nil -- RemoteEvent, set in start()
 local ACTIONS = {
 	sync = true, post = true, dismiss = true, react = true, untag = true, delete = true, blocks = true, up = true,
 	compose = true, caption = true, comment = true, uncomment = true, comments = true, -- typed text
+	snap = true, -- the 📷 Camera
 }
 local PHONE_UP = "PhoneUp" -- Player attribute (DriverAvatarController reads it)
 local MAX_BLOCKS = 100 -- UserIds in one "blocks" report (only players in this server count anyway)
@@ -997,9 +1002,10 @@ local function canOffer(player: Player, kind: string): boolean
 	if now - (draftAt[player] or -math.huge) < PC.DraftGap then
 		return false
 	end
-	-- Someone typing a caption on their draft keeps it: a new moment doesn't replace it.
+	-- Someone typing a caption on their draft keeps it, and so does a snap they took: a new moment
+	-- doesn't replace it.
 	local current = drafts[player]
-	if current and current.composing and now <= current.expires + 1 then
+	if current and (current.composing or current.own) and now <= current.expires + 1 then
 		return false
 	end
 	local kinds = kindAt[player]
@@ -1007,10 +1013,17 @@ local function canOffer(player: Player, kind: string): boolean
 end
 
 -- Offers `player` a ready-made post about something that just happened to them.
--- spec = { actors = { actor }, roles = { me = 1, them = ?, npc = ?, ... }, x = { item?, event? } }
+-- spec = { actors = { actor }, roles = { me = 1, them = ?, npc = ?, ... }, x = { item?, event? },
+-- look = { f?, s?, t? } (fields laid over the picked look) }
+-- `own`: the player asked for it (a 📷 snap): no draft gap or kind cooldown, it replaces whatever
+-- draft was waiting, it lives Config.PhoneCamera.DraftSeconds, and auto-drafts leave it alone.
 -- Returns true if a draft was offered.
-function PhoneService.offer(player: Player, kind: string, spec): boolean
-	if not canOffer(player, kind) then
+function PhoneService.offer(player: Player, kind: string, spec, own: boolean?): boolean
+	if own then
+		if not PC.Enabled or not PhoneEvent or not player.Parent or not PhoneCatalog.Moments[kind] or LobbyService.isInLobby(player) then
+			return false
+		end
+	elseif not canOffer(player, kind) then
 		return false
 	end
 	local now = os.clock()
@@ -1046,11 +1059,20 @@ function PhoneService.offer(player: Player, kind: string, spec): boolean
 	draft.seed = rng:NextInteger(1, 1e6)
 	local event = if typeof(draft.x.event) == "string" then draft.x.event else nil
 	draft.look = PhoneService.pickLook(kind, key, player, captionTemplate(kind, key, cap), draft.at, event)
-	draft.expires = now + PC.DraftSeconds
+	if type(spec.look) == "table" then
+		for field, value in spec.look do
+			draft.look[field] = value
+		end
+	end
+	local seconds = if own then CAM.DraftSeconds else PC.DraftSeconds
+	draft.expires = now + seconds
+	draft.own = own == true
 	drafts[player] = draft
-	draftAt[player] = now
-	kinds[kind] = now
-	kindAt[player] = kinds
+	if not own then
+		draftAt[player] = now
+		kinds[kind] = now
+		kindAt[player] = kinds
+	end
 	PhoneEvent:FireClient(player, "draft", {
 		id = draft.id,
 		at = draft.at,
@@ -1062,7 +1084,7 @@ function PhoneService.offer(player: Player, kind: string, spec): boolean
 		x = draft.x,
 		seed = draft.seed,
 		look = draft.look,
-		seconds = PC.DraftSeconds,
+		seconds = seconds,
 	})
 	return true
 end
@@ -1351,6 +1373,32 @@ local function onPost(player: Player, draftId: number, raw: string?)
 	end
 end
 
+-- PhoneAction "snap" { m, a, z, f }: the 📷 Camera's shutter. The server measures the moment itself
+-- (PhoneCamera) and offers it as the player's own draft, with the zoom's shot and the filter they
+-- picked (night vision only at night, like every post). Their words go on as the draft's typed
+-- caption (onPost / onCompose), through the same filter and one-a-minute gate as every caption.
+local function onSnap(player: Player, choice)
+	if not CAM.Enabled then
+		return
+	end
+	local now = os.clock()
+	if now - (snapAt[player] or -math.huge) < CAM.SnapGap then
+		notice(player, PhoneSnap.Text.wait)
+		return
+	end
+	snapAt[player] = now
+	local spec, reason = PhoneCamera.capture(player, choice, playerActor, npcActor)
+	if not spec then
+		notice(player, PhoneSnap.Text[reason] or PhoneSnap.Text.failed)
+		return
+	end
+	local filter = if PhoneCatalog.filterAllowed(choice.f, phaseAt(workspace:GetServerTimeNow())) then choice.f else "none"
+	spec.look = { f = "photo", s = PhoneSnap.shotFor(choice.z), t = filter }
+	if not PhoneService.offer(player, PhoneSnap.KIND, spec, true) then
+		notice(player, PhoneSnap.Text.failed)
+	end
+end
+
 local function onDismiss(player: Player, draftId: number)
 	local draft = drafts[player]
 	if draft and draft.id == draftId then
@@ -1619,6 +1667,15 @@ local function onAction(player: Player, action: any, arg: any)
 			return
 		end
 		onUncomment(player, arg.id, arg.cid)
+	elseif action == "snap" then
+		-- arg = { m = mode, a = aim, z = zoom, f = filter }: ids only, never a position.
+		if typeof(arg) ~= "table" then
+			return
+		end
+		local choice = PhoneSnap.validChoice(arg.m, arg.a, arg.z, arg.f)
+		if choice then
+			onSnap(player, choice)
+		end
 	elseif not isId(arg) then
 		return
 	elseif action == "post" then
@@ -1855,6 +1912,7 @@ local function onLeave(player: Player)
 	upAt[player] = nil
 	syncAt[player], blocks[player] = nil, nil
 	textReadyAt[player], canSent[player], textHidden[player] = nil, nil, nil
+	snapAt[player] = nil
 	local userId = player.UserId
 	mentionAt[userId], tagAt[userId] = nil, nil
 	for _, list in blocks do
