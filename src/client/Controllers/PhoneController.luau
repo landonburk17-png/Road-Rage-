@@ -557,7 +557,7 @@ local function build()
 	})
 	local close = UI.new("TextButton", {
 		Name = "Close",
-		Text = "✕",
+		Text = "X", -- not ✕: Roblox fonts have no glyph for it
 		Font = UI.Font,
 		TextSize = if COMPACT then 11 else 13,
 		TextColor3 = C.Muted,

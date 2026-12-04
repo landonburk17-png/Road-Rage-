@@ -125,6 +125,37 @@ Landon.
 Build it in steps: (1) phone shell, Feed with auto-drafts, NPC accounts, reactions and notifications
 in one server; (2) replays; (3) followers and rewards; (4) trending billboards and revenge.
 
+#### Looks: making the feed varied
+
+A feed of the same moments drawn the same way gets boring fast, so every post carries a **look**
+the server picks (`PhoneService.pickLook`) and stores as `post.look = { f, s, t, c, w }`:
+
+- **Format** (`f`, `PhoneCatalog.Formats`, drawn by `Controllers/Phone/Formats`): *photo* (the
+  staged still with stickers and a comic sound word), *meme* (impact text top and bottom), *news*
+  (BREAKING tab, headline, location and a scrolling ticker of traffic news), *split* (a drawn
+  EXPECTATION beside the REALITY still), *honker* (a text post card from the NPC's account) and
+  *quote* (the caption as an inspirational quote on the NPC's colour). Weights per kind of post are
+  in `PhoneCatalog.Looks`; a format is dropped when its content is missing (no memes, headlines or
+  expectations for that moment, or a caption longer than `Config.Phone.CardTextMax` for the cards).
+- **Shot** (`s`, `PhoneCatalog.Shots`): classic, Dutch tilt, low hero, telephoto, zoom, side, drone,
+  dashcam, plus NPC signature shots (the Brake Checker's reverse camera, the truck's cab, the bus
+  window) from `PhoneCatalog.NpcLooks`.
+- **Filter** (`t`): none, VHS, instant camera, CCTV, 1987, night vision (only at night or with the UFO).
+- **Set** (`c`): open road, sound walls, overpass, bridge, downtown, from where the player was
+  (`RoadNetwork.featureAt`) or weighted for NPC posts. **Weather** (`w`) is stamped from the live
+  weather when the post is made.
+
+Rules: everything a phone draws comes from `post.look`, `post.seed` and `post.at`
+(`PhoneCatalog.roll`, never `Random`), so every phone draws the same picture, and posts without a
+look still draw (`PhoneCatalog.resolveLook` falls back on the seed). Picture text (memes, headlines,
+the ticker, the gantry sign) is seen by everyone and never uses `{me}` or `{them}`: the joke is on
+NPCs, traffic and the app (`PhoneCatalog.check()` enforces it). Names only reach the honker and quote
+cards through the post's own caption, which is masked per viewer; under those two the Feed shows
+only the hashtags. On phones the picture is full width with the caption on a shade over its bottom
+(`Config.Phone.CompactStillRatio`, `CompactShade`, `CompactCaptionSize`) and a tap shows the whole
+caption; computers add a 📍 location line. Not in this step: moving stills, carousels, selfie
+insets, the GPS card and sponsored posts.
+
 ### Platform rules (non-negotiable)
 
 - **Photos.** Roblox's `CaptureService` saves captures to the player's own device and gallery, and

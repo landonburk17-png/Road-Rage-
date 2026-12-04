@@ -29,8 +29,19 @@
 	(they're characters), and when an NPC post names a player, the joke is on the NPC. "a {item}"
 	reads wrong ("a Explode"), so items go without an article. Emoji only up to Emoji 12.0 (2019): newer ones draw as nothing in Roblox. `check()` runs
 	on the server at startup and warns about any that slip in; tools/luau-check flags them too.
+
+	Looks (how a post is drawn): the server picks one per post (PhoneService.pickLook) and stores it
+	as post.look = { f = format, s = shot, t = filter, c = set, w = weather }. Every phone draws it
+	with `resolveLook`, which checks each field against the tables below and falls back on the
+	post's seed (`roll`, never Random), so old posts without a look still draw, the same on every
+	phone. Picture text (memes, headlines, the news ticker, the gantry sign, sound words) is shown
+	to everyone, so it NEVER uses {me} or {them}: the joke is on NPCs, the traffic and the app.
+	Names only reach the honker and quote cards through the post's own caption (`render`), which
+	is already masked per viewer. Text drawn in a picture uses only ASCII, emoji, "·" and "—":
+	Roblox fonts have no curly quotes, bullets or symbols like ● ✕ ▸ ™. `check()` enforces both.
 ]]
 
+local Config = require(script.Parent:WaitForChild("Config"))
 local DriverPersonalities = require(script.Parent:WaitForChild("DriverPersonalities"))
 local SabotageCatalog = require(script.Parent:WaitForChild("SabotageCatalog"))
 
@@ -50,13 +61,29 @@ export type StageCar = {
 	glow: Color3?, -- an underglow (Rage Mode red)
 }
 export type Sticker = { text: string, over: string?, at: Vector3?, up: number?, size: number?, rot: number? }
+-- A weighted pick: { id, weight }, e.g. { "tele", 2 }. Read with PhoneCatalog.pickWeighted.
+export type Weighted = { any }
+-- A 3D prop in a still (Phone/Scenery's PROPS). [1] and .name are the same prop name; "event"
+-- means the post's roadside event (PROPS[post.x.event]). It stands over a role's car, or at a spot.
+export type Prop = { [number]: string, name: string, over: string?, at: Vector3? }
 export type Stage = {
 	cars: { StageCar },
 	filler: { Vector3 }, -- cheap background cars (x, 0, z)
 	stickers: { Sticker },
 	from: Vector3?, -- camera position, else DEFAULT_FROM
 	to: Vector3?, -- camera target, else DEFAULT_TO
+	shots: { Weighted }, -- camera shots this stage can use (ids in Shots)
+	subject: string?, -- the role shots frame (S), default "me"
+	subjectAt: Vector3?, -- or a fixed spot (the roadside event), which wins over `subject`
+	pov: string?, -- the role whose eyes the dashcam uses (P), default "me"
+	lift: number?, -- studs added to a `lift` shot's target height (looking up at flying cars)
+	sound: { string }?, -- comic sound words for the burst ("SCREECH!")
+	props: { Prop }?,
 }
+-- Meme text: [1]/.top, [2]/.bottom, [3]/.short (the one line a compact still has room for).
+export type Meme = { [number]: string, top: string, bottom: string, short: string }
+-- The EXPECTATION half of a split post: [1]/.label (small text) and [2]/.emoji (drawn big).
+export type Expect = { [number]: string, label: string, emoji: string }
 export type Moment = {
 	id: string,
 	emoji: string,
@@ -66,13 +93,39 @@ export type Moment = {
 	variants: { [string]: { string } }?, -- extra captions keyed by NPC personality or roadside event
 	accountLines: string?, -- also use this list from the NPC account's entry in Accounts
 	tags: { string },
+	-- Picture text for the formats (never {me} / {them}):
+	memes: { Meme }?, -- the meme format
+	headlines: { string }?, -- the news format
+	headlineVariants: { [string]: { string } }?, -- more headlines keyed like `variants`
+	expect: { Expect }?, -- the split format
 }
 export type Account = {
 	handle: string,
 	lines: { string }, -- posted on a timer, in character
 	brags: { string }?, -- after it brake checks a player
 	flung: { string }?, -- after a player's Rage Mode launched it
+	memes: { Meme }?, -- the meme format on this account's own posts (first person is fine: it's a character)
+	expect: { Expect }?, -- the split format on this account's own posts
+	quoteFont: Enum.Font?, -- the quote format's font (default Merriweather)
 }
+-- A camera shot (see "Looks" below for the coordinates).
+export type Shot = {
+	base: string, -- "classic" | "subject" | "pov"
+	from: Vector3?, -- camera position, as an offset from the base point (not used by "classic")
+	to: Vector3?, -- camera target, as an offset from the base point (not used by "classic")
+	fov: number, -- Camera.FieldOfView, degrees
+	roll: number?, -- degrees of Dutch tilt; the sign comes from roll(seed, 2, 2) (1 = left, 2 = right)
+	lift: boolean?, -- add the stage's `lift` to the target's height
+	up: Vector3?, -- CFrame.lookAt's up vector, default Vector3.yAxis
+	hide: string?, -- "subject" | "pov": that role's car isn't built (the camera is inside it)
+	hud: string?, -- the overlay the shot forces (Phone/Overlays)
+	filter: boolean?, -- false forces filter "none"
+	lod: boolean?, -- every car drawn as a 2-part LOD car (Scenery.lod) in its paint
+	extraFiller: string?, -- "tele" | "drone": extra background traffic for that shot
+	burst: boolean?, -- false: no sound-word burst
+	signature: boolean?, -- only an NPC account's signature look (NpcLooks) uses it
+}
+export type Look = { f: string, s: string, t: string, c: string, w: string }
 
 local PhoneCatalog = {}
 
@@ -591,6 +644,13 @@ PhoneCatalog.Accounts = {
 PhoneCatalog.DEFAULT_FROM = Vector3.new(15, 9, 19)
 PhoneCatalog.DEFAULT_TO = Vector3.new(0, 1.5, -5)
 
+-- A prop entry: the name is both [1] (positional) and .name, so either reading works.
+local function prop(name: string, over: string?, at: Vector3?): Prop
+	return { name, name = name, over = over, at = at }
+end
+
+-- Each stage also lists the camera shots it can use (`shots`, weighted ids in Shots), the comic
+-- sound words of its burst (`sound`) and its 3D props (`props`, built by Phone/Scenery).
 PhoneCatalog.Stages = {
 	brakeCheck = {
 		cars = {
@@ -602,6 +662,10 @@ PhoneCatalog.Stages = {
 			{ text = "{npcEmoji}", over = "npc", up = 5, size = 34, rot = -10 },
 			{ text = "😱", over = "me", up = 5, size = 28, rot = 8 },
 		},
+		shots = { { "classic", 2 }, { "dutch", 1 }, { "lowHero", 2 }, { "tele", 2 }, { "dashcam", 3 } },
+		pov = "me",
+		sound = { "SCREECH!", "ERRK!", "SKRRRT!" },
+		props = { prop("skid", "npc") },
 	},
 	rage = {
 		cars = {
@@ -618,6 +682,10 @@ PhoneCatalog.Stages = {
 		},
 		from = Vector3.new(19, 11, 24),
 		to = Vector3.new(0, 4, -8),
+		shots = { { "classic", 2 }, { "dutch", 2 }, { "lowHero", 3 }, { "drone", 2 } },
+		lift = 5,
+		sound = { "KABOOM!", "WHAM!", "KA-POW!" },
+		props = { prop("shockwave", "me") },
 	},
 	sabotagedMe = {
 		cars = {
@@ -629,6 +697,8 @@ PhoneCatalog.Stages = {
 			{ text = "{itemEmoji}", over = "me", up = 5, size = 36, rot = -8 },
 			{ text = "😈", over = "them", up = 5, size = 26, rot = 10 },
 		},
+		shots = { { "classic", 2 }, { "dutch", 1 }, { "lowHero", 1 }, { "side", 2 }, { "drone", 1 } },
+		sound = { "BONK!", "ZAP!", "WHAM!" },
 	},
 	sabotagedThem = {
 		cars = {
@@ -640,6 +710,9 @@ PhoneCatalog.Stages = {
 			{ text = "{itemEmoji}", over = "them", up = 5, size = 36, rot = 8 },
 			{ text = "😇", over = "me", up = 5, size = 26, rot = -10 },
 		},
+		shots = { { "classic", 2 }, { "dutch", 1 }, { "lowHero", 1 }, { "side", 2 }, { "drone", 1 } },
+		subject = "them",
+		sound = { "BONK!", "ZAP!", "BULLSEYE!" },
 	},
 	splashMe = {
 		cars = {
@@ -651,6 +724,9 @@ PhoneCatalog.Stages = {
 			{ text = "💦", over = "me", up = 4, size = 38, rot = -12 },
 			{ text = "😂", over = "them", up = 5, size = 24, rot = 10 },
 		},
+		shots = { { "classic", 2 }, { "dutch", 1 }, { "lowHero", 2 }, { "side", 1 } },
+		sound = { "SPLOOSH!", "SPLASH!", "SPLAT!" },
+		props = { prop("splash", "me") },
 	},
 	splashThem = {
 		cars = {
@@ -662,6 +738,10 @@ PhoneCatalog.Stages = {
 			{ text = "💦", over = "them", up = 4, size = 38, rot = 12 },
 			{ text = "🎯", over = "me", up = 5, size = 24, rot = -10 },
 		},
+		shots = { { "classic", 2 }, { "dutch", 1 }, { "lowHero", 2 }, { "side", 1 } },
+		subject = "them",
+		sound = { "SPLOOSH!", "SPLASH!", "SWISH!" },
+		props = { prop("splash", "them") },
 	},
 	roadside = {
 		cars = {
@@ -672,15 +752,28 @@ PhoneCatalog.Stages = {
 			{ text = "{eventEmoji}", at = Vector3.new(24, 6, -14), size = 46, rot = -6 },
 			{ text = "😳", over = "me", up = 5, size = 24, rot = 8 },
 		},
+		-- The classic shot (also what the news format and the split format's REALITY panel use)
+		-- frames both the player's car and the event, and the UFO's disc.
+		from = Vector3.new(-10, 14, 30),
+		to = Vector3.new(12, 2, -10),
+		shots = { { "classic", 1 }, { "zoom", 3 }, { "side", 2 }, { "drone", 1 } },
+		subjectAt = Vector3.new(24, 0, -14),
+		sound = { "WHOA!", "NO WAY!" },
+		props = { prop("event", nil, Vector3.new(24, 0, -14)) },
 	},
 	npcSolo = {
 		cars = {
 			{ role = "me", x = 0, y = 0, z = -4 },
 		},
-		filler = { Vector3.new(0, 0, 8), Vector3.new(-12, 0, 2), Vector3.new(12, 0, 4), Vector3.new(-12, 0, 14), Vector3.new(12, 0, -12) },
+		filler = {
+			Vector3.new(0, 0, 8), Vector3.new(-12, 0, 2), Vector3.new(12, 0, 4), Vector3.new(-12, 0, 14), Vector3.new(12, 0, -12),
+			Vector3.new(0, 0, -17), -- the car ahead, so the truck's cab shot has something to look at
+		},
 		stickers = {
 			{ text = "{npcEmoji}", over = "me", up = 5, size = 32, rot = -8 },
 		},
+		shots = { { "classic", 2 }, { "lowHero", 2 }, { "tele", 1 }, { "side", 1 }, { "drone", 1 } },
+		sound = { "HONK!", "BEEP BEEP!" },
 	},
 	npcBrag = {
 		cars = {
@@ -692,6 +785,12 @@ PhoneCatalog.Stages = {
 			{ text = "{npcEmoji}", over = "me", up = 5, size = 34, rot = -10 },
 			{ text = "😱", over = "them", up = 5, size = 26, rot = 8 },
 		},
+		-- No telephoto: from behind, the player's car hides the NPC (Stage falls back to classic if a
+		-- forced telephoto, the split format's, can't see the subject).
+		shots = { { "classic", 2 }, { "dashcam", 3 } },
+		pov = "them",
+		sound = { "HONK HONK", "SCREECH!" },
+		props = { prop("skid", "me") },
 	},
 	npcFlung = {
 		cars = {
@@ -705,8 +804,472 @@ PhoneCatalog.Stages = {
 		},
 		from = Vector3.new(18, 10, 22),
 		to = Vector3.new(0, 4, -6),
+		shots = { { "classic", 2 }, { "lowHero", 2 }, { "drone", 1 } },
+		-- Shots frame the raging car on the ground and look up at the flying NPC.
+		subject = "them",
+		lift = 4,
+		sound = { "WHOOSH!", "YEET!", "BOING!" },
 	},
 } :: { [string]: Stage }
+
+--------------------------------------------------------------------------------------------------
+-- Picture text: memes, news headlines and split-post expectations. Shown INSIDE the picture to
+-- every viewer, so never {me} or {them}; {npc}, {item} and {event} (and their emoji) are fine.
+-- The game narrates in the third person, and the jokes are on NPCs, the traffic and the app.
+-- Memes and headlines are upper-cased after filling, so write them in capitals.
+--------------------------------------------------------------------------------------------------
+
+-- A meme: top line, bottom line, and the short line a small still shows on its own.
+local function meme(top: string, bottom: string, short: string): Meme
+	return { top, bottom, short, top = top, bottom = bottom, short = short }
+end
+
+-- An expectation (the split format's left half): a small label and a big emoji.
+local function expect(label: string, emoji: string): Expect
+	return { label, emoji, label = label, emoji = emoji }
+end
+
+Moments.brakeCheck.memes = {
+	meme("NOBODY:", "{npc}: 🛑🛑🛑", "{npc}: 🛑🛑🛑"),
+	meme("ONE CAR LENGTH OF SPACE", "{npc} SAW IT AS A CHALLENGE", "CHALLENGE ACCEPTED 🛑"),
+	meme("TRAFFIC MOVING AT 4 MPH", "{npc} BRAKES ANYWAY", "4 MPH. BRAKES ANYWAY."),
+	meme("THE COFFEE WAS IN THE CUP", "THE COFFEE IS NOW ON THE CEILING ☕", "COFFEE: ON THE CEILING ☕"),
+	meme("BRAKE LIGHTS SO BRIGHT", "THEY'RE VISIBLE FROM SPACE", "VISIBLE FROM SPACE 🛑"),
+	meme("WHEN THE JAM MOVES ONE INCH", "AND {npc} SAYS ABSOLUTELY NOT", "ABSOLUTELY NOT 🛑"),
+	meme("THE AIRBAG:", "I WOULD LIKE TO FILE A COMPLAINT", "THE AIRBAG FILED A COMPLAINT"),
+	meme("{npc}'S CAR HAS TWO PEDALS", "IT RESPECTS ONE", "ONLY THE BRAKE 🛑"),
+}
+Moments.brakeCheck.headlines = {
+	"{npc} BRAKES FOR NO REASON, CITES 'VIBES' {npcEmoji}",
+	"COFFEE RELOCATES TO CEILING AFTER SUDDEN STOP ☕",
+	"{npc} DISCOVERS BRAKE PEDAL, USES IT EVERYWHERE",
+	"TRAFFIC DOING 4 MPH COMES TO DRAMATIC HALT",
+	"LOCAL AIRBAG FILES FORMAL COMPLAINT",
+	"EXPERTS: BRAKE CHECKING IN A JAM ACHIEVES NOTHING",
+	"BRAKE LIGHTS NOW VISIBLE FROM SPACE 🛑",
+}
+Moments.brakeCheck.headlineVariants = {
+	StudentDriver = {
+		"STUDENT DRIVER ACES EMERGENCY STOP, INSTRUCTOR IN TEARS 🔰",
+		"LESSON 1: THE BRAKE. STUDENT DRIVER: NAILED IT 🔰",
+	},
+	BrakeChecker = {
+		"BRAKE CHECKER STRIKES AGAIN, STILL NO GAS PEDAL FOUND 😈",
+		"BRAKE CHECKER'S BRAKE PADS ASK FOR A DAY OFF",
+	},
+	LostTourist = {
+		"TOURIST STOPS ON HIGHWAY TO READ A SIGN 🗺️",
+		"LOST TOURIST BRAKES TO TURN MAP RIGHT WAY UP 🗺️",
+	},
+}
+Moments.brakeCheck.expect = {
+	expect("Open road, windows down", "🛣️"),
+	expect("A relaxing drive", "😎"),
+	expect("Cruise control all the way", "🚗"),
+	expect("Making great time", "⏱️"),
+}
+
+Moments.rageMode.memes = {
+	meme("TRAFFIC: WON'T MOVE", "RAGE MODE: MOVES IT ANYWAY", "TRAFFIC: MOVED 💥"),
+	meme("TAKE A DEEP BREATH, THEY SAID", "SURE. THEN RAGE MODE. 💥", "DEEP BREATHS? NO. 💥"),
+	meme("THE RAGE METER SAID 100", "NOBODY ARGUED", "THE METER SAID 100 🤬"),
+	meme("THOSE CARS WERE IN THE WAY", "WERE.", "THEY WERE IN THE WAY. WERE."),
+	meme("ANGER MANAGEMENT, DAY 1", "CARS ARE FLYING. GOING GREAT.", "ANGER MANAGEMENT: GOING GREAT"),
+	meme("CHEAPER THAN THERAPY", "LOUDER, TOO 💥", "CHEAPER THAN THERAPY 💥"),
+	meme("PHYSICS:", "SURE, WHY NOT", "PHYSICS: SURE, WHY NOT"),
+	meme("THE JAM WOULDN'T MOVE", "SO THE JAM GOT MOVED", "THE JAM GOT MOVED 💥"),
+}
+Moments.rageMode.headlines = {
+	"LOCAL COMMUTER REACHES 100% RAGE: THREE CARS REPORT SUDDEN FLIGHT",
+	"CARS SEEN FLYING OVER JAM, PHYSICS DECLINES TO COMMENT",
+	"JAM MOVES FOR FIRST TIME IN WEEKS. BRIEFLY. UPWARD.",
+	"NPC DRIVERS DEMAND SEATBELTS RATED FOR THE SKY",
+	"YOGA TEACHER REGRETS SAYING 'LET IT ALL OUT'",
+	"FLYING CAR FINALLY INVENTED, BY ACCIDENT 💥",
+	"ANGER MANAGEMENT CLASS CANCELLED: INSTRUCTOR AIRBORNE",
+}
+
+Moments.sabotaged.memes = {
+	meme("JUST TRYING TO GET TO WORK", "{item} HAD OTHER PLANS {itemEmoji}", "{item} HAD OTHER PLANS {itemEmoji}"),
+	meme("TRAFFIC WAS ALREADY BAD", "THEN CAME {item} {itemEmoji}", "THEN CAME {item} {itemEmoji}"),
+	meme("TODAY'S FORECAST:", "SCATTERED {item} {itemEmoji}", "FORECAST: SCATTERED {item}"),
+	meme("WATCH YOUR MIRRORS", "TOO LATE {itemEmoji}", "TOO LATE {itemEmoji}"),
+	meme("A CALM COMMUTE", "WAS NOT ON THE MENU TODAY", "CALM COMMUTE: CANCELLED"),
+	meme("FRENEMIES:", "THE FRIEND PART IS OPTIONAL {itemEmoji}", "FRENEMIES {itemEmoji}"),
+	meme("EVERYTHING IS FINE", "{itemEmoji} THIS IS FINE {itemEmoji}", "THIS IS FINE {itemEmoji}"),
+}
+Moments.sabotaged.headlines = {
+	"COMMUTER HIT BY {item} {itemEmoji}",
+	"{item} STRIKES IN THE JAM, SUSPECT STILL IN TRAFFIC",
+	"FRENEMY ACTIVITY REPORTED ON THE HIGHWAY",
+	"FORECAST: SCATTERED {item} {itemEmoji}",
+	"CALM COMMUTE INTERRUPTED BY {item}",
+	"WITNESSES SAY {item} CAME OUT OF NOWHERE {itemEmoji}",
+}
+
+Moments.sabotager.memes = {
+	meme("PROMISED TO BE NICE TODAY", "THEN FOUND THE {item} BUTTON", "THE {item} BUTTON {itemEmoji}"),
+	meme("NOTHING PERSONAL", "PROBABLY 😇", "NOTHING PERSONAL. PROBABLY."),
+	meme("DIRECT HIT", "THE JAM GOES WILD 🎉", "DIRECT HIT {itemEmoji}"),
+	meme("IT WAS AN ACCIDENT", "(IT WAS NOT AN ACCIDENT) 😇", "TOTALLY AN ACCIDENT 😇"),
+	meme("NO THOUGHTS", "JUST {item} {itemEmoji}", "NO THOUGHTS. JUST {item}."),
+	meme("THEY LOOKED TOO COMFORTABLE", "FIXED IT {itemEmoji}", "FIXED IT {itemEmoji}"),
+	meme("CHAOS:", "DELIVERED {itemEmoji}", "CHAOS: DELIVERED {itemEmoji}"),
+}
+Moments.sabotager.headlines = {
+	"{item} LANDS PERFECTLY, JAM GOES WILD {itemEmoji}",
+	"SUSPECT SMILES, DENIES ALL KNOWLEDGE OF {item} 😇",
+	"'NOTHING PERSONAL,' SAYS SOURCE NEAR THE {item} BUTTON",
+	"DIRECT HIT REPORTED. FRIENDSHIP STATUS: COMPLICATED",
+	"{item} SIGHTINGS UP 400% IN THIS LANE ALONE",
+	"ACCIDENT? EXPERTS SAY ABSOLUTELY NOT {itemEmoji}",
+}
+
+Moments.splashed.memes = {
+	meme("WINDOW DOWN, VIBES UP", "WINDOW DOWN, SEATS WET 💦", "SEATS: WET 💦"),
+	meme("FREE CAR WASH", "INSIDE THE CAR 💦", "FREE CAR WASH (INSIDE) 💦"),
+	meme("THE FORECAST SAID DRY", "THE FORECAST WAS WRONG 🌧️", "THE FORECAST WAS WRONG 🌧️"),
+	meme("HAIR: 40 MINUTES", "WATER BALLOON: 4 SECONDS 💦", "40 MINUTES. 4 SECONDS. 💦"),
+	meme("HYDRATION IS IMPORTANT", "NOT LIKE THIS 💦", "NOT LIKE THIS 💦"),
+	meme("LESSON LEARNED:", "ROLL THE WINDOW UP", "ROLL IT UP 💦"),
+	meme("THE DONUT SURVIVED", "NOTHING ELSE DID 🍩💦", "THE DONUT SURVIVED 🍩"),
+}
+Moments.splashed.headlines = {
+	"SURPRISE INDOOR RAINFALL HITS ONE CAR 💦",
+	"WINDOW LEFT DOWN, METEOROLOGISTS STUNNED",
+	"WATER BALLOON SEASON OPENS EARLY THIS YEAR",
+	"CAR SEATS NOW 100% WET, OFFICIALS CONFIRM",
+	"FORECAST CALLED FOR DRY. FORECAST WAS WRONG. 🌧️",
+	"TOWEL SHORTAGE DECLARED IN LANE 2",
+}
+
+Moments.splasher.memes = {
+	meme("ONE BALLOON", "ONE OPEN WINDOW 🎯", "ONE BALLOON. ONE WINDOW. 🎯"),
+	meme("THROWN FROM A MOVING CAR", "(2 MPH STILL COUNTS) 🎯", "2 MPH STILL COUNTS 🎯"),
+	meme("SPLASH FIRST", "EXPLAIN NEVER 💦", "SPLASH FIRST. EXPLAIN NEVER."),
+	meme("THE AIM:", "UNMATCHED 🎯", "AIM: UNMATCHED 🎯"),
+	meme("THREE POINTS", "NOTHING BUT WINDOW 🏀", "NOTHING BUT WINDOW 🏀"),
+	meme("THE WATER BALLOON WAR", "HAS BEGUN 💦", "THE WAR HAS BEGUN 💦"),
+	meme("THEY LOOKED A LITTLE WARM", "NOT ANYMORE 💦", "COOLED RIGHT OFF 💦"),
+}
+
+Moments.roadside.headlines = {
+	"{event} SPOTTED BESIDE THE JAM {eventEmoji}",
+	"DRIVERS SLOW DOWN TO STARE AT {event}. JAM SOMEHOW SLOWER.",
+	"{event} MOVING FASTER THAN THE ENTIRE HIGHWAY",
+	"MOST EXCITING THING ALL WEEK: {event} {eventEmoji}",
+	"RUBBERNECKERS REPORT BEST DAY EVER 👀",
+	"{event} ON THE SHOULDER, TRAFFIC UNMOVED",
+}
+Moments.roadside.headlineVariants = {
+	Cow = {
+		"COW OVERTAKES 400 CARS, DOESN'T EVEN HONK 🐄",
+		"COW GETS THE SHOULDER LANE, COMMUTERS FURIOUS 🐄",
+	},
+	UFO = {
+		"UFO VISITS THE JAM, LEAVES IMMEDIATELY 🛸",
+		"ALIENS STUCK IN TRAFFIC, ASK FOR DIRECTIONS 👽",
+	},
+	PoliceChase = {
+		"POLICE CHASE: ONLY CARS DOING THE SPEED LIMIT 🚓",
+		"HIGH-SPEED CHASE PASSES LOW-SPEED JAM 🚓",
+	},
+	Breakdown = {
+		"BROKEN-DOWN CAR NO SLOWER THAN THE REST OF THE JAM 🔧",
+		"TOW TRUCK STUCK IN THE SAME TRAFFIC AS EVERYONE 🔧",
+	},
+	Parade = {
+		"PARADE OUTPACES RUSH HOUR 🎉",
+		"FINALLY, SOMEONE CELEBRATES THIS TRAFFIC 🎉",
+	},
+	Balloons = {
+		"HOT-AIR BALLOONS ALSO GOING NOWHERE 🎈",
+		"BALLOONS DRIFT PAST JAM AT RECORD SPEED OF 2 MPH 🎈",
+	},
+}
+Moments.roadside.expect = {
+	expect("A quiet drive home", "🌅"),
+	expect("Scenic views", "🏞️"),
+	expect("Nothing unusual at all", "😌"),
+}
+
+Moments.npcFlung.headlines = {
+	"{npc} LAUNCHED INTO THE SKY, CALLS IT 'A LOT' {npcEmoji}",
+	"NPC DRIVER SEES CLOUDS UP CLOSE, ONE STAR ☁️",
+	"SKY TRAFFIC NOW WORSE THAN ROAD TRAFFIC",
+	"INSURANCE COMPANY BAFFLED BY 'FLYING' CLAIM",
+	"{npc} LANDS, IMMEDIATELY STUCK IN TRAFFIC AGAIN",
+	"WITNESSES: CAR 'JUST SORT OF LEFT'",
+}
+Moments.npcFlung.headlineVariants = {
+	Truck = { "SEMI TRUCK ACHIEVES FLIGHT. 18 WHEELS, NONE ON THE GROUND 🚛" },
+	Bus = { "BUS PASSENGERS ENJOY UNSCHEDULED SCENIC ROUTE 🚌" },
+	SundayDriver = { "SUNDAY DRIVER CALLS FLIGHT 'A LOVELY THRILL' 😊" },
+	Texter = { "TEXTING DRIVER LAUNCHED, DOESN'T LOOK UP FROM PHONE 📱" },
+	LostTourist = { "TOURIST NOW EVEN MORE LOST, ALSO AIRBORNE 🗺️" },
+	StudentDriver = { "STUDENT DRIVER ASKS IF FLYING IS ON THE TEST 🔰" },
+	MergeMonster = { "MERGE MONSTER MERGES INTO THE SKY 🦈" },
+}
+
+-- NPC accounts' own picture text (their timer posts). They're characters, so first person is fine.
+PhoneCatalog.Accounts.SundayDriver.memes = {
+	meme("25 MPH IN THE FAST LANE", "SAFETY FIRST! 😊", "SAFETY FIRST! 😊"),
+	meme("EVERYONE IS HONKING", "MUST BE A WEDDING! 💐", "MUST BE A WEDDING! 💐"),
+	meme("BLINKER ON SINCE TUESDAY", "IT'S FINE 🌸", "BLINKER: ON SINCE TUESDAY"),
+	meme("400 CARS BEHIND ME", "I'M SO POPULAR! 🌞", "SO POPULAR! 🌞"),
+	meme("SOMEONE FLASHED THEIR LIGHTS", "HOW FRIENDLY! 👋", "HOW FRIENDLY! 👋"),
+	meme("STOPPED FOR A BUTTERFLY", "WORTH IT 🦋", "WORTH IT 🦋"),
+}
+PhoneCatalog.Accounts.Commuter.memes = {
+	meme("LEFT AT 6 AM", "IT IS SOMEHOW STILL 6 AM", "STILL 6 AM ☕"),
+	meme("PODCAST EPISODE 47", "SAME BUMPER STICKER", "EPISODE 47. SAME BUMPER."),
+	meme("MOVED SIX FEET", "PERSONAL BEST 🏆", "PERSONAL BEST 🏆"),
+	meme("MONDAY:", "ALSO TUESDAY, WEDNESDAY AND THURSDAY", "EVERY DAY IS MONDAY"),
+	meme("COFFEE: GONE", "COMMUTE: NOT GONE ☕", "COFFEE GONE. COMMUTE NOT. ☕"),
+	meme("HOW IT STARTED: 20 MINUTES", "HOW IT'S GOING: 3 HOURS", "20 MINUTES? 3 HOURS."),
+}
+PhoneCatalog.Accounts.Commuter.expect = {
+	expect("20 minute commute", "⏱️"),
+	expect("Home in time for dinner", "🍝"),
+	expect("Light traffic", "🚗"),
+}
+PhoneCatalog.Accounts.StudentDriver.expect = {
+	expect("Smooth first lesson", "🔰"),
+	expect("Perfect parallel park", "🅿️"),
+	expect("Instructor smiling", "😊"),
+}
+PhoneCatalog.Accounts.StudentDriver.quoteFont = Enum.Font.IndieFlower
+
+--------------------------------------------------------------------------------------------------
+-- Looks: camera shots, filters, sets, weather and formats (Phone/Stage, Scenery, Overlays,
+-- Formats draw them; PhoneService.pickLook picks them). post.look = { f, s, t, c, w }.
+--------------------------------------------------------------------------------------------------
+
+-- Camera shots. Stage coordinates: cars face -Z, +X is right, lanes are 12 studs apart, the road
+-- surface is CarBody.GROUND. A shot's `from` and `to` are offsets from its base point:
+--   "classic"  no offsets: stage.from / stage.to, else DEFAULT_FROM / DEFAULT_TO (today's shot)
+--   "subject"  S = stage.subjectAt, else the car of stage.subject (default "me")
+--   "pov"      P = the car of stage.pov (default "me"), for the dashcam
+-- (the base point is the car's stage x, y, z). The camera is
+-- CFrame.lookAt(base + from, base + to, up or Vector3.yAxis) * CFrame.Angles(0, 0, rad(roll)),
+-- with `lift` adding stage.lift to the target's Y. Signature shots (reverse, cab, window) come only
+-- from an NPC account's NpcLooks and frame that NPC from inside its own car.
+local V = Vector3.new
+PhoneCatalog.Shots = {
+	classic = { base = "classic", fov = 40 },
+	dutch = { base = "classic", fov = 34, roll = 12 },
+	lowHero = { base = "subject", from = V(6, 1.1, 13), to = V(0, 2.4, -6), lift = true, fov = 55 },
+	-- The "wall of brake lights": Config.Phone.TeleFiller extra cars, every tail light blazing.
+	tele = { base = "subject", from = V(-5, 6, 150), to = V(0, 2, -6), fov = 8, extraFiller = "tele" },
+	zoom = { base = "subject", from = V(-28, 6, 150), to = V(0, 0, 0), fov = 7, extraFiller = "tele", hud = "zoom", burst = false },
+	side = { base = "subject", from = V(42, 3.2, -3), to = V(0, 2, -3), fov = 24 },
+	-- Straight down with +X as screen-up, so the road runs across the wide still.
+	drone = {
+		base = "subject", from = V(0, 120, 0), to = V(0, 0, 0), up = Vector3.xAxis, fov = 32,
+		lod = true, extraFiller = "drone", hud = "copter", filter = false, burst = false,
+	},
+	dashcam = { base = "pov", from = V(-1.1, 3.3, 1.2), to = V(0, 2.2, -24), fov = 62, hide = "pov", hud = "dashcam", filter = false, burst = false },
+	reverse = {
+		base = "subject", from = V(0, 2.8, 5.5), to = V(0, 1.6, 24), fov = 75,
+		hide = "subject", hud = "reverseCam", filter = false, burst = false, signature = true,
+	},
+	cab = {
+		base = "subject", from = V(-1.6, 9.5, -3), to = V(0, 0, -28), fov = 55,
+		hide = "subject", hud = "cabDoor", filter = false, burst = false, signature = true,
+	},
+	window = {
+		base = "subject", from = V(-2.6, 6.5, -2), to = V(-30, 2.5, -4), fov = 58,
+		hide = "subject", hud = "busWindow", filter = false, burst = false, signature = true,
+	},
+} :: { [string]: Shot }
+
+-- Filters: a label (the pill on a photo; "" for none) and the tint multiplied into the viewport's
+-- ImageColor3. Labels avoid real brand names, so the instant-camera filter is "Instant".
+PhoneCatalog.Filters = {
+	none = { label = "" },
+	vhs = { label = "VHS", tint = rgb(235, 225, 255) },
+	polaroid = { label = "Instant", tint = rgb(255, 236, 205) },
+	cctv = { label = "CCTV", tint = rgb(185, 200, 195) },
+	retro = { label = "1987", tint = rgb(255, 214, 160) },
+	nightvision = { label = "Night Vision", tint = rgb(120, 255, 140) },
+} :: { [string]: { label: string, tint: Color3? } }
+
+-- Night vision only makes sense in the dark, or with a UFO overhead (filterAllowed).
+PhoneCatalog.NightVisionEvents = { UFO = true } :: { [string]: boolean }
+
+-- A downtown tower: [1..6] and x, z, w, d, h, color (studs; x, z the footprint's centre).
+export type Tower = { [number]: any, x: number, z: number, w: number, d: number, h: number, color: Color3 }
+local function tower(x: number, z: number, w: number, d: number, h: number, color: Color3): Tower
+	return { x, z, w, d, h, color, x = x, z = z, w = w, d = d, h = h, color = color }
+end
+
+-- Scenery sets behind the road (Phone/Scenery builds them; the recipes live there). Every tower's
+-- inner edge stays at least 29 studs off the centreline, clear of the road and its shoulders.
+PhoneCatalog.Sets = {
+	open = { label = "Open road" },
+	walls = { label = "Sound walls" },
+	overpass = { label = "Overpass" },
+	bridge = { label = "Bridge" },
+	downtown = {
+		label = "Downtown",
+		towers = {
+			tower(-36, -14, 10, 12, 34, rgb(120, 128, 140)),
+			tower(38, -20, 12, 14, 48, rgb(96, 110, 132)),
+			tower(-50, -40, 14, 14, 62, rgb(140, 146, 156)),
+			tower(52, -52, 14, 12, 28, rgb(110, 124, 150)),
+			tower(-40, -70, 12, 16, 44, rgb(84, 96, 118)),
+			tower(42, -84, 12, 12, 70, rgb(150, 154, 162)),
+			tower(-62, -96, 16, 14, 36, rgb(104, 116, 134)),
+			tower(64, -110, 16, 16, 54, rgb(128, 136, 150)),
+			tower(-46, -124, 14, 12, 66, rgb(92, 104, 126)),
+			tower(34, -128, 10, 10, 22, rgb(136, 140, 148)),
+		},
+	},
+} :: { [string]: { label: string, towers: { Tower }? } }
+
+-- Which set a player's moment gets, from where their car is (PhoneService.pickLook):
+-- RoadNetwork.featureAt(track.road, track.s), then the road's kind, then a weighted pick.
+PhoneCatalog.SetByFeature = { bridge = "bridge", tunnel = "overpass", overpass = "overpass", underpass = "overpass" } :: { [string]: string }
+PhoneCatalog.SetByRoadKind = { street = "downtown", ramp = "downtown" } :: { [string]: string }
+PhoneCatalog.SetPicks = {
+	player = { { "open", 3 }, { "walls", 2 }, { "overpass", 1 } }, -- anywhere else, or no track
+	npc = { { "open", 3 }, { "walls", 2 }, { "overpass", 1 }, { "bridge", 1 }, { "downtown", 1 } },
+} :: { [string]: { Weighted } }
+
+-- The weather stamped on a post (ReplicatedStorage.RoadRageWorld's "Weather" when it was made).
+PhoneCatalog.Weathers = { "Clear", "Cloudy", "Rain", "Storm", "Fog" } :: { string }
+
+-- Post formats. captionInPicture: the card draws the caption itself (the Feed shows only the tags).
+-- needs: the content a format can't do without (formatAllowed):
+--   "memes" / "headlines" / "expect"  that list on the moment (or on the NPC account for npc posts)
+--   "short"                           a caption template of at most Config.Phone.CardTextMax characters
+PhoneCatalog.Formats = {
+	photo = { wide = false, captionInPicture = false },
+	meme = { wide = false, captionInPicture = false, needs = "memes" },
+	news = { wide = false, captionInPicture = false, needs = "headlines" },
+	split = { wide = false, captionInPicture = false, needs = "expect" },
+	honker = { wide = false, captionInPicture = true, needs = "short" },
+	quote = { wide = false, captionInPicture = true, needs = "short" },
+} :: { [string]: { wide: boolean, captionInPicture: boolean, needs: string? } }
+
+-- Per kind of post: format weights (f) and filter weights (t). Shots come from the post's stage.
+PhoneCatalog.Looks = {
+	brakeCheck = {
+		f = { { "photo", 5 }, { "meme", 2 }, { "split", 2 }, { "news", 1 } },
+		t = { { "none", 6 }, { "cctv", 2 }, { "vhs", 1 }, { "retro", 1 }, { "nightvision", 1 } },
+	},
+	rageMode = {
+		f = { { "photo", 5 }, { "news", 2 }, { "meme", 2 } },
+		t = { { "none", 5 }, { "vhs", 2 }, { "retro", 1 }, { "nightvision", 1 } },
+	},
+	sabotaged = {
+		f = { { "photo", 4 }, { "news", 2 }, { "meme", 1 } },
+		t = { { "none", 5 }, { "cctv", 2 }, { "vhs", 1 }, { "nightvision", 1 } },
+	},
+	sabotager = {
+		f = { { "photo", 4 }, { "news", 1 }, { "meme", 1 } },
+		t = { { "none", 5 }, { "vhs", 1 }, { "retro", 1 }, { "cctv", 1 } },
+	},
+	splashed = {
+		f = { { "photo", 4 }, { "meme", 2 }, { "news", 1 } },
+		t = { { "none", 5 }, { "polaroid", 2 }, { "vhs", 1 } },
+	},
+	splasher = {
+		f = { { "photo", 4 }, { "meme", 2 } },
+		t = { { "none", 5 }, { "polaroid", 1 }, { "retro", 1 } },
+	},
+	roadside = {
+		f = { { "photo", 4 }, { "news", 3 }, { "split", 1 } },
+		t = { { "none", 4 }, { "vhs", 2 }, { "nightvision", 2 }, { "cctv", 1 }, { "retro", 1 }, { "polaroid", 1 } },
+	},
+	npc = {
+		f = { { "photo", 3 }, { "honker", 2 }, { "quote", 2 }, { "meme", 1 } },
+		t = { { "none", 5 }, { "polaroid", 2 }, { "retro", 1 }, { "vhs", 1 } },
+	},
+	npcBrag = {
+		f = { { "photo", 3 }, { "honker", 3 } },
+		t = { { "none", 5 }, { "cctv", 1 }, { "vhs", 1 } },
+	},
+	npcFlung = {
+		f = { { "photo", 3 }, { "honker", 2 }, { "news", 1 } },
+		t = { { "none", 5 }, { "vhs", 1 }, { "nightvision", 1 } },
+	},
+} :: { [string]: { f: { Weighted }, t: { Weighted } } }
+
+-- NPC accounts' signature looks, on their own timer posts (kind "npc") only. Each list is ADDED to
+-- the base weights (Looks.npc.f / .t, the npcSolo stage's shots): an id already there gains the
+-- weight. thumb: an instant-camera (polaroid) picture gets a thumb over the lens.
+PhoneCatalog.NpcLooks = {
+	BrakeChecker = { s = { { "reverse", 3 } } },
+	Truck = { s = { { "cab", 3 } } },
+	Bus = { s = { { "window", 3 } } },
+	Rubbernecker = { s = { { "zoom", 3 } } },
+	SundayDriver = { f = { { "quote", 3 } }, t = { { "polaroid", 3 } }, thumb = true },
+	Texter = { f = { { "honker", 4 } } },
+	LostTourist = { f = { { "quote", 2 } }, s = { { "drone", 2 } }, t = { { "retro", 2 } } },
+	StudentDriver = { f = { { "split", 2 } } },
+	Commuter = { f = { { "honker", 2 } }, t = { { "cctv", 1 } } },
+} :: { [string]: { f: { Weighted }?, s: { Weighted }?, t: { Weighted }?, thumb: boolean? } }
+
+-- Where a picture says it was taken (news sub-strip, quote byline, the computer feed's header).
+PhoneCatalog.LocationNames = {
+	open = "Route 7 Northbound",
+	walls = "The Sound Wall Stretch",
+	overpass = "Under the Exit 7 Overpass",
+	bridge = "Rage River Bridge",
+	downtown = "Downtown Gridlock",
+} :: { [string]: string }
+
+-- The overpass set's green gantry sign (short: it's a few pixels wide on a phone).
+PhoneCatalog.SignTexts = {
+	"EXIT 7 CLOSED",
+	"ALL LANES STOPPED",
+	"EXPECT DELAYS. ALL OF THEM.",
+	"DOWNTOWN: 2 HRS",
+	"JAM AHEAD. ALSO BEHIND.",
+	"HONKING WILL NOT HELP",
+	"LEFT LANE: NO",
+} :: { string }
+
+-- The news format's ticker (4 in a row from a seeded start). Traffic news about NPCs, traffic
+-- and the app, never about a player.
+PhoneCatalog.Tickers = {
+	"Sunday Driver's blinker enters its third week",
+	"Brake Checker denies owning a gas pedal",
+	"Lost Tourist passes the same billboard for the ninth time",
+	"Scientists confirm the left lane is not faster",
+	"City Bus stops at every stop, and several non-stops",
+	"Local cow outpaces entire highway",
+	"Merge Monster merges into a lane that does not exist",
+	"Won't Let You Merge still won't let you merge",
+	"Texting Driver replies 'omw' for the 40th time today",
+	"Student Driver's instructor requests hazard pay",
+	"Semi Truck completes 9-point turn, everyone claps",
+	"Rubbernecker slows to 1 mph to look at nothing",
+	"Average speed on the ring road: yes",
+	"Weather: partly cloudy with a chance of brake lights",
+	"HonkGram passes one billion honks, nobody moves",
+	"Experts: honking does not move cars. Honking continues",
+	"Exit 7 still closed. Exit 7 may be a myth",
+	"Commuter finishes entire podcast series, still on Mile 7",
+	"Traffic report: the jam is now visible from space",
+	"UFO spotted over the jam, refuses to land, cites parking",
+} :: { string }
+
+-- Handwritten lines under an instant-camera (polaroid) picture.
+PhoneCatalog.PolaroidLines = {
+	"the jam, day 400",
+	"wish you were here (you are, 3 cars back)",
+	"road trip!! (we did not move)",
+	"best commute ever :)",
+	"mile 7. again.",
+	"our favourite spot in traffic",
+	"stopped for a photo. so did everyone",
+	"greetings from the jam!",
+} :: { string }
+
+-- "Honker for ..." in a honker card's footer.
+PhoneCatalog.HonkerDevices = { "Steering Wheel", "Cupholder", "Rear View Mirror", "Glovebox", "Sun Visor" } :: { string }
 
 --------------------------------------------------------------------------------------------------
 -- Building a caption (same code on the server and every client)
@@ -846,6 +1409,252 @@ function PhoneCatalog.render(post: any): (string, { string })
 end
 
 --------------------------------------------------------------------------------------------------
+-- Looks: picking and checking (same code on the server and every client)
+--------------------------------------------------------------------------------------------------
+
+local TWO_31 = 2147483648
+local TWO_16 = 65536
+local LCG_A = 1103515245
+
+-- A number from 1 to n, the same on every phone: ((seed * 1103515245 + salt * 12345) // 65536) % n + 1.
+-- The arithmetic is done modulo 2^31 (the product is split so it never loses precision, whatever
+-- the seed), so think of it as (that // 65536) % 32768 % n + 1. Every small choice inside a picture
+-- (the meme, the headline, counts, streaks, the sound word) uses its own fixed `salt`.
+function PhoneCatalog.roll(seed: number, salt: number, n: number): number
+	n = math.floor(tonumber(n) or 0)
+	if n <= 1 then
+		return 1
+	end
+	local s = tonumber(seed) or 0
+	if s ~= s or s == math.huge or s == -math.huge then
+		s = 0
+	end
+	s = math.floor(s) % TWO_31
+	local hi = s // TWO_16
+	local lo = s % TWO_16
+	-- (hi * 2^16 + lo) * A mod 2^31, with every partial product under 2^53.
+	local x = ((hi * LCG_A) % 32768) * TWO_16 + (lo * LCG_A) % TWO_31
+	local t = math.floor(tonumber(salt) or 0) % TWO_31
+	x = (x + (t * 12345) % TWO_31) % TWO_31
+	return (x // TWO_16) % n + 1
+end
+
+-- The id a weighted list { { id, weight }, ... } lands on for r01 in [0, 1). "" for an empty list.
+function PhoneCatalog.pickWeighted(list: { Weighted }, r01: number): string
+	local total = 0
+	for _, entry in list do
+		total += math.max(0, tonumber(entry[2]) or 0)
+	end
+	if total <= 0 then
+		return if list[1] then tostring(list[1][1]) else ""
+	end
+	local target = math.clamp(tonumber(r01) or 0, 0, 0.999999) * total
+	for _, entry in list do
+		target -= math.max(0, tonumber(entry[2]) or 0)
+		if target < 0 then
+			return tostring(entry[1])
+		end
+	end
+	return tostring(list[#list][1])
+end
+
+-- Two weighted lists added together (an id in both gets both weights), in a fixed order.
+local function mergeWeights(base: { Weighted }, extra: { Weighted }?): { Weighted }
+	local merged = {}
+	local at = {}
+	for _, list in { base, extra or {} } do
+		for _, entry in list do
+			local id = entry[1]
+			if at[id] then
+				merged[at[id]][2] += entry[2]
+			else
+				table.insert(merged, { id, entry[2] })
+				at[id] = #merged
+			end
+		end
+	end
+	return merged
+end
+
+local function listHas(list: { Weighted }, id: string): boolean
+	for _, entry in list do
+		if entry[1] == id then
+			return true
+		end
+	end
+	return false
+end
+
+-- The stage a kind of post is drawn on (npcSolo for anything unknown).
+local function stageForKind(kind: any): (string, Stage)
+	local moment = type(kind) == "string" and Moments[kind]
+	local id = if moment then moment.stage else ""
+	local stage = PhoneCatalog.Stages[id]
+	if stage then
+		return id, stage
+	end
+	return "npcSolo", PhoneCatalog.Stages.npcSolo
+end
+
+-- The stage a post is drawn on (the same lookup Phone/Stage has always used).
+function PhoneCatalog.stageFor(post: any): (string, Stage)
+	return stageForKind(type(post) == "table" and post.kind or nil)
+end
+
+-- The NPC account's signature look, which only its own timer posts (kind "npc") use.
+function PhoneCatalog.npcLookFor(kind: string, key: string?)
+	if kind ~= "npc" or not key then
+		return nil
+	end
+	return PhoneCatalog.NpcLooks[key]
+end
+
+-- Every weighted list a post of `kind` picks its look from: formats (f), shots (s) and filters
+-- (t), with the NPC account's signature look added in. PhoneService.pickLook draws from these.
+function PhoneCatalog.lookWeights(kind: string, key: string?): { f: { Weighted }, s: { Weighted }, t: { Weighted } }
+	local looks = PhoneCatalog.Looks[kind] or PhoneCatalog.Looks.npc
+	local _, stage = stageForKind(kind)
+	local signature = PhoneCatalog.npcLookFor(kind, key)
+	return {
+		f = mergeWeights(looks.f, signature and signature.f),
+		s = mergeWeights(stage.shots, signature and signature.s),
+		t = mergeWeights(looks.t, signature and signature.t),
+	}
+end
+
+-- Can a post of `kind` (with caption key `key`) be drawn in `format`? A format is dropped when its
+-- content is missing: meme needs memes, news needs headlines, split needs expectations (on the
+-- moment, or on the NPC account for npc posts), and honker and quote need a caption template of
+-- at most Config.Phone.CardTextMax characters.
+function PhoneCatalog.formatAllowed(kind: string, key: string?, format: string, capTemplate: string?): boolean
+	local spec = PhoneCatalog.Formats[format]
+	local moment = Moments[kind]
+	if not spec or not moment then
+		return false
+	end
+	local needs = spec.needs
+	if not needs then
+		return true
+	end
+	if needs == "short" then
+		if type(capTemplate) ~= "string" or capTemplate == "" then
+			return false
+		end
+		local length = utf8.len(capTemplate) or #capTemplate
+		return length <= Config.Phone.CardTextMax
+	end
+	local list = (moment :: any)[needs]
+	if type(list) == "table" and #list > 0 then
+		return true
+	end
+	local account = kind == "npc" and key and PhoneCatalog.Accounts[key]
+	if account then
+		local own = (account :: any)[needs]
+		return type(own) == "table" and #own > 0
+	end
+	return false
+end
+
+-- Can a picture use `filter`? Night vision only at night (phase 4) or with a UFO overhead.
+function PhoneCatalog.filterAllowed(filter: string, phase: number?, event: string?): boolean
+	if not PhoneCatalog.Filters[filter] then
+		return false
+	end
+	if filter == "nightvision" then
+		return phase == 4 or (event ~= nil and PhoneCatalog.NightVisionEvents[event] == true)
+	end
+	return true
+end
+
+-- Every headline a news post of `kind` can show: the moment's own, then the variants for `key`.
+-- Pick one with roll(seed, 14, #list).
+function PhoneCatalog.headlinePool(kind: string, key: string?): { string }
+	local moment = Moments[kind]
+	if not moment or not moment.headlines then
+		return {}
+	end
+	local pool = table.clone(moment.headlines)
+	local variants = key and moment.headlineVariants and moment.headlineVariants[key]
+	if variants then
+		table.move(variants, 1, #variants, #pool + 1, pool)
+	end
+	return pool
+end
+
+-- Every meme (or expectation) a post of `kind` can show: the moment's own, else the NPC account's.
+function PhoneCatalog.memePool(kind: string, key: string?): { Meme }
+	local moment = Moments[kind]
+	if moment and moment.memes then
+		return moment.memes
+	end
+	local account = kind == "npc" and key and PhoneCatalog.Accounts[key]
+	return (account and account.memes) or {}
+end
+
+function PhoneCatalog.expectPool(kind: string, key: string?): { Expect }
+	local moment = Moments[kind]
+	if moment and moment.expect then
+		return moment.expect
+	end
+	local account = kind == "npc" and key and PhoneCatalog.Accounts[key]
+	return (account and account.expect) or {}
+end
+
+-- The look a post is drawn with. Every field of post.look is checked (a string, in its catalog,
+-- allowed for this kind of post and its stage); a missing or bad one falls back on the seed, so
+-- posts made before looks existed still draw, the same on every phone. Night vision isn't
+-- re-checked here (the phone doesn't know the server's phase rule inputs), only that the kind can
+-- use it.
+function PhoneCatalog.resolveLook(post: any): Look
+	local look = if type(post) == "table" and type(post.look) == "table" then post.look else {}
+	local kind = if type(post) == "table" and type(post.kind) == "string" then post.kind else "npc"
+	local seed = if type(post) == "table" then tonumber(post.seed) or 0 else 0
+	local key = if type(post) == "table" then PhoneCatalog.captionKey(post) else nil
+	local _, stage = PhoneCatalog.stageFor(post)
+	local weights = PhoneCatalog.lookWeights(kind, key)
+
+	local f = look.f
+	if type(f) ~= "string" or not listHas(weights.f, f) then
+		f = "photo"
+	elseif f ~= "photo" then
+		local pool = PhoneCatalog.captionPool(kind, key)
+		local template = pool[tonumber(post.cap) or 1] or pool[1]
+		if not PhoneCatalog.formatAllowed(kind, key, f, template) then
+			f = "photo"
+		end
+	end
+
+	local s = look.s
+	if type(s) ~= "string" or not PhoneCatalog.Shots[s] or not listHas(weights.s, s) then
+		local shots = stage.shots
+		s = if #shots > 0 then shots[PhoneCatalog.roll(seed, 1, #shots)][1] else "classic"
+		if not PhoneCatalog.Shots[s] then
+			s = "classic"
+		end
+	end
+
+	local t = look.t
+	if type(t) ~= "string" or not PhoneCatalog.Filters[t] or not listHas(weights.t, t) then
+		t = "none"
+	end
+	if PhoneCatalog.Shots[s].filter == false then
+		t = "none"
+	end
+
+	local c = look.c
+	if type(c) ~= "string" or not PhoneCatalog.Sets[c] then
+		c = "open"
+	end
+
+	local w = look.w
+	if type(w) ~= "string" or not table.find(PhoneCatalog.Weathers, w) then
+		w = "Clear"
+	end
+
+	return { f = f, s = s, t = t, c = c, w = w }
+end
+
+--------------------------------------------------------------------------------------------------
 -- Emoji age check (the same ranges tools/luau-check uses)
 --------------------------------------------------------------------------------------------------
 
@@ -884,13 +1693,60 @@ function PhoneCatalog.hasTooNewEmoji(text: string): boolean
 	return not ok or found == true -- text that isn't valid UTF-8 doesn't pass either
 end
 
--- Every piece of text in this catalog that can reach a screen, checked for emoji Roblox can't draw.
--- Returns the offending strings (empty when everything is fine). PhoneService warns about them.
+-- Symbols Roblox's fonts have no glyph for (they draw as a box or nothing): curly quotes, bullets,
+-- ● ✕ ▸ ™. Picture text sticks to ASCII, emoji, "·" and "—".
+local NO_GLYPH = {
+	[0x2018] = true, [0x2019] = true, [0x201C] = true, [0x201D] = true, [0x2022] = true, [0x25CF] = true,
+	[0x2715] = true, [0x25B8] = true, [0x2122] = true, [0x2026] = true,
+}
+
+-- True if `text` holds a symbol from NO_GLYPH.
+function PhoneCatalog.hasMissingGlyph(text: string): boolean
+	local ok, found = pcall(function()
+		for _, codepoint in utf8.codes(text) do
+			if NO_GLYPH[codepoint] then
+				return true
+			end
+		end
+		return false
+	end)
+	return not ok or found == true
+end
+
+-- Every piece of text in this catalog that can reach a screen, checked for emoji Roblox can't draw
+-- and symbols its fonts lack; picture text (memes, headlines, tickers, the sign, sound words, the
+-- polaroid lines) is also checked for player names ({me} / {them}), since everyone sees it.
+-- Returns the offending strings (empty when everything is fine), each a plain string for a
+-- too-new emoji, or prefixed with the reason ("names a player in picture text: ...",
+-- "symbol Roblox fonts can't draw: ..."). PhoneService warns about them.
 function PhoneCatalog.check(): { string }
 	local bad = {}
 	local function look(text: string)
 		if PhoneCatalog.hasTooNewEmoji(text) then
 			table.insert(bad, text)
+		end
+		if PhoneCatalog.hasMissingGlyph(text) then
+			table.insert(bad, "symbol Roblox fonts can't draw: " .. text)
+		end
+	end
+	-- Shown inside the picture to every viewer: no player names.
+	local function picture(text: string)
+		look(text)
+		if string.find(text, "{me}", 1, true) or string.find(text, "{them}", 1, true) then
+			table.insert(bad, "names a player in picture text: " .. text)
+		end
+	end
+	local function memes(list: { Meme }?)
+		for _, entry in list or {} do
+			picture(entry.top)
+			picture(entry.bottom)
+			picture(entry.short)
+		end
+	end
+	local function expects(list: { Expect }?)
+		for _, entry in list or {} do
+			picture(entry.label)
+			picture(entry.emoji)
 		end
 	end
 	for _, app in PhoneCatalog.Apps do
@@ -915,16 +1771,46 @@ function PhoneCatalog.check(): { string }
 		for _, list in moment.variants or {} do
 			look(table.concat(list, " "))
 		end
+		memes(moment.memes)
+		expects(moment.expect)
+		for _, text in moment.headlines or {} do
+			picture(text)
+		end
+		for _, list in moment.headlineVariants or {} do
+			for _, text in list do
+				picture(text)
+			end
+		end
 	end
 	for _, account in PhoneCatalog.Accounts do
+		look(account.handle)
 		look(table.concat(account.lines, " "))
 		look(table.concat(account.brags or {}, " "))
 		look(table.concat(account.flung or {}, " "))
+		memes(account.memes)
+		expects(account.expect)
 	end
 	for _, stage in PhoneCatalog.Stages do
 		for _, sticker in stage.stickers do
 			look(sticker.text)
 		end
+		for _, word in stage.sound or {} do
+			picture(word)
+		end
+	end
+	for _, filter in PhoneCatalog.Filters do
+		picture(filter.label)
+	end
+	for _, set in PhoneCatalog.Sets do
+		look(set.label)
+	end
+	for _, list in { PhoneCatalog.SignTexts, PhoneCatalog.Tickers, PhoneCatalog.PolaroidLines, PhoneCatalog.HonkerDevices } do
+		for _, text in list do
+			picture(text)
+		end
+	end
+	for _, text in PhoneCatalog.LocationNames do
+		picture(text)
 	end
 	for _, personality in DriverPersonalities.List do
 		look(personality.emoji)
