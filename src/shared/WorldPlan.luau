@@ -245,7 +245,7 @@ end
 
 -- The ground tiles end at x 1050 / 3310 and z -1410 / 1230. An open end is written 30 past that,
 -- so the last legal sample is the edge itself however the street is sampled.
-local EDGE_NORTH, EDGE_SOUTH, EDGE_EAST = -1440, 1260, 3340
+local EDGE_SOUTH, EDGE_EAST = 1260, 3340 -- (no street runs off the north edge any more: see River Rd)
 
 -- Lot lines sit at the back of the sidewalk.
 local LOCAL_LOT = PLAN.LocalWidth / 2 + PLAN.SidewalkWidth -- 17 from a residential centreline
@@ -253,11 +253,14 @@ local COLLECTOR_LOT = PLAN.CollectorWidth / 2 + PLAN.CollectorSidewalk -- 20
 -- Downtown streets are RoadNetwork roads: one lane each way plus the city sidewalk.
 local DOWNTOWN_LOT = Config.Map.LaneWidth + Config.City.SidewalkWidth -- 22
 
--- Three networks that never meet. Each has a way off the map, so none reads as a dead island:
+-- Three networks that never meet. Each has a way off the map (or, for River Rd, out to Uptown
+-- Exit E's crossing), so none reads as a dead island:
 --   east   CommuterAve (off the south edge) with the suburb's cul-de-sacs, the Riverside Blvd
 --          frontage road along the south leg, and Donut Ln; Detour Dr (off the east edge) is its
 --          own little piece beside the east leg
---   north  River Rd, along the river's east bank (off the north edge)
+--   north  River Rd, along the river's east bank, from a turning circle just short of Uptown
+--          Exit E (Maps.City puts that ramp across its old line to the north edge, and the ground
+--          now runs on past it toward Uptown, so an open end would stop mid-field)
 --   lobe   Old Loop Rd (off the south edge), into the land inside the loop's tail under the
 --          raised south leg; Maple St reaches Riverbank Ln under the raised descent
 -- Frontage roads sit 90 studs from the highway centreline where it is at grade, so with the
@@ -363,8 +366,10 @@ local Streets: { Street } = {
 		id = "RiverRd",
 		name = "RIVER RD",
 		class = "rural",
-		points = { at(2135, EDGE_NORTH), at(2135, 150) },
-		from = OPEN,
+		-- Uptown Exit E's west leg crosses x 2135 at z -1207: the bulb's kerb ring (25) stays 42
+		-- studs clear of its lane, more than WorldParcels' RAMP_CLEAR of 30.
+		points = { at(2135, -1140), at(2135, 150) },
+		from = BULB,
 		to = BULB,
 		sidewalks = {},
 	},

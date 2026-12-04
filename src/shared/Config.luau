@@ -77,6 +77,10 @@ Config.City = {
 	-- NPC traffic on streets and ramps (the highway keeps Config.Jam's numbers).
 	MaxCars = 30, -- downtown's own budget, on top of the jam's MaxCars, so the jam is never thinned out for it
 	TrafficRadius = 320, -- downtown roads have traffic while a driver is this close (studs)
+	-- Studs past a shut exit gate before NPCs may spawn on that exit. A car starts centred there, so
+	-- this must be more than half the longest NPC car (the 36-stud bus: 18) plus the gate Block's
+	-- half thickness; TrafficService raises it by itself if a longer car (or template) exists.
+	GateSpawnMargin = 25,
 	HighwayViewRadius = 180, -- a driver downtown or on a ramp this close to the highway keeps the jam beside them
 	StreetSpacing = 55, -- average studs between NPC cars on a street
 	RampSpacing = 45,

@@ -382,9 +382,14 @@ local function cityMap(deadEnd: boolean): Map
 			next = "UA1300-1_N",
 			points = { { x = -1050, z = 211 }, { x = -1293, z = 211, r = 100 }, { x = -1293, z = -800 } },
 		})
-		-- Uptown On-ramp W: down the avenue line x -900 and west onto the same shoulder, merging into
-		-- the right lane just before the fork starts. The highway is still coming down off bridge 1
-		-- there (about h 4 at the corner), so the ramp climbs to meet it.
+		-- Uptown On-ramp W: down the avenue line x -900 and west, merging into the right lane just
+		-- before the fork starts. The highway is still coming down off bridge 1 here (h 9 at x -907,
+		-- 2.5 at x -990, 0 at x -1050), about 1 stud per 12. A ramp beside it on the shoulder (lane
+		-- centre 39 studs out) would have to match that slope within 2 studs over the 26 studs either
+		-- way that checkClearance compares, which a flat-cornered ramp can't, and a car merging would
+		-- meet a step. So it runs at ground level 65 studs out (asphalt clear of the highway's), and
+		-- only angles in onto the shoulder at x -1015, where the highway is down to about 1 stud and
+		-- levelling off; the corner there is held at h 1 to meet it.
 		table.insert(roads, {
 			name = "Uptown On-ramp W",
 			kind = "ramp",
@@ -393,7 +398,13 @@ local function cityMap(deadEnd: boolean): Map
 			district = "Uptown",
 			next = "Highway",
 			nextLane = "right",
-			points = { { x = -907, z = -800, h = 0 }, { x = -907, z = 211, h = 4, r = 60 }, { x = -1045, z = 211, h = 0 } },
+			points = {
+				{ x = -907, z = -800, h = 0 },
+				{ x = -907, z = 185, h = 0, r = 40 },
+				{ x = -990, z = 185, h = 0, r = 30 },
+				{ x = -1015, z = 211, h = 1, r = 30 },
+				{ x = -1045, z = 211, h = 0 },
+			},
 		})
 		-- Uptown Exit E: off the LEFT (west) shoulder of the northbound x -160 straight, straight on
 		-- north while the highway turns east, then west across the river's north end.

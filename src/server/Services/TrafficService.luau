@@ -52,7 +52,7 @@
 	    while a driver is within City.TrafficRadius of one of its roads, so a second city costs
 	    nothing while nobody is near it. Without Districts (an old Config) or a District attribute,
 	    every ramp and street is one "Downtown" budget of City.MaxCars, exactly as before.
-	    Gated exits get cars only past their gate (gateS + GATE_SPAWN_MARGIN on), so they're seen
+	    Gated exits get cars only past their gate (gateS + City.GateSpawnMargin on), so they're seen
 	    driving into the city but never queue at the gate or beside the jam.
 	    setSignal() holds NPCs at a stop line: CityService uses it for traffic lights and exit gates.
 ]]
@@ -191,8 +191,13 @@ local hardCap = MAX_CARS_HARD -- forced spawns (paid convoys) only stop here; ra
 -- "Uptown"...) have their own cap, so a busy city never thins the jam out, nor one city the other.
 -- A car moves between them when it changes road. loadRoads adds a budget for every district on the map.
 local DOWNTOWN = "Downtown" -- the district of a ramp or street that names none (and the garages')
-local GATE_SPAWN_MARGIN = 25 -- studs past an exit gate before NPCs spawn on it: a bus (36 long) clears the Block
+local gateSpawnMargin: number? = nil -- Config.City.GateSpawnMargin, raised for long cars (see gateMargin)
 local groupCount = { highway = 0, [DOWNTOWN] = 0 }
+-- Each district's ramps and streets, and a flat box round them grown by City.TrafficRadius (from
+-- loadRoads): activeDistricts only projects a driver onto a district's lanes when they're inside its
+-- box, so a driver out on the loop, near no city, costs one box test per district.
+local districtRoads = {} -- [group] = { road }
+local districtBoxes = {} -- [group] = { minX, maxX, minZ, maxZ }
 local GROUP_CAP = { highway = MAX_CARS, [DOWNTOWN] = CITY.MaxCars }
 local signalBlockers = {} -- ["<road>@<s>"] = blocker: red lights and closed gates (setSignal)
 -- Garage doors (the "Garage doors" section near the end of this file; numbers in Config.City.Garages).
@@ -255,6 +260,7 @@ local function loadRoads()
 	local cityCaps = 0 -- the sum of the caps of every district on the map
 	GROUP_CAP[DOWNTOWN] = districtCap(DOWNTOWN) -- (always there: garages and setDowntownReserve use it)
 	local seen = {}
+	districtRoads, districtBoxes = {}, {}
 	for _, road in roads do
 		if road.kind == "highway" then
 			jamRoads[road] = if JAM then true else nil
@@ -266,6 +272,18 @@ local function loadRoads()
 				groupCount[group] = groupCount[group] or 0
 				GROUP_CAP[group] = districtCap(group)
 				cityCaps += GROUP_CAP[group]
+				districtRoads[group] = {}
+				districtBoxes[group] = { math.huge, -math.huge, math.huge, -math.huge }
+			end
+			table.insert(districtRoads[group], road)
+			local box = districtBoxes[group]
+			for _, lane in road.lanes do
+				for _, point in lane.path.points do
+					box[1] = math.min(box[1], point.X - CITY.TrafficRadius)
+					box[2] = math.max(box[2], point.X + CITY.TrafficRadius)
+					box[3] = math.min(box[3], point.Z - CITY.TrafficRadius)
+					box[4] = math.max(box[4], point.Z + CITY.TrafficRadius)
+				end
 			end
 		end
 	end
@@ -2146,6 +2164,27 @@ end
 -- Traffic bubble: spawn and despawn around drivers
 --------------------------------------------------------------------------------------------------
 
+-- How far past a gate (road.gateS) NPCs may spawn: Config.City.GateSpawnMargin, but never less than
+-- half the longest car that could spawn plus 4 studs, so a car centred there never overlaps the
+-- gate's Block (1 stud thick at gateS) whatever bodies or templates the game has. Worked out once,
+-- on first use (templates are loaded by then).
+local function gateMargin(): number
+	if gateSpawnMargin then
+		return gateSpawnMargin
+	end
+	local longest = 0
+	for _, body in BODY do
+		longest = math.max(longest, body.length)
+	end
+	for _, template in templates do
+		local size = template:GetExtentsSize()
+		longest = math.max(longest, size.X, size.Z)
+	end
+	local margin = math.max(CITY.GateSpawnMargin or 25, longest / 2 + 4)
+	gateSpawnMargin = margin
+	return margin
+end
+
 -- Which districts have a driver in them, or close enough to see them: { [group] = true }. Every road
 -- of an active district has traffic at once (they're short and all linked), so cars never vanish as
 -- they turn onto a street that's switched off. Each district is asked on its own: a driver near
@@ -2156,14 +2195,19 @@ local function activeDistricts()
 		if track.road.kind ~= "highway" then
 			active[groupOf(track.road)] = true
 		end
-		if track.position then
-			for _, road in roads do
-				local group = groupOf(road)
-				if road.kind ~= "highway" and not active[group] then
-					for _, lane in road.lanes do
-						local _, distance = LaneMath.project(lane.path, track.position)
-						if distance < CITY.TrafficRadius then
-							active[group] = true
+		local position = track.position
+		if position then
+			for group, box in districtBoxes do
+				if not active[group] and position.X > box[1] and position.X < box[2] and position.Z > box[3] and position.Z < box[4] then
+					for _, road in districtRoads[group] do
+						for _, lane in road.lanes do
+							local _, distance = LaneMath.project(lane.path, position)
+							if distance < CITY.TrafficRadius then
+								active[group] = true
+								break
+							end
+						end
+						if active[group] then
 							break
 						end
 					end
@@ -3062,8 +3106,8 @@ local function manage(now: number)
 		-- An exit gate: nothing ever appears before it (a car there would queue at the shut gate,
 		-- beside the jam on its asphalt, and the exit lane must stay free for a player sent through).
 		-- Past it the exit is an ordinary city road, so cars are seen driving into the city: they
-		-- spawn GATE_SPAWN_MARGIN beyond the Block (never touching it) and only ever drive away from it.
-		local floorS = if road.gateS then road.gateS + GATE_SPAWN_MARGIN else 5
+		-- spawn gateMargin() beyond the Block (never touching it) and only ever drive away from it.
+		local floorS = if road.gateS then road.gateS + gateMargin() else 5
 		local group = highways
 		if road.kind ~= "highway" then
 			local name = groupOf(road)
