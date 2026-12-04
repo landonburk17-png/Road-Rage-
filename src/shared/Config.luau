@@ -778,6 +778,10 @@ Config.JamPay = {
 	MoveStuds = 6, -- your car moving this far along the road (by you, not Auto Drive) counts as input
 	InputDeadzone = 0.05, -- host drive input smaller than this is a resting stick, not input
 	ToastEvery = 5, -- after the first payout, one toast per this many payouts (not every minute)
+	-- With Config.Economy.Bolts on, Cash and NeighbourBonus above are paid in 🔩 Bolts, and the same
+	-- active minute also pays this much real 💵 cash: the slow, free way to cars and crates
+	-- (about $300 an hour of real play).
+	HardCash = 5,
 }
 
 Config.Sabotage = {
@@ -828,6 +832,18 @@ Config.Economy = {
 	-- Robux cash packs: [developer product id] = cash granted. Copy these from
 	-- ReplicatedStorage.RoadRageConfig.Products when you merge.
 	CashPacks = {} :: { [number]: number },
+	-- Two currencies (Landon, 2026-12-04). 💵 cash is the HARD currency: cars (dealership) and crates,
+	-- bought with Robux (CashPacks) or earned slowly (JamPay.HardCash, challenges, the streak, sets,
+	-- duplicates). 🔩 Bolts are the EASY currency: everything play used to pay (jam pay, the host's
+	-- driving pay, honk chorus, carpool) now pays Bolts, and Bolts buy sabotage items, paint and mods.
+	-- Bolts never buy cars or crates. Existing balances move into Bolts 1:1 once (DataService
+	-- splitBolts) and cash starts at StarterCash. Enabled = false: one wallet again (the rollback).
+	Bolts = {
+		Enabled = true,
+		Icon = "🔩", -- Emoji 1.0, drawn by Roblox
+		Name = "Bolts",
+		StarterCash = 1000, -- cash every player starts with: one Common or a few crates
+	},
 	SpawnProtection = 4, -- seconds a freshly (re)spawned host car can't be exploded or nuked
 	MaxStoredReceipts = 50, -- newest cash-pack purchase ids kept in the profile for idempotency
 }
@@ -841,33 +857,33 @@ Config.Collection = {
 	RarityPoints = { Common = 1, Uncommon = 2, Rare = 4, Epic = 8, Legendary = 15 }, -- collection score per car
 	AnnounceRank = 4, -- a new car of this rarity rank or above (4 = Epic) is announced to the server
 	-- Sets: finishing one pays cash once and raises the cash you earn for driving, for good.
-	SetCashReward = 10000, -- a set ends in an Epic or Legendary: worth about two hours of driving
+	SetCashReward = 2500, -- 💵 cash (the car currency since the two-currency split): a Rare's worth
 	SetDriveBonus = 0.05, -- +5% driving cash per completed set
 	MaxDriveBonus = 0.55, -- every crate set counts: 11 x 5% since the 2026-12-03 car expansion. Raise it with each new set,
 	-- or the book and the set notice promise a bonus the cap swallows.
 	-- Daily streak: the first join of each UTC day counts. Missing GraceDays days keeps the streak.
 	Streak = {
 		GraceDays = 1,
-		Cash = { 300, 400, 500, 600, 800, 1000, 2000 }, -- day 1..7, then it repeats
+		Cash = { 50, 75, 100, 125, 150, 200, 400 }, -- 💵 cash, day 1..7, then it repeats
 		Crates = { [3] = "Commuter", [7] = "RushHour" } :: { [number]: string }, -- a free crate on these days of the 7-day cycle
 	},
-	-- The five original Road_Rage_V2 cars, priced on the dealership's rarity curve. Their host prices
+	-- The five original Road_Rage_V2 cars, priced on the dealership's rarity curve (💵 cash). Their host prices
 	-- ($650 to $2,500) undercut the whole book: Menace has the top speed of our Legendaries (105) for
 	-- $1,200. These win over ReplicatedStorage.RoadRageConfig.Cars[id].price (CarCatalog.originalPrice).
 	-- A car missing here keeps its host price. Cars players already own stay theirs.
 	OriginalPrices = {
 		Starter = 0, -- Rust Bucket: everyone's first car
-		Mini = 4000, -- Toddler: Common money (speed 80)
-		Truck = 9000, -- Road Bully: Uncommon money (180 HP)
-		Tank = 20000, -- Tank: Rare money (350 HP, the toughest car in the game)
-		Sport = 45000, -- Menace: Epic money (speed 105, as fast as a Legendary)
+		Mini = 1000, -- Toddler: Common money (speed 80)
+		Truck = 2500, -- Road Bully: Uncommon money (180 HP)
+		Tank = 6000, -- Tank: Rare money (350 HP, the toughest car in the game)
+		Sport = 15000, -- Menace: Epic money (speed 105, as fast as a Legendary)
 	} :: { [string]: number },
-	-- The dealership: every crate car can also be bought for cash. Playing pays about $4,000 an hour
-	-- alone ($6,000 next to other players, see Economy.DrivePayScale), so a Common is about an hour
-	-- in the jam and a Legendary about a day of play: much slower than crates, but you pick the car.
+	-- The dealership: every crate car can also be bought for 💵 cash, the car currency (two-currency
+	-- split, 2026-12-04). Free play pays about $300 an hour (JamPay.HardCash) plus challenges and the
+	-- streak, so a Common is about 3 hours and a Legendary over 100: cash packs are the fast way.
 	-- A CarCatalog row's own `price` wins over this table.
 	Dealership = {
-		Price = { Common = 4000, Uncommon = 9000, Rare = 20000, Epic = 45000, Legendary = 100000 },
+		Price = { Common = 1000, Uncommon = 2500, Rare = 6000, Epic = 15000, Legendary = 35000 },
 		DailyDeals = 2, -- cars on sale each UTC day (the same for everyone)
 		Discount = 0.25,
 	},
@@ -879,23 +895,28 @@ Config.Collection = {
 		odds before the purchase, and players for whom PolicyService reports
 		ArePaidRandomItemsRestricted can neither buy nor open them (GarageService).
 		Never sell a crate for cash: cash can be bought with Robux, which would make it a paid random
-		item too. To sell a tier: create a Developer Product in Creator Hub and put its id here. ]]
+		item too. To sell a tier: create a Developer Product in Creator Hub and put its id here.
+		Since the two-currency split (2026-12-04) crates are SOLD FOR CASH instead (`cashPrice`), and cash
+		is the Robux currency, so every tier with a cashPrice is a paid random item: odds in the book
+		before the purchase, PolicyService-restricted accounts can't buy. A tier with a cashPrice can
+		still be earned free (Rush Hour from the streak and weekly challenges); only buying is refused
+		to restricted accounts. Never put a crate price in 🔩 Bolts. ]]
 	Crates = {
 		Order = { "Commuter", "RushHour", "Turbo", "Gold" },
 		Tiers = {
 			Commuter = { label = "Commuter Crate", color = Color3.fromRGB(150, 164, 186),
 				odds = { Common = 60, Uncommon = 28, Rare = 9, Epic = 2.4, Legendary = 0.6 } },
-			RushHour = { label = "Rush Hour Crate", color = Color3.fromRGB(74, 160, 255),
+			RushHour = { label = "Rush Hour Crate", color = Color3.fromRGB(74, 160, 255), cashPrice = 400,
 				odds = { Uncommon = 46, Rare = 39, Epic = 12, Legendary = 3 } },
-			Turbo = { label = "Turbo Crate", color = Color3.fromRGB(190, 110, 255), productId = 0,
+			Turbo = { label = "Turbo Crate", color = Color3.fromRGB(190, 110, 255), cashPrice = 1000,
 				odds = { Uncommon = 35, Rare = 42, Epic = 18, Legendary = 5 } },
-			Gold = { label = "Gold Crate", color = Color3.fromRGB(255, 190, 60), productId = 0,
+			Gold = { label = "Gold Crate", color = Color3.fromRGB(255, 190, 60), cashPrice = 2500,
 				odds = { Rare = 48, Epic = 39, Legendary = 13 } },
-		} :: { [string]: { label: string, color: Color3, productId: number?, odds: { [string]: number } } },
+		} :: { [string]: { label: string, color: Color3, productId: number?, cashPrice: number?, odds: { [string]: number } } },
 		-- A car you already own comes out as cash instead (a tenth of its dealership price).
-		DuplicateCash = { Common = 400, Uncommon = 900, Rare = 2000, Epic = 4500, Legendary = 10000 },
+		DuplicateCash = { Common = 100, Uncommon = 250, Rare = 600, Epic = 1500, Legendary = 3500 },
 		-- Free crates for playing: the first after `First` seconds of total playtime, then one every `Every`.
-		Playtime = { Tier = "Commuter", First = 180, Every = 900, DailyCap = 8 },
+		Playtime = { Tier = "Commuter", First = 180, Every = 1800, DailyCap = 4 }, -- every 30 min, 4 a day (cars got harder, 2026-12-04)
 		OpenMax = 10, -- crates opened by one request
 		OpenCooldown = 1.5, -- seconds between a player's open requests
 		RevealSeconds = 5, -- how long the pull shows over the opener's car, for the cars around them
@@ -911,13 +932,13 @@ Config.Collection = {
 		Daily = {
 			Count = 3,
 			Pool = {
-				{ id = "d_honk", stat = "honks", goal = 25, text = "Honk 25 times", cash = 900 },
+				{ id = "d_honk", stat = "honks", goal = 25, text = "Honk 25 times", cash = 100 },
 				{ id = "d_chat", stat = "chats", goal = 2, text = "Meet 2 chat partners", crate = "Commuter" },
-				{ id = "d_rage", stat = "rages", goal = 1, text = "Go into Rage Mode", cash = 1200 },
-				{ id = "d_sabotage", stat = "sabotages", goal = 2, text = "Land 2 sabotages", cash = 1200 },
+				{ id = "d_rage", stat = "rages", goal = 1, text = "Go into Rage Mode", cash = 150 },
+				{ id = "d_sabotage", stat = "sabotages", goal = 2, text = "Land 2 sabotages", cash = 150 },
 				{ id = "d_spot", stat = "spots", goal = 2, text = "Park next to 2 players' cars", crate = "Commuter" },
 				{ id = "d_minutes", stat = "minutes", goal = 20, text = "Play for 20 minutes", crate = "Commuter" },
-				{ id = "d_crates", stat = "crates", goal = 2, text = "Open 2 crates", cash = 900 },
+				{ id = "d_crates", stat = "crates", goal = 2, text = "Open 2 crates", cash = 100 },
 			},
 		},
 		Weekly = {
@@ -925,11 +946,11 @@ Config.Collection = {
 			Pool = {
 				{ id = "w_honk", stat = "honks", goal = 300, text = "Honk 300 times", crate = "RushHour" },
 				{ id = "w_chat", stat = "chats", goal = 10, text = "Meet 10 chat partners", crate = "RushHour" },
-				{ id = "w_rage", stat = "rages", goal = 8, text = "Go into Rage Mode 8 times", cash = 9000 },
-				{ id = "w_sabotage", stat = "sabotages", goal = 15, text = "Land 15 sabotages", cash = 9000 },
+				{ id = "w_rage", stat = "rages", goal = 8, text = "Go into Rage Mode 8 times", cash = 750 },
+				{ id = "w_sabotage", stat = "sabotages", goal = 15, text = "Land 15 sabotages", cash = 750 },
 				{ id = "w_spot", stat = "spots", goal = 10, text = "Park next to 10 players' cars", crate = "RushHour" },
 				{ id = "w_minutes", stat = "minutes", goal = 120, text = "Play for 2 hours", crate = "RushHour" },
-				{ id = "w_crates", stat = "crates", goal = 15, text = "Open 15 crates", cash = 7500 },
+				{ id = "w_crates", stat = "crates", goal = 15, text = "Open 15 crates", cash = 600 },
 			},
 		},
 	} :: { [string]: { Count: number, Pool: { { id: string, stat: string, goal: number, text: string, cash: number?, crate: string? } } } },
@@ -939,7 +960,7 @@ Config.Collection = {
 		Range = 45, -- studs, about three lanes
 		Seconds = 4, -- how long you have to stay that close
 		Interval = 2, -- seconds between checks
-		Cash = { Common = 25, Uncommon = 50, Rare = 100, Epic = 250, Legendary = 600 }, -- once per car
+		Cash = { Common = 5, Uncommon = 10, Rare = 20, Epic = 50, Legendary = 100 }, -- 💵 once per car
 	},
 	PlateDistance = 70, -- studs from which the plate over a car can be read
 	-- The delivery: the full-screen moment a car becomes yours (client CarReveal). The light climbs one

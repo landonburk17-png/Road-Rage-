@@ -42,6 +42,8 @@ function StateService.start()
 				local rage = RageService.getState(player)
 				State:FireClient(player, {
 					cash = profile.cash,
+					bolts = DataService.getBolts(player), -- 🔩 (the cash balance before a profile is split)
+					twoWallets = DataService.hasBolts(player),
 					shields = profile.shields,
 					tokens = profile.tokens,
 					rage = rage.value,

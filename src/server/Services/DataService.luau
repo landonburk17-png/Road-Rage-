@@ -1,5 +1,12 @@
 --[[
-	DataService: player save data (cash, tokens, shields, stats).
+	DataService: player save data (cash, Bolts, tokens, shields, stats).
+
+	Two currencies since 2026-12-04 (Config.Economy.Bolts, Landon):
+	  cash  ($)  the hard currency: cars and crates. Robux cash packs, and slowly from play.
+	  bolts (🔩) the easy currency: sabotage items, paint and mods. Earned by playing.
+	A save from before the split moves its whole cash balance into Bolts once (`boltsSplit`) and
+	gets Economy.Bolts.StarterCash in cash. With Bolts.Enabled = false, addBolts / spendBolts /
+	getBolts use cash, so everything behaves as one wallet again (the rollback).
 
 	When Config.Economy.Unified is on this is also the game's ONE wallet: the host game
 	(Road_Rage_V2) reads and spends cash and car ownership through HostBridge, and each player's
@@ -54,6 +61,8 @@ end
 local function defaultProfile()
 	return {
 		cash = Config.Sabotage.StartingCash,
+		bolts = 0, -- 🔩 the easy currency (Config.Economy.Bolts); filled from cash once by splitBolts
+		boltsSplit = false,
 		shields = Config.Sabotage.StartingShields,
 		tokens = table.clone(Config.Sabotage.StartingTokens),
 		jamMinutes = 0, -- minutes of jam pay earned (Config.JamPay)
@@ -182,6 +191,28 @@ local function grantDaily(player: Player, profile)
 	end)
 end
 
+local BC = EC.Bolts
+local boltsOn = BC ~= nil and BC.Enabled == true
+
+-- The field play money goes in: Bolts once a profile has been split, cash before (and when the
+-- split is switched off). The RoadRageV1 migration can run after the split (a read that failed is
+-- retried next join), and old host cash was play money, so it must land in Bolts then.
+local function softField(profile): string
+	return if boltsOn and profile.boltsSplit then "bolts" else "cash"
+end
+
+-- The one-time split: everything earned before the two currencies existed was play money, so it
+-- all becomes Bolts 1:1, and cash starts at StarterCash. Runs on every profile, temporary ones too
+-- (those are never saved, so they simply split again next time).
+local function splitBolts(profile)
+	if not boltsOn or profile.boltsSplit then
+		return
+	end
+	profile.bolts += profile.cash
+	profile.cash = math.max(0, math.floor(BC.StarterCash or 0))
+	profile.boltsSplit = true
+end
+
 -- Adds a player's old Road_Rage_V2 save (cash, cars, purchase ids) to their profile, once.
 -- Never writes RoadRageV1. If it can't be read, nothing changes and we try again next join.
 local function migrateLegacy(player: Player, profile)
@@ -207,7 +238,8 @@ local function migrateLegacy(player: Player, profile)
 	if type(old) == "table" then
 		local oldCash = tonumber(old.cash)
 		if oldCash and oldCash == oldCash and oldCash > 0 then
-			profile.cash += math.floor(math.min(oldCash, 1e9) * EC.LegacyCashRate)
+			local field = softField(profile)
+			profile[field] += math.floor(math.min(oldCash, 1e9) * EC.LegacyCashRate)
 		end
 		if type(old.owned) == "table" then
 			for carId, owned in old.owned do
@@ -228,7 +260,8 @@ local function migrateLegacy(player: Player, profile)
 		end
 	elseif old == nil then
 		-- Never played the old game: the $500 it would have started them with.
-		profile.cash += EC.NewPlayerBonus
+		local field = softField(profile)
+		profile[field] += EC.NewPlayerBonus
 	end
 	profile.migratedV1 = true
 end
@@ -265,6 +298,7 @@ local function load(player: Player)
 			return
 		end
 	end
+	splitBolts(profile)
 	-- Older saves predate these fields' contents; make sure the starter car is always owned.
 	profile.ownedCars[EC.StartingCar] = true
 	if not profile.ownedCars[profile.selectedCar] then
@@ -328,6 +362,53 @@ function DataService.spendCash(player: Player, amount: number): boolean
 	updateLeaderstats(player)
 	cashChanged:Fire(player, profile.cash)
 	return true
+end
+
+-- 🔩 Bolts: the easy currency (sabotage items, paint and mods). Same rules as cash. Before a
+-- profile is split, or with Economy.Bolts off, these are the cash balance.
+local boltsChanged = Instance.new("BindableEvent")
+DataService.BoltsChanged = boltsChanged.Event -- (player, newBolts)
+
+function DataService.getBolts(player: Player): number
+	local profile = profiles[player]
+	return if profile then profile[softField(profile)] else 0
+end
+
+function DataService.addBolts(player: Player, amount: number)
+	local profile = profiles[player]
+	if not profile or typeof(amount) ~= "number" or amount ~= amount then
+		return
+	end
+	local field = softField(profile)
+	if field == "cash" then
+		DataService.addCash(player, amount)
+		return
+	end
+	-- VIP (or any other multiplier) is applied by the caller that knows why the Bolts were earned.
+	profile.bolts = math.max(0, math.floor(profile.bolts + amount))
+	boltsChanged:Fire(player, profile.bolts)
+end
+
+function DataService.spendBolts(player: Player, amount: number): boolean
+	local profile = profiles[player]
+	if not profile or typeof(amount) ~= "number" or amount ~= amount or amount < 0 then
+		return false
+	end
+	if softField(profile) == "cash" then
+		return DataService.spendCash(player, amount)
+	end
+	if profile.bolts < amount then
+		return false
+	end
+	profile.bolts -= math.floor(amount)
+	boltsChanged:Fire(player, profile.bolts)
+	return true
+end
+
+-- True when this profile keeps two balances (the HUD then shows both).
+function DataService.hasBolts(player: Player): boolean
+	local profile = profiles[player]
+	return profile ~= nil and softField(profile) == "bolts"
 end
 
 -- Cars (merged economy). Prices and car stats stay in the host game's RoadRageConfig.

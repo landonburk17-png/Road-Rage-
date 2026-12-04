@@ -9,7 +9,8 @@
 		local HostBridge = require(game.ServerScriptService.RoadRageServer.HostBridge)
 		HostBridge.waitForProfile(player)             -- yields until the save is loaded (or timeout)
 		HostBridge.canSave(player)                    -- false for a temporary (never saved) profile
-		HostBridge.getCash(player) / addCash / spendCash
+		HostBridge.getCash(player) / addCash / spendCash   -- 💵 cash: cars and crates
+		HostBridge.getBolts(player) / addBolts / spendBolts -- 🔩 Bolts: driving pay, customization
 		HostBridge.ownsCar / unlockCar / getOwnedCars / getSelectedCar / setSelectedCar
 		HostBridge.CashChanged:Connect(function(player, cash) ... end)  -- resync the host HUD
 		HostBridge.registerHost({ destroyCar = function(player) ... end })
@@ -68,6 +69,25 @@ function HostBridge.spendCash(player: Player, amount: number): boolean
 		return false
 	end
 	return DataService.spendCash(player, math.floor(amount))
+end
+
+-- 🔩 Bolts, the easy currency (Config.Economy.Bolts): what driving pays and what customization
+-- costs. Before a profile is split, or with Bolts off, these are the cash balance.
+function HostBridge.getBolts(player: Player): number
+	return DataService.getBolts(player)
+end
+
+function HostBridge.addBolts(player: Player, amount: number)
+	if validAmount(amount) then
+		DataService.addBolts(player, math.floor(amount))
+	end
+end
+
+function HostBridge.spendBolts(player: Player, amount: number): boolean
+	if not validAmount(amount) then
+		return false
+	end
+	return DataService.spendBolts(player, math.floor(amount))
 end
 
 function HostBridge.ownsCar(player: Player, carId: string): boolean

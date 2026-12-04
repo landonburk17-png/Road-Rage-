@@ -41,8 +41,8 @@ That is 10 Common, 11 Uncommon, 13 Rare, 13 Epic and 7 Legendary in crates and a
 | Gold | Robux | | | 48% | 39% | 13% |
 
 - Every car of a rarity is equally likely, so with today's catalog a Commuter crate gives each Common 6%, each Uncommon about 2.545%, each Rare about 0.692%, each Epic about 0.185% and each Legendary about 0.086% (the book prints the exact four-decimal figures). `CarCatalog.cratePool` works these out; the book shows them and the server rolls on the same list.
-- **Playtime crates:** the first Commuter crate after 3 minutes of total playtime, then one every 15 minutes, at most 8 a day. Playtime is active time only: it runs while JamPayService's anti-AFK test says you are playing (driving, honking, quick chat, a lobby action in the last 150 s), so does "Play for N minutes".
-- **Duplicates** pay cash instead (a tenth of the car's dealership price: $400 Common to $10,000 Legendary), so no crate is wasted and it feeds the dealership.
+- **Playtime crates:** the first Commuter crate after 3 minutes of total playtime, then one every 30 minutes, at most 4 a day. Playtime is active time only: it runs while JamPayService's anti-AFK test says you are playing (driving, honking, quick chat, a lobby action in the last 150 s), so does "Play for N minutes".
+- **Duplicates** pay cash instead (a tenth of the car's dealership price: $100 Common to $3,500 Legendary), so no crate is wasted and it feeds the dealership.
 - **Opening** happens in the book, one crate or up to ten at once. The best pull shows over your car for the players around you, and an Epic or Legendary is announced to the server.
 
 ### Roblox's paid random items rules (they apply to Turbo and Gold)
@@ -82,7 +82,7 @@ Pillar: *clip-able in 10 seconds*. The clip: the light climbs past purple, holds
 
 ## The dealership
 
-Every crate car also has a cash price (`Config.Collection.Dealership.Price`, or `price` on its catalog row): $4,000 Common, $9,000 Uncommon, $20,000 Rare, $45,000 Epic, $100,000 Legendary. Driving pays about $140 a minute while the car is moving, so that is roughly an hour in the jam for a Common and twenty for a Legendary. Two cars are 25% off each UTC day, the same two for everyone ("is the Flatline on sale today?").
+Every crate car also has a cash price (`Config.Collection.Dealership.Price`, or `price` on its catalog row): $1,000 Common, $2,500 Uncommon, $6,000 Rare, $15,000 Epic, $35,000 Legendary. Cash is the car currency since the two-currency split (see "Two currencies" below): free play pays about $5 a minute ($300 an hour) plus challenges and the streak, so a Common is about 3 hours and a Legendary over 100; Robux cash packs are the fast way. Two cars are 25% off each UTC day, the same two for everyone ("is the Flatline on sale today?").
 
 ## Challenges
 
@@ -90,21 +90,21 @@ Every crate car also has a cash price (`Config.Collection.Dealership.Price`, or 
 
 | Daily | Reward | Weekly | Reward |
 |---|---|---|---|
-| Honk 25 times | $900 | Honk 300 times | Rush Hour crate |
+| Honk 25 times | $100 | Honk 300 times | Rush Hour crate |
 | Meet 2 chat partners | Commuter crate | Meet 10 chat partners | Rush Hour crate |
-| Go into Rage Mode | $1,200 | Go into Rage Mode 8 times | $9,000 |
-| Land 2 sabotages | $1,200 | Land 15 sabotages | $9,000 |
+| Go into Rage Mode | $150 | Go into Rage Mode 8 times | $750 |
+| Land 2 sabotages | $150 | Land 15 sabotages | $750 |
 | Park next to 2 players' cars | Commuter crate | Park next to 10 players' cars | Rush Hour crate |
 | Play for 20 minutes | Commuter crate | Play for 2 hours | Rush Hour crate |
-| Open 2 crates | $900 | Open 15 crates | $7,500 |
+| Open 2 crates | $100 | Open 15 crates | $600 |
 
 The counters come from the add-on's services through `GarageService.addStat(player, key)` (`honks`, `chats`, `rages`, `sabotages`). A chat partner counts once per visit. To add a challenge, add a row with a new `id`.
 
 ## Other reasons to come back
 
-- **Daily streak.** The first join of each UTC day pays cash ($300 rising to $2,000 on day 7, then repeating), with a Commuter crate on day 3 and a Rush Hour crate on day 7. Missing one day keeps the streak (`Streak.GraceDays`).
-- **Car spotting.** Stay within 45 studs of another player's collection car for 4 seconds: the first time you see a car it pays cash once ($25 Common to $600 Legendary), and every sighting counts for the "park next to" challenges.
-- **Sets.** Finishing a set pays $10,000 once and adds 5% to driving cash for good (55% at most: all 11 sets count; raise `MaxDriveBonus` with each new set). Game-pass cars never count toward a set, so a pass never buys set rewards.
+- **Daily streak.** The first join of each UTC day pays cash ($50 rising to $400 on day 7, then repeating), with a Commuter crate on day 3 and a Rush Hour crate on day 7. Missing one day keeps the streak (`Streak.GraceDays`).
+- **Car spotting.** Stay within 45 studs of another player's collection car for 4 seconds: the first time you see a car it pays cash once ($5 Common to $100 Legendary), and every sighting counts for the "park next to" challenges.
+- **Sets.** Finishing a set pays $2,500 once and adds 5% to driving pay (🔩 Bolts) for good (55% at most: all 11 sets count; raise `MaxDriveBonus` with each new set). Game-pass cars never count toward a set, so a pass never buys set rewards.
 
 ## Showing off
 
@@ -173,5 +173,12 @@ One record per player in DataStore `RoadRage_Garage_v1` (a separate store in Stu
 11. Real Robux crates and game passes need a published place with real product and pass ids.
 
 ## Original cars and the lobby (2026-12-04)
-- The five original Road_Rage_V2 cars sit on the dealership curve: `Config.Collection.OriginalPrices` wins over the host's `RoadRageConfig.Cars[id].price` (Rust Bucket free, Toddler $4,000, Road Bully $9,000, Tank $20,000, Menace $45,000). `CarCatalog.originalPrice` is asked by both the host's `buyCar` and the book. Players keep originals they already own.
+- The five original Road_Rage_V2 cars sit on the dealership curve: `Config.Collection.OriginalPrices` wins over the host's `RoadRageConfig.Cars[id].price` (Rust Bucket free, Toddler $1,000, Road Bully $2,500, Tank $6,000, Menace $15,000). `CarCatalog.originalPrice` is asked by both the host's `buyCar` and the book. Players keep originals they already own.
 - The party lobby's 🚗 GARAGE button opens the book over your bay: the host HUD script makes `Players.LocalPlayer.RoadRageOpenGarage` (a BindableEvent), and `LobbyController` re-enables the `RoadRageGarage` ScreenGui and hides its own screen until the book closes.
+
+## Two currencies (2026-12-04, Landon)
+- **💵 Cash** is the car currency: dealership cars, the original cars and crates. It comes from Robux cash packs (`Config.Economy.CashPacks`) or slowly from play: `Config.JamPay.HardCash` ($5) per active minute, challenges, the streak, sets, duplicates and spotting. Everyone starts with `Economy.Bolts.StarterCash` ($1,000).
+- **🔩 Bolts** (`Config.Economy.Bolts`) are the item currency: jam pay, the host's driving pay, the honk chorus, jam buddies and the carpool pay Bolts, and Bolts buy sabotage items (their `cashPrice`) and customization. Bolts never buy cars or crates.
+- **Crates for cash** (`cashPrice` on a tier): Rush Hour $400, Turbo $1,000, Gold $2,500. Cash can be bought with Robux, so these are paid random items: the BUY button is only in the odds sheet, and PolicyService-restricted accounts can't buy (they still open the Rush Hour crates they earn). `GarageService` takes the cash through the host's `Garage.setWallet` hooks and refunds it if the crate can't be saved.
+- **Switching over:** a save from before the split moves its whole cash balance into Bolts once (`boltsSplit` in `RoadRage_Player_v1`) and gets the starter cash. `Bolts.Enabled = false` is the rollback (one wallet again; Bolts already split stay in the save, unused).
+

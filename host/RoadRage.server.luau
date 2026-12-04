@@ -127,6 +127,8 @@ local function join(p)
 end
 Garage.Changed:Connect(function(p) if states[p] and p.Parent==Players then sync(p) end end)
 -- Collection rewards (daily streak, spotted cars, finished sets) are paid into whichever wallet is live.
+-- Crates sold for cash (Config.Collection.Crates tiers with a cashPrice): the garage asks this wallet.
+Garage.setWallet(function(q,amount) local t=states[q];if not t or type(amount)~='number' or amount~=amount or amount<=0 then return false end;if spendCash(q,t,amount) then sync(q);return true end;return false end,function(q,amount) local t=states[q];if t and type(amount)=='number' and amount==amount and amount>0 then addCash(q,t,amount) end end)
 Garage.Reward:Connect(function(p,amount,msg) local s=states[p];if s and p.Parent==Players then addCash(p,s,amount);if msg then send(p,msg) end end end)
 Garage.Notice:Connect(function(p,msg) if p then if p.Parent==Players then send(p,msg) end else remote:FireAllClients('notice',msg) end end)
 Players.PlayerAdded:Connect(join);for _,p in ipairs(Players:GetPlayers()) do task.spawn(join,p) end
@@ -226,7 +228,7 @@ Run.Heartbeat:Connect(function(dt)
  CarRig.step(r,throttle,steer,spec.speed,(s.braked or 0)>now)
  if s.smoke then s.smoke.Enabled=s.hp<spec.hp*.35 end
  if r.Position.Y< -15 or r.CFrame.UpVector.Y<.15 and math.abs(v.Y)<3 then destroyCar(p)
- elseif now-s.lastReward>=5 then s.lastReward=now;if planar.Magnitude>10 and now-s.lastInput<.6 and (s.input[1]~=0 or s.input[2]~=0) then addCash(p,s,Garage.drivePay(p,12)) end end -- real input only: Auto Drive moving the car doesn't pay
+ elseif now-s.lastReward>=5 then s.lastReward=now;if planar.Magnitude>10 and now-s.lastInput<.6 and (s.input[1]~=0 or s.input[2]~=0) then local pay=Garage.drivePay(p,12);if unified then HostBridge.addBolts(p,pay) else addCash(p,s,pay) end end end -- real input only: Auto Drive moving the car doesn't pay. Merged: driving pays 🔩 Bolts (cash before the two-currency split)
  end end
  if autosave>60 then autosave=0;for p in pairs(states) do task.spawn(save,p) end end
 end)
