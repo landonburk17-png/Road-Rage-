@@ -1063,7 +1063,8 @@ function GarageView.new(gui, legacy, request, onClose)
 			end
 		end
 		local item = { entry = entry, rarity = options.rarity, source = options.source, sourceColor = options.sourceColor,
-			duplicate = options.duplicate, cash = options.cash, info = info, onDone = options.onDone }
+			duplicate = options.duplicate, cash = options.cash, info = info, onDone = options.onDone,
+			onFail = options.onFail or options.onDone }
 		if not options.duplicate then
 			item.onDrive = function() request("buyCar", entry.id) end
 			-- Customization is another module that may not be in this build: look it up, never require it up front.
@@ -1538,8 +1539,15 @@ function GarageView.new(gui, legacy, request, onClose)
 				if entry then
 					local source = if not entry.collection then "UNLOCKED"
 						elseif entry.spec.passOnly then "GAME PASS CAR" else "DEALERSHIP DELIVERY"
-					-- The small popup is only the fallback now.
-					if not deliver(entry, { source = source }) then table.insert(queue, entry) end
+					-- The small popup is the fallback, and what a pass car on a free trial gets: the
+					-- delivery says "registered to you" and counts the car, and a trial is neither.
+					local function plain()
+						table.insert(queue, entry)
+						if not popup.Visible then showNext() end
+					end
+					if (onTrial(entry) and not kept(entry)) or not deliver(entry, { source = source, onFail = plain }) then
+						table.insert(queue, entry)
+					end
 				end
 			end
 			freshSeen = math.max(freshSeen, #fresh)

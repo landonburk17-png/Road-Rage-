@@ -17,9 +17,10 @@
 
 	GarageView owns one of these and feeds it:
 	  reveal.play(item)   item = { entry, rarity?, source, duplicate?, cash?, info?, onDrive?,
-	                               onCustomize?, onDone? }   (queued when one is already playing)
+	                               onCustomize?, onDone?, onFail? }   (queued when one is already playing)
 	  reveal.busy()       true while one is on screen
-	  reveal.close()      drop everything; each dropped item's onDone still runs ]]
+	  reveal.close()      drop everything; each dropped item's onFail runs if its car was never shown
+	                      (else its onDone) ]]
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -34,7 +35,7 @@ local CarReveal = {}
 
 local DW, DH = 720, 430 -- the design size; one UIScale fits it to the screen
 local CENTRE_Y = 138 -- middle of the car's stage
-local SHADOW = Color3.fromRGB(8, 10, 18) -- ViewportFrame tint that turns the car into a silhouette
+local SHADOW = Color3.fromRGB(30, 38, 60) -- ViewportFrame tint that turns the car into a silhouette (a shade lighter than the backdrop, or it vanishes)
 local PLAIN = Color3.fromRGB(204, 220, 255) -- the host's original cars have no rarity
 local RAYS = 12
 local CONFETTI = 44
@@ -108,6 +109,10 @@ function CarReveal.new(layer: LayerCollector, tools)
 		rays[i] = ray
 	end
 
+	-- A soft light behind the car, so the silhouette has something to stand against.
+	local backlight = UI.new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(DW / 2, CENTRE_Y),
+		Size = UDim2.fromOffset(430, 190), BackgroundColor3 = C.Muted, BackgroundTransparency = 0.8, BorderSizePixel = 0,
+		Parent = stage }, { UI.corner(95) })
 	local source = text(stage, 0, 4, DW, 22, 15, C.Muted)
 	local view = UI.new("ViewportFrame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(DW / 2, CENTRE_Y),
 		Size = UDim2.fromOffset(460, 214), BackgroundTransparency = 1, Ambient = Color3.fromRGB(183, 194, 218),
@@ -128,6 +133,8 @@ function CarReveal.new(layer: LayerCollector, tools)
 	end
 
 	local name = text(stage, 20, 262, DW - 40, 44, 40, C.Text, UI.DisplayFont)
+	name.AnchorPoint = Vector2.new(0.5, 0.5) -- so its pop grows from the middle
+	name.Position = UDim2.fromOffset(DW / 2, 284)
 	name.TextScaled = true
 	UI.new("UITextSizeConstraint", { MaxTextSize = 40, MinTextSize = 16, Parent = name })
 	local nameScale = UI.new("UIScale", { Parent = name })
@@ -177,6 +184,7 @@ function CarReveal.new(layer: LayerCollector, tools)
 		for _, ray in rays do
 			ray.BackgroundColor3 = color
 		end
+		backlight.BackgroundColor3 = color
 	end
 	local function clearCar()
 		if model then
@@ -207,6 +215,8 @@ function CarReveal.new(layer: LayerCollector, tools)
 			bit.x, bit.y = DW / 2 + (math.random() - 0.5) * 120, CENTRE_Y
 			bit.vx, bit.vy = (math.random() - 0.5) * 900, -200 - math.random() * 520
 			bit.spin = (math.random() - 0.5) * 720
+			bit.frame.Position = UDim2.fromOffset(bit.x, bit.y)
+			bit.frame.Rotation = 0
 			bit.frame.BackgroundColor3 = palette[i % #palette + 1]
 			bit.frame.Visible = true
 		end
@@ -218,6 +228,7 @@ function CarReveal.new(layer: LayerCollector, tools)
 		local item = now.item
 		local color = colorOf(now.rarity)
 		now.phase = "landed"
+		item.landed = true
 		now.landedAt = os.clock()
 		view.ImageColor3 = Color3.new(1, 1, 1)
 		paintRays(color)
@@ -296,7 +307,10 @@ function CarReveal.new(layer: LayerCollector, tools)
 	end
 
 	local function finish(action: string?)
-		local item = now and now.item
+		-- The buttons only exist once the car is shown: a second press in the same frame would
+		-- otherwise land on the next delivery and end it unseen.
+		if not now or now.phase ~= "landed" then return end
+		local item = now.item
 		hide()
 		if item then
 			-- Callbacks last, and guarded: a broken hook must not leave the screen covered.
@@ -312,10 +326,9 @@ function CarReveal.new(layer: LayerCollector, tools)
 
 	function reveal._step(dt: number)
 		if not now then return end
-		local cam = workspace.CurrentCamera
-		if cam then
-			local size = cam.ViewportSize
-			scale.Scale = math.clamp(math.min((size.X - 24) / DW, (size.Y - 40) / DH), 0.35, 1.5)
+		local size = layer.AbsoluteSize -- the layer, not the camera: it knows about the top bar's inset
+		if size.X > 1 and size.Y > 1 then
+			scale.Scale = math.clamp(math.min((size.X - 24) / DW, (size.Y - 22) / DH), 0.35, 1.5)
 		end
 		now.t += dt
 		local landed = now.phase == "landed"
@@ -422,7 +435,9 @@ function CarReveal.new(layer: LayerCollector, tools)
 		if now then table.insert(waiting, 1, now.item) end
 		hide()
 		for _, item in waiting do
-			if item.onDone then pcall(item.onDone) end
+			-- One that never showed its car tells its owner, so the plain reveal can stand in.
+			local callback = if not item.landed and item.onFail then item.onFail else item.onDone
+			if callback then pcall(callback) end
 		end
 	end
 
