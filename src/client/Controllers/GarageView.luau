@@ -29,6 +29,7 @@ local UI = require(script.Parent.UI)
 local Catalog = require(RS.RoadRage.CarCatalog)
 local Config = require(RS.RoadRage.Config)
 local Body = require(RS.RoadRage.CarBody)
+local CarReveal = require(script.Parent.CarReveal) -- the full-screen delivery for one new car
 local Customize = require(script.Parent.CustomizeController) -- the paint shop, opened from an owned car
 local C = UI.Colors
 local CC = Config.Collection
