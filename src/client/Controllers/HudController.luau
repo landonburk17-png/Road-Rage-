@@ -173,8 +173,8 @@ local function build()
 	-- Positions come from UI.Hud, the one layout every HUD script shares.
 	local root = UI.canvas(gui)
 
-	-- Money pill (top left): the host's $ cash (the one wallet since the merge), our 💢 cash (only
-	-- with Config.Economy.Unified off), shields and
+	-- Money pill (top left): the host's $ cash (the one wallet since the merge), our second line
+	-- (🔩 Bolts with Config.Economy.Bolts on, 💢 cash with Unified off), shields and
 	-- revenge tokens, in one place.
 	local wallet = UI.glass({
 		Name = "Wallet",
@@ -367,9 +367,17 @@ local function refresh()
 	if not s or not refs.cash then
 		return
 	end
-	refs.cash.Text = "💢 " .. formatCash(s.cash)
-	-- Merged economy: the host's balance is the one balance, so ours hides.
-	refs.cash.Visible = not Config.Economy.Unified
+	if s.twoWallets == true then
+		-- Two currencies: the host's $ is cash (cars and crates); this line is 🔩 Bolts (items).
+		local bolts = Config.Economy.Bolts
+		refs.cash.Text = (if bolts then bolts.Icon else "🔩") .. " " .. string.sub(formatCash(s.bolts or 0), 2)
+		refs.cash.TextColor3 = C.Text
+		refs.cash.Visible = true
+	else
+		refs.cash.Text = "💢 " .. formatCash(s.cash)
+		-- Merged economy: the host's balance is the one balance, so ours hides.
+		refs.cash.Visible = not Config.Economy.Unified
+	end
 	refs.inventory.Text = string.format("🛡️ %d  🎟️ %d", s.shields or 0, tokenCount(s.tokens))
 
 	local fraction = math.clamp(s.rage / Config.Rage.Max, 0, 1)

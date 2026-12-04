@@ -65,8 +65,14 @@ local function retry(fn)
 	return false, nil
 end
 
+-- Customization is paid in 🔩 Bolts once the two currencies are on (Config.Economy.Bolts): it is
+-- one of the "items and lower priced things", while cash is kept for cars and crates.
+local BOLTS = Config.Economy.Bolts
+local boltsOn = Config.Economy.Unified == true and BOLTS ~= nil and BOLTS.Enabled == true
+
 local function money(amount)
-	return "$" .. tostring(math.floor(amount)):reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", "")
+	local digits = tostring(math.floor(amount)):reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", "")
+	return if boltsOn then BOLTS.Icon .. " " .. digits else "$" .. digits
 end
 
 -- Cash functions (spend, refund, balance), or nil when no wallet can be reached: the economies are
@@ -74,6 +80,11 @@ end
 local function wallet(player)
 	if HostBridge.isEnabled() then
 		if not HostBridge.canSave(player) then return nil end -- the merged wallet didn't load
+		if boltsOn then
+			return function(amount) return HostBridge.spendBolts(player, amount) end,
+				function(amount) HostBridge.addBolts(player, amount) end,
+				function() return HostBridge.getBolts(player) end
+		end
 		return function(amount) return HostBridge.spendCash(player, amount) end,
 			function(amount) HostBridge.addCash(player, amount) end,
 			function() return HostBridge.getCash(player) end
@@ -224,7 +235,7 @@ local function push(player)
 	end
 	remote:FireClient(player, "state", {
 		enabled = CFG.Enabled == true, ready = s.ready, canBuy = usable(s) and wallet(player) ~= nil,
-		note = note, cars = cars, cash = if balance then balance() else nil,
+		note = note, cars = cars, cash = if balance then balance() else nil, bolts = boltsOn,
 	})
 end
 
@@ -269,7 +280,7 @@ local function buy(player, s, carId, slotId, optionId)
 	s.busy = true
 	if not spend(price) then
 		s.busy = false
-		result(player, false, "Not enough cash")
+		result(player, false, if boltsOn then "Not enough Bolts" else "Not enough cash")
 		return
 	end
 	local previous = car.on[slotId]

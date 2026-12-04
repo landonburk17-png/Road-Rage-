@@ -589,12 +589,15 @@ local function onBuy(player: Player, itemId: any, rawTarget: any, payWith: any)
 		if not item.cashPrice then
 			return { ok = false, message = "Robux only" }
 		end
-		if not DataService.spendCash(player, item.cashPrice) then
-			return { ok = false, message = "Not enough cash - jam pay adds more every minute you play" }
+		-- `cashPrice` is the earned price: 🔩 Bolts once the two currencies are on (cash before).
+		if not DataService.spendBolts(player, item.cashPrice) then
+			return { ok = false, message = if DataService.hasBolts(player)
+				then "Not enough Bolts - jam pay adds more every minute you play"
+				else "Not enough cash - jam pay adds more every minute you play" }
 		end
 		local done, message = execute(player, item, target)
 		if not done then
-			DataService.addCash(player, item.cashPrice)
+			DataService.addBolts(player, item.cashPrice)
 		end
 		return { ok = done, message = message }
 	elseif payWith == "token" then

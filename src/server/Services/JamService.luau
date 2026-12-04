@@ -1165,7 +1165,7 @@ local function finishStandstill(chorus)
 		for _, honker in chorus do
 			if honker.Parent then
 				table.insert(names, honker.DisplayName)
-				DataService.addCash(honker, SC.ChorusBonusCash)
+				DataService.addBolts(honker, SC.ChorusBonusCash) -- play money: 🔩 Bolts (cash before the split)
 			end
 		end
 	end
@@ -1318,7 +1318,7 @@ local function payBuddy(player: Player, buddy: Player, amount: number, firstTick
 		return
 	end
 	window.earned += amount
-	DataService.addCash(player, amount)
+	DataService.addBolts(player, amount) -- play money: 🔩 Bolts (cash before the split)
 	if firstTick then
 		JamEvent:FireClient(player, "Buddy", { name = buddy.DisplayName, cash = amount })
 	end

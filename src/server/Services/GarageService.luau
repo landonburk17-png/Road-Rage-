@@ -843,6 +843,29 @@ end
 
 -- Whether a Robux tier may be bought or opened by this player. Asks PolicyService again when the
 -- check at load failed. Yields.
+-- Tiers that are also handed out free (playtime, the streak, challenges).
+local EARNED_TIERS = { [CR.Playtime.Tier] = true }
+for _, tierId in CC.Streak.Crates do EARNED_TIERS[tierId] = true end
+for _, period in CC.Challenges do
+	for _, challenge in period.Pool do
+		if challenge.crate then EARNED_TIERS[challenge.crate] = true end
+	end
+end
+
+-- A crate bought for cash must never pay back its price in duplicates, or a collector who owns
+-- everything could buy and open it in a loop for free cash. Checked once at startup.
+for tierId, tier in CR.Tiers do
+	if type(tier.cashPrice) == "number" and tier.cashPrice > 0 then
+		local back = 0
+		for _, entry in Catalog.cratePool(tierId) do
+			back += entry.chance / 100 * (CR.DuplicateCash[entry.car.rarity] or 0)
+		end
+		if back >= tier.cashPrice * 0.9 then
+			warn(string.format("[RoadRage] %s: duplicates pay back $%d of its $%d price. Lower DuplicateCash or raise cashPrice.", tierId, math.floor(back), math.floor(tier.cashPrice)))
+		end
+	end
+end
+
 local function paidAllowed(player, s)
 	if not s.policyKnown then checkPolicy(player, s) end
 	return s.paidOk == true
@@ -851,7 +874,10 @@ end
 -- Opens up to `amount` crates of one tier: the rolls are drawn here, the record decides in one write
 -- how many crates there really were and what they gave, and only then is anything paid or shown.
 local function openCrates(player, s, tierId, tier, amount)
-	if tier.productId ~= nil and not paidAllowed(player, s) then
+	-- Robux tiers, and cash tiers that are never handed out free (Turbo, Gold), stay shut for an
+	-- account PolicyService restricts, even ones bought before the restriction.
+	local paidOnly = tier.productId ~= nil or (type(tier.cashPrice) == "number" and not EARNED_TIERS[tierId])
+	if paidOnly and not paidAllowed(player, s) then
 		return "Robux crates aren't available for your account."
 	end
 	if sessions[player] ~= s or s.leftAt then return nil end
@@ -876,6 +902,48 @@ local function openCrates(player, s, tierId, tier, amount)
 		return "You don't have a " .. tier.label .. " to open."
 	end
 	return nil -- `write` has already delivered it
+end
+
+-- The host's cash wallet, for crates sold for cash (tier.cashPrice). The garage never reaches into a
+-- wallet itself (the host script may own it), so the host hands over spend(player, amount) -> bool
+-- and refund(player, amount) with Garage.setWallet.
+local walletSpend, walletRefund = nil, nil
+function Garage.setWallet(spend, refund)
+	walletSpend, walletRefund = spend, refund
+end
+
+-- Buys one crate for cash. Cash can be bought with Robux, so this is a paid random item: the book
+-- only sends it from the odds sheet, and PolicyService-restricted accounts are refused. The cash is
+-- taken first; the crate is written under a made-up purchase id, and if that write can't be
+-- confirmed it is tried once more with the SAME id (Ledger.purchase grants an id once), so a write
+-- that landed but reported a failure is never refunded and granted both.
+local function buyCashCrate(player, s, tierId, tier)
+	if not paidAllowed(player, s) then return "Crates aren't available for your account." end
+	if sessions[player] ~= s or s.leftAt then return nil end
+	if not walletSpend or not walletRefund then return "Coming soon" end
+	local price = math.floor(tier.cashPrice)
+	if not walletSpend(player, price) then return "Not enough cash for a " .. tier.label end
+	local purchaseId, now = "cash-" .. HttpService:GenerateGUID(false), os.time()
+	local saved = false
+	for attempt = 1, 5 do
+		saved = write(player, s, function(record)
+			return Ledger.purchase(record, purchaseId, tierId, now, CR.MaxStoredReceipts)
+		end)
+		-- Two tries while they're here; a player who left can't be refunded (their wallet is gone),
+		-- so then the crate keeps being written instead.
+		if saved or (attempt >= 2 and player.Parent == Players) then break end
+		task.wait(attempt)
+	end
+	if not saved then
+		if player.Parent ~= Players then
+			warn("[RoadRage] Cash crate for " .. player.UserId .. " couldn't be saved after they left: " .. purchaseId)
+			return nil
+		end
+		walletRefund(player, price)
+		return "Couldn't add that crate, so your cash was refunded. Try again."
+	end
+	changed:Fire(player)
+	return string.format("📦 %s added to your garage! Open it on the CRATES tab.", tier.label)
 end
 
 -- Buys one crate of a Robux tier. The purchase itself is Roblox's prompt; the crate is granted by
@@ -904,7 +972,7 @@ end
 -- handler with whatever the client sent, so every argument is checked here. Returns a message for
 -- the player, or nil.
 --   "open", tierId, count   open up to `count` crates of that tier
---   "buy", tierId           buy one crate of a Robux tier
+--   "buy", tierId           buy one crate: for cash (tier.cashPrice) or Robux (tier.productId)
 --   "pass", carId           check (and offer) that car's game pass
 function Garage.request(player, what, a, b)
 	local s = sessions[player]
@@ -922,8 +990,8 @@ function Garage.request(player, what, a, b)
 	if what == "open" then
 		if type(b) ~= "number" or b ~= b then return nil end
 		amount = math.clamp(math.floor(b), 1, CR.OpenMax)
-	elseif type(tier.productId) ~= "number" then
-		return nil -- an earned tier is never for sale
+	elseif type(tier.productId) ~= "number" and type(tier.cashPrice) ~= "number" then
+		return nil -- an earned-only tier is never for sale
 	end
 	if not usable(s) then return "Your garage didn't load this visit, so crates are switched off. Rejoin to try again." end
 	-- One open or purchase at a time per player, with a pause between opens.
@@ -935,7 +1003,8 @@ function Garage.request(player, what, a, b)
 		ran, message = pcall(openCrates, player, s, a, tier, amount)
 		s.openAfter = os.clock() + CR.OpenCooldown
 	else
-		ran, message = pcall(buyCrate, player, s, a, tier)
+		-- A tier with a cash price is sold for cash; a Robux product tier through Roblox's prompt.
+		ran, message = pcall(if type(tier.cashPrice) == "number" and tier.cashPrice > 0 then buyCashCrate else buyCrate, player, s, a, tier)
 	end
 	s.busy = nil
 	if not ran then

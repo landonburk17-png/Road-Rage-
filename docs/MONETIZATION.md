@@ -61,6 +61,9 @@ Roblox allows **one** `MarketplaceService.ProcessReceipt` handler per game.
   ```
 - The handler is idempotent. Granted purchase IDs are recorded in the `RoadRage_Purchases_v1` DataStore, plus an in-memory guard. A failure returns `NotProcessedYet` so Roblox retries.
 
+## Two currencies (2026-12-04)
+💵 cash buys cars and crates (Robux cash packs, or slowly from play); 🔩 Bolts are earned by playing and buy sabotage items and customization. The `cashPrice` column above is paid in Bolts. Crates are sold for cash, and cash can be bought with Robux, so crates are paid random items: odds before purchase and PolicyService. Details: [GARAGE.md](GARAGE.md#two-currencies-2026-12-04-landon).
+
 ## Merging the two economies
 Road_Rage_V2 had its own cash, CHAOS menu and ProcessReceipt. Since 2026-12-04 (`Config.Economy.Unified = true`) there is one wallet, one shop and one ProcessReceipt:
 - Setting `Config.Economy.Unified = false` is the rollback: the host scripts in `host/` go back to their own wallet and CHAOS menu (see `docs/ECONOMY_MERGE_HOST_EDITS.md`).

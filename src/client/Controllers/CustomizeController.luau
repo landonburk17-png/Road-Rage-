@@ -46,9 +46,16 @@ local cash = 0
 local gui = nil -- built on first open
 local started = false
 
+-- Paid in 🔩 Bolts with the two currencies on (the server says so in its state: `bolts`).
+local BOLTS = Config.Economy.Bolts
+local function inBolts()
+	return state ~= nil and state.bolts == true
+end
+
 local function money(amount)
 	local text = tostring(math.floor(amount))
-	return "$" .. (text:reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", ""))
+	local digits = (text:reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", ""))
+	return if inBolts() and BOLTS then BOLTS.Icon .. " " .. digits else "$" .. digits
 end
 
 local function carState(carId)
@@ -96,11 +103,18 @@ local function ensure()
 		local hostRemote = RS:WaitForChild("RoadRageEvent", 60) -- made by the host script, maybe after us
 		if hostRemote and hostRemote:IsA("RemoteEvent") then
 			hostRemote.OnClientEvent:Connect(function(action, value)
-				if action == "state" and type(value) == "number" and value == value then
+				if action == "state" and type(value) == "number" and value == value and not inBolts() then
 					cash = value
 					if gui then gui.cashChanged() end
 				end
 			end)
+		end
+	end)
+	-- With Bolts, the balance comes from the add-on's 4 Hz State packet (the host's is cash).
+	Remotes.event("State").OnClientEvent:Connect(function(packet)
+		if inBolts() and type(packet) == "table" and type(packet.bolts) == "number" and packet.bolts == packet.bolts and packet.bolts ~= cash then
+			cash = packet.bolts
+			if gui then gui.cashChanged() end
 		end
 	end)
 	animateRainbows()

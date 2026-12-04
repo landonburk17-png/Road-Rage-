@@ -8,7 +8,7 @@ Switch: `Config.Customize.Enabled` (on). Off hides the button and every car driv
 
 ## What you can change
 
-All of it is in `Config.Customize.Slots`. Prices are cash only.
+All of it is in `Config.Customize.Slots`. Prices are paid in 🔩 Bolts since the two-currency split (2026-12-04; cash before, or with `Config.Economy.Bolts.Enabled = false`), so read the $ below as Bolts.
 
 | Slot | Options | Price |
 |---|---|---|

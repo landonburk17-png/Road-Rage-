@@ -33,6 +33,14 @@ local TweenService = game:GetService("TweenService")
 
 local Shared = ReplicatedStorage:WaitForChild("RoadRage")
 local Config = require(Shared:WaitForChild("Config"))
+-- Play rewards (chorus, buddies) are paid in 🔩 Bolts once the two currencies are on.
+local function playMoney(amount: number): string
+	local bolts = Config.Economy.Bolts
+	if Config.Economy.Unified and bolts and bolts.Enabled then
+		return string.format("+%d %s %s", amount, bolts.Icon, bolts.Name)
+	end
+	return string.format("+$%d", amount)
+end
 local QuickChat = require(Shared:WaitForChild("QuickChat"))
 local Remotes = require(Shared:WaitForChild("Remotes"))
 local UI = require(script.Parent:WaitForChild("UI"))
@@ -1052,7 +1060,7 @@ function EVENTS.StandstillOver(data)
 	if data.chorus and #data.chorus > 0 then
 		hud().banner("📯 HONK CHORUS! The jam breaks loose", C.Good, 2.5)
 		if (data.cash or 0) > 0 then
-			hud().toast(string.format("📯 You were in the chorus: +$%d", data.cash), C.Cash)
+			hud().toast(string.format("📯 You were in the chorus: %s", playMoney(data.cash)), C.Cash)
 		end
 		hud().feed("📯 Honk chorus: " .. table.concat(data.chorus, ", "), C.Warning)
 	else
@@ -1185,7 +1193,7 @@ function EVENTS.MatchEnded(data)
 end
 
 function EVENTS.Buddy(data)
-	hud().toast(string.format("🤝 Jam buddies with %s! +$%d for sticking together", data.name, data.cash), C.Cash)
+	hud().toast(string.format("🤝 Jam buddies with %s! %s for sticking together", data.name, playMoney(data.cash)), C.Cash)
 end
 
 --------------------------------------------------------------------------------------------------

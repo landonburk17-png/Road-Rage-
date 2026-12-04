@@ -207,6 +207,21 @@ end
 --[[ The odds sheet: every car a crate tier can give with its percent, the total per rarity, what a
 	duplicate pays and the rounding note. For a Robux tier its bottom button is the only place in the
 	game that starts the purchase. ]]
+local lastCash = 0 -- the host's cash balance from the last state, for the crate BUY button
+-- Tiers that are also handed out free (playtime, the streak, challenges): what a restricted
+-- account is told it can still earn.
+local EARNED = { [CRATES.Playtime.Tier] = true }
+for _, tierId in CC.Streak.Crates do EARNED[tierId] = true end
+for _, period in CC.Challenges do
+	for _, challenge in period.Pool do
+		if challenge.crate then EARNED[challenge.crate] = true end
+	end
+end
+local function cashText(amount)
+	local digits = tostring(math.floor(amount)):reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", "")
+	return "$" .. digits
+end
+
 local function newOddsSheet(panel, request)
 	local INNER = PAGE_W - 20 -- the list's width inside its padding
 	local sheet = {}
@@ -346,7 +361,31 @@ local function newOddsSheet(panel, request)
 		buyable = false
 		buy.Visible = false
 		status.TextColor3 = C.Muted
-		if tier.productId == nil then
+		local cashPrice = if type(tier.cashPrice) == "number" and tier.cashPrice > 0 then tier.cashPrice else nil
+		if cashPrice then
+			-- Sold for cash, which can be bought with Robux: a paid random item, so the same rules
+			-- as a Robux crate (odds on screen, PolicyService), and the button lives only here.
+			if not listed then
+				status.Text = "The odds could not be shown, so this crate can't be bought right now."
+			elseif not state then
+				status.Text = "Loading your garage…"
+			elseif state.paidCrates == false then
+				status.Text = if EARNED[current]
+					then "Can't be bought on your account. You can still earn it by playing."
+					else "Not available for your account"
+				status.TextColor3 = C.Warning
+			elseif state.paidCrates ~= true then
+				status.Text = "Checking availability…"
+			else
+				status.Text = "Optional. Every car in it can also be won from free crates or bought at the dealership."
+				buy.Visible = true
+				buyable = true
+				local wallet = lastCash or 0
+				buy.BackgroundColor3 = if wallet >= cashPrice then C.Cash else C.PanelLight
+				buy.Text = if wallet >= cashPrice then string.format("BUY 1  ·  %s", cashText(cashPrice)) else string.format("NEED %s MORE", cashText(cashPrice - wallet))
+				buyable = wallet >= cashPrice
+			end
+		elseif tier.productId == nil then
 			status.Text = "Free crate: earned by playing, from challenges and the daily streak. It is never sold."
 		elseif not listed then
 			-- No odds on screen means no purchase.
@@ -450,7 +489,7 @@ local function newCratesPage(panel, top, request, showOdds)
 		card.openMany = button(box, "OpenMany", "OPEN x2", 84, 96, 68, 34, C.Blue, function() send(card, card.many) end)
 		table.insert(card.buttons, card.open)
 		table.insert(card.buttons, card.openMany)
-		if tier.productId ~= nil then
+		if tier.productId ~= nil or type(tier.cashPrice) == "number" then
 			-- GET only opens the odds sheet: the purchase button is in there, under the odds.
 			card.get = button(box, "Get", "GET", 158, 96, 68, 34, C.Robux, function() showOdds(tierId) end)
 			table.insert(card.buttons, card.get)
@@ -468,14 +507,23 @@ local function newCratesPage(panel, top, request, showOdds)
 		for _, card in cards do
 			local count = math.max(0, math.floor(num(state and state.crates and state.crates[card.id], 0)))
 			local paid = card.tier.productId ~= nil
+			local forCash = type(card.tier.cashPrice) == "number" and card.tier.cashPrice > 0
 			-- Robux tiers stay shut until the server has said this account may use them.
 			local allowed = not paid or (state ~= nil and state.paidCrates == true)
+			local canBuy = state ~= nil and state.paidCrates == true
 			total += count
 			card.count, card.many = count, math.min(count, math.max(1, math.floor(num(CRATES.OpenMax, 10))))
 			card.have.Text = "x" .. count
 			card.have.TextColor3 = if count > 0 then C.Text else C.Muted
 			card.tag.TextColor3 = C.Muted
-			if not paid then
+			if forCash and not paid then
+				local price = cashText(card.tier.cashPrice)
+				card.tag.Text = if canBuy and EARNED[card.id] then string.format("Earned by playing, or %s  ·  odds in DETAILS", price)
+					elseif canBuy then string.format("%s  ·  odds in DETAILS", price)
+					elseif EARNED[card.id] then "FREE  ·  earned by playing"
+					elseif state and state.paidCrates == false then "Not available for your account"
+					else "Checking availability…"
+			elseif not paid then
 				card.tag.Text = "FREE  ·  earned by playing"
 			elseif not state then
 				card.tag.Text = "ROBUX CRATE"
@@ -492,7 +540,7 @@ local function newCratesPage(panel, top, request, showOdds)
 			card.open.Text = if busy then "OPENING" else "OPEN"
 			card.openMany.Visible = allowed and count > 1
 			card.openMany.Text = "OPEN x" .. card.many
-			if card.get then card.get.Visible = allowed end
+			if card.get then card.get.Visible = if forCash then canBuy else allowed end
 			layoutRow(card.buttons, 10, 96, 296, 34, 6, 110)
 		end
 		return total
@@ -1552,6 +1600,7 @@ function GarageView.new(gui, legacy, request, onClose)
 	end
 	function view.state(legacyCash, legacyOwned, equipped, progress)
 		cash, oldOwned, selected, state, received = legacyCash or 0, legacyOwned or {}, equipped, progress, os.clock()
+		lastCash = cash
 		-- The host resends state often (every bump and cash tick): only redraw the book while it's open.
 		if panel.Visible then
 			refreshAll()

@@ -49,6 +49,7 @@ local LAYOUT = if UI.isTouch
 	then { title = 10, titleSize = 26, target = 50, targetBar = 0, targetHeight = 38, tabs = 94, tabHeight = 36, list = 138, card = 132 }
 	else { title = 14, titleSize = 34, target = 62, targetBar = 22, targetHeight = 42, tabs = 134, tabHeight = 40, list = 184, card = 142 }
 local CASH_ON = UI.darken(C.Cash, 0.3)
+local BOLTS_ICON = (Config.Economy.Bolts and Config.Economy.Bolts.Icon) or "🔩"
 local CASH_OFF = UI.darken(C.Steel, 0.25)
 local UNSELECTED = C.PanelLight
 
@@ -412,7 +413,10 @@ refresh = function()
 	local listTop = if revengeMode then LAYOUT.target else LAYOUT.list
 	list.Position = UDim2.fromOffset(12, listTop)
 	list.Size = UDim2.new(1, -24, 1, -(listTop + 10))
-	balanceLabel.Text = string.format("💵 $%d", state.cash or 0)
+	-- Two currencies: items are paid in 🔩 Bolts (state.bolts); before the split, in cash.
+	local bolts = state.twoWallets == true
+	local wallet = if bolts then (state.bolts or 0) else (state.cash or 0)
+	balanceLabel.Text = if bolts then string.format("%s %d", BOLTS_ICON, wallet) else string.format("💵 $%d", wallet)
 	for kind, button in categoryButtons do
 		button.Visible = not revengeMode
 		local selected = kind == category
@@ -439,7 +443,8 @@ refresh = function()
 		r.revenge.Visible = revengeMode
 		if r.cash then
 			r.cash.Visible = not revengeMode
-			r.cash.BackgroundColor3 = if state.cash >= item.cashPrice then CASH_ON else CASH_OFF
+			r.cash.Text = if bolts then BOLTS_ICON .. " " .. item.cashPrice else "$" .. item.cashPrice
+			r.cash.BackgroundColor3 = if wallet >= item.cashPrice then CASH_ON else CASH_OFF
 		end
 		if r.robux then
 			r.robux.Visible = not revengeMode
