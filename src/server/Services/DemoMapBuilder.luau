@@ -825,6 +825,95 @@ local function noseWalls(parent: Instance, cells, builts, ramp)
 	end
 end
 
+--[[
+	A city street is as closed as the loop (Config.City.StreetRails, Landon 2026-12-05: "the player
+	should feel trapped in traffic at all times"): a steel railing along both kerbs and a concrete
+	median down the middle, each with an invisible wall up to Demo.WallHeight, open only where
+	another street or a ramp meets this one. So a car can't mount the sidewalk, cut through a car
+	park or a plaza, or pull into the oncoming lane to pass the queue: it goes with the traffic, and
+	turns only at a crossing. A street end that meets no other road (the edge of a city) is walled
+	across too.
+
+	All of it is in the garage collision group (Kit.garageGroup): solid to players, nothing to NPC
+	cars, so a car leaving a parking garage over the kerb, or rounding a corner past a median's end,
+	is never snagged by it.
+]]
+local function railPart(p: BasePart, group: string, visible: boolean)
+	if visible then
+		decor(p)
+	else
+		p.Transparency = 1
+		p.CanQuery = false
+		p.CanTouch = false
+	end
+	p.CollisionGroup = group
+end
+
+local function streetRails(parent: Instance, cells, built)
+	local samples = built.samples
+	local half = built.asphaltHalf
+	local group = Kit.garageGroup()
+	local folder = parent:FindFirstChild("CityRails")
+	if not folder then
+		folder = Instance.new("Folder")
+		folder.Name = "CityRails"
+		folder.Parent = parent
+	end
+	local holder = Instance.new("Folder")
+	holder.Name = built.name or "Street"
+	local wallHeight = DEMO.WallHeight
+	local function addStrip(spec, visible: boolean)
+		local scratch = Instance.new("Folder")
+		strip(scratch, samples, spec)
+		for _, child in scratch:GetChildren() do
+			railPart(child :: BasePart, group, visible)
+			child.Parent = holder
+		end
+		scratch:Destroy()
+	end
+	local function posts(include, lateral: number)
+		for _, run in runs(samples, include) do
+			local from, to = samples[run[1]].s, samples[run[2] + 1].s
+			for s = from + 1, to - 1, CITY.RailPostSpacing do
+				local p = part(holder, "RailPost", Vector3.new(0.35, 3.4, 0.35), frameAt(samples, s) * CFrame.new(lateral, 1.7, 0), STEEL, Enum.Material.Metal)
+				railPart(p, group, true)
+			end
+		end
+	end
+	-- Kerb railings (open where the sidewalk is: the same gaps, give or take a stud, so the rails of
+	-- two crossing streets nearly meet at the corner and leave no hole a car fits through).
+	for _, side in { -1, 1 } do
+		local lateral = side * (half + 0.6)
+		local open = openWhere(edgeBlocked(cells, built, lateral, 1))
+		for _, top in { 3.2, 1.9 } do
+			addStrip({ name = "Railing", lateral = lateral, top = top, width = 0.35, thickness = 0.35, color = STEEL, material = Enum.Material.Metal, include = open }, true)
+		end
+		posts(open, lateral)
+		addStrip({ name = "InvisibleWall", lateral = lateral, top = wallHeight, width = 1, thickness = wallHeight, color = WHITE, include = open }, false)
+	end
+	-- Median: open across a crossing, with room for the cars turning there.
+	local medianOpen = openWhere(edgeBlocked(cells, built, 0, CITY.MedianGap))
+	addStrip({ name = "Median", lateral = 0, top = 1.1, width = 1.4, thickness = 1.3, color = CONCRETE, material = Enum.Material.Concrete, include = medianOpen }, true)
+	addStrip({ name = "InvisibleWall", lateral = 0, top = wallHeight, width = 1.4, thickness = wallHeight, color = WHITE, include = medianOpen }, false)
+	-- A dead end (nothing ahead past the asphalt) is walled across.
+	for _, at in { { samples[1], -1 }, { samples[#samples], 1 } } do
+		local sample, dir = at[1], at[2]
+		local ahead = sample.position + sample.forward * dir * (half + 2)
+		if not onOtherRoad(cells, built, ahead, 0) then
+			local edge = sample.position + sample.forward * dir * (half + 0.5)
+			local a, b = edge - sample.right * (half + 1), edge + sample.right * (half + 1)
+			local flat = Vector3.new(b.X - a.X, 0, b.Z - a.Z)
+			local middle = (a + b) / 2
+			local facing = CFrame.lookAt(middle, middle + flat)
+			local rail = part(holder, "Railing", Vector3.new(0.35, 0.35, flat.Magnitude), facing * CFrame.new(0, 3.2, 0), STEEL, Enum.Material.Metal)
+			railPart(rail, group, true)
+			local wall = part(holder, "InvisibleWall", Vector3.new(1, wallHeight, flat.Magnitude), facing * CFrame.new(0, wallHeight / 2, 0), WHITE)
+			railPart(wall, group, false)
+		end
+	end
+	holder.Parent = folder
+end
+
 local function buildStreet(parent: Instance, cells, built)
 	local samples = built.samples
 	local half = built.asphaltHalf
@@ -851,6 +940,9 @@ local function buildStreet(parent: Instance, cells, built)
 	local centreOpen = openWhere(edgeBlocked(cells, built, 0, 1))
 	for _, offset in { -0.4, 0.4 } do
 		strip(parent, samples, { name = "CentreLine", lateral = offset, top = 0.05, width = 0.3, thickness = 0.1, color = YELLOW_PAINT, decor = true, include = centreOpen })
+	end
+	if CITY.StreetRails then
+		streetRails(parent, cells, built)
 	end
 end
 

@@ -13,8 +13,11 @@
 	2. City traffic round drivers (cityWindows). A district used to fill every one of its roads at once
 	   while anyone was near it, so its budget was spread over every street and all four long Uptown
 	   ramps, and the ramps you could see held two cars a lane. Now a ramp or street gets traffic on the
-	   stretch within City.TrafficRadius of a driver (the chord of that circle), so the whole budget is
-	   where someone can see it.
+	   stretch within City.StreetRadius of a driver (City.TrafficRadius on a ramp; the chord of that
+	   circle), so the whole budget is where someone can see it.
+
+	4. Wall release (nearEnd). The traffic wall boxes players on city lanes too (Config.Wall.MainRoadOnly
+	   off); its cars let go Config.Wall.CityEndRelease before a lane's end, so lights and turns come first.
 
 	3. Traffic at the junctions (junctionWindows). An NPC merging off an on-ramp, or heading for an exit,
 	   is on the loop where no loop driver may be, and the loop's bubble despawned it there in plain
@@ -110,6 +113,16 @@ function CityFlow.build(roads, isJam: (any) -> boolean)
 		end
 	end
 	return #diverges
+end
+
+-- Is s within `margin` studs of where the lane ends or hands on (on a road that ends: a loop has
+-- no end)? The traffic wall lets its cars go there, so they stop at the lights and turn like
+-- everyone else (Config.Wall.CityEndRelease).
+function CityFlow.nearEnd(lane, s: number, margin: number): boolean
+	if lane.path.loop then
+		return false
+	end
+	return s > math.min(lane.linkFrom, lane.path.length) - margin
 end
 
 function CityFlow.getDiverges()
