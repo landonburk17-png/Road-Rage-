@@ -37,7 +37,7 @@
 	  RoadNetwork.project(position) -> { road, lane, s, distance } | nil
 	  RoadNetwork.featureAt(road, s) -> "bridge" | "tunnel" | "overpass" | "underpass" | "raised" | "city" | nil
 	A road is { name, kind, main, lanes = { lane }, length, loop?, features, signals = { { s, group } },
-	gateS?, district?, exitLane? }; district is a ramp's or street's city ("Downtown" by default), nil on a highway;
+	gateS?, spawnFromS?, district?, exitLane? }; district is a ramp's or street's city ("Downtown" by default), nil on a highway;
 	exitLane, on a multi-lane ramp, is the one lane that hands over at its end;
 	a lane is { road, index, name, path (LaneMath.Path), speedLimit, links, linkFrom }.
 	lane.links lists where a car at the end of the lane can go next: { lane, fromS, toS, turn, side,
@@ -177,6 +177,14 @@ local function sharedStations(laneSets: { { Vector3 } }): { number }?
 	return stations
 end
 
+
+-- An open exit's SpawnFrom attribute (DemoMapBuilder): the lane distance past where it leaves the
+-- main road's shoulder, where a gate would stand. nil when missing or not a number.
+local function spawnFromAttribute(roadInst: Instance): number?
+	local value = roadInst:GetAttribute("SpawnFrom")
+	return if typeof(value) == "number" and value == value then value else nil
+end
+
 local function loadRoad(roadInst: Instance)
 	local laneEntries = {}
 	for _, child in roadInst:GetChildren() do
@@ -265,6 +273,7 @@ local function loadRoad(roadInst: Instance)
 		features = parseFeatures(roadInst:GetAttribute("Features")),
 		signals = parseSignals(roadInst:GetAttribute("Signals")),
 		gateS = if typeof(gate) == "number" and gate == gate then gate else nil,
+		spawnFromS = spawnFromAttribute(roadInst), -- an open exit: NPCs appear only past here (no gate)
 		nextName = stringAttribute(roadInst, "Next"),
 		nextLane = stringAttribute(roadInst, "NextLane"),
 		-- Which city a ramp or street serves: traffic budgets, shortcuts and scenery are per district.
