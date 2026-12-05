@@ -281,6 +281,8 @@ Config.World = {
 	Shadows = true, -- Lighting.GlobalShadows (off on phones with low graphics)
 	EnvironmentLighting = true, -- EnvironmentDiffuseScale / SpecularScale: shinier cars and glass
 	WetRoads = true, -- roads darken and shine while it rains
+	WetReflectance = 0.16, -- how mirror-like wet asphalt is (0.28 looked like water in Studio)
+	WetSmooth = true, -- wet asphalt turns smooth so the sky shows in it (the grain hides reflections)
 	Exhaust = true, -- puffs from the NPC cars close to you
 	ExhaustCars = 10, -- how many cars close to you puff (phones get half)
 	TerrainGround = true, -- Terrain grass under the whole map and a Terrain water river, instead of flat parts
@@ -1848,10 +1850,11 @@ Config.Graphics = {
 	Headlights = true,
 	HeadlightRange = 60,
 	HeadlightAngle = 70,
-	HeadlightBrightness = 4,
+	HeadlightBrightness = 9, -- under about 6 the road ahead barely lights up (checked in Studio)
 	HeadlightShadows = true, -- your own car's lamps cast shadows (the car ahead throws one down the road)
-	-- The soft visible beam ahead of each lamp, players and NPCs.
-	Beams = true,
+	-- A soft visible beam ahead of each lamp, players' cars only (on NPCs it drew over the car
+	-- ahead). Off: from the chase camera it reads as two grey panels; the lit road is enough.
+	Beams = false,
 	BeamLength = 22, -- studs
 	BeamWidth = 7, -- studs across at the far end
 	BeamDrop = 1.1, -- studs the far end sits lower than the lamp (dipped beams)
@@ -1885,7 +1888,7 @@ Config.Graphics = {
 	CameraFeel = {
 		Enabled = true,
 		MinDistance = 7, -- studs from the car: closer is first person, which is left alone
-		MaxDistance = 60,
+		MaxDistance = 40,
 		LeanPerTurn = 1.6, -- degrees of roll per radian/s the car is turning
 		MaxLean = 1.6, -- degrees
 		LeanFullSpeed = 30, -- studs/s where the lean reaches full strength (none at a standstill)

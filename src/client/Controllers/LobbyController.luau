@@ -16,6 +16,7 @@
 	LobbyEvent ("Invite", "Emote", "Notice").
 ]]
 
+local Lighting = game:GetService("Lighting")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -445,6 +446,7 @@ local function enterLobby()
 			task.defer(hideGui, child)
 		end)
 	end
+	Lighting:SetAttribute("RoadRageLobbyView", true) -- CarFxController's depth of field on the bay
 	RunService:BindToRenderStep("RoadRageLobbyCamera", Enum.RenderPriority.Camera.Value + 2, function()
 		local camera = workspace.CurrentCamera
 		if not camera or not bayCFrame then
@@ -465,6 +467,7 @@ local function exitLobby()
 	showing = false
 	screen.Visible = false
 	RunService:UnbindFromRenderStep("RoadRageLobbyCamera")
+	Lighting:SetAttribute("RoadRageLobbyView", false)
 	local camera = workspace.CurrentCamera
 	if camera then
 		camera.CameraType = Enum.CameraType.Custom -- the host's chase camera takes over next frame

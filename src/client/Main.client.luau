@@ -27,6 +27,7 @@ local ORDER = {
 	"FirstPersonController",
 	"CustomizeController",
 	"DriverAvatarController",
+	"CarFxController",
 }
 
 local loaded = {}
