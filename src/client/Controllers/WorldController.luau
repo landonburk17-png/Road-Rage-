@@ -619,7 +619,8 @@ local function tailParts(): { BasePart }
 	for _, model in CollectionService:GetTagged(TAGS.NPC) do
 		if model:IsA("Model") then
 			if (model:GetPivot().Position - origin).Magnitude < 160 then
-				local tail = model:FindFirstChild("BrakeLight")
+				-- Cars in a real body have a hidden "Tailpipe" that faces straight back; the box cars don't.
+				local tail = model:FindFirstChild("Tailpipe") or model:FindFirstChild("BrakeLight")
 				if tail and tail:IsA("BasePart") then
 					table.insert(list, tail)
 				end

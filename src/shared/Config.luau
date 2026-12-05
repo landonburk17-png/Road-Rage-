@@ -424,6 +424,23 @@ Config.Traffic = {
 	PhysicsTorquePerMass = 2000,
 	PhysicsResponsiveness = 45,
 	ShowDriverLabels = true, -- floating "Sunday Driver" style tags over the annoying NPCs
+
+	-- What the NPC cars look like. They wear the collection's part-built bodies (shared/TrafficBodies
+	-- says which); `Enabled = false` goes back to the old plain boxes.
+	Bodies = {
+		Enabled = true,
+		-- Size next to a player's car (1 = the same size). The jam was tuned with NPCs a little bigger
+		-- than players, which also makes the wall of traffic read as a wall.
+		Scale = { Compact = 1.25, Sedan = 1.25, Sports = 1.25, Truck = 1.45, Bus = 1.9 },
+		TrailerLength = 22, -- studs: the semi's trailer (the whole truck comes to about 32)
+		-- "Full": every part of the body (70 to 90 a car). "Road": without the trim nobody sees from
+		-- the next lane (about 50). "Lite": the bare shape (about 35), for busy servers on weak phones.
+		Detail = "Road",
+		-- Bodies that have a real mesh model (shared/CarModels) wear it in traffic too. false: every NPC
+		-- is part-built (lighter on weak phones; mesh cars are 25 to 50 mesh parts each).
+		Meshes = true,
+		Density = 2.4, -- of the hidden collision box, so an NPC is as heavy to shove as the old boxes were
+	},
 }
 
 Config.Jam = {
@@ -1812,6 +1829,76 @@ Config.Customize = {
 			{ id = "3", label = "Slicks", price = 10000, grip = 1.3 },
 		} },
 	},
+}
+
+-- ✨ GRAPHICS (client CarFxController): car lights, tyre effects and camera feel, on each device.
+-- Looks only: nothing here changes how a car drives or is sent over the network. Sky, weather,
+-- colour grading and wet roads are Config.World; the NPC cars' bodies are Config.Traffic.Bodies.
+-- Phones and players on a low graphics setting get half the cars and none of the extras that cost
+-- fill rate (beams, splashes, depth of field, headlight shadows).
+Config.Graphics = {
+	Enabled = true,
+	LowQualityLevel = 3, -- a saved graphics level at or under this counts as low (phones always do)
+	Cars = 10, -- the closest cars that get lights and tyre effects (yours first)
+	Radius = 170, -- studs: cars farther than this get nothing
+	UpdateEvery = 0.1, -- seconds between checks of what each of those cars is doing
+	ChooseEvery = 0.5, -- seconds between picking which cars those are
+
+	-- Headlights: on at night and in a storm or fog. Players' cars only (NPCs: Config.World.NightCarLights).
+	Headlights = true,
+	HeadlightRange = 60,
+	HeadlightAngle = 70,
+	HeadlightBrightness = 4,
+	HeadlightShadows = true, -- your own car's lamps cast shadows (the car ahead throws one down the road)
+	-- The soft visible beam ahead of each lamp, players and NPCs.
+	Beams = true,
+	BeamLength = 22, -- studs
+	BeamWidth = 7, -- studs across at the far end
+	BeamDrop = 1.1, -- studs the far end sits lower than the lamp (dipped beams)
+	BeamTransparency = 0.86, -- at the lamp, where it is strongest (1 = invisible)
+
+	-- Brake lights: brighter tail lights, and a red glow behind the car in the dark.
+	BrakeGlow = true,
+	BrakeDecel = 9, -- studs/s2 a player's car has to be losing to count as braking
+	BrakeGlowRange = 13,
+	BrakeGlowBrightness = 1.6,
+
+	-- Tyres.
+	TireSmoke = true, -- players' cars: a hard launch or a slide
+	SkidSpeed = 13, -- studs/s sideways that counts as a slide
+	LaunchAccel = 26, -- studs/s2 gained...
+	LaunchBelow = 28, -- ...while still under this speed counts as a launch
+	RainSpray = true, -- every car: mist behind the rear wheels on a wet road
+	SprayFrom = 8, -- studs/s where the spray starts
+	SprayPerSpeed = 1.1, -- particles a second per stud/s over that, per wheel
+	SprayMax = 34,
+	RainSplashes = true, -- drops hitting the road around you
+	SplashRate = 170, -- particles a second
+
+	-- Speed lines past the camera when you are really moving (the jam crawls at 10 to 20).
+	SpeedLines = true,
+	SpeedLinesFrom = 62, -- studs/s
+	SpeedLinesPerSpeed = 3,
+	SpeedLinesMax = 110,
+
+	-- The chase camera leans into turns and rumbles a little at speed. Small on purpose.
+	CameraFeel = {
+		Enabled = true,
+		MinDistance = 7, -- studs from the car: closer is first person, which is left alone
+		MaxDistance = 60,
+		LeanPerTurn = 1.6, -- degrees of roll per radian/s the car is turning
+		MaxLean = 1.6, -- degrees
+		LeanFullSpeed = 30, -- studs/s where the lean reaches full strength (none at a standstill)
+		LeanEase = 4,
+		Rumble = 0.05, -- studs, at full strength
+		RumbleFrom = 45, -- studs/s where it starts...
+		RumbleSpan = 60, -- ...and how much faster it reaches full strength
+	},
+
+	-- The party lobby's garage bay: your car sharp, the wall behind it soft.
+	LobbyDepthOfField = true,
+	LobbyFocusRadius = 16, -- studs either side of the car that stay sharp
+	LobbyFarBlur = 0.5,
 }
 
 return Config

@@ -65,13 +65,24 @@ end
 -- Builds the body for `spec` (a CarCatalog row) into `model`. With `root` (the host chassis) every
 -- part is welded to it and the rarity effects are added; without it the parts are anchored at the
 -- origin for a ViewportFrame.
-function CarBody.build(model, spec, root)
+-- `opts` (optional, used by the NPC traffic, which dresses its cars in the same bodies):
+--   scale   every size and position times this (NPC cars are a little bigger than players' cars)
+--   offset  CFrame from the root to the body's own centre (a truck's cab sits ahead of its root)
+--   keep    function(row) -> boolean: false leaves that blueprint part out (fewer parts per car)
+--   each    function(piece, row, flip): called for every part built, to rename or recolour it
+--           (`row` is nil for the parts of a mesh model)
+--   mesh    false: always the part-built body, even when a mesh model is ready
+function CarBody.build(model, spec, root, opts)
 	local blueprint = Blueprints[spec.body]
 	if not blueprint then
 		warn("[RoadRage] No blueprint for car body " .. tostring(spec.body))
 		return
 	end
+	local scale = (opts and opts.scale) or 1
 	local origin = if root then root.CFrame else CFrame.identity
+	if opts and opts.offset then
+		origin *= opts.offset
+	end
 	local finish = FINISHES[spec.finish or "Gloss"] or FINISHES.Gloss
 	local function fasten(piece)
 		piece.Anchored = root == nil
@@ -81,13 +92,22 @@ function CarBody.build(model, spec, root)
 		end
 		piece.Parent = model
 	end
-	local template = CarBody.template(spec)
+	local template = if opts and opts.mesh == false then nil else CarBody.template(spec)
 	if template then
 		-- The template's parts already sit in the chassis frame, stripped and non-colliding.
 		for _, part in template:GetChildren() do
 			if part:IsA("BasePart") then
 				local piece = part:Clone()
-				piece.CFrame = origin * part.CFrame
+				if scale ~= 1 then
+					piece.Size = part.Size * scale
+					piece.CFrame = origin * (CFrame.new(part.Position * scale) * part.CFrame.Rotation)
+					local mesh = piece:FindFirstChildOfClass("SpecialMesh")
+					if mesh and mesh.MeshType == Enum.MeshType.FileMesh then
+						mesh.Scale *= scale -- a file mesh doesn't follow its part's size
+					end
+				else
+					piece.CFrame = origin * part.CFrame
+				end
 				local role = part:GetAttribute("Role")
 				if role == "paint" then
 					piece.Color, piece.Material, piece.Reflectance = spec.color, finish[1], finish[2]
@@ -95,6 +115,9 @@ function CarBody.build(model, spec, root)
 					piece.Color = spec.accent
 				end
 				fasten(piece)
+				if opts and opts.each then
+					opts.each(piece, nil, 1) -- no blueprint row: a part of the mesh model
+				end
 			end
 		end
 	end
@@ -107,10 +130,10 @@ function CarBody.build(model, spec, root)
 		elseif shape == "Ball" then
 			piece.Shape = Enum.PartType.Ball
 		end
-		piece.Size = Vector3.new(row[7], row[8], row[9])
+		piece.Size = Vector3.new(row[7], row[8], row[9]) * scale
 		-- The mirrored copy sits at -x with its yaw and roll reversed (the shapes are symmetric).
 		piece.CFrame = origin
-			* CFrame.new(row[4] * flip, row[5], row[6])
+			* CFrame.new(row[4] * flip * scale, row[5] * scale, row[6] * scale)
 			* CFrame.Angles(math.rad(row[10] or 0), math.rad((row[11] or 0) * flip), math.rad((row[12] or 0) * flip))
 		if role == "paint" then
 			piece.Color, piece.Material, piece.Reflectance = spec.color, finish[1], finish[2]
@@ -135,13 +158,19 @@ function CarBody.build(model, spec, root)
 		piece.CanQuery = false
 		piece.CastShadow = math.max(row[7], row[8], row[9]) > SMALL
 		fasten(piece)
+		if opts and opts.each then
+			opts.each(piece, row, flip)
+		end
 		return piece
 	end
 	if not template then
+		local keep = opts and opts.keep
 		for _, row in blueprint.parts do
-			make(row, 1)
-			if row[13] then
-				make(row, -1)
+			if not keep or keep(row) then
+				make(row, 1)
+				if row[13] then
+					make(row, -1)
+				end
 			end
 		end
 	end

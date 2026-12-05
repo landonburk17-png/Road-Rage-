@@ -70,6 +70,7 @@ local Config = require(Shared:WaitForChild("Config"))
 local DriverPersonalities = require(Shared:WaitForChild("DriverPersonalities"))
 local LaneMath = require(Shared:WaitForChild("LaneMath"))
 local RoadNetwork = require(script.Parent:WaitForChild("RoadNetwork"))
+local NpcCarBody = require(script.Parent:WaitForChild("NpcCarBody"))
 local WorldBuilder = require(script.Parent:WaitForChild("WorldBuilder"))
 local VehicleService = require(script.Parent:WaitForChild("VehicleService"))
 local CarRig = require(script.Parent:WaitForChild("CarRig"))
@@ -529,6 +530,14 @@ local function spawnCar(lane, s: number, personality, force: boolean?, opts)
 	end
 	personality = personality or DriverPersonalities.pick(rng)
 	local model, body, length, height = buildFromTemplate(personality)
+	if not model and TC.Bodies.Enabled then
+		-- One of the collection's real bodies (NpcCarBody); the box below is only the fallback.
+		local top
+		model, body, length, height, top = NpcCarBody.build(personality, personality.color or PAINT[rng:NextInteger(1, #PAINT)], rng)
+		if model and TC.ShowDriverLabels and personality.id ~= "Commuter" then
+			addLabel(body, personality, top + 2.5)
+		end
+	end
 	if not model then
 		model, body, length, height = buildProceduralCar(personality)
 	end
