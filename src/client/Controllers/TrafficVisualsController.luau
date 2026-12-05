@@ -62,6 +62,10 @@ function Visuals.start()
 						if part.Color ~= color then
 							part.Color = color
 							part.Material = if lit then Enum.Material.Neon else Enum.Material.SmoothPlastic
+							-- On a mesh body the indicator is a hidden box that only shows while it's lit.
+							if part:GetAttribute("HideOff") then
+								part.Transparency = if lit then 0 else 1
+							end
 						end
 					end
 				end

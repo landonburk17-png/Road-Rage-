@@ -464,7 +464,7 @@ local grade: ColorCorrectionEffect? = nil
 local bloom: BloomEffect? = nil
 local rays: SunRaysEffect? = nil
 local wet = false
-local wetLook = {} -- asphalt part -> { color, reflectance } (strong, see dayLook)
+local wetLook = {} -- asphalt part -> { color, reflectance, material } (strong, see dayLook)
 local exhausts = {} -- tail light part -> exhaust emitter we added
 
 -- Adds a post effect of this class to Lighting unless the place already has one (then theirs wins).
@@ -549,13 +549,17 @@ local function applyWet(p: Instance, tagged: boolean?)
 	end
 	if wet then
 		if not wetLook[p] then
-			wetLook[p] = { p.Color, p.Reflectance }
+			wetLook[p] = { p.Color, p.Reflectance, p.Material }
 			p.Color = p.Color:Lerp(Color3.new(0, 0, 0), 0.35)
-			p.Reflectance = 0.12
+			p.Reflectance = W.WetReflectance or 0.12
+			if W.WetSmooth then
+				p.Material = Enum.Material.SmoothPlastic
+			end
 		end
 	elseif wetLook[p] then
 		p.Color = wetLook[p][1]
 		p.Reflectance = wetLook[p][2]
+		p.Material = wetLook[p][3]
 		wetLook[p] = nil
 	end
 end
@@ -619,7 +623,8 @@ local function tailParts(): { BasePart }
 	for _, model in CollectionService:GetTagged(TAGS.NPC) do
 		if model:IsA("Model") then
 			if (model:GetPivot().Position - origin).Magnitude < 160 then
-				local tail = model:FindFirstChild("BrakeLight")
+				-- Cars in a real body have a hidden "Tailpipe" that faces straight back; the box cars don't.
+				local tail = model:FindFirstChild("Tailpipe") or model:FindFirstChild("BrakeLight")
 				if tail and tail:IsA("BasePart") then
 					table.insert(list, tail)
 				end
