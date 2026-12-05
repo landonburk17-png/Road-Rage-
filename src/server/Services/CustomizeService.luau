@@ -230,7 +230,11 @@ local function push(player)
 	elseif not (s.real or s.sandbox) then
 		note = "Customization couldn't load. Try again later."
 	elseif not wallet(player) then
-		note = "Customization needs the updated host script (docs/CUSTOMIZE.md)."
+		-- With the merged wallet the only cause is a save that didn't load (always, in Studio without
+		-- API access); the host-hook path means the host script is too old.
+		note = if HostBridge.isEnabled()
+			then "Your save didn't load, so the paint shop is closed this session. Rejoin to try again."
+			else "Customization needs the updated host script (docs/CUSTOMIZE.md)."
 	elseif s.sandbox then
 		note = "Studio: customization isn't saved."
 	end
