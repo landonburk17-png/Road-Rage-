@@ -282,7 +282,9 @@ Config.World = {
 	EnvironmentLighting = true, -- EnvironmentDiffuseScale / SpecularScale: shinier cars and glass
 	WetRoads = true, -- roads darken and shine while it rains
 	WetReflectance = 0.16, -- how mirror-like wet asphalt is (0.28 looked like water in Studio)
-	WetSmooth = true, -- wet asphalt turns smooth so the sky shows in it (the grain hides reflections)
+	-- true turns wet asphalt into SmoothPlastic so the sky shows in it. Off since the 2026-12-05 smoke
+	-- test: in a storm the jam looked like a blue lake. Asphalt with WetReflectance still gets a wet sheen.
+	WetSmooth = false,
 	Exhaust = true, -- puffs from the NPC cars close to you
 	ExhaustCars = 10, -- how many cars close to you puff (phones get half)
 	TerrainGround = true, -- Terrain grass under the whole map and a Terrain water river, instead of flat parts
@@ -1896,6 +1898,9 @@ Config.Graphics = {
 		Rumble = 0.05, -- studs, at full strength
 		RumbleFrom = 45, -- studs/s where it starts...
 		RumbleSpan = 60, -- ...and how much faster it reaches full strength
+		-- NPC cars between your car and the chase camera go see-through, on your device only.
+		FadeBlockers = true,
+		BlockerFade = 0.75, -- 0 = solid, 1 = invisible
 	},
 
 	-- The party lobby's garage bay: your car sharp, the wall behind it soft.

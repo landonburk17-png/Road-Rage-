@@ -460,6 +460,58 @@ local function placeSplashes()
 end
 
 local leanNow = 0
+local faded = {} -- NPC part -> true while we have it see-through (LocalTransparencyModifier)
+local blockerParams: RaycastParams? = nil
+
+-- NPC cars between your car and the chase camera go see-through. Their Body / Cabin boxes are the
+-- only NPC parts raycasts see (NpcCarBody), so a ray from the car to the camera finds the car
+-- behind; a small box round the camera catches the one it sits inside.
+local function fadeBlockers(camera: Camera, root: BasePart?)
+	local wanted = {}
+	local F = G.CameraFeel
+	local mapRoot = workspace:FindFirstChild(Config.Map.RootFolderName)
+	local traffic = mapRoot and mapRoot:FindFirstChild("TrafficCars")
+	if root and traffic and F.FadeBlockers then
+		if not blockerParams then
+			blockerParams = RaycastParams.new()
+			blockerParams.FilterType = Enum.RaycastFilterType.Include
+		end
+		local params = blockerParams :: RaycastParams
+		params.FilterDescendantsInstances = { traffic }
+		local models = {}
+		local origin = root.Position + Vector3.new(0, 2, 0)
+		local hit = workspace:Raycast(origin, camera.CFrame.Position - origin, params)
+		local car = hit and hit.Instance:FindFirstAncestorWhichIsA("Model")
+		if car then
+			models[car] = true
+		end
+		local overlap = OverlapParams.new()
+		overlap.FilterType = Enum.RaycastFilterType.Include
+		overlap.FilterDescendantsInstances = { traffic }
+		for _, part in workspace:GetPartBoundsInRadius(camera.CFrame.Position, 1.5, overlap) do
+			local inside = part:FindFirstAncestorWhichIsA("Model")
+			if inside then
+				models[inside] = true
+			end
+		end
+		for model in models do
+			if model:IsDescendantOf(traffic) then
+				for _, part in model:GetDescendants() do
+					if part:IsA("BasePart") then
+						wanted[part] = true
+						part.LocalTransparencyModifier = F.BlockerFade
+					end
+				end
+			end
+		end
+	end
+	for part in faded do
+		if not wanted[part] then
+			part.LocalTransparencyModifier = 0
+		end
+	end
+	faded = wanted
+end
 
 -- After the host's chase camera (Camera + 1) and the first-person blend (Camera + 2) have written
 -- this frame's camera: the host keeps its own copy of where the camera is, so what we add here never
@@ -511,6 +563,8 @@ local function cameraStep(dt: number)
 			linesEmitter.Rate = if lowEnd then rate / 2 else rate
 		end
 	end
+
+	fadeBlockers(camera, if chase then root else nil)
 
 	local F = G.CameraFeel
 	if F.Enabled and chase and root then
