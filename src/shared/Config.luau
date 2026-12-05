@@ -112,6 +112,11 @@ Config.City = {
 	BuildingSeed = 2026, -- same seed = same skyline every time
 	BuildingHeight = { 30, 150 }, -- studs, min and max
 	SidewalkWidth = 8,
+	-- Streets are closed like the loop (DemoMapBuilder.streetRails): railings along both kerbs and a
+	-- median, solid to players only, open just where roads meet. false: open kerbs as before.
+	StreetRails = true,
+	RailPostSpacing = 10, -- studs between railing posts
+	MedianGap = 8, -- studs the median stops short of a crossing street's asphalt (room to turn)
 	RampShoulder = 4, -- studs of shoulder on each side of a ramp lane
 
 	-- Surface car parks in the city blocks (DemoMapBuilder, downtown and Uptown): one quadrant of
@@ -658,7 +663,11 @@ Config.Wall = {
 	-- A lane closed ahead (single-lane roadwork, a convoy) opens the wall so you can merge round it. Needs Config.Jam.Enabled.
 	-- Enabled = false brings back PR 7's courtesy lane-yielding (Config.Jam.Yield*).
 	Enabled = true,
-	MainRoadOnly = true, -- only box players on the main road (not on ramps or downtown streets)
+	-- false: players are boxed on city ramps and streets too, so they're trapped in traffic all the
+	-- time (Landon 2026-12-05). true: only on the main road, as before.
+	MainRoadOnly = false,
+	CityEndRelease = 70, -- studs before a city lane's end where wall cars let go (lights and turns first)
+	CityFillMargin = 40, -- empty wall slots on city lanes get a car up to this far from the lane's end
 	Interval = 0.2, -- seconds between passes that pick which cars form each wall
 
 	-- A lone player's box.

@@ -1998,7 +1998,19 @@ local function simStep(dt: number, now: number)
 		-- releases it properly. The car in front keeps its personality (stalls, brake checks, a
 		-- Rubbernecker's stare): it's still traffic, just traffic you can't get round.
 		local escort = car.escort
-		if escort and (now >= escort.box.aliveUntil or now < car.partedUntil) then
+		if
+			escort
+			and (
+				now >= escort.box.aliveUntil
+				or now < car.partedUntil
+				-- In a city (or on any road that ends) a wall car lets go before the lane's end: it
+				-- obeys the lights and picks its way on like any car, and a car that has turned onto
+				-- another road is no longer beside its box (Config.Wall.CityEndRelease).
+				or car.lane.road ~= escort.box.road
+				or car.link ~= nil
+				or CityFlow.nearEnd(car.lane, car.s, WC.CityEndRelease)
+			)
+		then
 			escort = nil
 		end
 		if not escort or escort.front then
@@ -2515,6 +2527,8 @@ local function wallCandidate(car, now: number, used, key: number): boolean
 		or now < car.crashedUntil
 		or now < car.sirenSlowUntil
 		or (now < car.squeezeUntil and car.escortKey ~= key) -- leaning for an opening, not for this box
+		or car.link ~= nil -- about to turn or merge onto the next road
+		or CityFlow.nearEnd(car.lane, car.s, WC.CityEndRelease) -- near a city lane's end: lights and junctions first
 	then
 		return false
 	end
@@ -2611,8 +2625,11 @@ local function fillSlot(lane, s: number, now: number)
 	if groupCount[group] >= cap and (groupCount[group] > cap or recycleFailedPass == wallPass) then
 		return
 	end
-	if not lane.path.loop and (s < 10 or s > lane.path.length - 40) then
-		return -- too near the end of an open road (a loop has no ends)
+	if not lane.path.loop and (s < 10 or s > lane.path.length - 40 or CityFlow.nearEnd(lane, s, WC.CityFillMargin or 40)) then
+		-- Too near the end of an open road (a loop has no ends). On a short city block a slot between
+		-- CityFillMargin and CityEndRelease still gets a car: it can't be a wall car (it lets go for the
+		-- light), but it queues there as plain traffic, so the lane in front of the player is never empty.
+		return
 	end
 	for _, track in tracks do
 		if track.road == lane.road and math.abs(LaneMath.delta(lane.path, s, predS(track, now))) < MIN_SPAWN_GAP then
@@ -4559,7 +4576,7 @@ local function seamChecks(now: number)
 			warn(string.format("[RoadRage] seam check: car %d (s = %.1f) is its own leader or follower", car.id, car.s))
 		end
 		local escort = car.escort
-		if escort and now < escort.box.aliveUntil then
+		if escort and now < escort.box.aliveUntil and car.lane.road == escort.box.road then
 			local box = escort.box
 			local err = LaneMath.delta(car.lane.path, car.s, box.refS + box.refV * (now - box.at) + escort.offset)
 			if math.abs(err) > 2 * WC.CaptureRange then
