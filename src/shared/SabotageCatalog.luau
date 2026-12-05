@@ -12,6 +12,7 @@
 	  productId     Developer Product id from Creator Hub. 0 = not created yet (Robux button hidden)
 	  robuxPrice    shown until the live price loads; the purchase prompt always shows the real price
 	  cashPrice     the free, earnable path. Keep everything earnable (nil = Robux only)
+	  (bundles)     a Robux product for several at once lives in Config.Sabotage.Bundles[id]
 	  cooldown      seconds before the same buyer can use it again
 	  blockable     Insurance blocks it and bounces it back (default: true for Player targets)
 	  revengeAllowed  can be used as a free revenge on whoever just sabotaged you
@@ -315,8 +316,9 @@ define({
 	kind = "Defense",
 	target = "Self",
 	effect = "insurance",
-	robuxPrice = 25,
-	cashPrice = 250,
+	-- Harder to get since 2026-12-05: 1,000 Bolts each, or the Robux bundle (Config.Sabotage.Bundles,
+	-- several at once). No single-item Robux product: keep productId 0.
+	cashPrice = 1000,
 	cooldown = 2,
 	announce = false,
 	description = "Blocks the next sabotage AND bounces it back at the attacker. Stacks.",

@@ -640,8 +640,8 @@ local function newChallengesPage(panel, top)
 		group("weekly", "WEEKLY", "weekEnds", C.Good, 1000),
 	}
 
-	-- The daily reward calendar (Config.Collection.Streak): seven days of rewards, cash every day and
-	-- a free crate on some. The first join of each UTC day claims that day's reward (the server pays
+	-- The daily reward calendar (Config.Collection.Streak): seven days of rewards, cash every day, a
+	-- free crate on some and a free shop item on others (day 1: Insurance). The first join of each UTC day claims that day's reward (the server pays
 	-- it); this strip only shows where you are in the week.
 	local calendarHeader = label(frame, 0, 0, ROW_W, 24, 13, C.Rage)
 	calendarHeader.LayoutOrder = -2
@@ -662,7 +662,9 @@ local function newChallengesPage(panel, top)
 		local reward = centered(fit(label(tile, 2, 18, TILE_W - 4, 18, 12, if tier then tier.color else C.Cash), 12))
 		reward.Text = if tier then "📦 " .. string.upper((string.gsub(tier.label, " Crate", ""))) elseif cash then money(cash) else ""
 		local extra = centered(fit(label(tile, 2, 36, TILE_W - 4, 14, 10, C.Cash, UI.BodyFont), 10))
-		extra.Text = if tier and cash then "+ " .. money(cash) else ""
+		-- A free shop item that day (Config.Collection.Streak.Items): day 1's Insurance.
+		local item = CC.Streak.Items and CC.Streak.Items[d]
+		extra.Text = if item then "+ " .. (item.label or item.id) elseif tier and cash then "+ " .. money(cash) else ""
 		tiles[d] = { tile = tile, stroke = stroke, day = dayLabel }
 	end
 	local function paintCalendar(state)

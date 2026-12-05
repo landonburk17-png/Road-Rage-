@@ -836,10 +836,22 @@ Config.Sabotage = {
 	RevengeWindow = 60, -- a free revenge on your attacker expires after this
 	IntentTimeout = 120, -- how long a Robux purchase remembers who you picked
 	StartingCash = 300,
-	StartingShields = 1,
+	-- 🛡️ Insurance is a paid item since 2026-12-05 (Landon: "make insurance harder to get"). The only
+	-- free one is on day 1 of the daily reward calendar (Config.Collection.Streak.Items), so everyone
+	-- learns how it works. After that it costs 1,000 🔩 Bolts (its SabotageCatalog cashPrice) or comes
+	-- in the Robux bundle below. No other free source: keep these two at 0.
+	StartingShields = 0,
 	StartingTokens = { MudSplat = 1, Nitro = 1 } :: { [string]: number },
-	DailyShields = 1,
+	DailyShields = 0,
 	DailyTokens = { GrandmaConvoy = 1 } :: { [string]: number },
+	-- Robux bundles: one Developer Product that gives several of an item at once, keyed by catalog id.
+	-- productId 0 = not created yet, and the shop hides the button. Create it in Creator Hub
+	-- (Monetization > Developer Products), set its price there and paste the id here. RobuxPrice is
+	-- only shown until the real price loads. Insurance from a bundle goes straight onto your shield
+	-- count; any other item arrives as 🎟️ tokens. Insurance has no single-item Robux product on purpose.
+	Bundles = {
+		Insurance = { productId = 0, Count = 5, RobuxPrice = 79 },
+	} :: { [string]: { productId: number, Count: number, RobuxPrice: number } },
 }
 
 Config.Monetization = {
@@ -932,6 +944,10 @@ Config.Collection = {
 		-- The daily reward calendar (shown on the CHALLENGES tab): cash every day, plus a free crate on
 		-- these days of the 7-day cycle.
 		Crates = { [3] = "Commuter", [5] = "Commuter", [7] = "RushHour" } :: { [number]: string },
+		-- Shop items on these days of the cycle, given with that day's cash (GarageService hands
+		-- them to SabotageService, which grants them). Day 1's Insurance is the only free one in
+		-- the game (Config.Sabotage), so new players learn it; it comes back each time the week starts over.
+		Items = { [1] = { id = "Insurance", count = 1, label = "🛡️ Insurance" } } :: { [number]: { id: string, count: number, label: string } },
 	},
 	-- The five original Road_Rage_V2 cars, priced on the dealership's rarity curve (💵 cash). Their host prices
 	-- ($650 to $2,500) undercut the whole book: Menace has the top speed of our Legendaries (105) for
