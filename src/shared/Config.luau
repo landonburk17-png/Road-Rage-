@@ -76,8 +76,24 @@ Config.City = {
 	AllRedSeconds = 1.5,
 
 	-- NPC traffic on streets and ramps (the highway keeps Config.Jam's numbers).
-	MaxCars = 60, -- downtown's own budget, on top of the jam's MaxCars, so the jam is never thinned out for it
-	TrafficRadius = 400, -- city roads have traffic while a driver is this close (studs)
+	MaxCars = 90, -- downtown's own budget, on top of the jam's MaxCars, so the jam is never thinned out for it
+	-- City ramps and streets have traffic on the stretch within this many studs of a driver (CityFlow),
+	-- and the loop keeps its traffic round a ramp's junction with it while a driver is this close.
+	TrafficRadius = 400,
+	-- City streets only fill this close to a driver, so the blocks round you get the whole budget and
+	-- are a jam (the buildings hide the edge).
+	StreetRadius = 260,
+	DespawnMargin = 120, -- studs past that stretch before a city car is taken away (out of sight)
+	-- NPCs on the loop round a ramp's junction near a driver, on top of the jam's Jam.MaxCars, so cars
+	-- streaming into an exit or off an on-ramp never thin out the jam round the players in it.
+	JunctionCars = 40,
+	JunctionReach = 260, -- studs of loop kept full before an exit and after an on-ramp's merge
+	-- The cities crawl with the loop's stop-and-go wave (Config.Jam CrawlMin..CrawlMax), so the way
+	-- in and the streets are a jam too (Landon 2026-12-05). false: city traffic drives at the limit.
+	JamTraffic = true,
+	-- Odds that an NPC in the jam lane beside an open exit takes it (rolled once per exit), so traffic
+	-- visibly turns off the loop into the cities. 0 = no NPC ever leaves the loop.
+	ExitChance = 0.45,
 	-- Studs past a shut exit gate before NPCs may spawn on that exit. A car starts centred there, so
 	-- this must be more than half the longest NPC car (the 36-stud bus: 18) plus the gate Block's
 	-- half thickness; TrafficService raises it by itself if a longer car (or template) exists.
@@ -87,7 +103,7 @@ Config.City = {
 	-- SpacingAverage is 26 (a car length and a few studs); a little looser here so the crossings
 	-- still clear on a green.
 	StreetSpacing = 30, -- on a street
-	RampSpacing = 30,
+	RampSpacing = 28, -- the ways in and out: bumper to bumper
 	TurnSpeed = 14, -- NPCs slow to this round a corner
 	TurnOdds = { Right = 5, Straight = 3, Left = 2 }, -- where NPCs go at each crossing (relative odds; no left turn across oncoming traffic)
 	MergeWaitSeconds = 4, -- an NPC waiting to merge takes any gap without margin after this long
@@ -134,9 +150,9 @@ Config.City = {
 	-- text and its skyline. Downtown's MaxCars / BuildingHeight are set to City.MaxCars /
 	-- City.BuildingHeight just below this table, so code and maps that read those keep working.
 	Districts = {
-		Downtown = { Sign = "DOWNTOWN", MaxCars = 60, BuildingHeight = { 30, 150 } },
+		Downtown = { Sign = "DOWNTOWN", MaxCars = 90, BuildingHeight = { 30, 150 } },
 		-- The second city north of the westbound straight (Maps.City only): lower, a little quieter.
-		Uptown = { Sign = "UPTOWN", MaxCars = 60, BuildingHeight = { 24, 90 } },
+		Uptown = { Sign = "UPTOWN", MaxCars = 90, BuildingHeight = { 24, 90 } },
 	} :: { [string]: { Sign: string, MaxCars: number, BuildingHeight: { number } } },
 }
 
@@ -414,6 +430,9 @@ Config.Traffic = {
 	BehindWindow = 120, -- ...and this far behind
 	AmbientWindow = 600, -- with nobody on the road, keep traffic on this stretch after the on-ramp (from the lap line on a loop)
 	MinSpawnGapToPlayer = 140, -- never pop a car into existence closer than this to a player
+	-- Studs past the edge of a driver's traffic window on the loop before a car is taken away. Far
+	-- enough that the line where cars vanish isn't in plain view up the road.
+	DespawnMargin = 150,
 	SpacingAverage = 60, -- average studs between NPC cars in a lane (LOWER = heavier traffic)
 	SpawnPerTick = 4,
 	ManageInterval = 0.4, -- spawn/despawn pass

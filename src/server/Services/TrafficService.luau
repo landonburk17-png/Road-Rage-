@@ -71,6 +71,7 @@ local DriverPersonalities = require(Shared:WaitForChild("DriverPersonalities"))
 local LaneMath = require(Shared:WaitForChild("LaneMath"))
 local RoadNetwork = require(script.Parent:WaitForChild("RoadNetwork"))
 local NpcCarBody = require(script.Parent:WaitForChild("NpcCarBody"))
+local CityFlow = require(script.Parent:WaitForChild("CityFlow"))
 local WorldBuilder = require(script.Parent:WaitForChild("WorldBuilder"))
 local VehicleService = require(script.Parent:WaitForChild("VehicleService"))
 local CarRig = require(script.Parent:WaitForChild("CarRig"))
@@ -288,6 +289,10 @@ local function loadRoads()
 			end
 		end
 	end
+	-- Exits NPCs take off the loop, and the junctions where the loop keeps traffic for city drivers.
+	CityFlow.build(roads, function(road)
+		return jamRoads[road] == true
+	end)
 	-- (Garage cars may take downtown a few over its cap, so the forced-spawn ceiling rises with them.)
 	local garageExtra = if hasCity and GARAGES.Enabled then GARAGES.ExtraCars else 0
 	hardCap = math.max(TC.MaxCarsHard, MAX_CARS + cityCaps + garageExtra + 10)
@@ -699,6 +704,16 @@ local function buildOccupancy(now: number)
 			table.insert(occupancy[car.lane], { s = car.s, v = car.v, length = car.length, car = car })
 			if car.toLane then
 				table.insert(occupancy[car.toLane], { s = ghostS(car), v = car.v, length = car.length, car = car, ghost = true })
+			end
+			-- Just turned off the loop onto an exit (simStep): its body is still easing out of the jam
+			-- lane, so the car behind there keeps it as its leader until it's half a lane over.
+			local trail = car.exitTrail
+			if trail then
+				if math.abs(car.lateral) < Config.Map.LaneWidth * 0.5 or car.s - trail.toS > 150 then
+					car.exitTrail = nil
+				else
+					table.insert(occupancy[trail.lane], { s = LaneMath.wrap(trail.lane.path, car.s + trail.offset), v = car.v, length = car.length, car = car, ghost = true })
+				end
 			end
 		end
 	end
@@ -1874,6 +1889,10 @@ local function retireFarCar(now: number, group: string): boolean
 			for _, track in tracks do
 				if track.road == car.lane.road then
 					nearest = math.min(nearest, math.abs(LaneMath.delta(car.lane.path, car.s, predS(track, now))))
+				elseif track.position then
+					-- A driver on a ramp or in a city can see the loop too: never retire a car right
+					-- in front of them because they're not on its road.
+					nearest = math.min(nearest, (car.root.Position - track.position).Magnitude)
 				end
 			end
 			if nearest > victimDistance then
@@ -1915,6 +1934,31 @@ local function mergeMustWait(car, link, now: number): boolean
 	if now - car.capWaitSince >= CITY.MergeWaitSeconds * 3 then
 		car.capWaitSince = nil
 		return false
+	end
+	return true
+end
+
+local function spotClear(lane, s: number, radius: number, now: number): boolean
+	for _, car in cars do
+		if not car.dead and not car.flung then
+			local carS = if car.lane == lane then car.s elseif car.toLane == lane then ghostS(car) else nil
+			if carS and math.abs(LaneMath.delta(lane.path, s, carS)) < radius then
+				return false
+			end
+		end
+	end
+	for _, track in tracks do
+		if track.lane == lane and math.abs(LaneMath.delta(lane.path, s, predS(track, now))) < radius then
+			return false
+		end
+	end
+	for _, blocker in blockers do
+		if blocker.road == lane.road and (blocker.laneIndex == nil or blocker.laneIndex == lane.index) then
+			local sb = LaneMath.near(lane.path, blocker.s, s) -- the spot in the closure's frame
+			if sb > blocker.s - 40 and sb < blocker.sEnd + 20 then
+				return false
+			end
+		end
 	end
 	return true
 end
@@ -1995,6 +2039,10 @@ local function simStep(dt: number, now: number)
 		local jamRoad = jamRoads[car.lane.road] == true
 		if jamRoad and not car.pinned then
 			desired = math.min(desired, jamCap(car, now))
+		elseif JAM and CITY.JamTraffic and not car.pinned and car.lane.road.kind ~= "highway" then
+			-- The cities crawl with the same stop-and-go wave as the loop (Config.City.JamTraffic), so
+			-- the way in and the streets are a jam too. No fender-bender stop: downtown keeps moving.
+			desired = math.min(desired, waveCap(car, now))
 		end
 		-- After the jam cap, so it still bites in the jam: holds the lane behind it to your speed.
 		if now < car.rubberUntil then
@@ -2077,6 +2125,31 @@ local function simStep(dt: number, now: number)
 			car.model:SetAttribute("Braking", braking)
 		end
 
+		-- Taking an exit off the loop (CityFlow): at the spot where the exit lane runs beside its jam
+		-- lane, it eases over onto it like a merge. A car that became a wall car, or changed lane,
+		-- or found the spot taken, gives up and stays in the jam.
+		local exit = car.exitPlan
+		if exit and not car.link and not car.toLane then
+			local ahead = LaneMath.delta(car.lane.path, car.s, exit.fromS)
+			if car.lane ~= exit.jamLane or escort or car.pinned or parted or ahead < -30 then
+				car.exitPlan = nil
+				if car.linkBlink then
+					car.linkBlink = false
+					setBlinker(car, 0)
+				end
+			elseif ahead <= 0 then
+				local landS = exit.toS - ahead
+				if landS < exit.rampLane.path.length - 40 and spotClear(exit.rampLane, landS, car.length + 2, now) then
+					local jamS = car.s
+					car.exitPlan = nil
+					car.link = { lane = exit.rampLane, fromS = car.s + ahead, toS = exit.toS, side = exit.side, turn = 0 }
+					handOff(car)
+					car.exitTrail = { lane = exit.jamLane, offset = jamS - car.s, toS = car.s }
+					jamRoad = false
+				end
+			end
+		end
+
 		if car.link and not car.toLane then
 			local link = car.link
 			if car.s >= link.fromS then
@@ -2094,8 +2167,16 @@ local function simStep(dt: number, now: number)
 				end
 			end
 		elseif not car.lane.path.loop and car.s >= car.lane.path.length - 3 then
-			despawn(car) -- the road ends here (a loop has no end: the car wrapped at the seam above)
-			continue
+			if #car.lane.links > 0 or deadEndLane(car.lane) then
+				-- Not the end of the road: a lane that leads on (it picks its way on next step), or a
+				-- multi-lane ramp's dead-end lane (it waits there to move over). A car that got here
+				-- mid lane change, or by braking too late, waits at the end instead of vanishing.
+				car.s = car.lane.path.length - 3
+				car.v = 0
+			else
+				despawn(car) -- the road ends here (a loop has no end: the car wrapped at the seam above)
+				continue
+			end
 		end
 		if car.turn and LaneMath.delta(car.lane.path, car.s, car.turn.endS) <= 0 then
 			car.turn = nil
@@ -2103,7 +2184,20 @@ local function simStep(dt: number, now: number)
 
 		if now >= car.nextDecision then
 			car.nextDecision = now + rng:NextNumber(TC.DecisionIntervalMin, TC.DecisionIntervalMax)
-			considerLaneChange(car, occupancy, now, lap)
+			if jamRoad and not car.exitPlan and not escort and not car.pinned and not car.toLane and CityFlow.hasExits(car.lane) then
+				car.exitPlan, car.exitRolled = CityFlow.pickExit(car.lane, car.s, car.exitRolled, rng:NextNumber())
+				local district = car.exitPlan and groupOf(car.exitPlan.rampLane.road)
+				if district and (groupCount[district] or 0) >= (GROUP_CAP[district] or 0) then
+					car.exitPlan = nil -- that city is full: it stays in the jam this time
+				end
+				if car.exitPlan and not p.ghostBlinker then
+					setBlinker(car, car.exitPlan.side)
+					car.linkBlink = true
+				end
+			end
+			if not car.exitPlan then
+				considerLaneChange(car, occupancy, now, lap)
+			end
 		end
 
 		-- Pull over to the right when a siren is behind and there's no lane to escape into.
@@ -2272,13 +2366,21 @@ end
 
 -- Which stretches of a road need traffic right now ({ from, to } each; on a loop `from` is canonical
 -- and `to` = from + width may pass L: read them through inWindow / LaneMath.inSpan). A highway keeps the jam around each driver on it
--- (and beside drivers on a ramp or downtown street nearby, so it doesn't vanish next to them).
--- City roads have traffic along their whole length while their district is active (activeDistricts).
-local function windowsFor(road, now: number, cityActive)
+-- (and beside drivers on a ramp or downtown street nearby, so it doesn't vanish next to them), and
+-- round its junctions with the city ramps near a driver (CityFlow.junctionWindows), so cars merging
+-- off an on-ramp or heading for an exit never vanish there. A ramp or street has traffic on the
+-- stretch within City.TrafficRadius of a driver (CityFlow.cityWindows): the district's whole budget
+-- goes where someone can see it, instead of being spread over every street of the city.
+local function windowsFor(road, now: number)
 	local windows, playerS = {}, {}
 	local highway = road.kind == "highway"
-	if not highway and cityActive[groupOf(road)] then
-		table.insert(windows, { 0, road.length })
+	-- (The junctions' stretches of a highway are kept apart, `extra`: they have their own few cars,
+	-- City.JunctionCars, so they never thin out the jam round the drivers in it.)
+	local extra = if highway then CityFlow.junctionWindows(road, tracks, CITY.JunctionReach or 260, 60) else {}
+	if not highway then
+		windows = CityFlow.cityWindows(road, tracks, function(track)
+			return predS(track, now)
+		end)
 	end
 	for _, track in tracks do
 		if track.road == road then
@@ -2351,7 +2453,7 @@ local function windowsFor(road, now: number, cityActive)
 			end
 		end
 	end
-	return { windows = merged, playerS = playerS }
+	return { windows = merged, extra = extra, playerS = playerS }
 end
 
 local function countIn(lane, from: number, to: number): number
@@ -2362,31 +2464,6 @@ local function countIn(lane, from: number, to: number): number
 		end
 	end
 	return count
-end
-
-local function spotClear(lane, s: number, radius: number, now: number): boolean
-	for _, car in cars do
-		if not car.dead and not car.flung then
-			local carS = if car.lane == lane then car.s elseif car.toLane == lane then ghostS(car) else nil
-			if carS and math.abs(LaneMath.delta(lane.path, s, carS)) < radius then
-				return false
-			end
-		end
-	end
-	for _, track in tracks do
-		if track.lane == lane and math.abs(LaneMath.delta(lane.path, s, predS(track, now))) < radius then
-			return false
-		end
-	end
-	for _, blocker in blockers do
-		if blocker.road == lane.road and (blocker.laneIndex == nil or blocker.laneIndex == lane.index) then
-			local sb = LaneMath.near(lane.path, blocker.s, s) -- the spot in the closure's frame
-			if sb > blocker.s - 40 and sb < blocker.sEnd + 20 then
-				return false
-			end
-		end
-	end
-	return true
 end
 
 local function pickSpawn(request, now: number): number?
@@ -3128,19 +3205,23 @@ local function manage(now: number)
 	local multiplier = if now < densityUntil then densityMultiplier else 1
 
 	local bubbles = {}
-	local cityActive = activeDistricts()
 	for _, road in roads do
-		bubbles[road] = windowsFor(road, now, cityActive)
+		bubbles[road] = windowsFor(road, now)
 	end
 
-	-- 1) Despawn cars that left every bubble.
+	-- 1) Despawn cars that left every bubble. Well past its edge (Traffic.DespawnMargin on the loop,
+	-- City.DespawnMargin in a city), so the line where cars go is far enough off not to be seen.
 	for _, car in cars do
 		if not car.dead and not car.flung and not car.pinned and now >= car.holdUntil then
 			local inside = false
-			for _, w in bubbles[car.lane.road].windows do
-				if inWindow(car.lane.road, w, car.s, 60) then
-					inside = true
-					break
+			local margin = if car.lane.road.kind == "highway" then TC.DespawnMargin or 60 else CITY.DespawnMargin or 60
+			local bubble = bubbles[car.lane.road]
+			for _, list in { bubble.windows, bubble.extra } do
+				for _, w in list do
+					if inWindow(car.lane.road, w, car.s, margin) then
+						inside = true
+						break
+					end
 				end
 			end
 			if not inside then
@@ -3151,7 +3232,16 @@ local function manage(now: number)
 
 	-- 2) How many cars does each stretch of lane want? Highways (the jam) and each district scale to
 	-- their own budget, and the jam is topped up first, so a city never thins the jam out.
-	local highways = { budget = GROUP_CAP.highway, wanted = 0, requests = {} }
+	local highways = { budget = MAX_CARS, wanted = 0, requests = {} }
+	-- The loop round a city junction near a driver (bubble.extra): its own few cars on top of the
+	-- jam's, topped up only after the jam round the drivers in it.
+	local junctionCars = CITY.JunctionCars or 0
+	local junctionGroup = { budget = junctionCars, wanted = 0, requests = {} }
+	-- The jam's cap is raised by JunctionCars while a junction has a window, and stays raised until
+	-- the cars over it have gone (out of every window), so the wall never finds the jam "over budget".
+	if groupCount.highway <= MAX_CARS then
+		GROUP_CAP.highway = MAX_CARS
+	end
 	local cities = {} -- [group] = { budget, wanted, requests, name }
 	local cityOrder = {}
 	for _, road in roads do
@@ -3176,8 +3266,19 @@ local function manage(now: number)
 		end
 		local spacing = if road.kind == "street" then CITY.StreetSpacing elseif road.kind == "ramp" then CITY.RampSpacing else SPACING
 		local bubble = bubbles[road]
+		local sources = {} -- { window, the group it asks for cars from }
+		for _, w in bubble.windows do
+			table.insert(sources, { w, group })
+		end
+		if junctionCars > 0 then
+			for _, w in bubble.extra do
+				table.insert(sources, { w, junctionGroup })
+				GROUP_CAP.highway = MAX_CARS + junctionCars
+			end
+		end
 		for _, lane in road.lanes do
-			for _, w in bubble.windows do
+			for _, source in sources do
+				local w, target = source[1], source[2]
 				-- (A loop lane has no ends and no links: its window is used as it is, and `to` may pass L.
 				-- Only highways can be loops, and they have no gates.)
 				local loop = lane.path.loop
@@ -3188,17 +3289,16 @@ local function manage(now: number)
 				end
 				if to > from then
 					local wanted = (to - from) / spacing * multiplier
-					group.wanted += wanted
-					-- A city lane is one short request: count every car on it, the ones queued
-					-- at the lights past `to` too, or the queue keeps growing. (Past the gate on an
-					-- exit: nothing is ever before it.)
-					local whole = group ~= highways
-					table.insert(group.requests, {
+					target.wanted += wanted
+					-- A city window that runs to the lane's end counts the cars queued at the lights
+					-- past `to` too, or the queue keeps growing.
+					local toEnd = target ~= highways and w[2] >= lane.linkFrom - 30
+					table.insert(target.requests, {
 						lane = lane,
 						from = from,
 						to = to,
-						countFrom = if whole then (if road.gateS then from else 0) else from,
-						countTo = if whole then lane.path.length else to,
+						countFrom = from,
+						countTo = if toEnd then lane.path.length else to,
 						wanted = wanted,
 						playerS = bubble.playerS,
 						ring = w.whole, -- the windows cover a whole loop (windowsFor): pickSpawn has no far edge
@@ -3212,7 +3312,7 @@ local function manage(now: number)
 	-- order, the same on every server).
 	local spawned = 0
 	table.sort(cityOrder)
-	local order = { highways }
+	local order = { highways, junctionGroup }
 	for _, name in cityOrder do
 		table.insert(order, cities[name])
 	end
