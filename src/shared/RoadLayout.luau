@@ -321,8 +321,8 @@ local function cityMap(deadEnd: boolean): Map
 	-- end in the middle of the intersection they join, so traffic flows straight on.
 	-- Exit 1 (west side, s ~1,000) and Exit 2 (east side, s ~2,400) lead in; the on-ramps (north
 	-- side, s ~2,100, and south side, s ~3,350) lead out. So downtown is a shortcut forward AND a
-	-- way back: from Exit 2 you can rejoin the jam about 300 studs behind. The exits are gated
-	-- (Config.City.ExitsGated): CityService.getShortcuts() has the exact distances.
+	-- way back: from Exit 2 you can rejoin the jam about 300 studs behind. The exits are open since
+	-- 2026-12-05 (Config.City.ExitsGated = false): CityService.getShortcuts() has the exact distances.
 	table.insert(roads, {
 		name = "Exit 1",
 		kind = "ramp",

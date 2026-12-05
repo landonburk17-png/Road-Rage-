@@ -3159,7 +3159,8 @@ local function manage(now: number)
 		-- beside the jam on its asphalt, and the exit lane must stay free for a player sent through).
 		-- Past it the exit is an ordinary city road, so cars are seen driving into the city: they
 		-- spawn gateMargin() beyond the Block (never touching it) and only ever drive away from it.
-		local floorS = if road.gateS then road.gateS + gateMargin() else 5
+		-- An open exit (no gate) still gets cars only past where it leaves the jam's shoulder.
+		local floorS = if road.gateS then road.gateS + gateMargin() elseif road.spawnFromS then road.spawnFromS else 5
 		local group = highways
 		if road.kind ~= "highway" then
 			local name = groupOf(road)

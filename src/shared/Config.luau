@@ -52,12 +52,13 @@ Config.Demo = {
 
 Config.City = {
 	-- Downtown (the City map; CityService + TrafficService). The long road is still the jam; downtown
-	-- is a small grid inside its loop, close enough that the highway always looks onto it. The exits
-	-- into downtown are closed by boom gates, so downtown isn't a way out of the jam: a gate opens only
-	-- when CityService.openExit() is called (a match route through downtown), and anyone who gets
-	-- downtown some other way is put back in the jam. Turn ExitsGated off to drive downtown freely
-	-- while testing.
-	ExitsGated = true,
+	-- is a small grid inside its loop, close enough that the highway always looks onto it.
+	-- The cities are part of the normal traffic loop (Landon 2026-12-05, "Open the city exits"): every
+	-- exit is open, so anyone can turn off into downtown or Uptown and come back onto the loop by an
+	-- on-ramp, and the city streets carry jam-level traffic (StreetSpacing, the district budgets).
+	-- true puts the old boom gates back: an exit opens only when CityService.openExit() is called,
+	-- and the patrol puts anyone who gets into a city some other way back in the jam.
+	ExitsGated = false,
 	GateOpenSeconds = 45, -- an opened gate stays up at least this long, then closes once nobody is under it
 	GateMaxHoldSeconds = 15, -- ...or this much later regardless, so parking under the arm can't hold it open
 	ReturnMemorySeconds = 120, -- a player found downtown without a pass goes back to their last jam spot from this long ago at most (else the nearest)
@@ -75,15 +76,18 @@ Config.City = {
 	AllRedSeconds = 1.5,
 
 	-- NPC traffic on streets and ramps (the highway keeps Config.Jam's numbers).
-	MaxCars = 30, -- downtown's own budget, on top of the jam's MaxCars, so the jam is never thinned out for it
-	TrafficRadius = 320, -- downtown roads have traffic while a driver is this close (studs)
+	MaxCars = 60, -- downtown's own budget, on top of the jam's MaxCars, so the jam is never thinned out for it
+	TrafficRadius = 400, -- city roads have traffic while a driver is this close (studs)
 	-- Studs past a shut exit gate before NPCs may spawn on that exit. A car starts centred there, so
 	-- this must be more than half the longest NPC car (the 36-stud bus: 18) plus the gate Block's
 	-- half thickness; TrafficService raises it by itself if a longer car (or template) exists.
 	GateSpawnMargin = 25,
 	HighwayViewRadius = 180, -- a driver downtown or on a ramp this close to the highway keeps the jam beside them
-	StreetSpacing = 55, -- average studs between NPC cars on a street
-	RampSpacing = 45,
+	-- Average studs between NPC cars. Jam-level since the cities joined the loop: Config.Jam's
+	-- SpacingAverage is 26 (a car length and a few studs); a little looser here so the crossings
+	-- still clear on a green.
+	StreetSpacing = 30, -- on a street
+	RampSpacing = 30,
 	TurnSpeed = 14, -- NPCs slow to this round a corner
 	TurnOdds = { Right = 5, Straight = 3, Left = 2 }, -- where NPCs go at each crossing (relative odds; no left turn across oncoming traffic)
 	MergeWaitSeconds = 4, -- an NPC waiting to merge takes any gap without margin after this long
@@ -130,9 +134,9 @@ Config.City = {
 	-- text and its skyline. Downtown's MaxCars / BuildingHeight are set to City.MaxCars /
 	-- City.BuildingHeight just below this table, so code and maps that read those keep working.
 	Districts = {
-		Downtown = { Sign = "DOWNTOWN", MaxCars = 30, BuildingHeight = { 30, 150 } },
+		Downtown = { Sign = "DOWNTOWN", MaxCars = 60, BuildingHeight = { 30, 150 } },
 		-- The second city north of the westbound straight (Maps.City only): lower, a little quieter.
-		Uptown = { Sign = "UPTOWN", MaxCars = 36, BuildingHeight = { 24, 90 } },
+		Uptown = { Sign = "UPTOWN", MaxCars = 60, BuildingHeight = { 24, 90 } },
 	} :: { [string]: { Sign: string, MaxCars: number, BuildingHeight: { number } } },
 }
 

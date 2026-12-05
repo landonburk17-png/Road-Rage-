@@ -1682,6 +1682,10 @@ function DemoMapBuilder.buildIfMissing(): boolean
 					local gateS = gateAt[built]
 					road:SetAttribute("Gate", gateS)
 					buildGate(gatesFolder, built, gateS, -(touchSideOf[built] or -1))
+				elseif isExit and gateAt[built] then
+					-- An open exit: no gate, but NPCs still only appear past where it leaves the jam's
+					-- shoulder (TrafficService), so none queue on the asphalt the jam's wall cars use.
+					road:SetAttribute("SpawnFrom", gateAt[built])
 				end
 				if isExit then
 					-- Where the exit leaves the main road: an EXIT sign 140 studs before it.

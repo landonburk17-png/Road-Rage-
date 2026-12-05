@@ -8,8 +8,9 @@
 	comfortably (TrafficService.setSignal); players can run it if they dare. The lamps on the signal
 	heads in Workspace.RoadRage.CitySignals light to match.
 
-	Exit gates. Downtown sits inside the jam's loop, so a free exit would be a way out of the jam.
-	With Config.City.ExitsGated, a boom gate closes each exit (road attribute Gate): an invisible
+	Exit gates. Off by default since 2026-12-05: the cities are part of the normal traffic loop, so
+	every exit is open and there is no patrol (Config.City.ExitsGated = false). The rest of this
+	section is how it works with ExitsGated on. With Config.City.ExitsGated, a boom gate closes each exit (road attribute Gate): an invisible
 	Block across the ramp stops cars (the arm is only the picture) and NPCs wait behind it. A gate
 	opens only when something asks for it: the plan is a match route, where the traffic sends one of
 	two matched players through downtown to meet the other. It lifts for everyone there, stays up at
