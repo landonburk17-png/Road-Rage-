@@ -32,7 +32,7 @@ local Shop = {}
 
 local controllers = nil
 local panel, title, targetRow, targetLabel = nil, nil, nil, nil
-local rows = {} -- [itemId] = { item, row, cooldown, revenge, token, cash?, robux? }
+local rows = {} -- [itemId] = { item, row, cooldown, revenge, token, cash?, robux?, bundle? }
 local headers = {} -- [kind] = TextLabel
 local targetButtons = {}
 local target: any = "Leader" -- "Leader" | "Ahead" | "Behind" | a UserId
@@ -220,6 +220,18 @@ local function makeRow(item, parent: Instance, order: number)
 		r.robux:FindFirstChildOfClass("UIStroke").Color = C.Robux
 		r.robux.Activated:Connect(function()
 			buy(item, "robux")
+		end)
+	end
+	-- A Robux bundle (Config.Sabotage.Bundles): several at once, e.g. Insurance x5. Hidden at id 0.
+	local bundle = Config.Sabotage.Bundles and Config.Sabotage.Bundles[item.id]
+	if bundle and bundle.productId > 0 then
+		r.bundle = payButton("", 0.34, UI.darken(C.Robux, 0.55), 5)
+		r.bundle.TextColor3 = UI.lighten(C.Robux, 0.55)
+		r.bundle:FindFirstChildOfClass("UIStroke").Color = C.Robux
+		r.bundleCount, r.bundleProduct = bundle.Count, bundle.productId
+		r.bundle.Text = string.format("%dx R$ %d", bundle.Count, bundle.RobuxPrice)
+		r.bundle.Activated:Connect(function()
+			buy(item, "bundle")
 		end)
 	end
 	rows[item.id] = r
@@ -449,6 +461,9 @@ refresh = function()
 		if r.robux then
 			r.robux.Visible = not revengeMode
 		end
+		if r.bundle then
+			r.bundle.Visible = not revengeMode
+		end
 	end
 end
 
@@ -466,6 +481,14 @@ local function loadPrices()
 				end)
 				if ok and type(info) == "table" and info.PriceInRobux then
 					r.robux.Text = "R$ " .. info.PriceInRobux
+				end
+			end
+			if r.bundle then
+				local ok, info = pcall(function()
+					return MarketplaceService:GetProductInfo(r.bundleProduct, Enum.InfoType.Product)
+				end)
+				if ok and type(info) == "table" and info.PriceInRobux then
+					r.bundle.Text = string.format("%dx R$ %d", r.bundleCount, info.PriceInRobux)
 				end
 			end
 		end

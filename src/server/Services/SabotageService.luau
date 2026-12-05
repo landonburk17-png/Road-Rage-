@@ -57,6 +57,7 @@ end)
 local Effect = Remotes.event("Effect")
 local Announce = Remotes.event("Announce")
 
+local bundleFor -- defined with the shop below; declared here so every function can see it
 local function toast(player: Player, text: string)
 	Effect:FireClient(player, "Toast", { text = text })
 end
@@ -551,6 +552,45 @@ local function execute(buyer: Player, item, target: Player?): (boolean, string)
 	return true, item.name .. "!"
 end
 
+-- The Robux bundle for an item (Config.Sabotage.Bundles), or nil while its product isn't created.
+local bundleByProduct = {} -- [productId] = item id
+for id, bundle in SC.Bundles or {} do
+	if Catalog.ById[id] and type(bundle.productId) == "number" and bundle.productId > 0 then
+		bundleByProduct[bundle.productId] = id
+	end
+end
+bundleFor = function(itemId: string)
+	local bundle = SC.Bundles and SC.Bundles[itemId]
+	if bundle and type(bundle.productId) == "number" and bundle.productId > 0 and Catalog.ById[itemId] then
+		return bundle
+	end
+	return nil
+end
+
+-- Gives `count` of an item for free: Insurance goes straight onto the shield count (it stacks, and a
+-- bought bundle should protect at once), anything else becomes 🎟️ tokens to use from the shop.
+local function giveItem(player: Player, item, count: number)
+	if item.effect == "insurance" then
+		DataService.addShields(player, count)
+	else
+		DataService.addToken(player, item.id, count)
+	end
+end
+
+-- Day 1 of the daily reward calendar gives a free Insurance (Config.Collection.Streak.Items).
+-- Registered as soon as this module loads: the host loads the garage (and pays the streak) before
+-- the add-on boots, so GarageService holds items until a handler is there.
+GarageService.setStreakItemHandler(function(player: Player, itemId: string, count: number)
+	local item = Catalog.ById[itemId]
+	if not item then
+		warn("[RoadRage] Config.Collection.Streak.Items names an unknown shop item: " .. tostring(itemId))
+		return
+	end
+	if DataService.waitFor(player, 15) and player.Parent then
+		giveItem(player, item, math.clamp(math.floor(count), 1, 10))
+	end
+end)
+
 local function onBuy(player: Player, itemId: any, rawTarget: any, payWith: any)
 	if typeof(itemId) ~= "string" or typeof(payWith) ~= "string" then
 		return { ok = false, message = "Bad request" }
@@ -626,6 +666,14 @@ local function onBuy(player: Player, itemId: any, rawTarget: any, payWith: any)
 		}
 		MarketplaceService:PromptProductPurchase(player, item.productId)
 		return { ok = true, message = "prompt" }
+	elseif payWith == "bundle" then
+		-- Several at once for Robux (Config.Sabotage.Bundles). Nothing to aim, so no intent.
+		local bundle = bundleFor(item.id)
+		if not bundle then
+			return { ok = false, message = "This Robux bundle isn't set up yet (see docs/MONETIZATION.md)" }
+		end
+		MarketplaceService:PromptProductPurchase(player, bundle.productId)
+		return { ok = true, message = "prompt" }
 	end
 	return { ok = false, message = "Bad payment type" }
 end
@@ -674,10 +722,11 @@ local function grantProduct(player: Player, item): boolean
 	return true
 end
 
--- Robux cash packs (merged economy). The purchase id is saved inside the player's profile
--- together with the new balance, and we only say PurchaseGranted once that save succeeds,
--- so a pack can never be granted twice or lost.
-local function grantCashPack(receiptInfo, amount: number, bolts: number?, starter: boolean?)
+-- Robux purchases that are saved inside the player's profile (cash packs, the Starter Pack, item
+-- bundles). The purchase id is saved together with what it gave, and we only say PurchaseGranted
+-- once that save succeeds, so one of these can never be granted twice or lost. `give` adds it to
+-- the profile, `take` undoes exactly that if the save fails, `thanks` runs after success.
+local function grantSaved(receiptInfo, give: (Player, any) -> (), take: (Player, any) -> (), thanks: (Player) -> ())
 	local key = receiptInfo.PlayerId .. "_" .. receiptInfo.PurchaseId
 	if grantedThisSession[key] then
 		return Enum.ProductPurchaseDecision.PurchaseGranted
@@ -691,6 +740,11 @@ local function grantCashPack(receiptInfo, amount: number, bolts: number?, starte
 		-- see its receipts. Roblox retries later (on their next join at the latest).
 		return Enum.ProductPurchaseDecision.NotProcessedYet
 	end
+	-- waitFor yielded: another delivery of this receipt may have started meanwhile, and its receipt
+	-- id isn't saved yet, so it must not count as granted below.
+	if receiptsInFlight[key] then
+		return Enum.ProductPurchaseDecision.NotProcessedYet
+	end
 	local purchaseId = tostring(receiptInfo.PurchaseId)
 	if DataService.hasReceipt(player, purchaseId) then
 		grantedThisSession[key] = true
@@ -699,19 +753,46 @@ local function grantCashPack(receiptInfo, amount: number, bolts: number?, starte
 	receiptsInFlight[key] = true
 	DataService.setSpendLock(player, true)
 	local profile = DataService.get(player)
-	local wasStarter = profile and profile.starterPack
-	DataService.addCash(player, amount)
-	if bolts and bolts > 0 then
-		DataService.addBolts(player, bolts)
+	local gave = false
+	local ok, saved = pcall(function()
+		give(player, profile)
+		gave = true
+		DataService.addReceipt(player, purchaseId)
+		return DataService.saveNow(player)
+	end)
+	if not ok then
+		warn("[RoadRage] Receipt " .. key .. " failed: " .. tostring(saved))
 	end
-	if starter and profile then
-		profile.starterPack = true
+	if not (ok and saved) then
+		if gave then
+			pcall(take, player, profile)
+		end
+		DataService.removeReceipt(player, purchaseId)
 	end
-	DataService.addReceipt(player, purchaseId)
-	local saved = DataService.saveNow(player)
+	-- Unlocked only after an undo, so nothing given can be spent before it is taken back.
 	DataService.setSpendLock(player, false)
 	receiptsInFlight[key] = nil
-	if not saved then
+	if not (ok and saved) then
+		return Enum.ProductPurchaseDecision.NotProcessedYet
+	end
+	grantedThisSession[key] = true
+	thanks(player)
+	return Enum.ProductPurchaseDecision.PurchaseGranted
+end
+
+-- Robux cash packs (merged economy) and the one-time Starter Pack.
+local function grantCashPack(receiptInfo, amount: number, bolts: number?, starter: boolean?)
+	local wasStarter = nil
+	return grantSaved(receiptInfo, function(player, profile)
+		wasStarter = profile and profile.starterPack
+		DataService.addCash(player, amount)
+		if bolts and bolts > 0 then
+			DataService.addBolts(player, bolts)
+		end
+		if starter and profile then
+			profile.starterPack = true
+		end
+	end, function(player, profile)
 		DataService.addCash(player, -amount)
 		if bolts and bolts > 0 then
 			DataService.addBolts(player, -bolts)
@@ -719,17 +800,33 @@ local function grantCashPack(receiptInfo, amount: number, bolts: number?, starte
 		if starter and profile then
 			profile.starterPack = wasStarter
 		end
-		DataService.removeReceipt(player, purchaseId)
-		return Enum.ProductPurchaseDecision.NotProcessedYet
-	end
-	grantedThisSession[key] = true
-	if starter then
-		player:SetAttribute("StarterPackBought", true)
-		toast(player, string.format("🎁 Starter Pack: +$%d and +%d Bolts. Thanks!", amount, bolts or 0))
-	else
-		toast(player, string.format("💵 +$%d added to your wallet. Thanks!", amount))
-	end
-	return Enum.ProductPurchaseDecision.PurchaseGranted
+	end, function(player)
+		if starter then
+			player:SetAttribute("StarterPackBought", true)
+			toast(player, string.format("🎁 Starter Pack: +$%d and +%d Bolts. Thanks!", amount, bolts or 0))
+		else
+			toast(player, string.format("💵 +$%d added to your wallet. Thanks!", amount))
+		end
+	end)
+end
+
+-- A Robux item bundle (Config.Sabotage.Bundles): several of one item, nothing random.
+local function grantBundle(receiptInfo, item, count: number)
+	return grantSaved(receiptInfo, function(player)
+		giveItem(player, item, count)
+	end, function(player, profile)
+		if not profile then
+			return
+		end
+		if item.effect == "insurance" then
+			profile.shields = math.max(0, profile.shields - count)
+		else
+			profile.tokens[item.id] = math.max(0, (profile.tokens[item.id] or 0) - count)
+		end
+	end, function(player)
+		toast(player, string.format("%s +%d %s%s. Thanks!", item.emoji, count, item.name,
+			if item.effect == "insurance" then " (already protecting you)" else " tokens 🎟️ in the SHOP"))
+	end)
 end
 
 -- Grants one catalog (sabotage) receipt. Runs inside processReceipt's in-flight lock.
@@ -791,6 +888,12 @@ function SabotageService.processReceipt(receiptInfo)
 	local starter = Config.Passes and Config.Passes.StarterPack
 	if EC.Unified and starter and type(starter.productId) == "number" and starter.productId > 0 and receiptInfo.ProductId == starter.productId then
 		return grantCashPack(receiptInfo, math.floor(starter.Cash or 0), math.floor(starter.Bolts or 0), true)
+	end
+	-- Item bundles (Config.Sabotage.Bundles), e.g. 5 Insurance for Robux.
+	local bundleItem = bundleByProduct[receiptInfo.ProductId]
+	if bundleItem then
+		local bundle = SC.Bundles[bundleItem]
+		return grantBundle(receiptInfo, Catalog.ById[bundleItem], math.max(1, math.floor(bundle.Count or 1)))
 	end
 	local packAmount = if EC.Unified then EC.CashPacks[receiptInfo.ProductId] else nil
 	if typeof(packAmount) == "number" and packAmount > 0 then
@@ -897,6 +1000,11 @@ function SabotageService.start()
 					warn("[RoadRage] Cash pack " .. tostring(productId) .. " is in RoadRageConfig.Products but not Config.Economy.CashPacks - copy it over or it can't be granted.")
 				end
 			end
+		end
+	end
+	for productId, id in bundleByProduct do
+		if Catalog.ByProductId[productId] or EC.CashPacks[productId] or GarageService.crateProduct(productId) then
+			warn("[RoadRage] Config.Sabotage.Bundles." .. id .. " uses product " .. productId .. ", which another product already uses.")
 		end
 	end
 	local function onJoin(player: Player)

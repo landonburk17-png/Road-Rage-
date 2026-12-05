@@ -70,6 +70,30 @@ local reward = Instance.new("BindableEvent")
 Garage.Reward = reward.Event -- (player, cash, message): the host pays this into the wallet
 local notice = Instance.new("BindableEvent")
 Garage.Notice = notice.Event -- (player or nil for everyone, message): the host shows a toast
+-- A calendar day's shop item (Config.Collection.Streak.Items). Shields and tokens aren't ours, so
+-- SabotageService registers the handler that grants them. The host loads this module and pays the
+-- streak before the add-on boots, so items that arrive first wait here (per player) for it.
+local streakItemHandler = nil -- function(player, itemId, count)
+local pendingStreakItems = {} -- [Player] = { { id, count } }
+local function giveStreakItem(player, id, count)
+	if streakItemHandler then
+		task.spawn(streakItemHandler, player, id, count)
+	else
+		pendingStreakItems[player] = pendingStreakItems[player] or {}
+		table.insert(pendingStreakItems[player], { id = id, count = count })
+	end
+end
+function Garage.setStreakItemHandler(fn)
+	streakItemHandler = fn
+	for player, items in pendingStreakItems do
+		if player.Parent then
+			for _, item in items do
+				task.spawn(fn, player, item.id, item.count)
+			end
+		end
+	end
+	table.clear(pendingStreakItems)
+end
 
 local function retry(fn)
 	for i = 1, 3 do
@@ -560,6 +584,12 @@ function Garage.load(player, joinedAt, walletOk)
 		if tier then
 			s.marks.streak = tierId
 			message ..= " and a " .. tier.label
+		end
+		-- A free shop item rides on the same once-a-day mark as the cash.
+		local item = CC.Streak.Items and CC.Streak.Items[cycleDay]
+		if item and type(item.id) == "string" and type(item.count) == "number" and item.count > 0 then
+			message ..= string.format(" and %s%s", if item.count > 1 then item.count .. "x " else "a free ", item.label or item.id)
+			giveStreakItem(player, item.id, math.floor(item.count))
 		end
 		pay(player, cash, message)
 		s.lastSave = os.clock()
@@ -1184,6 +1214,7 @@ function Garage.start()
 		end
 	end)
 	Players.PlayerRemoving:Connect(function(player)
+		pendingStreakItems[player] = nil -- the add-on never booted: nothing to hand over
 		local s = sessions[player]
 		if not s then return end
 		s.leftAt = os.clock()

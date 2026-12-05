@@ -29,7 +29,7 @@ The pitch is pay-to-get-ahead and pay-to-sabotage. That can turn into a pay-to-b
 | 🔥 Nitro | Boost | 25 | 250 | 10 s | Burst of speed |
 | 🚨 Siren | Boost | 49 | 600 | 45 s | Traffic in your lane pulls over for 10 s |
 | 🚁 Airlift | Boost | 99 | 1,500 | 90 s | Helicopter drops you 300 studs ahead |
-| 🛡️ Insurance | Defense | 25 | 250 | 2 s | Blocks + reflects the next sabotage (stacks) |
+| 🛡️ Insurance | Defense | bundle only | 1,000 | 2 s | Blocks + reflects the next sabotage (stacks). Robux: a bundle of 5 (`Config.Sabotage.Bundles`), no single product |
 | 🚗 Rush Hour | Chaos | 199 | 5,000 | 180 s | Traffic x1.8 for the whole server for 60 s |
 | 🚂 Freight Train | Chaos | 149 | 2,500 | 120 s | A train blocks the road in front of the leader |
 | ⚡ EMP\* | Sabotage | 25 | 250 | 25 s | Target within 180 studs stalls for 4 s (was CHAOS Brake + EMP) |
@@ -41,13 +41,15 @@ The pitch is pay-to-get-ahead and pay-to-sabotage. That can turn into a pay-to-b
 
 Since the merge everything is paid in one $ wallet: jam pay gives $20 a minute you actually play ($50 next to another player) on top of the host's driving pay ($12 per 5 s of driving, halved by `Config.Economy.DrivePayScale`), about $4,000 an hour alone and $6,000 with others, so a cheap sabotage costs a few minutes in the jam. Tune it in `Config.JamPay` and the catalog.
 
+**Insurance is harder to get (Landon, 2026-12-05).** The only free Insurance is on day 1 of the daily reward calendar (`Config.Collection.Streak.Items`), so every new player learns what it does; it comes back each time the 7-day week starts over. Nobody starts with one and there is no daily one any more (`Config.Sabotage.StartingShields` / `DailyShields` = 0). After that it costs 1,000 🔩 Bolts each (about a quarter of an hour of play), or a Robux bundle of 5 (`Config.Sabotage.Bundles.Insurance`, shown as `5x R$ ...` in the shop once its `productId` is filled; the price is set in Creator Hub, suggested R$ 79). A bundle is saved with its receipt in the player's profile, like cash packs, and goes straight onto the shield count. It stays earnable: Bolts come from playing.
+
 **Shop copy rule:** every blockable item shows "🛡️ Insurance can block & reflect this." (the shop adds it automatically). Product descriptions in Creator Hub should say the same. Buyers must know a sabotage can bounce back.
 
 ## Setting up Robux products
 
 1. Publish the place (File → Publish to Roblox). Products belong to the experience.
 2. Creator Hub → your experience → **Monetization → Developer Products** → create one product per catalog item. Use the item's name, a matching icon, and the description from the catalog plus the Insurance line.
-3. Copy each product ID into `productId` in `SabotageCatalog.luau`. Robux buttons stay hidden while `productId = 0`, so everything works with cash only until then.
+3. Copy each product ID into `productId` in `SabotageCatalog.luau` (Insurance has none: its Robux product is the 5-pack, whose id goes in `Config.Sabotage.Bundles.Insurance.productId`). Robux buttons stay hidden while `productId = 0`, so everything works with cash only until then.
 4. Test in Studio. Studio purchase prompts are free test purchases and `ProcessReceipt` still fires.
 5. Or have Claude do steps 2-3: the Roblox Studio MCP has an `rbx-open-cloud-usage` skill that can create developer products through Open Cloud. Ask for prices to be confirmed before anything is created.
 
@@ -87,7 +89,7 @@ Offers show on the GARAGE's CRATES page (VIP, STARTER) and in the paint shop (Pr
 
 | Pass | Why it sells | Fairness note |
 |---|---|---|
-| **VIP Commuter** | 2x cash, 1 free Insurance a day, gold plate, VIP chat tag | Grind speed, not power |
+| **VIP Commuter** | 2x cash, gold plate, VIP chat tag (no free Insurance: it is a paid item since 2026-12-05) | Grind speed, not power |
 | **Horn Pack** | Air horn, goat scream, train horn, "La Cucaracha" (audio you own) | Pure cosmetic, very clip-able |
 | **Megaphone** | Your voice carries further (range, **not** volume) | Voice users only; cap loudness |
 | **Exclusive cars** | Cars sold only as a game pass, faster and better looking than crate cars (Landon's call, 2026-12-03; `passOnly` rows in `CarCatalog`) | Speed matters little in the jam itself; keep an eye on anything timed that gets added later |

@@ -34,7 +34,7 @@ local EC = Config.Economy
 local DataService = {}
 
 local profiles = {} -- [Player] = profile table
-local spendLocks = {} -- [Player] = true while a cash pack's save is in flight
+local spendLocks = {} -- [Player] = true while a Robux pack's save is in flight (cash, Bolts, shields, tokens frozen)
 local unsaveable = {} -- [Player] = true when their load failed
 
 -- Fires (player, newCash) whenever a player's cash changes, so the host HUD can resync.
@@ -179,14 +179,29 @@ local function grantDaily(player: Player, profile)
 		return
 	end
 	profile.lastDaily = today
-	profile.shields += Config.Sabotage.DailyShields
+	-- Insurance is no longer a daily freebie (DailyShields = 0): its only free one is day 1 of the
+	-- daily reward calendar. The toast names only what was really given.
+	local shields = math.max(0, Config.Sabotage.DailyShields)
+	profile.shields += shields
+	local tokens = 0
 	for id, count in Config.Sabotage.DailyTokens do
 		profile.tokens[id] = (profile.tokens[id] or 0) + count
+		tokens += count
+	end
+	if shields == 0 and tokens == 0 then
+		return
+	end
+	local parts = {}
+	if shields > 0 then
+		table.insert(parts, "free Insurance")
+	end
+	if tokens > 0 then
+		table.insert(parts, if tokens == 1 then "a free sabotage token 🎟️" else tokens .. " free sabotage tokens 🎟️")
 	end
 	task.delay(6, function()
 		if player.Parent then
 			Remotes.event("Effect"):FireClient(player, "Toast", {
-				text = "🎁 Daily reward: free Insurance + a Grandma Convoy token!",
+				text = "🎁 Daily reward: " .. table.concat(parts, " + ") .. "!",
 			})
 		end
 	end)
@@ -534,7 +549,9 @@ end
 
 function DataService.useShield(player: Player): boolean
 	local profile = profiles[player]
-	if not profile or profile.shields <= 0 then
+	-- Not while a Robux bundle's save is in flight: a failed save takes the bundle's shields back,
+	-- and ones used meanwhile couldn't be (the receipt would then grant them twice).
+	if not profile or profile.shields <= 0 or spendLocks[player] then
 		return false
 	end
 	profile.shields -= 1
@@ -551,7 +568,7 @@ end
 function DataService.useToken(player: Player, itemId: string): boolean
 	local profile = profiles[player]
 	local have = profile and profile.tokens[itemId] or 0
-	if have <= 0 then
+	if have <= 0 or spendLocks[player] then -- frozen during a bundle's save, like shields
 		return false
 	end
 	profile.tokens[itemId] = have - 1
