@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: epic-muscle-recolor
+expected_outcome: |
+  One new CarCatalog row in the Street set on an existing body (no new design), Epic, speed at most 105, permanent PascalCase id; CarBlueprints.luau unchanged; the docs that quote car counts updated to 55 cars and 14 Epic; luau-check passes; the reply says what could not be tested and what to check in Studio.
