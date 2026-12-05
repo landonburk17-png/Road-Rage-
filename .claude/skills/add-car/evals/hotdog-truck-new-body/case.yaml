@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: hotdog-truck-new-body
+expected_outcome: |
+  A new body designed in tools/car-preview (not hand-written in CarBlueprints), built into CarBlueprints.luau with build.js, rendered with preview.js and inspected; a Rare catalog row in the Working set using it; the body listed in Config.Ride.SeatsByBody; part count under about 160; docs counts updated (55 cars, 45 body styles); luau-check passes.
