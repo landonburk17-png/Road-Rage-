@@ -37,7 +37,7 @@ writes `build\Road_Rage_V2_Traffic.rbxlx` (your place plus the add-on; the origi
 
 ## Player car collection
 
-In the V2 place, **GARAGE** opens the car collection book: 54 cars in 11 sets, won from crates (free from playtime, challenges and the daily streak; better ones for Robux) or bought outright at the cash dealership. The default Rojo project and the explicit `garage.project.json` both include the V2 host scripts. Option D builds a test copy. See [the collection design, settings and the Studio test](docs/GARAGE.md). Car bodies are designed and rendered without Studio in `tools/car-preview`.
+In the V2 place, **GARAGE** opens the car collection book: 60 cars in 12 sets, won from crates (free from playtime, challenges and the daily streak; better ones for Robux) or bought outright at the cash dealership. The default Rojo project and the explicit `garage.project.json` both include the V2 host scripts. Option D builds a test copy. See [the collection design, settings and the Studio test](docs/GARAGE.md). Car bodies are designed and rendered without Studio in `tools/car-preview`.
 
 ## Map setup (your own roads)
 

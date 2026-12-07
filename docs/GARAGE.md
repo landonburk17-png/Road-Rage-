@@ -10,7 +10,7 @@ Switch: `Config.Collection.Enabled` (on by default). Off leaves the six playtime
 
 ## The cars
 
-54 cars in 11 sets, plus 4 game-pass candidates kept out of the game until a pass exists (`src/shared/CarCatalog.luau`). Rarity sets the crate odds, the dealership price, the plate colour, the collection score and the road effects: Epic cars have a neon underglow, Legendary cars add a light and sparkles.
+60 cars in 12 sets, plus 4 game-pass candidates kept out of the game until a pass exists (`src/shared/CarCatalog.luau`). Rarity sets the crate odds, the dealership price, the plate colour, the collection score and the road effects: Epic cars have a neon underglow, Legendary cars add a light and sparkles.
 
 | Set | Cars |
 |---|---|
@@ -25,9 +25,10 @@ Switch: `Config.Collection.Enabled` (on by default). Off leaves the six playtime
 | Neon Nights | Lunchbox (Common), Glowstick (Uncommon), Sideways (Rare), Afterburn (Epic), Overboost (Epic), Neon Ghost (Legendary) |
 | Heavy Hitters | Hay Fever (Common), Dumpster Fire (Uncommon), Piggy Bank (Rare), Snow Problem (Rare), Six Pack (Epic), Fort Knocks (Legendary) |
 | Future Shock | Smart Pill (Common), Static (Uncommon), Float Pool (Rare), Zero Hour (Epic), Voltage (Epic), Halo (Legendary) |
+| Green Light (limited, season 1) | Go Getter (Uncommon), Fresh Start (Uncommon), Right of Way (Rare), Jump Start (Rare), Launch Day (Epic), Green Wave (Legendary): only out of the Green Light Crate |
 | Showroom Exclusives (candidates) | Phantom Lane, Overlord, Redline Zero, Umbra: all Legendary, `passOnly`, speed 108 to 112 (crate cars top out at 105) |
 
-That is 10 Common, 11 Uncommon, 13 Rare, 13 Epic and 7 Legendary in crates and at the dealership. The Showroom set reaches the book only once one of its cars has a `passId`: a `passOnly` row without one is drawn by the preview tool and left out of the game, and a set with no car in the game is hidden. The host's five original cars (Rust Bucket, Toddler, Road Bully, Menace, Tank) stay in the book under **Originals** and are bought with cash as before.
+That is 10 Common, 11 Uncommon, 13 Rare, 13 Epic and 7 Legendary in the regular crates and at the dealership, plus the 6 limited Green Light cars (2 Uncommon, 2 Rare, 1 Epic, 1 Legendary), which only their own crate gives and which leave the dealership when that crate retires ([the car economy](CAR_ECONOMY.md), stage 5). The Showroom set reaches the book only once one of its cars has a `passId`: a `passOnly` row without one is drawn by the preview tool and left out of the game, and a set with no car in the game is hidden. The host's five original cars (Rust Bucket, Toddler, Road Bully, Menace, Tank) stay in the book under **Originals** and are bought with cash as before.
 
 ## Crates
 
@@ -39,6 +40,7 @@ That is 10 Common, 11 Uncommon, 13 Rare, 13 Epic and 7 Legendary in crates and a
 | Rush Hour | Weekly challenges, day 7 of the streak | | 46% | 39% | 12% | 3% |
 | Turbo | Robux | | 35% | 42% | 18% | 5% |
 | Gold | Robux | | | 48% | 39% | 13% |
+| Green Light (limited) | Day 7 of the streak, or $750 cash, until it retires | | 50% | 34% | 12% | 4% |
 
 - Every car of a rarity is equally likely, so with today's catalog a Commuter crate gives each Common 6%, each Uncommon about 2.545%, each Rare about 0.692%, each Epic about 0.185% and each Legendary about 0.086% (the book prints the exact four-decimal figures). `CarCatalog.cratePool` works these out; the book shows them and the server rolls on the same list.
 - **Playtime crates:** the first Commuter crate after 3 minutes of total playtime, then none from this rule: since 2026-12-04 the regular free crate is the fixed daily challenge "Play for 1 hour today" (`Challenges.Daily.Fixed`), so one Commuter crate per day of an hour of active play. Playtime is active time only: it runs while JamPayService's anti-AFK test says you are playing (driving, honking, quick chat, a lobby action in the last 150 s), so does "Play for N minutes".
@@ -104,9 +106,9 @@ The counters come from the add-on's services through `GarageService.addStat(play
 
 ## Other reasons to come back
 
-- **Daily streak.** The first join of each UTC day pays cash ($150 rising to $800 on day 7, $2,450 a week, then repeating), with a Commuter crate on days 3 and 5 and a Rush Hour crate on day 7. The CHALLENGES tab shows it as a 7-day DAILY REWARDS calendar. Missing one day keeps the streak (`Streak.GraceDays`).
+- **Daily streak.** The first join of each UTC day pays cash ($150 rising to $800 on day 7, $2,450 a week, then repeating), with a Commuter crate on days 3 and 5 and the season's limited crate on day 7 (Green Light; a Rush Hour crate once it has retired). The CHALLENGES tab shows it as a 7-day DAILY REWARDS calendar. Missing one day keeps the streak (`Streak.GraceDays`).
 - **Car spotting.** Stay within 45 studs of another player's collection car for 4 seconds: the first time you see a car it pays cash once ($5 Common to $100 Legendary), and every sighting counts for the "park next to" challenges.
-- **Sets.** Finishing a set pays $2,500 once and adds 5% to driving pay (🔩 Bolts) for good (55% at most: all 11 sets count; raise `MaxDriveBonus` with each new set). Game-pass cars never count toward a set, so a pass never buys set rewards.
+- **Sets.** Finishing a set pays $2,500 once and adds 5% to driving pay (🔩 Bolts) for good (55% at most: all 11 regular sets count; raise `MaxDriveBonus` with each new set). Game-pass cars never count toward a set, so a pass never buys set rewards. A limited set (Green Light) has no set reward either: a late player couldn't finish it once its crate has retired.
 
 ## Showing off
 
@@ -162,7 +164,7 @@ One record per player in DataStore `RoadRage_Garage_v1` (a separate store in Stu
 
 ## Check in Studio
 
-1. Press Play and open GARAGE: tabs CARS, CRATES and CHALLENGES. CARS shows eleven set sections plus Originals (no Showroom Exclusives until one of its cars has a pass id), with today's deals on top.
+1. Press Play and open GARAGE: tabs CARS, CRATES and CHALLENGES. CARS shows twelve set sections plus Originals (no Showroom Exclusives until one of its cars has a pass id), with today's deals on top.
 2. On a new save, stay three minutes: "Commuter Crate earned" appears (after the first one, a crate comes every 15 minutes of playtime, so a save that already has its first crate waits longer; the CRATES tab shows the countdown). Open it on the CRATES tab and watch the delivery (silhouette, the light climbing to the car's rarity, the reveal, the papers; a tap skips); DRIVE IT respawns you in the car with a plate over it.
 3. On CRATES, tap DETAILS on each tier: every car is listed with its percent and each sheet adds up to 100%. Cars you own say "cash", and the top line gives your own odds.
 4. Tap GET on the Turbo crate, then TEST BUY (Studio only) and open it. Open several at once and check a car you already own arrives as a COPY with its own condition.

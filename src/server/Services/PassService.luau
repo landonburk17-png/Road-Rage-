@@ -71,13 +71,14 @@ local function giveVipCrate(player: Player)
 	if type(tier) ~= "string" then
 		return
 	end
-	local granted = false
+	local granted, gave = false, nil
 	for attempt = 1, 3 do
-		granted = GarageService.grantDaily(player, "vip", tier)
+		granted, gave = GarageService.grantDaily(player, "vip", tier)
 		if granted or not player.Parent or not PassService.has(player, "VIP") then break end
 		task.wait(attempt * 5) -- false is also "already given today": a few cheap retries cover a failed write
 	end
 	if granted then
+		tier = if type(gave) == "string" then gave else tier -- a retired tier's stand-in
 		local label = Config.Collection.Crates.Tiers[tier] and Config.Collection.Crates.Tiers[tier].label or "crate"
 		Remotes.event("Effect"):FireClient(player, "Toast", { text = "👑 VIP daily gift: a free " .. label .. "! Open it in the GARAGE." })
 	end

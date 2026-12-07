@@ -1040,7 +1040,8 @@ Config.Collection = {
 		Cash = { 150, 200, 250, 300, 350, 400, 800 }, -- 💵 cash, day 1..7, then it repeats ($2,450 a week)
 		-- The daily reward calendar (shown on the CHALLENGES tab): cash every day, plus a free crate on
 		-- these days of the 7-day cycle.
-		Crates = { [3] = "Commuter", [5] = "Commuter", [7] = "RushHour" } :: { [number]: string },
+		-- Day 7 is the season's limited crate while it lasts (its `retiredGives` takes over after).
+		Crates = { [3] = "Commuter", [5] = "Commuter", [7] = "GreenLight" } :: { [number]: string },
 		-- Shop items on these days of the cycle, given with that day's cash (GarageService hands
 		-- them to SabotageService, which grants them). Day 1's Insurance is the only free one in
 		-- the game (Config.Sabotage), so new players learn it; it comes back each time the week starts over.
@@ -1082,9 +1083,25 @@ Config.Collection = {
 		is the Robux currency, so every tier with a cashPrice is a paid random item: odds in the book
 		before the purchase, PolicyService-restricted accounts can't buy. A tier with a cashPrice can
 		still be earned free (Rush Hour from the streak and weekly challenges); only buying is refused
-		to restricted accounts. Never put a crate price in 🔩 Bolts. ]]
+		to restricted accounts. Never put a crate price in 🔩 Bolts.
+
+		LIMITED CRATES (car economy stage 5, shared CrateSeasons, docs/CAR_ECONOMY.md):
+		  exclusive = true      the tier gives only the cars whose CarCatalog row says `crate = "<tier>"`,
+		                        and no other tier gives those cars.
+		  retires = "YYYY-MM-DD" from 00:00 UTC that day the tier is retired: never sold and never
+		                        handed out again. Crates players still hold can be opened. The cars of
+		                        an exclusive tier leave the dealership the same moment, so the only
+		                        ways left to get one are a trade and a trade-up inside its set.
+		                        Leave it out and the tier never retires. Once a date is here and
+		                        players can see it, never move it or remove it: they buy and trade
+		                        on that promise. A tier with a Robux productId must also be taken
+		                        off sale in Creator Hub that day (GarageService warns).
+		  retiredGives = "<tier>" what a streak day or challenge that names this tier hands out
+		                        once it has retired, so those rewards don't have to be edited that
+		                        day. It must be a tier players already earn and that never retires
+		                        (GarageService warns at startup otherwise). ]]
 	Crates = {
-		Order = { "Commuter", "RushHour", "Turbo", "Gold" },
+		Order = { "GreenLight", "Commuter", "RushHour", "Turbo", "Gold" }, -- the season's crate is the first card
 		Tiers = {
 			Commuter = { label = "Commuter Crate", color = Color3.fromRGB(150, 164, 186),
 				odds = { Common = 60, Uncommon = 28, Rare = 9, Epic = 2.4, Legendary = 0.6 } },
@@ -1094,7 +1111,15 @@ Config.Collection = {
 				odds = { Uncommon = 35, Rare = 42, Epic = 18, Legendary = 5 } },
 			Gold = { label = "Gold Crate", color = Color3.fromRGB(255, 190, 60), cashPrice = 2500,
 				odds = { Rare = 48, Epic = 39, Legendary = 13 } },
-		} :: { [string]: { label: string, color: Color3, productId: number?, cashPrice: number?, odds: { [string]: number } } },
+			-- Season 1's limited crate: the six Green Light cars and nothing else (25% / 25% / 17% /
+			-- 17% / 12% / 4%). Free on day 7 of the daily rewards, or for cash. It has no end date
+			-- yet: give it one (`retires`) when the season's end is decided, then add the next
+			-- season's tier and cars.
+			GreenLight = { label = "Green Light Crate", color = Color3.fromRGB(60, 220, 110), cashPrice = 750,
+				exclusive = true, retiredGives = "RushHour",
+				odds = { Uncommon = 50, Rare = 34, Epic = 12, Legendary = 4 } },
+		} :: { [string]: { label: string, color: Color3, productId: number?, cashPrice: number?, odds: { [string]: number },
+			exclusive: boolean?, retires: string?, retiredGives: string? } },
 		-- What scrapping a copy pays (Config.Collection.Copies), by rarity: a twentieth of its
 		-- dealership price. (With Copies off: what a crate pays for a car you already own.)
 		-- Kept well under every cash crate's price (GarageService warns at startup otherwise), so buying

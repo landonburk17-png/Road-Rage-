@@ -32,7 +32,12 @@
 	no crates, and each car says how many minutes of play unlock it.
 
 	A car with no cash price (a game-pass exclusive) that you neither own nor have spotted on the
-	road is a dark silhouette named "???": seeing one beside you in the jam fills it in. ]]
+	road is a dark silhouette named "???": seeing one beside you in the jam fills it in.
+
+	Limited crates (shared CrateSeasons): a tier with an end date counts down on its card, and once it
+	has retired the card and its odds sheet say so and offer no purchase. A retired tier's cars say
+	RETIRED where the price was. The server's clock decides (workspace:GetServerTimeNow()); the
+	server refuses a late purchase whatever this view shows. ]]
 local MarketplaceService = game:GetService("MarketplaceService")
 local RS = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -43,6 +48,7 @@ local Body = require(RS.RoadRage.CarBody)
 local Copies = require(RS.RoadRage.CarCopies) -- several copies of a car, each with a condition
 local TradeUp = require(RS.RoadRage.CarTradeUp) -- the trade-up contract's rules and exact odds
 local Trading = require(RS.RoadRage.CarTrading) -- player trading: what may be offered, the warnings
+local Seasons = require(RS.RoadRage.CrateSeasons) -- limited crates and when they retire
 local TradeView = require(script.Parent.GarageTradeView) -- the TRADE tab
 local CarReveal = require(script.Parent.CarReveal) -- the full-screen delivery for one new car
 local Customize = require(script.Parent.CustomizeController) -- the paint shop, opened from an owned car
@@ -128,16 +134,28 @@ local function oddsSummary(tier)
 	return table.concat(parts, "  ·  ")
 end
 
--- "In crates: Commuter 15%, Rush Hour —": the chance of this exact car in each tier.
+-- "In crates: Commuter 15%, Rush Hour —": the chance of this exact car in each tier. A limited car
+-- is in one crate only ("Only in the Green Light Crate: 25%"), and the limited crates are left out
+-- of every other car's line.
 local function crateLine(car)
+	if car.crate then
+		for _, item in Catalog.cratePool(car.crate) do
+			if item.car.id == car.id then
+				return string.format("Only in the %s: %s", TIERS[car.crate].label, percent(item.chance))
+			end
+		end
+		return "Not in any crate"
+	end
 	local parts, any = {}, false
 	for _, tierId in CRATES.Order do
-		local chance
-		for _, item in Catalog.cratePool(tierId) do
-			if item.car.id == car.id then chance = item.chance end
+		if not Seasons.limited(tierId) then
+			local chance
+			for _, item in Catalog.cratePool(tierId) do
+				if item.car.id == car.id then chance = item.chance end
+			end
+			any = any or chance ~= nil
+			table.insert(parts, tierShort(TIERS[tierId]) .. " " .. (if chance then percent(chance) else "—"))
 		end
-		any = any or chance ~= nil
-		table.insert(parts, tierShort(TIERS[tierId]) .. " " .. (if chance then percent(chance) else "—"))
 	end
 	return if any then "In crates: " .. table.concat(parts, ", ") else "Not in any crate"
 end
@@ -235,6 +253,10 @@ for _, period in CC.Challenges do
 			if challenge.crate then EARNED[challenge.crate] = true end
 		end
 	end
+end
+-- The server's clock in seconds, for limited crates: a device with a wrong clock still counts down right.
+local function serverNow()
+	return workspace:GetServerTimeNow()
 end
 local function cashText(amount)
 	local digits = tostring(math.floor(amount)):reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", "")
@@ -338,7 +360,14 @@ local function newOddsSheet(panel, request)
 			fit(line(order + 2, 18, table.concat(cashParts, "   ·   "), 12, C.Cash), 12)
 		end
 		line(order + 3, 16, "The odds are exact, not rounded, and add up to 100%.", 10, C.Muted, UI.BodyFont)
-		line(order + 4, 16, "Every car in this crate is also sold at the dealership for cash (CARS tab).", 10, C.Muted, UI.BodyFont)
+		local now = serverNow()
+		if not Seasons.limited(tierId) then
+			line(order + 4, 16, "Every car in this crate is also sold at the dealership for cash (CARS tab).", 10, C.Muted, UI.BodyFont)
+		elseif Seasons.retired(tierId, now) then
+			fit(line(order + 4, 16, "Retired: these cars are no longer sold. They can still be traded, and traded up inside their set.", 10, C.Muted, UI.BodyFont), 10)
+		else
+			fit(line(order + 4, 16, "Limited: only this crate gives these cars. Until it retires they are also sold at the dealership (CARS tab).", 10, C.Muted, UI.BodyFont), 10)
+		end
 		list.CanvasPosition = Vector2.new(0, 0)
 	end
 
@@ -363,6 +392,11 @@ local function newOddsSheet(panel, request)
 		local tier = TIERS[current]
 		local count = math.max(0, math.floor(num(state and state.crates and state.crates[current], 0)))
 		have.Text = string.format("You have %d", count)
+		-- How long a limited crate has left, for everyone (also an account that can't buy it).
+		local timeLeft = Seasons.left(current, serverNow())
+		if timeLeft then
+			have.Text ..= string.format("  ·  %s left", Seasons.leftText(timeLeft))
+		end
 		-- Roblox: when an outcome can only be had once, show each player what is left for them. A car
 		-- this player owns turns into its cash payout, so its cell says so and the line on top gives
 		-- the two totals.
@@ -398,7 +432,11 @@ local function newOddsSheet(panel, request)
 		buy.Visible = false
 		status.TextColor3 = C.Muted
 		local cashPrice = if type(tier.cashPrice) == "number" and tier.cashPrice > 0 then tier.cashPrice else nil
-		if cashPrice then
+		if Seasons.retired(current, serverNow()) then
+			-- Never sold again; the ones a player still holds open from the CRATES tab.
+			status.Text = "Retired: no longer sold or earned. Crates you still have can be opened."
+			status.TextColor3 = C.Warning
+		elseif cashPrice then
 			-- Sold for cash, which can be bought with Robux: a paid random item, so the same rules
 			-- as a Robux crate (odds on screen, PolicyService), and the button lives only here.
 			if not listed then
@@ -413,7 +451,10 @@ local function newOddsSheet(panel, request)
 			elseif state.paidCrates ~= true then
 				status.Text = "Checking availability…"
 			else
-				status.Text = "Optional. Every car in it can also be won from free crates or bought at the dealership."
+				local left = Seasons.left(current, serverNow())
+				status.Text = if left then string.format("Optional. Retires in %s: its cars are also at the dealership until then.", Seasons.leftText(left))
+					elseif Seasons.limited(current) then "Optional. Its cars are also sold at the dealership while this crate lasts."
+					else "Optional. Every car in it can also be won from free crates or bought at the dealership."
 				buy.Visible = true
 				buyable = true
 				local wallet = lastCash or 0
@@ -578,7 +619,23 @@ local function newCratesPage(panel, top, request, showOdds)
 			card.have.Text = "x" .. count
 			card.have.TextColor3 = if count > 0 then C.Text else C.Muted
 			card.tag.TextColor3 = C.Muted
-			if forCash and not paid then
+			-- A limited crate says so first: "RETIRED", or how long it has left.
+			local now = serverNow()
+			local retired, left = Seasons.retired(card.id, now), Seasons.left(card.id, now)
+			card.timed = left ~= nil
+			local limit = if left then string.format("LIMITED  ·  %s left", Seasons.leftText(left))
+				elseif Seasons.limited(card.id) then "LIMITED"
+				else nil
+			if retired then
+				card.tag.Text = "RETIRED  ·  open the ones you have"
+				card.tag.TextColor3 = C.Warning
+			elseif forCash and not paid and limit then
+				card.tag.Text = if canBuy then string.format("%s  ·  %s  ·  odds in DETAILS", limit, cashText(card.tier.cashPrice))
+					elseif EARNED[card.id] then limit .. "  ·  earned by playing"
+					elseif state and state.paidCrates == false then "Not available for your account"
+					else "Checking availability…"
+				card.tag.TextColor3 = card.tier.color
+			elseif forCash and not paid then
 				local price = cashText(card.tier.cashPrice)
 				card.tag.Text = if canBuy and EARNED[card.id] then string.format("Earned by playing, or %s  ·  odds in DETAILS", price)
 					elseif canBuy then string.format("%s  ·  odds in DETAILS", price)
@@ -597,12 +654,17 @@ local function newCratesPage(panel, top, request, showOdds)
 			else
 				card.tag.Text = "ROBUX CRATE  ·  optional, the odds are in DETAILS"
 			end
+			if limit and not retired and not (forCash and not paid) then
+				-- A limited tier that is free-only or sold for Robux says so too.
+				card.tag.Text = limit .. "  ·  " .. card.tag.Text
+				card.tag.TextColor3 = card.tier.color
+			end
 			local busy = opening == card.id and os.clock() < busyUntil
 			card.open.Visible = allowed and count > 0
 			card.open.Text = if busy then "OPENING" else "OPEN"
 			card.openMany.Visible = allowed and count > 1
 			card.openMany.Text = "OPEN x" .. card.many
-			if card.get then card.get.Visible = if forCash then canBuy else allowed end
+			if card.get then card.get.Visible = not retired and (if forCash then canBuy else allowed) end
 			layoutRow(card.buttons, 10, 96, 296, 34, 6, 110)
 		end
 		return total
@@ -617,10 +679,21 @@ local function newCratesPage(panel, top, request, showOdds)
 	end
 
 	-- Once a second while the book is open: the countdown runs locally between state messages.
+	local timedAt = 0
 	function page.tick(state, received)
 		if opening and os.clock() >= busyUntil then
 			opening = nil
 			page.refresh(lastState)
+		end
+		-- A limited crate's "time left" (and the moment it retires) moves without a state message.
+		if os.clock() - timedAt >= 20 then
+			timedAt = os.clock()
+			for _, card in cards do
+				if card.timed then
+					page.refresh(lastState)
+					break
+				end
+			end
 		end
 		local nextCrate = state and state.nextCrate
 		if not state then
@@ -691,7 +764,8 @@ local function newChallengesPage(panel, top)
 		stroke.Parent = tile
 		local dayLabel = centered(label(tile, 0, 3, TILE_W, 14, 10, C.Muted, UI.BodyFont))
 		dayLabel.Text = "DAY " .. d
-		local crate = CC.Streak.Crates[d]
+		-- (Worked out when the book is built: a crate that retires mid-visit shows its stand-in next visit.)
+		local crate = Seasons.grants(CC.Streak.Crates[d], serverNow())
 		local tier = crate and TIERS[crate]
 		local cash = CC.Streak.Cash[d]
 		local reward = centered(fit(label(tile, 2, 18, TILE_W - 4, 18, 12, if tier then tier.color else C.Cash), 12))
@@ -1648,14 +1722,15 @@ function GarageView.new(gui, legacy, request, onClose)
 	local function priceNow(entry)
 		local car = entry.spec
 		if not entry.collection then return car.price end
-		if not car.price then return nil end
+		if not car.price or Seasons.carRetired(entry.id, serverNow()) then return nil end
 		local deal = state and type(state.deals) == "table" and state.deals[entry.id]
 		return if type(deal) == "number" then deal else car.price
 	end
 	local function revealed(entry)
 		if not entry.collection or not enabled or entry.spec.launch or owned(entry) then return true end
 		if state and state.spotted and state.spotted[entry.id] then return true end
-		return priceNow(entry) ~= nil
+		-- (A retired car has no price any more, but it was in the showroom: it stays shown.)
+		return entry.spec.price ~= nil
 	end
 	local function ownedCount()
 		local total = 0
@@ -1678,7 +1753,7 @@ function GarageView.new(gui, legacy, request, onClose)
 					total += 1
 					if mine then have += 1 end
 					-- Pass exclusives don't count toward a set (GarageLedger.completedSets).
-					if other.spec.set == entry.spec.set and not other.spec.passOnly then
+					if other.spec.set == entry.spec.set and not other.spec.passOnly and not other.spec.crate then
 						setTotal += 1
 						if mine then setHave += 1 end
 					end
@@ -1686,7 +1761,7 @@ function GarageView.new(gui, legacy, request, onClose)
 			end
 			local set = Catalog.setById[entry.spec.set]
 			info.number, info.total = have, total
-			if set and setTotal > 0 and not entry.spec.passOnly then
+			if set and setTotal > 0 and not entry.spec.passOnly and not entry.spec.crate then
 				info.setLabel, info.setHave, info.setTotal = set.label, setHave, setTotal
 				info.setDone = setHave >= setTotal and not options.duplicate
 			end
@@ -1740,6 +1815,12 @@ function GarageView.new(gui, legacy, request, onClose)
 				short = money(price)
 			end
 			progress = if price > 0 then cash / price else 1
+			if car.crate then
+				long ..= "  ·  LIMITED" -- still sold, but not for ever (the crate line below names its crate)
+			end
+		elseif car.crate and car.price then
+			-- Its crate has retired: nothing sells it any more.
+			long, short = "RETIRED: get one in a trade, or trade up inside its set", "RETIRED"
 		else
 			long, short = if passOn then "Exclusive: comes with its game pass" else "Currently unavailable", if passOn then "Game pass" else "Locked"
 		end
@@ -2092,11 +2173,14 @@ function GarageView.new(gui, legacy, request, onClose)
 		for _, entry in entries do refreshCard(entry) end
 		for _, s in sections do
 			local have, crateCars, crateHave = 0, 0, 0
+			local limitedTier = nil
 			for _, entry in s.entries do
 				local held = kept(entry)
 				if held then have += 1 end
-				-- Game-pass cars don't count toward set rewards (GarageLedger.completedSets).
-				if not (entry.spec and entry.spec.passOnly) then
+				-- Game-pass cars and limited cars don't count toward set rewards (GarageLedger.completedSets).
+				if entry.spec and entry.spec.crate then
+					limitedTier = entry.spec.crate
+				elseif not (entry.spec and entry.spec.passOnly) then
 					crateCars += 1
 					if held then crateHave += 1 end
 				end
@@ -2104,6 +2188,14 @@ function GarageView.new(gui, legacy, request, onClose)
 			s.header.Text = string.format("%s   %d/%d", s.title, have, #s.entries)
 			if s == originals or s == loose or not enabled then
 				s.bonus.Text = ""
+			elseif crateCars == 0 and limitedTier and TIERS[limitedTier] then
+				-- A limited set: no reward to miss out on, only the cars themselves.
+				local now = serverNow()
+				local left = Seasons.left(limitedTier, now)
+				s.bonus.Text = if Seasons.retired(limitedTier, now) then "RETIRED  ·  trade or trade up to get them"
+					elseif left then string.format("LIMITED  ·  %s  ·  %s left", TIERS[limitedTier].label, Seasons.leftText(left))
+					else "LIMITED  ·  only from the " .. TIERS[limitedTier].label
+				s.bonus.TextColor3 = TIERS[limitedTier].color
 			elseif crateCars == 0 then
 				s.bonus.Text = "Game-pass cars: no set reward"
 				s.bonus.TextColor3 = C.Muted
