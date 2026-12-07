@@ -77,13 +77,22 @@ Config.City = {
 
 	-- NPC traffic on streets and ramps (the highway keeps Config.Jam's numbers).
 	MaxCars = 90, -- downtown's own budget, on top of the jam's MaxCars, so the jam is never thinned out for it
-	-- City ramps and streets have traffic on the stretch within this many studs of a driver (CityFlow),
-	-- and the loop keeps its traffic round a ramp's junction with it while a driver is this close.
+	-- A district is active while a driver is within this many studs of one of its roads, and the loop
+	-- keeps its traffic round a ramp's junction at least this far out (CityFlow; ramps fill to
+	-- RampRadius, streets to StreetRadius).
 	TrafficRadius = 400,
 	-- City streets only fill this close to a driver, so the blocks round you get the whole budget and
 	-- are a jam (the buildings hide the edge).
 	StreetRadius = 260,
 	DespawnMargin = 120, -- studs past that stretch before a city car is taken away (out of sight)
+	-- Ramps fill further out than streets (one lane each, and nothing hides their far end), so the
+	-- queue up a way into a city reaches round its bends.
+	RampRadius = 550,
+	-- A city car this close to any driver is never taken away for leaving its window, so nobody
+	-- watches cars vanish at one spot up a ramp (CityFlow.keep). Only on spare budget: a full district
+	-- takes these cars back, farthest first, for the stretches round drivers and for cars turning off
+	-- the loop. 0 = off.
+	KeepRadius = 700,
 	-- NPCs on the loop round a ramp's junction near a driver, on top of the jam's Jam.MaxCars, so cars
 	-- streaming into an exit or off an on-ramp never thin out the jam round the players in it.
 	JunctionCars = 40,
