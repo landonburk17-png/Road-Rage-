@@ -11,6 +11,7 @@ local Shared = ReplicatedStorage:WaitForChild("RoadRage")
 local Catalog = require(Shared:WaitForChild("SabotageCatalog"))
 local Config = require(Shared:WaitForChild("Config"))
 local Remotes = require(Shared:WaitForChild("Remotes"))
+local Sfx = require(Shared:WaitForChild("Sfx")) -- the cash register / error sound for a buy
 local UI = require(script.Parent:WaitForChild("UI"))
 
 local player = Players.LocalPlayer
@@ -114,6 +115,7 @@ local function buy(item, payWith: string)
 	end
 	if result.message ~= "prompt" then
 		hud().toast((if result.ok then "✅ " else "❌ ") .. tostring(result.message), if result.ok then C.Cash else C.Warning)
+		Sfx.play(if result.ok then "Buy" else "Error")
 	end
 	if result.ok and mode == "revenge" then
 		Shop.close()

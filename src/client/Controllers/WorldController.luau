@@ -28,6 +28,7 @@ local UserInputService = game:GetService("UserInputService")
 
 local Shared = ReplicatedStorage:WaitForChild("RoadRage")
 local Config = require(Shared:WaitForChild("Config"))
+local Sfx = require(Shared:WaitForChild("Sfx"))
 local WorldCatalog = require(Shared:WaitForChild("WorldCatalog"))
 local WorldClock = require(Shared:WaitForChild("WorldClock"))
 
@@ -269,6 +270,7 @@ local function ensureRain()
 		sound.SoundId = Config.Sounds.Rain
 		sound.Looped = true
 		sound.Volume = 0
+		sound.SoundGroup = Sfx.group("ambience") -- the player's SOUND settings
 		sound.Parent = SoundService
 		sound:Play()
 		rainSound = sound
@@ -290,14 +292,7 @@ local function lightning()
 	end
 	if Config.Sounds.Thunder ~= "" then
 		task.wait(0.6 + math.random() * 1.5)
-		local sound = Instance.new("Sound")
-		sound.SoundId = Config.Sounds.Thunder
-		sound.Volume = 0.7
-		sound.Parent = SoundService
-		sound:Play()
-		sound.Ended:Once(function()
-			sound:Destroy()
-		end)
+		Sfx.play("Thunder") -- the ambience group; cleaned up even if it never loads
 	end
 end
 

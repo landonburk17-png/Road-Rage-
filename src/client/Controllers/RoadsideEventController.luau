@@ -35,6 +35,7 @@ local TweenService = game:GetService("TweenService")
 
 local Shared = ReplicatedStorage:WaitForChild("RoadRage")
 local Config = require(Shared:WaitForChild("Config"))
+local Sfx = require(Shared:WaitForChild("Sfx"))
 local WorldCatalog = require(Shared:WaitForChild("WorldCatalog"))
 local UI = require(script.Parent:WaitForChild("UI"))
 
@@ -308,6 +309,7 @@ local function playSound(id: string, parent: Instance, volume: number, looped: b
 	sound.Volume = volume
 	sound.Looped = looped == true
 	sound.RollOffMaxDistance = 400
+	sound.SoundGroup = Sfx.group("ambience") -- the player's SOUND settings
 	sound.Parent = parent
 	sound:Play()
 	return sound

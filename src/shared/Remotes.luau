@@ -39,6 +39,11 @@ table.insert(EVENTS, "PhoneEvent")
 -- "buy" or "equip"; server -> client ("state", data) and ("result", ok, text).
 table.insert(EVENTS, "Customize")
 
+-- Player settings (SettingsService): client -> server ("audio", { master, effects, ambience, music,
+-- interface, musicOn, muted }). The server clamps and saves them and mirrors them in the Player
+-- attribute RoadRageAudio, so there is no server -> client message.
+table.insert(EVENTS, "Settings")
+
 -- New-player tutorial (TutorialService): client -> server (action, arg) with action "begin",
 -- "rage" (fill the meter once, after a honk), "step" (step index finished) or "finish" (skipped:
 -- boolean); server -> client ("honked") when the server saw the honk step's honk.

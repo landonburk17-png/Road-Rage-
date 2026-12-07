@@ -24,6 +24,7 @@ local UserInputService = game:GetService("UserInputService")
 
 local Shared = ReplicatedStorage:WaitForChild("RoadRage")
 local Config = require(Shared:WaitForChild("Config"))
+local Sfx = require(Shared:WaitForChild("Sfx"))
 
 local AmbientController = {}
 
@@ -460,6 +461,7 @@ local function runTrains()
 						sound.SoundId = Config.Sounds.TrainHorn
 						sound.Volume = 0.6
 						sound.RollOffMaxDistance = 600
+						sound.SoundGroup = Sfx.group("ambience") -- the player's SOUND settings
 						sound.Parent = cars[1].PrimaryPart
 						sound:Play()
 					end

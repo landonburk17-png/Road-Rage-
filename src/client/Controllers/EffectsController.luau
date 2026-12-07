@@ -15,6 +15,7 @@ local UserInputService = game:GetService("UserInputService")
 
 local Shared = ReplicatedStorage:WaitForChild("RoadRage")
 local Config = require(Shared:WaitForChild("Config"))
+local Sfx = require(Shared:WaitForChild("Sfx"))
 local Remotes = require(Shared:WaitForChild("Remotes"))
 local UI = require(script.Parent:WaitForChild("UI"))
 
@@ -343,6 +344,8 @@ function Effects.Siren(data)
 		local sound = Instance.new("Sound")
 		sound.SoundId = Config.Sounds.Siren
 		sound.Looped = true
+		sound.Volume = Sfx.volume("Siren")
+		sound.SoundGroup = Sfx.group("effects") -- the player's SOUND settings
 		sound.Parent = overlay
 		sound:Play()
 		task.delay(duration, function()

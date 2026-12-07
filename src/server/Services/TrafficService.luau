@@ -3724,15 +3724,9 @@ function TrafficService.addTrainCrossing(road, s: number, duration: number): boo
 	gui.Parent = sign
 	sign.Parent = folder
 
-	if Config.Sounds.TrainHorn ~= "" then
-		local horn = Instance.new("Sound")
-		horn.SoundId = Config.Sounds.TrainHorn
-		horn.RollOffMaxDistance = 600
-		horn.Parent = train
-		horn:Play()
-	end
-
 	folder.Parent = rootFolder
+	-- (required here, not at the top: this module is close to Luau's 200-locals limit)
+	require(Shared:WaitForChild("Sfx")).play("TrainHorn", train, { range = 600, lifetime = duration + 1 })
 	-- The living world's props stand on the land the train sweeps across: hide the ones in its path
 	-- while it runs (WorldBuilder), so it doesn't plough through houses.
 	local sweep = roadWidth + trainLength * 2 + 20
