@@ -1703,6 +1703,7 @@ function GarageView.new(gui, legacy, request, onClose)
 	local noticeNow = function(_text) end -- the book's own notice bar, made further down (view.notice)
 	local cratesPage, challengesPage, tradePage, sheet, reveal
 	local swapPage -- the TRADE tab (player trading); `tradePage` is the TRADE UP tab
+	local thumbQueue, thumbsRunning = {}, false -- car pictures the TRADE tab is waiting for
 	local tradeSeen, pendingTrade = nil, nil
 	local crateTotal, challengesOpen = 0, 0
 	local openSeen, pendingOpen = nil, nil
@@ -2095,7 +2096,35 @@ function GarageView.new(gui, legacy, request, onClose)
 		end
 		if Trading.enabled then
 			swapPage = TradeView.new(panel, TOP, request, { label = label, button = button, fit = fit, rarityColorOf = rarityColorOf,
-				H = H, PAGE_W = PAGE_W, LEFT_W = LEFT_W, RIGHT_X = RIGHT_X, RIGHT_W = RIGHT_W })
+				H = H, PAGE_W = PAGE_W, LEFT_W = LEFT_W, RIGHT_X = RIGHT_X, RIGHT_W = RIGHT_W,
+				-- A small picture of a car, for the cards on the trade table. The cars are built a few
+				-- per frame, like the CARS tab's thumbnails: a full table is twelve of them at once.
+				thumb = function(parent, x, y, w, h, carId)
+					local viewport, camera = viewportIn(parent, x, y, w, h)
+					viewport.BackgroundTransparency = 1
+					local entry = byId[carId]
+					if entry then
+						table.insert(thumbQueue, { viewport = viewport, camera = camera, entry = entry })
+						if not thumbsRunning then
+							thumbsRunning = true
+							task.defer(function()
+								local built = 0
+								while #thumbQueue > 0 do
+									local job = table.remove(thumbQueue, 1)
+									-- A card that was cleared again before its turn has no parent any more.
+									if job.viewport.Parent then
+										buildModel(job.entry, job.viewport)
+										aim(job.camera, job.entry, -0.62)
+										built += 1
+										if built % 3 == 0 then task.wait() end
+									end
+								end
+								thumbsRunning = false
+							end)
+						end
+					end
+					return viewport
+				end })
 			table.insert(tabIds, "trade")
 		end
 		-- Three tabs are 212 px with 8 between; four are 158 with 6 (4 x 158 + 3 x 6 = 650 of 652);
