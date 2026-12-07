@@ -28,6 +28,7 @@ local ORDER = {
 	"CustomizeController",
 	"DriverAvatarController",
 	"CarFxController",
+	"CarSoundController", -- 🚗 engines that rev with your throttle, and crash sounds
 	"SoundController", -- 🔊 event sounds, clicks, traffic ambience, the radio, and the SOUND panel
 	"TutorialController", -- new-player coach cards; last, so every HUD piece it points at already exists
 }
