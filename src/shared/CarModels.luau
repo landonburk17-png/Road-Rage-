@@ -90,8 +90,8 @@ local BRIEF: { { string } } = {
 	{ "^glow", "glow" },
 	{ "^white", "white" },
 	{ "^seat", "seat" },
-	{ "^red", "red" }, -- fixed red (the ice cream's cherry, a stop sign)
-	{ "^tan", "cone" }, -- fixed tan (a wafer cone, wooden crates)
+	{ "^red_", "red" }, -- fixed red (the ice cream's cherry, a stop sign); the underscore keeps "Redline" out
+	{ "^tan_", "cone" }, -- fixed tan (a wafer cone, wooden crates); the underscore keeps "Tank" and "Tandem" out
 	{ "^chrome", "chrome" },
 	{ "^tailpipe", "chrome" },
 	{ "^trim", "dark" },
