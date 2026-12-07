@@ -16,7 +16,7 @@
 	never suggests a chance that wasn't there (the odds are on the crate's DETAILS sheet).
 
 	GarageView owns one of these and feeds it:
-	  reveal.play(item)   item = { entry, rarity?, condition?, source, duplicate?, cash?, info?, onDrive?,
+	  reveal.play(item)   item = { entry, rarity?, condition?, known?, source, duplicate?, cash?, info?, onDrive?,
 	                               onCustomize?, onDone?, onFail? }   (queued when one is already playing)
 	  reveal.busy()       true while one is on screen
 	  reveal.close()      drop everything; each dropped item's onFail runs if its car was never shown
@@ -342,9 +342,12 @@ function CarReveal.new(layer: LayerCollector, tools)
 					paintRays(color)
 					if pips[now.step] then pips[now.step].BackgroundColor3 = color end
 					play(Config.Sounds.RevealRise, 0.5, 0.9 + now.step * 0.12)
-					local stepTime = if now.item.duplicate then RC.DuplicateStepSeconds else RC.StepSeconds
+					-- `known`: the player already knows the rarity (a trade-up contract names it before it
+					-- is signed), so the climb runs straight through and never hints at one more step.
+					local quick = now.item.duplicate or now.item.known
+					local stepTime = if quick then RC.DuplicateStepSeconds else RC.StepSeconds
 					-- The last light holds a beat longer: will it climb again?
-					now.nextAt = now.t + stepTime + (if now.step == now.rank and not now.item.duplicate then RC.HoldSeconds else 0)
+					now.nextAt = now.t + stepTime + (if now.step == now.rank and not quick then RC.HoldSeconds else 0)
 				else
 					land()
 				end

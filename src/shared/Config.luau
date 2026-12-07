@@ -981,6 +981,17 @@ Config.Collection = {
 		SignatureScrap = 2,
 		ScrapCooldown = 0.5, -- seconds between a player's scrap requests
 	},
+	--[[ The trade-up contract (docs/CAR_ECONOMY.md, shared CarTradeUp): hand in `Inputs` copies of one
+		rarity, get one random car of the next rarity. Its condition is the average of the inputs, it
+		is a Signature only if every input is, and which car it is is weighted by the sets the inputs
+		come from. Needs Copies. The result is random and the inputs may have been paid for, so it is
+		a paid random item: the contract lists every possible car with its exact percent before it
+		can be signed, and an account PolicyService restricts can't sign one that holds a paid-for copy. ]]
+	TradeUp = {
+		Enabled = true,
+		Inputs = 5, -- CSGO takes 10; we have 54 cars and about one free crate a day
+		Cooldown = 1.5, -- seconds between a player's contracts
+	},
 	-- Daily streak: the first join of each UTC day counts. Missing GraceDays days keeps the streak.
 	Streak = {
 		GraceDays = 1,

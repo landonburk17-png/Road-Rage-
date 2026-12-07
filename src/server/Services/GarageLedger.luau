@@ -52,7 +52,9 @@ local function copyOf(value)
 	local wear = value.w
 	item.w = if type(wear) == "number" and wear == wear then math.clamp(wear, 0, 1) else PLAIN_WEAR
 	item.s = if value.s == true then true else nil
-	item.p = if value.p == true then true else nil
+	-- A car from before copies existed may have come from a bought crate or the dealership, and the
+	-- save can't tell: it counts as paid for, so the paid random item rules cover it.
+	item.p = if value.p == true or value.o == "legacy" then true else nil
 	return item
 end
 
@@ -104,7 +106,7 @@ function Ledger.read(raw)
 		if type(old.owned) == "table" then
 			for id, on in old.owned do
 				if type(id) == "string" and on == true then
-					data.items["L-" .. id] = { c = id, w = PLAIN_WEAR, o = "legacy" }
+					data.items["L-" .. id] = copyOf({ c = id, w = PLAIN_WEAR, o = "legacy" })
 				end
 			end
 		end
@@ -557,6 +559,69 @@ end
 
 -- One Robux crate purchase. Returns false when this purchase id was already granted. Only the
 -- newest `maxReceipts` ids are kept: Roblox stops resending a receipt once it has been acknowledged.
+--[[ A trade-up contract: the copies `uids` leave and one new copy arrives under `outUid`, in one
+	step. `resolve(inputs)` is the caller's pure rule (CarTradeUp, with the roll it drew beforehand):
+	given the record's own copies for those uids, in order, it returns the new copy or nil when they
+	don't make a contract. Nothing changes unless everything holds: every uid is a different copy the
+	record has, and the equipped car keeps at least one copy.
+	Returns { ok, id, uid, w, s, duplicate, used = { car ids } }; ok = false leaves the record alone. ]]
+function Ledger.tradeUp(record, uids, outUid, resolve)
+	local inputs, seen = {}, {}
+	for _, uid in uids do
+		local item = if type(uid) == "string" then record.items[uid] else nil
+		if not item or seen[uid] then
+			return { ok = false }
+		end
+		seen[uid] = true
+		table.insert(inputs, item)
+	end
+	if type(outUid) ~= "string" or record.items[outUid] then
+		return { ok = false }
+	end
+	if record.selected then
+		local leaving = 0
+		for _, item in inputs do
+			if item.c == record.selected then
+				leaving += 1
+			end
+		end
+		if leaving > 0 and Ledger.copyCount(record, record.selected) - leaving < 1 then
+			return { ok = false, driving = true }
+		end
+	end
+	local out = copyOf(resolve(inputs))
+	if not out then
+		return { ok = false }
+	end
+	local used = {}
+	for _, uid in uids do
+		table.insert(used, record.items[uid].c)
+		record.items[uid] = nil
+	end
+	local duplicate = Ledger.copyCount(record, out.c) > 0
+	record.items[outUid] = out
+	record.owned = ownedFrom(record.items)
+	record.stats.tradeups = (record.stats.tradeups or 0) + 1
+	return { ok = true, id = out.c, uid = outUid, w = out.w, s = out.s == true, duplicate = duplicate, used = used }
+end
+
+-- Ledger.tradeUp that can be asked twice, like openOnce: the visit keeps its last contract under
+-- `seq`, so a write that landed but reported a failure is delivered by whichever write brings it back.
+-- Call it after Ledger.checkpoint. Returns the contract's result with `seq`.
+function Ledger.tradeUpOnce(record, visitId, seq, uids, outUid, resolve)
+	local visit = visitOf(record, visitId)
+	local last = visit.traded
+	if type(last) == "table" and last.seq == seq then
+		return last
+	end
+	local traded = Ledger.tradeUp(record, uids, outUid, resolve)
+	traded.seq = seq
+	if traded.ok then
+		visit.traded = traded
+	end
+	return traded
+end
+
 function Ledger.purchase(record, purchaseId, tierId, now, maxReceipts)
 	if record.receipts[purchaseId] then
 		return false

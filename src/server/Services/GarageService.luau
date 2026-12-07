@@ -43,6 +43,7 @@ local CarBody = require(RS.RoadRage.CarBody)
 local Catalog = require(RS.RoadRage.CarCatalog)
 local Config = require(RS.RoadRage.Config)
 local Copies = require(RS.RoadRage.CarCopies) -- condition and the Signature edition of each copy
+local TradeUp = require(RS.RoadRage.CarTradeUp) -- the trade-up contract's rules and exact odds
 local Ledger = require(script.Parent.GarageLedger)
 local CarModelLoader = require(script.Parent.CarModelLoader) -- real car models, prepared once at start
 local RateLimiter = require(script.Parent.Parent:WaitForChild("Util"):WaitForChild("RateLimiter"))
@@ -51,6 +52,7 @@ local CC = Config.Collection
 local CR = CC.Crates
 local CP = CC.Copies
 local COPIES = Copies.enabled -- several copies of a car, each with a condition (docs/CAR_ECONOMY.md)
+local TU = CC.TradeUp
 -- What Garage.addStat counts: the `stat` names of Config.Collection.Challenges. `spots` is added by
 -- car spotting below; `crates` (opened) is counted by Ledger.open inside the save, never from here.
 local STAT_KEYS = { honks = true, chats = true, rages = true, sabotages = true, spots = true, crates = true }
@@ -232,7 +234,7 @@ end
 local function sameCopies(a, b)
 	for uid, item in a do
 		local other = b[uid]
-		if not other or other.c ~= item.c or other.w ~= item.w or other.s ~= item.s then return false end
+		if not other or other.c ~= item.c or other.w ~= item.w or other.s ~= item.s or other.p ~= item.p then return false end
 	end
 	for uid in b do
 		if not a[uid] then return false end
@@ -423,6 +425,7 @@ end
 	Writes are serialised per session, so a final save always includes what an autosave or an open
 	in flight changed. ]]
 local deliver -- defined below, with the crate reveal
+local showOff -- the pull over the car for the players around (the crate reveal, below)
 
 local function write(player, s, operation)
 	if not usable(s) then return false, nil, nil end
@@ -507,6 +510,24 @@ local function write(player, s, operation)
 		local last = type(visit) == "table" and visit.opened
 		if type(last) == "table" and type(last.seq) == "number" and last.seq > s.openSeq and not s.leftAt then
 			deliver(player, s, last)
+			refresh = true
+		end
+		-- A trade-up contract is shown the same way: once, by the write that brings it back.
+		local traded = type(visit) == "table" and visit.traded
+		if type(traded) == "table" and traded.ok == true and type(traded.seq) == "number" and traded.seq > s.tradeSeq and not s.leftAt then
+			s.tradeSeq = traded.seq
+			s.traded = { seq = traded.seq, id = traded.id, w = traded.w, s = traded.s == true, duplicate = traded.duplicate == true }
+			local car = Catalog.byId[traded.id]
+			if car then
+				if Catalog.rarities[car.rarity].rank >= CC.AnnounceRank then
+					notice:Fire(nil, string.format("🔁 %s traded up to the %s %s (%s)!", player.DisplayName,
+						string.upper(car.rarity), car.label, Copies.label(traded.w, traded.s == true)))
+				end
+				task.defer(function()
+					local shown, err = pcall(showOff, player, car)
+					if not shown then warn("[RoadRage] Trade-up reveal failed: " .. tostring(err)) end
+				end)
+			end
 			refresh = true
 		end
 		-- Scrap cash. The save holds what it owes (`owed`) until a session has paid it and said so
@@ -626,6 +647,8 @@ function Garage.load(player, joinedAt, walletOk)
 		-- itemsRev counts changes, so the book is only sent the list when it has changed.
 		items = {}, mints = {}, itemsRev = 0, scrapSeq = 0,
 		claimed = 0, -- scrap cash this visit has paid out of the save's `owed`
+		tradeSeq = 0, -- numbers this visit's trade-up contracts, like openSeq
+		leaving = {}, -- car ids whose last copy a write in flight is taking: Garage.equip refuses them
 		-- Crates: `crates` is what the last write stored; `marks` are reward crates (a challenge flag
 		-- or "streak" -> tier) earned since, which the next write hands to the record.
 		crates = {}, marks = {}, playCrates = 0, crateDay = 0, crateDayCount = 0,
@@ -738,7 +761,7 @@ function Garage.equip(player, id)
 	if not s or not s.ready or s.leftAt then return false end
 	if Catalog.byId[id] and not has(s, id) then return false end
 	-- A scrap of this car is being written: it was allowed because the car wasn't being driven.
-	if s.scrapping == id then return false end
+	if s.leaving[id] then return false end
 	s.selected = id
 	s.selectionTime = DateTime.now().UnixTimestampMillis
 	s.dirty = true
@@ -858,8 +881,9 @@ function Garage.snapshot(player)
 			weekly = challengeRows(s, weekly, "w" .. week .. ":", now, s.challenges.weekBase, s.challenges.week == week),
 		}
 		snapshot.opened = s.opened -- the latest crate open of this visit: { seq, tier, results }
+		snapshot.traded = s.traded -- the latest trade-up contract of this visit: { seq, id, w, s, duplicate }
 		if COPIES then
-			-- Every copy as { uid, car id, wear, Signature }. The host resends state on every bump
+			-- Every copy as { uid, car id, wear, Signature, paid for }. The host resends state on every bump
 			-- and cash tick, so the list only goes out when it has changed since it was last sent;
 			-- `copiesRev` always goes, and a book that is behind asks again ("copies").
 			snapshot.copiesRev = s.itemsRev
@@ -868,7 +892,7 @@ function Garage.snapshot(player)
 				s.itemsSent = s.itemsRev
 				local rows = {}
 				for uid, item in eachCopy(s) do
-					table.insert(rows, { uid, item.c, item.w, item.s == true })
+					table.insert(rows, { uid, item.c, item.w, item.s == true, item.p == true })
 				end
 				snapshot.copies = rows
 			end
@@ -987,7 +1011,7 @@ end
 
 -- Shows a crate pull over the opener's car for the cars around them: "📦 SUN KING" in its rarity
 -- colour with the rarity underneath, above the collection plate. Seen window to window in the jam.
-local function reveal(player, car)
+local function reveal(player, car, mark)
 	local folder = workspace:FindFirstChild("RageCars")
 	if not folder then return end
 	for _, model in folder:GetChildren() do
@@ -1012,7 +1036,7 @@ local function reveal(player, car)
 			name.TextSize = 22
 			name.TextStrokeTransparency = 0.2
 			name.TextColor3 = color
-			name.Text = "📦 " .. string.upper(car.label)
+			name.Text = (mark or "📦") .. " " .. string.upper(car.label)
 			name.Parent = gui
 			local rarity = Instance.new("TextLabel")
 			rarity.Size = UDim2.new(1, 0, 0, 18)
@@ -1028,6 +1052,10 @@ local function reveal(player, car)
 			Debris:AddItem(gui, CR.RevealSeconds)
 		end
 	end
+end
+
+function showOff(player, car)
+	reveal(player, car, "🔁")
 end
 
 -- Hands a finished open to the player: the result for the book, one payment for the duplicates, the
@@ -1174,11 +1202,11 @@ local function scrapCopy(player, s, uid)
 		return string.format("You're driving your only %s. Switch cars first.", if car then car.label else "copy")
 	end
 	local seq = s.scrapSeq + 1
-	s.scrapping = item.c -- Garage.equip refuses this car until the write is back
+	s.leaving[item.c] = true -- Garage.equip refuses this car until the write is back
 	local ran, saved, _, scrapped = pcall(write, player, s, function(record)
 		return Ledger.scrapOnce(record, s.visit, seq, { uid }, scrapValue)
 	end)
-	s.scrapping = nil
+	s.leaving[item.c] = nil
 	if not ran then error(saved, 0) end
 	if not saved or type(scrapped) ~= "table" then return "Couldn't scrap that car. Try again." end
 	if scrapped.count == 0 then
@@ -1186,6 +1214,74 @@ local function scrapCopy(player, s, uid)
 		return "That copy can't be scrapped right now."
 	end
 	return nil -- `write` has already paid it
+end
+
+--[[ Signs a trade-up contract (shared CarTradeUp): the copies `uids` for one car of the next rarity.
+	The session's copies are checked first, for a clear answer; the record then decides again inside
+	the write, on its own copies, with the roll drawn here. Random and maybe paid for, so the book
+	only sends it with the list of possible cars on screen, and a restricted account can't sign a
+	contract that holds a paid-for copy. ]]
+local function tradeUp(player, s, uids)
+	local inputs, paid, perCar = {}, false, {}
+	for _, uid in uids do
+		local item = s.items[uid]
+		if not item then return "You don't have one of those copies any more." end
+		table.insert(inputs, { car = item.c, wear = item.w, signature = item.s == true })
+		paid = paid or item.p == true
+		perCar[item.c] = (perCar[item.c] or 0) + 1
+	end
+	local plan, why = TradeUp.plan(inputs)
+	if not plan then return why end
+	if s.selected and perCar[s.selected] and copiesOf(s, s.selected) - perCar[s.selected] < 1 then
+		local car = Catalog.byId[s.selected]
+		return string.format("Keep one %s: you're driving it. Switch cars first.", if car then car.label else "copy")
+	end
+	if paid and not paidAllowed(player, s) then
+		return "Trade-ups with cars from bought crates aren't available for your account."
+	end
+	if sessions[player] ~= s or s.leftAt then return nil end
+	local roll, outUid, now = rng:NextNumber(), newUid(), os.time()
+	-- Pure: runs inside the save's transform, on the record's own copies.
+	local function resolve(items)
+		local list, anyPaid = {}, false
+		for _, item in items do
+			table.insert(list, { car = item.c, wear = item.w, signature = item.s == true })
+			anyPaid = anyPaid or item.p == true
+		end
+		local agreed = TradeUp.plan(list)
+		if not agreed then return nil end
+		-- The policy gate above was passed for what the session saw: a paid-for copy it didn't see
+		-- as one must not slip through.
+		if anyPaid and not paid then return nil end
+		return { c = TradeUp.pick(agreed, roll).id, w = agreed.wear, s = agreed.signature, p = anyPaid, o = "tradeup", t = now }
+	end
+	local seq = s.tradeSeq + 1
+	-- Cars whose every copy is going in can't be equipped while the write is out.
+	local held = {}
+	for carId, amount in perCar do
+		if copiesOf(s, carId) - amount < 1 then
+			held[carId] = true
+			s.leaving[carId] = true
+		end
+	end
+	local ran, saved, _, traded = pcall(write, player, s, function(record)
+		return Ledger.tradeUpOnce(record, s.visit, seq, uids, outUid, resolve)
+	end)
+	for carId in held do s.leaving[carId] = nil end
+	if not ran then error(saved, 0) end
+	if not saved or type(traded) ~= "table" then return "Couldn't sign that contract. Try again." end
+	if not traded.ok then
+		changed:Fire(player)
+		return if traded.driving then "Keep one copy of the car you're driving. Switch cars first."
+			else "That contract can't be signed right now."
+	end
+	-- The save answered with an earlier contract under this number: that one had landed although its
+	-- write reported a failure. It has just been delivered; this one was not signed.
+	if traded.uid ~= outUid then
+		changed:Fire(player)
+		return "Your earlier contract went through. Sign this one again."
+	end
+	return nil -- `write` has already delivered it
 end
 
 -- The host's cash wallet, for crates sold for cash (tier.cashPrice). The garage never reaches into a
@@ -1260,6 +1356,7 @@ end
 --   "pass", carId           check (and offer) that car's game pass
 --   "copies"                send the list of copies again (the book missed a change)
 --   "scrap", uid            scrap that copy for cash
+--   "tradeup", { uid, ... } sign a trade-up contract with those copies
 function Garage.request(player, what, a, b)
 	local s = sessions[player]
 	if not s or not s.ready or s.leftAt or type(what) ~= "string" then return nil end
@@ -1286,6 +1383,29 @@ function Garage.request(player, what, a, b)
 		s.scrapAfter = os.clock() + CP.ScrapCooldown
 		if not ran then
 			warn("[RoadRage] Garage request scrap failed: " .. tostring(message))
+			return "Something went wrong. Try again."
+		end
+		return message
+	end
+	if what == "tradeup" then
+		if not TradeUp.enabled or type(a) ~= "table" then return nil end
+		-- Exactly the contract's number of different, plausible uids, as a plain list.
+		local uids, seen = {}, {}
+		for index = 1, TradeUp.inputs do
+			local uid = rawget(a, index)
+			if type(uid) ~= "string" or #uid > 40 or seen[uid] then return nil end
+			seen[uid] = true
+			uids[index] = uid
+		end
+		if rawget(a, TradeUp.inputs + 1) ~= nil then return nil end
+		if not usable(s) then return "Your garage didn't load this visit, so contracts are switched off. Rejoin to try again." end
+		if s.busy or os.clock() < (s.tradeAfter or 0) then return nil end
+		s.busy = true
+		local ran, message = pcall(tradeUp, player, s, uids)
+		s.busy = nil
+		s.tradeAfter = os.clock() + TU.Cooldown
+		if not ran then
+			warn("[RoadRage] Garage request tradeup failed: " .. tostring(message))
 			return "Something went wrong. Try again."
 		end
 		return message
