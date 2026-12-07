@@ -811,9 +811,12 @@ class Kit:
 			mk = rmat.get(r, "trim")
 			if mk not in order:
 				order.append(mk)
-		if "paint" in order:
-			order.remove("paint")
-		order.insert(0, "paint")
+		# slot 0 is what the default region becomes ("paint", unless region_mats remaps it): the end caps and
+		# the arch walls take slot 0, so a shell remapped to "accent" (a dump body) has accent ends too
+		base = rmat.get("paint", "paint")
+		if base in order:
+			order.remove(base)
+		order.insert(0, base)
 		fmat = [order.index(rmat.get(r, "trim")) for r in fregion]
 
 		ob = mesh_object("Shell", verts, faces, [self.M[k] for k in order], fmat)
