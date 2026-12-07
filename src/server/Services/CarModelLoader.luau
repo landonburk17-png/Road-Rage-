@@ -9,7 +9,9 @@
 	    parented into the game and none of its scripts is copied, so nothing in it can run;
 	  * turned so the nose points to -Z, scaled to the car's collision box, wheels on the road, centred
 	    on the chassis (the same frame the part-built blueprints use);
-	  * the bodywork marked (attribute Role = "paint" / "accent") so each car keeps its own colours.
+	  * the bodywork marked (attribute Role = "paint" / "accent") so each car keeps its own colours,
+	    and, when the entry has `roles`, every named part marked and styled (glass, tyres, trim, lamps).
+	    A hand-placed model named the artist brief's way gets `roles` without an entry (briefNamed).
 
 	Templates go to ReplicatedStorage.<CarModels.Folder>, named by body style or car id, where the
 	server (cars on the road) and the clients (the collection book's thumbnails) clone them through
@@ -63,6 +65,46 @@ local function named(instance: Instance, top: Instance, patterns): boolean
 		node = node.Parent
 	end
 	return false
+end
+
+-- The role an entry's `roles` list gives `instance` by its name, or by the name of a folder or model
+-- that wraps only it (an importer may wrap each mesh in a model named after it). A group holding
+-- several parts never names them: Roblox's vehicles keep wheels and trim inside a model called "Body".
+local function roleFor(instance: Instance, top: Instance, roles): string?
+	local node: Instance? = instance
+	while node and node ~= top do
+		if node ~= instance and #node:GetChildren() > 1 then
+			return nil
+		end
+		local lower = string.lower(node.Name)
+		for _, pair in roles do
+			if string.find(lower, pair[1]) then
+				return pair[2]
+			end
+		end
+		node = node.Parent
+	end
+	return nil
+end
+
+-- True for a model named the artist brief's way: a part called "Body" and wheels called "Tire_..." or
+-- "Rim_..." and no seats (Claude's meshes from tools/car-mesh, or an artist's). Such a model needs no
+-- CarModels entry: the loader reads its parts with CarModels.BriefRoles.
+local function briefNamed(source: Instance): boolean
+	local body, wheel = false, false
+	for _, item in source:GetDescendants() do
+		if item:IsA("Seat") or item:IsA("VehicleSeat") then
+			return false -- a drivable store car (its "Body" and "Rim_" parts were never named for us)
+		elseif item:IsA("BasePart") then
+			local lower = string.lower(item.Name)
+			if lower == "body" then
+				body = true
+			elseif string.find(lower, "^tire_") or string.find(lower, "^tyre_") or string.find(lower, "^rim_") then
+				wheel = true
+			end
+		end
+	end
+	return body and wheel
 end
 
 -- Half the size of a turned box along the three axes of the frame `cf` is expressed in.
@@ -202,6 +244,11 @@ local function markPaint(parts: { { source: BasePart, copy: BasePart } }, entry)
 	end
 	local found = false
 	for _, pair in parts do
+		if pair.copy:GetAttribute("Role") == "paint" then
+			found = true -- already marked by the entry's `roles`
+		end
+	end
+	for _, pair in parts do
 		-- By the part's own name: Roblox's vehicles keep every panel in a model called "Body".
 		if entry.accent and matches(pair.source.Name, entry.accent) then
 			pair.copy:SetAttribute("Role", "accent")
@@ -285,14 +332,19 @@ local function prepare(key: string, whole: Instance, entry, fitLength: number, f
 	elseif #parts > MC.MaxParts then
 		return nil, string.format("it has %d visible parts (the limit is %d, Config.Collection.Models.MaxParts)", #parts, MC.MaxParts)
 	end
-	-- The car's box in its own frame (nose to -Z).
+	-- The car's box in its own frame (nose to -Z). `plainTop` leaves the props out (CarModels.isProp):
+	-- NPC traffic wears the model without them, so its roof is lower than a taxi sign.
 	local low = Vector3.new(math.huge, math.huge, math.huge)
 	local high = -low
+	local plainTop = -math.huge
 	for _, part in parts do
 		local cf = back * part.CFrame
 		local half = reach(cf, part.Size)
 		low = low:Min(cf.Position - half)
 		high = high:Max(cf.Position + half)
+		if not CarModels.isProp(part.Name) then
+			plainTop = math.max(plainTop, cf.Position.Y + half.Y)
+		end
 	end
 	local size = high - low
 	if size.X < 0.5 or size.Z < 0.5 then
@@ -337,6 +389,17 @@ local function prepare(key: string, whole: Instance, entry, fitLength: number, f
 			table.insert(pairsMade, { source = part, copy = copy })
 		end
 	end
+	if entry.roles and not entry.keepColors then
+		-- Parts named by role (the artist brief's names): glass, tyres, trim and lamps get the look of a
+		-- part-built car's, bodywork and accents are marked for each car's own colours. An imported
+		-- mesh arrives as plain plastic in whatever colours its file had, so nothing is fixed by hand.
+		for _, pair in pairsMade do
+			local role = roleFor(pair.source, source, entry.roles)
+			if role then
+				CarBody.styleRole(pair.copy, role)
+			end
+		end
+	end
 	markPaint(pairsMade, entry)
 	for _, pair in pairsMade do
 		-- A union shows its own colours until told to use the part's.
@@ -347,6 +410,7 @@ local function prepare(key: string, whole: Instance, entry, fitLength: number, f
 	template:SetAttribute("Length", size.Z * scale)
 	template:SetAttribute("Width", size.X * scale)
 	template:SetAttribute("Height", size.Y * scale + lift) -- the roof, over the chassis centre
+	template:SetAttribute("PlainHeight", (math.max(plainTop, low.Y) - low.Y) * scale + lift) -- the same without props
 	template:SetAttribute("Parts", #pairsMade)
 	return template, nil
 end
@@ -405,11 +469,19 @@ function Loader.start()
 				job = { entry = {} }
 				jobs[child.Name] = job
 			end
+			if job.source then
+				warn(string.format("[RoadRage] Two car models are named '%s' in ServerStorage.%s: one is used, remove the other", child.Name, CarModels.Sources))
+				continue
+			end
 			job.source = child -- a model saved in the place wins over an asset id
 			if job.entry.asset then
-				-- `pick` and `drop` were written for the asset's own part names, not for this model.
-				local own = table.clone(job.entry)
-				own.pick, own.drop = nil, nil
+				-- Everything in an asset's entry (pick, drop, paint and accent names...) was written for
+				-- that asset's parts, not for this model: it starts from the entry's `placed` corrections.
+				job.entry = table.clone(job.entry.placed or {})
+			end
+			if not job.entry.roles and not job.entry.keepColors and briefNamed(child) then
+				local own = table.clone(job.entry) -- never change the shared CarModels table
+				own.roles = CarModels.BriefRoles
 				job.entry = own
 			end
 		end

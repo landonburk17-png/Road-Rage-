@@ -9,8 +9,11 @@
 	  (the same first four as TrafficService's box builder; `top` is the highest point over the root,
 	  for the driver label). Returns nil when the blueprint is missing, so the caller falls back.
 
-	Bodies with a real mesh model (shared/CarModels: sedan, SUV, coupe, pickup, van) wear the mesh
-	when Config.Traffic.Bodies.Meshes is on and the model loaded; the rest are part-built.
+	Bodies with a real mesh model ready (shared/CarModels: today the sedan, SUV, coupe, pickup and van,
+	and any body whose model is placed in ServerStorage) wear the mesh when
+	Config.Traffic.Bodies.Meshes is on; the rest are part-built. A mesh's props (parts named "_Prop_",
+	such as the taxi's roof sign and the muscle car's stripes) are left off, as TrafficBodies.Skip leaves
+	the same things off a part-built body, and the car is measured without them (PlainHeight).
 
 	The names the clients animate are kept: "BrakeLight", "BlinkerL" / "BlinkerR" (TrafficVisualsController)
 	and "Headlight" (WorldController's night lights), plus a hidden "Tailpipe" for the exhaust.
@@ -92,7 +95,7 @@ function NpcCarBody.build(personality, paint: Color3, rng: Random)
 	local L = back - front
 	local centre = (front + back) / 2 -- the root sits here, so the lane simulation steers the middle of the whole vehicle
 	local ground = CarBody.GROUND * scale -- the road, from the root's centre
-	local roof = measure("Height", blueprint.height + CarBody.GROUND) * scale
+	local roof = measure("PlainHeight", measure("Height", blueprint.height + CarBody.GROUND)) * scale -- the roof, not the taxi sign
 	local boxHeight = 1.5 * scale
 	local function at(x: number, y: number, z: number): CFrame
 		return CFrame.new(x, y, z - centre)
@@ -121,6 +124,7 @@ function NpcCarBody.build(personality, paint: Color3, rng: Random)
 	CarBody.build(model, spec, body, {
 		scale = scale,
 		mesh = mesh ~= nil,
+		props = false,
 		offset = CFrame.new(0, 0, -centre),
 		keep = function(row)
 			if trailer > 0 and row[3] == "tail" then
@@ -134,15 +138,18 @@ function NpcCarBody.build(personality, paint: Color3, rng: Random)
 		each = function(piece, row, flip)
 			if not row then
 				-- A part of the mesh model: its lamps are single Neon meshes across the nose and the tail.
+				-- A model named by role (the artist brief's BrakeLight_Bar, Headlight...) says so in its
+				-- Role; Roblox's vehicles only by name.
 				if piece.Material == Enum.Material.Neon then
 					local name = string.lower(piece.Name)
+					local role = piece:GetAttribute("Role")
 					local z = piece.Position.Z
-					if z > 0 and (string.find(name, "red") or string.find(name, "tail")) then
+					if z > 0 and (role == "tail" or string.find(name, "red") or string.find(name, "tail")) then
 						piece.Name = "BrakeLight"
 						piece.Color = RED_DIM
 						piece.Material = Enum.Material.SmoothPlastic
 						tailLamp = Vector3.new(0, piece.Position.Y, z + piece.Size.Z / 2 - MESH_CORNER * scale)
-					elseif z < 0 and (string.find(name, "white") or string.find(name, "head")) then
+					elseif z < 0 and (role == "light" or string.find(name, "white") or string.find(name, "head")) then
 						headlamp = Vector3.new(0, piece.Position.Y, z - piece.Size.Z / 2 + MESH_CORNER * scale)
 					end
 				end

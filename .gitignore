@@ -13,3 +13,7 @@ Thumbs.db
 
 # Personal Claude settings
 .claude/settings.local.json
+
+# Mesh car builds (FBX/GLB/blend/renders): rebuilt by tools/car-mesh/make.py, delivered through the project files
+tools/car-mesh/out/
+__pycache__/

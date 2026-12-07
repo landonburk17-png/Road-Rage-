@@ -53,6 +53,33 @@ local FINISHES = {
 CarBody.FINISHES = FINISHES -- read by CarMods (customization) for the Finish slot
 local SMALL = 1.1 -- parts with no side longer than this cast no shadow (door handles, lamps)
 
+-- The colour of a car's "glow" parts (neon strips, a lit grille, the underglow). Neon is only as bright
+-- as its colour: a dark trim accent (Gold Rush's checkers) would make a black plate, so those cars glow
+-- in their paint colour instead.
+local function glowColor(spec): Color3
+	local accent = spec.accent
+	return if math.max(accent.R, accent.G, accent.B) < 0.5 then spec.color else accent
+end
+
+-- Gives one part of a mesh model the look a blueprint part of `role` has, so a model whose parts are
+-- named by role (CarModels `roles`, the artist brief's names) gets dark tyres, tinted glass and lit
+-- lamps without anyone fixing it by hand in Studio. Paint and accent are only marked, and glow only
+-- made neon: `build` colours them per car. A textured part keeps its texture and only learns its role
+-- (CarMods still tints glass and recolours rims by it). CarModelLoader calls this once per template,
+-- at server start.
+function CarBody.styleRole(part: BasePart, role: string)
+	part:SetAttribute("Role", role)
+	if role == "paint" or role == "accent" then
+		return
+	end
+	if part:FindFirstChildWhichIsA("SurfaceAppearance") or (part:IsA("MeshPart") and part.TextureID ~= "") then
+		return
+	end
+	part.Color = ROLE_COLORS[role] or ROLE_COLORS.dark
+	part.Material = if NEON[role] then Enum.Material.Neon else Enum.Material.SmoothPlastic
+	part.Reflectance = ROLE_REFLECTANCE[role] or 0
+end
+
 -- The prepared mesh model for a car, if the server has one ready: the car's own, else its body's.
 function CarBody.template(spec)
 	local folder = ReplicatedStorage:FindFirstChild(CarModels.Folder)
@@ -72,6 +99,8 @@ end
 --   each    function(piece, row, flip): called for every part built, to rename or recolour it
 --           (`row` is nil for the parts of a mesh model)
 --   mesh    false: always the part-built body, even when a mesh model is ready
+--   props   false: leaves out a mesh model's props (parts named "_Prop_": the taxi's roof sign, racing
+--           stripes; CarModels.isProp), as `keep` does for blueprint parts
 function CarBody.build(model, spec, root, opts)
 	local blueprint = Blueprints[spec.body]
 	if not blueprint then
@@ -94,9 +123,10 @@ function CarBody.build(model, spec, root, opts)
 	end
 	local template = if opts and opts.mesh == false then nil else CarBody.template(spec)
 	if template then
+		local dropProps = opts and opts.props == false
 		-- The template's parts already sit in the chassis frame, stripped and non-colliding.
 		for _, part in template:GetChildren() do
-			if part:IsA("BasePart") then
+			if part:IsA("BasePart") and not (dropProps and CarModels.isProp(part.Name)) then
 				local piece = part:Clone()
 				if scale ~= 1 then
 					piece.Size = part.Size * scale
@@ -113,6 +143,8 @@ function CarBody.build(model, spec, root, opts)
 					piece.Color, piece.Material, piece.Reflectance = spec.color, finish[1], finish[2]
 				elseif role == "accent" then
 					piece.Color = spec.accent
+				elseif role == "glow" then
+					piece.Color = glowColor(spec)
 				end
 				fasten(piece)
 				if opts and opts.each then
@@ -139,10 +171,7 @@ function CarBody.build(model, spec, root, opts)
 			piece.Color, piece.Material, piece.Reflectance = spec.color, finish[1], finish[2]
 		else
 			if role == "glow" then
-				-- Neon is only as bright as its colour: a dark trim accent (Gold Rush's checkers) would
-				-- make a black plate, so those cars glow in their paint colour instead.
-				local accent = spec.accent
-				piece.Color = if math.max(accent.R, accent.G, accent.B) < 0.5 then spec.color else accent
+				piece.Color = glowColor(spec)
 			else
 				piece.Color = if role == "accent" then spec.accent else ROLE_COLORS[role] or ROLE_COLORS.dark
 			end
@@ -183,11 +212,11 @@ function CarBody.build(model, spec, root, opts)
 		glow.CastShadow = false
 		if root and spec.rarity == "Legendary" then
 			local light = Instance.new("PointLight")
-			light.Color, light.Range, light.Brightness, light.Shadows = spec.accent, 14, 1.4, false
+			light.Color, light.Range, light.Brightness, light.Shadows = glowColor(spec), 14, 1.4, false
 			light.Parent = glow
 			local sparkles = Instance.new("ParticleEmitter")
 			sparkles.Texture = "rbxasset://textures/particles/sparkles_main.dds" -- ships with Roblox
-			sparkles.Color = ColorSequence.new(spec.accent, Color3.new(1, 1, 1))
+			sparkles.Color = ColorSequence.new(glowColor(spec), Color3.new(1, 1, 1))
 			sparkles.LightEmission = 0.8
 			sparkles.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.35), NumberSequenceKeypoint.new(1, 0) })
 			sparkles.Lifetime = NumberRange.new(0.6, 1.1)
