@@ -489,6 +489,9 @@ local function knockDown(c, car)
 		socket.Parent = part
 	end
 
+	-- A cartoon yelp and the bike clattering (cartoonish on purpose: no pain sounds, no reward sting).
+	Sfx.play("CyclistHit", c.torso, { range = 120, lifetime = 5, pitch = 0.95 + rng:NextNumber() * 0.15 })
+	Sfx.play("Bump", c.root, { range = 120, lifetime = 5, volume = 0.4 })
 	local carVelocity = car.root.AssemblyLinearVelocity
 	local away = c.torso.Position - car.root.Position
 	away = Vector3.new(away.X, 0, away.Z)

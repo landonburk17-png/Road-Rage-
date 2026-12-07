@@ -1826,6 +1826,10 @@ Config.Sounds = {
 	-- Ambience around your car (SoundController)
 	TrafficBed = "rbxassetid://9114804192", -- highway pass-bys, a quiet loop while you're on the road
 	CityHorns = { "rbxassetid://9113211434", "rbxassetid://9117090951" }, -- impatient horns from NPC cars near you
+	-- Cars (CarSoundController and CyclistService)
+	Crash = "@CRASH@", -- your car (or one near you) slams into something
+	Bump = "@BUMP@", -- a small knock
+	CyclistHit = "@CYCLIST@", -- a cartoon yelp when a car knocks a cyclist over (cartoonish only: no pain sounds, no reward sting)
 }
 
 Config.Audio = {
@@ -1843,7 +1847,7 @@ Config.Audio = {
 		RevealRise = 0.5, RevealHit = 0.7, RevealBig = 0.7, Bell = 0.6, Moo = 0.7,
 		RageReady = 0.6, RageMode = 0.8, Sabotaged = 0.6, NukeWarning = 0.6, Standstill = 0.45,
 		StandstillOver = 0.7, Click = 0.35, Buy = 0.5, Error = 0.4, Notify = 0.35,
-		TrafficBed = 0.18, CityHorns = 0.35,
+		TrafficBed = 0.18, CityHorns = 0.35, Crash = 0.8, Bump = 0.5, CyclistHit = 0.8,
 	},
 	-- Which group each key plays in ("effects" if missing).
 	Group = {
@@ -1874,6 +1878,45 @@ Config.Audio = {
 		LobbyEvent = { Invite = "Notify" },
 		RideEvent = { Invite = "Notify" },
 	},
+	-- 🚗 Engines (CarSoundController): a looping engine on your car and the nearest players' cars.
+	-- Pitch = idlePitch at a standstill up to topPitch at the car's top speed, plus `rev` while the
+	-- engine is under load (your throttle; for other cars, how fast they speed up).
+	Engine = {
+		Enabled = true,
+		MaxCars = 4, -- yours plus the 3 closest
+		Range = 160, -- studs; farther cars get no engine
+		RefreshSeconds = 0.5,
+		DefaultTopSpeed = 80, -- studs/s, for a car the catalog doesn't know
+		LoadAccel = 12, -- studs/s² of speeding up that counts as full load for someone else's car
+		LoadUp = 10, -- per second: how fast the revs rise...
+		LoadDown = 4, -- ...and fall back
+		IdleShare = 0.45, -- volume at idle as a share of full
+		OthersShare = 0.6, -- other players' engines, relative to your own
+	},
+	-- Which engine a car has: body style first (trucks rumble, sci-fi cars whine), then rarity, so
+	-- better cars sound better. Unknown cars (the host's originals) get EngineDefault.
+	EngineDefault = "Small",
+	EngineByRarity = { Common = "Small", Uncommon = "Small", Rare = "Sport", Epic = "V8", Legendary = "Super" },
+	EngineByBody = {
+		Bus = "Diesel", Rig = "Diesel", Dump = "Diesel", Mixer = "Diesel", Garbage = "Diesel", FireTruck = "Diesel",
+		Plow = "Diesel", Tractor = "Diesel", Armored = "Diesel", SixWheel = "Diesel", Tow = "Diesel", Camper = "Diesel",
+		Muscle = "V8", Hotrod = "V8", Derby = "V8", Monster = "V8",
+		Super = "Super", Hyper = "Super",
+		Hover = "Electric", Pod = "Electric", Rocket = "Electric",
+	},
+	-- Engine loops: id (Roblox-licensed), volume, and the pitch range (PlaybackSpeed).
+	Engines = {
+		Small = { id = "@E_SMALL@", volume = 0.35, idlePitch = 0.8, topPitch = 1.5, rev = 0.25 },
+		Sport = { id = "@E_SPORT@", volume = 0.4, idlePitch = 0.8, topPitch = 1.6, rev = 0.3 },
+		V8 = { id = "@E_V8@", volume = 0.45, idlePitch = 0.75, topPitch = 1.45, rev = 0.3 },
+		Super = { id = "@E_SUPER@", volume = 0.45, idlePitch = 0.8, topPitch = 1.7, rev = 0.35 },
+		Diesel = { id = "@E_DIESEL@", volume = 0.45, idlePitch = 0.75, topPitch = 1.25, rev = 0.2 },
+		Electric = { id = "@E_ELECTRIC@", volume = 0.3, idlePitch = 0.7, topPitch = 1.8, rev = 0.2 },
+	},
+	-- 💥 Crashes (CarSoundController): a car that loses MinDrop studs/s of speed within Window seconds,
+	-- decelerating harder than MinDecel studs/s² (braking tops out near Config.CarRig.MaxAccel = 150),
+	-- hit something. BigDrop and up is a crash, less is a bump.
+	Crash = { Window = 0.15, MinDrop = 14, MinDecel = 190, BigDrop = 30, Cooldown = 0.6 },
 	-- 📻 Music. Roblox-licensed APM tracks, checked to load 2026-12-07. The lobby plays its own
 	-- track; the jam shuffles the radio. Rage Mode turns the radio down so the roar lands.
 	Music = {
