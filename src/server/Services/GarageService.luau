@@ -234,7 +234,7 @@ end
 local function sameCopies(a, b)
 	for uid, item in a do
 		local other = b[uid]
-		if not other or other.c ~= item.c or other.w ~= item.w or other.s ~= item.s then return false end
+		if not other or other.c ~= item.c or other.w ~= item.w or other.s ~= item.s or other.p ~= item.p then return false end
 	end
 	for uid in b do
 		if not a[uid] then return false end
@@ -1250,6 +1250,9 @@ local function tradeUp(player, s, uids)
 		end
 		local agreed = TradeUp.plan(list)
 		if not agreed then return nil end
+		-- The policy gate above was passed for what the session saw: a paid-for copy it didn't see
+		-- as one must not slip through.
+		if anyPaid and not paid then return nil end
 		return { c = TradeUp.pick(agreed, roll).id, w = agreed.wear, s = agreed.signature, p = anyPaid, o = "tradeup", t = now }
 	end
 	local seq = s.tradeSeq + 1
@@ -1269,7 +1272,14 @@ local function tradeUp(player, s, uids)
 	if not saved or type(traded) ~= "table" then return "Couldn't sign that contract. Try again." end
 	if not traded.ok then
 		changed:Fire(player)
-		return "That contract can't be signed right now."
+		return if traded.driving then "Keep one copy of the car you're driving. Switch cars first."
+			else "That contract can't be signed right now."
+	end
+	-- The save answered with an earlier contract under this number: that one had landed although its
+	-- write reported a failure. It has just been delivered; this one was not signed.
+	if traded.uid ~= outUid then
+		changed:Fire(player)
+		return "Your earlier contract went through. Sign this one again."
 	end
 	return nil -- `write` has already delivered it
 end

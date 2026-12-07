@@ -236,6 +236,7 @@ print("Garage ledger passed thresholds, retries, overlapping sessions, ownership
 -- Copies. A save from before copies has one copy per owned car, under a uid made from the car id.
 local legacy = Ledger.read({ owned = { A = true, B = true } })
 assert(legacy.items["L-A"].c == "A" and legacy.items["L-B"].w == 0.1 and legacy.owned.A and Ledger.copyCount(legacy) == 2)
+assert(legacy.items["L-A"].p == true) -- where it came from is unknown, so it counts as paid for
 assert(Ledger.copyCount(Ledger.read(legacy)) == 2) -- reading it again adds nothing
 -- With copies on (no duplicate cash) a repeat is one more copy, each with what was drawn for it.
 local garage = Ledger.read({ crates = { Commuter = 5 } })

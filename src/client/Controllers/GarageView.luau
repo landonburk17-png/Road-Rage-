@@ -321,12 +321,13 @@ local function newOddsSheet(panel, request)
 			-- Condition and edition are part of what the crate gives, so their odds are listed too.
 			line(order + 1, 20, "Every car comes in a condition, rolled separately with these odds:", 12, C.Text, UI.BodyFont)
 			fit(line(order + 2, 18, Copies.oddsLine(), 12, C.Good), 12)
-			line(order + 3, 18, string.format("%s%% of cars are a %s %s edition, whatever the car and condition.",
+			fit(line(order + 3, 16, "Wear: " .. Copies.rangeLine() .. ". Every wear value inside a condition is equally likely.", 10, C.Muted, UI.BodyFont), 10)
+			line(order + 4, 18, string.format("%s%% of cars are a %s %s edition, whatever the car and condition.",
 				tostring(CP.SignatureChance), CP.SignatureMark, CP.SignatureLabel), 12, C.Text, UI.BodyFont)
-			line(order + 4, 18, string.format("A car you already own is kept as another copy. Any copy can be scrapped (%s edition x%s):",
+			line(order + 5, 18, string.format("A car you already own is kept as another copy. Any copy can be scrapped (%s edition x%s):",
 				CP.SignatureLabel, tostring(CP.SignatureScrap)), 11, C.Text, UI.BodyFont)
-			fit(line(order + 5, 18, table.concat(cashParts, "   ·   "), 12, C.Cash), 12)
-			order += 3
+			fit(line(order + 6, 18, table.concat(cashParts, "   ·   "), 12, C.Cash), 12)
+			order += 4
 		else
 			line(order + 1, 20, "A car you already own (marked cash) is paid out as cash instead:", 12, C.Text, UI.BodyFont)
 			fit(line(order + 2, 18, table.concat(cashParts, "   ·   "), 12, C.Cash), 12)
@@ -1242,7 +1243,7 @@ local function newTradeUpPage(panel, top, request, notify)
 	local result = label(frame, SIDE_X, slotsEnd + 2, RIGHT_W, 30, 11, C.Text, UI.BodyFont)
 	result.TextWrapped = true
 	result.TextYAlignment = Enum.TextYAlignment.Top
-	local oddsHead = label(frame, SIDE_X, slotsEnd + 34, RIGHT_W, 14, 10, C.Muted)
+	local oddsHead = fit(label(frame, SIDE_X, slotsEnd + 34, RIGHT_W, 14, 10, C.Muted), 10)
 	local oddsY = slotsEnd + 50
 	local odds = UI.new("ScrollingFrame", { Name = "Odds", Position = UDim2.fromOffset(SIDE_X, oddsY),
 		Size = UDim2.fromOffset(RIGHT_W, math.max(40, PAGE_H - 62 - oddsY)), BackgroundColor3 = C.Panel, BorderSizePixel = 0,
@@ -1251,7 +1252,7 @@ local function newTradeUpPage(panel, top, request, notify)
 	UI.new("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder, Parent = odds })
 	UI.new("UIPadding", { PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 10),
 		PaddingTop = UDim.new(0, 4), PaddingBottom = UDim.new(0, 4), Parent = odds })
-	local status = label(frame, SIDE_X, PAGE_H - 60, RIGHT_W, 24, 10, C.Muted, UI.BodyFont)
+	local status = fit(label(frame, SIDE_X, PAGE_H - 60, RIGHT_W, 24, 10, C.Muted, UI.BodyFont), 10)
 	status.TextWrapped = true
 	local clear, sign
 
@@ -1332,24 +1333,24 @@ local function newTradeUpPage(panel, top, request, notify)
 				if plan.signature then CP.SignatureMark .. " " .. CP.SignatureLabel .. " " else "",
 				Copies.condition(plan.wear).label, Copies.wearText(plan.wear))
 			result.TextColor3 = rarityColorOf(plan.next)
-			oddsHead.Text = "POSSIBLE CARS  ·  EXACT ODDS, ADD UP TO 100%"
+			oddsHead.Text = "POSSIBLE CARS  ·  EXACT ODDS"
 		else
 			result.Text = if up
-				then string.format("Pick %d %s cars. You get 1 %s car with their average condition, a %s only if all %d are.",
-					NEED, rarity, up, CP.SignatureLabel, NEED)
+				then string.format("Pick %d %s cars to get 1 %s car.", NEED, rarity, up)
 				else "Open crates to get cars for a contract."
 			result.TextColor3 = C.Text
-			oddsHead.Text = if up then "POSSIBLE CARS: SHOWN ONCE THE CONTRACT IS FULL" else ""
+			oddsHead.Text = if up then "POSSIBLE CARS SHOW WHEN IT IS FULL" else ""
 		end
 		-- Signing: the list must be on screen, and a restricted account can't use a paid-for copy.
 		local allowed = false
 		status.TextColor3 = C.Muted
 		if not full then
-			status.Text = "Cars from the sets you put in are more likely to come out."
+			status.Text = string.format("Its condition is the average of yours, its set follows the sets you put in, and it is a %s only if all %d are.",
+				CP.SignatureLabel, NEED)
 		elseif not listed then
 			status.Text = "The possible cars could not be shown, so this contract can't be signed right now."
 		elseif anyPaid and state and state.paidCrates == false then
-			status.Text = "Not available for your account: this contract holds a car from a bought crate or the dealership."
+			status.Text = "Not available for your account: this contract holds a paid-for car."
 			status.TextColor3 = C.Warning
 		elseif anyPaid and not (state and state.paidCrates == true) then
 			status.Text = "Checking availability…"
@@ -1397,9 +1398,13 @@ local function newTradeUpPage(panel, top, request, notify)
 	end
 
 	local function buildRows()
-		-- Copies that have left (a signed contract, a scrap) drop out of the contract.
+		-- Copies that have left (a signed contract, a scrap) drop out of the contract, and so does
+		-- one that has since become the last copy of the car being driven (equipped on the CARS tab).
 		for position = #chosen, 1, -1 do
-			if not copyByUid(chosen[position]) then table.remove(chosen, position) end
+			local copy = copyByUid(chosen[position])
+			if not copy or (copy.car == selected and #(byCar[copy.car] or {}) - chosenOf(copy.car) < 1) then
+				table.remove(chosen, position)
+			end
 		end
 		local shown = {}
 		for carId, copies in byCar do
@@ -1680,7 +1685,7 @@ function GarageView.new(gui, legacy, request, onClose)
 				info.setDone = setHave >= setTotal and not options.duplicate
 			end
 		end
-		local item = { entry = entry, rarity = options.rarity, condition = options.condition, source = options.source, sourceColor = options.sourceColor,
+		local item = { entry = entry, rarity = options.rarity, condition = options.condition, known = options.known, source = options.source, sourceColor = options.sourceColor,
 			duplicate = options.duplicate, cash = options.cash, info = info, onDone = options.onDone,
 			onFail = options.onFail or options.onDone }
 		if not options.duplicate then
@@ -2207,7 +2212,8 @@ function GarageView.new(gui, legacy, request, onClose)
 		local function plain()
 			noticeNow(string.format("🔁 Trade-up: %s%s", entry.spec.label, if condition then " (" .. condition .. ")" else ""))
 		end
-		if not deliver(entry, { rarity = entry.spec.rarity, condition = condition, source = "TRADE-UP CONTRACT", onFail = plain }) then
+		-- known: the contract named the rarity before it was signed, so the delivery doesn't tease it.
+		if not deliver(entry, { rarity = entry.spec.rarity, condition = condition, known = true, source = "TRADE-UP CONTRACT", onFail = plain }) then
 			plain()
 		end
 	end

@@ -52,7 +52,9 @@ local function copyOf(value)
 	local wear = value.w
 	item.w = if type(wear) == "number" and wear == wear then math.clamp(wear, 0, 1) else PLAIN_WEAR
 	item.s = if value.s == true then true else nil
-	item.p = if value.p == true then true else nil
+	-- A car from before copies existed may have come from a bought crate or the dealership, and the
+	-- save can't tell: it counts as paid for, so the paid random item rules cover it.
+	item.p = if value.p == true or value.o == "legacy" then true else nil
 	return item
 end
 
@@ -104,7 +106,7 @@ function Ledger.read(raw)
 		if type(old.owned) == "table" then
 			for id, on in old.owned do
 				if type(id) == "string" and on == true then
-					data.items["L-" .. id] = { c = id, w = PLAIN_WEAR, o = "legacy" }
+					data.items["L-" .. id] = copyOf({ c = id, w = PLAIN_WEAR, o = "legacy" })
 				end
 			end
 		end

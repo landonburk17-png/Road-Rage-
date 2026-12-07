@@ -2,7 +2,7 @@
 
 Landon, 2026-12-06: "an economy similar to CSGO but for the cars", plus a trade-up contract. Cars stop being a checklist and become things with a value: two copies of the same car can be worth different amounts, and they can be traded up, traded and sold.
 
-**Pillars:** *Every rival is a frenemy* (the Factory Fresh Signature beside you is the one you want, and its owner might trade it) and *Clip-able in 10 seconds*. **The clip:** five beaters go into a trade-up contract, the delivery climbs past Epic, and a Signature Legendary rolls out.
+**Pillars:** *Every rival is a frenemy* (the Factory Fresh Signature beside you is the one you want, and its owner might trade it) and *Clip-able in 10 seconds*. **The clip:** five Epics go into a trade-up contract in the middle of the jam, and a Legendary rolls out over the car while the whole server gets the announcement.
 
 It is built in five stages, each its own pull request. This file is the design for all of them; the Status column says what exists.
 
@@ -55,11 +55,15 @@ It is built in five stages, each its own pull request. This file is the design f
 - **Condition:** the average wear of the five inputs. No roll.
 - **Signature:** only if all five inputs are Signature.
 - **Odds before signing.** The contract lists every possible car with its exact percent (whole units of 0.0001% that add up to exactly 100, like crate odds), plus the condition and edition of the result. SIGN CONTRACT takes two taps and only works with that list on screen. The server works the contract out again from the save and rolls on the same list.
-- **Restricted accounts** (`ArePaidRandomItemsRestricted`) can't sign a contract that holds a paid-for copy (a crate tier that is sold, the dealership, or the result of such a contract). Contracts made only of free-crate copies stay open to them.
+- **Restricted accounts** (`ArePaidRandomItemsRestricted`) can't sign a contract that holds a paid-for copy (a crate tier that is sold, the dealership, the result of such a contract, or a car owned before copies existed, whose origin the save can't tell). Contracts made only of free-crate copies stay open to them.
 - The five inputs leave and the result arrives in one write (`GarageLedger.tradeUp`); if anything doesn't hold, nothing changes. The car you are driving keeps at least one copy.
 - An Epic or Legendary result is announced to the server, and the result shows over your car like a crate pull.
+- The delivery runs its rarity climb straight through for a contract (`known`): the rarity was named before signing, so it must not hint at a higher one.
+- Policy basis (Community Standards, read 2026-12-06): "Combination Type Items that can be consumed or exchanged in combination with other items to access random outcomes" are paid random items, so the odds go on screen "before they spend".
 
 ## Stage 3: trading
+
+Policy read on 2026-12-06 (paid random items page and Community Standards): trading the results of paid random items and other paid items is allowed only for accounts where `PolicyService` reports `IsPaidItemTradingAllowed`, checked for BOTH players, failing closed. Dealership cars are "other paid items", so the gate covers every copy, not only crate cars.
 
 - Car-for-car between two players in the same server: each side offers up to 6 copies, both lock in, a 5-second countdown, both confirm. Changing an offer unlocks both sides.
 - The swap is two saves. It runs as a two-phase handoff keyed by a trade id, so a server crash can't duplicate or lose a copy: copies are locked in both saves first, then moved, and an unfinished trade is finished or undone at the next load.
@@ -67,6 +71,8 @@ It is built in five stages, each its own pull request. This file is the design f
 - Trading away your last copy takes the car out of your collection, and you can't drive it any more.
 
 ## Stage 4: the Cash market
+
+**Not confirmed as allowed.** The current Community Standards say nothing about selling such items to other players for an in-game currency, and an older help-centre article said users "may not trade or sell the resulting assets for Robux, real currency, or anything else of value on Roblox". Cash is bought with Robux, so confirm with Roblox (or find the current rule) before building this stage. If it isn't allowed, the fallback is car-for-car trading only.
 
 - List a copy for cash (min and max price per rarity). Listings live in a `MemoryStoreSortedMap` per car with the copy held in escrow in the seller's save.
 - The book shows the lowest listing and a 7-day price history per car and condition.

@@ -119,6 +119,16 @@ function Copies.group(rows: any): { [string]: { Copy } }
 	return byCar
 end
 
+-- The wear range of each condition, as one line for the odds sheet: "0-7%   ·   7-15%   ·   ...".
+function Copies.rangeLine(): string
+	local parts, low = {}, 0
+	for _, band in Copies.conditions do
+		table.insert(parts, string.format("%s %.4g-%.4g%%", band.label, low * 100, band.max * 100))
+		low = band.max
+	end
+	return table.concat(parts, "   ·   ")
+end
+
 -- The odds of each condition, as one line for the odds sheet: "Factory Fresh 10%   ·   ...".
 function Copies.oddsLine(): string
 	local parts = {}
