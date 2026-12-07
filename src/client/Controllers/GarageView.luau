@@ -245,10 +245,13 @@ end
 local lastCash = 0 -- the host's cash balance from the last state, for the crate BUY button
 -- Tiers that are also handed out free (playtime, the streak, challenges): what a restricted
 -- account is told it can still earn.
-local EARNED = { [CRATES.Playtime.Tier] = true }
+local EARNED = {}
+if CRATES.Playtime.Enabled ~= false then EARNED[CRATES.Playtime.Tier] = true end
+local TUTORIAL_CRATE = Config.Tutorial and Config.Tutorial.Enabled and Config.Tutorial.Crate
+if type(TUTORIAL_CRATE) == "string" then EARNED[TUTORIAL_CRATE] = true end
 for _, tierId in CC.Streak.Crates do EARNED[tierId] = true end
 for _, period in CC.Challenges do
-	for _, list in { period.Pool, period.Fixed or {} } do
+	for _, list in { period.Pool, period.Fixed or {}, { period.Bonus or {} } } do
 		for _, challenge in list do
 			if challenge.crate then EARNED[challenge.crate] = true end
 		end
@@ -463,7 +466,7 @@ local function newOddsSheet(panel, request)
 				buyable = wallet >= cashPrice
 			end
 		elseif tier.productId == nil then
-			status.Text = "Free crate: earned by playing, from challenges and the daily streak. It is never sold."
+			status.Text = "Free crate: one a day for finishing all the daily challenges, and one for the tutorial. It is never sold."
 		elseif not listed then
 			-- No odds on screen means no purchase.
 			status.Text = "The odds could not be shown, so this crate can't be bought right now."
@@ -561,7 +564,7 @@ local function newCratesPage(panel, top, request, showOdds)
 	nextLine.TextTruncate = Enum.TextTruncate.AtEnd
 	local hint = label(frame, 4, 320, textW, 16, 10, C.Muted, UI.BodyFont)
 	hint.TextTruncate = Enum.TextTruncate.AtEnd
-	hint.Text = "Free crates also come from daily and weekly challenges and the daily streak. "
+	hint.Text = "Free crates: finish all the daily challenges (1 a day) or all the weekly ones (1 a week). "
 		.. (if COPIES then "A car you already own is kept as another copy." else "A car you already own pays cash.")
 
 	local function send(card, amount)
@@ -706,7 +709,9 @@ local function newCratesPage(panel, top, request, showOdds)
 			local idle = state.idle == true
 			local left = num(nextCrate.seconds, 0) - (num(state.seconds, 0) + (if idle then 0 else os.clock() - received))
 			if cap > 0 and today >= cap then
-				nextLine.Text = "Today's free crate is done. More from challenges and the daily rewards."
+				nextLine.Text = "Today's free crate is done. Come back tomorrow, or finish the weekly challenges."
+			elseif type(nextCrate.text) == "string" then
+				nextLine.Text = nextCrate.text -- today's crate is the daily challenges' bonus
 			elseif idle and left > 0 then
 				nextLine.Text = string.format("⏸ Next free crate in %s: paused while you're idle. Drive, honk or chat to resume", timeLabel(left))
 			elseif left > 0 then

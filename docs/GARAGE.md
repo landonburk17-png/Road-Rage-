@@ -36,14 +36,14 @@ That is 10 Common, 11 Uncommon, 13 Rare, 13 Epic and 7 Legendary in the regular 
 
 | Crate | How you get it | Common | Uncommon | Rare | Epic | Legendary |
 |---|---|---|---|---|---|---|
-| Commuter | Playtime, daily challenges, day 3 of the streak | 60% | 28% | 9% | 2.4% | 0.6% |
-| Rush Hour | Weekly challenges, day 7 of the streak | | 46% | 39% | 12% | 3% |
+| Commuter | Finishing all 4 daily challenges (one a day), finishing the tutorial (once) | 60% | 28% | 9% | 2.4% | 0.6% |
+| Rush Hour | Finishing all 3 weekly challenges (one a week), or $400 cash | | 46% | 39% | 12% | 3% |
 | Turbo | Robux | | 35% | 42% | 18% | 5% |
-| Gold | Robux | | | 48% | 39% | 13% |
-| Green Light (limited) | Day 7 of the streak, or $750 cash, until it retires | | 50% | 34% | 12% | 4% |
+| Gold | Robux | | | | 75% | 25% |
+| Green Light (limited) | $750 cash, until it retires (its cars are also at the dealership) | | 50% | 34% | 12% | 4% |
 
 - Every car of a rarity is equally likely, so with today's catalog a Commuter crate gives each Common 6%, each Uncommon about 2.545%, each Rare about 0.692%, each Epic about 0.185% and each Legendary about 0.086% (the book prints the exact four-decimal figures). `CarCatalog.cratePool` works these out; the book shows them and the server rolls on the same list.
-- **Playtime crates:** the first Commuter crate after 3 minutes of total playtime, then none from this rule: since 2026-12-04 the regular free crate is the fixed daily challenge "Play for 1 hour today" (`Challenges.Daily.Fixed`), so one Commuter crate per day of an hour of active play. Playtime is active time only: it runs while JamPayService's anti-AFK test says you are playing (driving, honking, quick chat, a lobby action in the last 150 s), so does "Play for N minutes".
+- **Free crates (Landon, 2026-12-07):** exactly three sources. One Commuter crate a day for finishing all 4 daily challenges (`Challenges.Daily.Bonus`), one Rush Hour crate a week for finishing all 3 weekly challenges (`Challenges.Weekly.Bonus`), and one Commuter crate for finishing (not skipping) the new-player tutorial, once per account (`Config.Tutorial.Crate`). Everything else free pays cash. The playtime rule (`Crates.Playtime`) is off: its 3-minute first crate would have doubled up with the tutorial's. Playtime is active time only: it runs while JamPayService's anti-AFK test says you are playing (driving, honking, quick chat, a lobby action in the last 150 s), so does "Play for N minutes".
 - **Duplicates are kept** as another copy of the car, each with its own condition and maybe a ⭐ Signature edition ([the car economy](CAR_ECONOMY.md), `Config.Collection.Copies`). Any copy can be scrapped for cash ($50 Common to $750 Legendary, twice that for a Signature), kept well under every cash crate's price. With `Copies.Enabled = false` a duplicate pays that cash by itself, as it did before 2026-12-07.
 - **Opening** happens in the book, one crate or up to ten at once. The best pull shows over your car for the players around you, and an Epic or Legendary is announced to the server.
 
@@ -88,25 +88,25 @@ Every crate car also has a cash price (`Config.Collection.Dealership.Price`, or 
 
 ## Challenges
 
-`Config.Collection.Challenges`. Three of each pool are active per UTC day and per week (Monday to Sunday), the same for everyone. Rewards are paid the moment the goal is reached.
-
-Every day there is also the fixed **Play for 1 hour today → Commuter crate**.
+`Config.Collection.Challenges`. Four dailies per UTC day: three fixed ones you can always do alone (honk 25, Rage Mode, play 20 minutes) plus one picked from the pool, which needs another player. Three weeklies per week (Monday to Sunday): play 2 hours plus two picked from the pool. The picks are the same for everyone. Each challenge pays cash the moment its goal is reached; finishing all of them pays the period's bonus crate (the last row on the CHALLENGES tab, and the CRATES tab says how many of today's are done).
 
 | Daily | Reward | Weekly | Reward |
 |---|---|---|---|
-| Honk 25 times | Commuter crate | Honk 300 times | Rush Hour crate |
-| Meet 2 chat partners | Commuter crate | Meet 10 chat partners | Rush Hour crate |
-| Go into Rage Mode | Commuter crate | Go into Rage Mode 8 times | Turbo crate |
-| Land 2 sabotages | $150 | Land 15 sabotages | Rush Hour crate |
-| Park next to 2 players' cars | Commuter crate | Park next to 10 players' cars | Rush Hour crate |
-| Play for 20 minutes | $100 | Play for 2 hours | Rush Hour crate |
-| Open 2 crates | $100 | Open 15 crates | $600 |
+| Honk 25 times (every day) | $40 | Play for 2 hours (every week) | $200 |
+| Go into Rage Mode (every day) | $40 | Honk 300 times | $200 |
+| Play for 20 minutes (every day) | $40 | Meet 10 chat partners | $300 |
+| Meet 2 chat partners | $60 | Go into Rage Mode 8 times | $250 |
+| Land 2 sabotages | $60 | Land 15 sabotages | $250 |
+| Park next to 2 players' cars | $60 | Park next to 10 players' cars | $250 |
+| **All 4 of today's** | **Commuter crate** | **All 3 of this week's** | **Rush Hour crate** |
+
+No challenge needs a purchase ("open N crates" is gone), because the free crate only comes after all of them. Retired ids: `d_hour`, `d_crates`, `w_crates` (never reuse them).
 
 The counters come from the add-on's services through `GarageService.addStat(player, key)` (`honks`, `chats`, `rages`, `sabotages`). A chat partner counts once per visit. To add a challenge, add a row with a new `id`.
 
 ## Other reasons to come back
 
-- **Daily streak.** The first join of each UTC day pays cash ($150 rising to $800 on day 7, $2,450 a week, then repeating), with a Commuter crate on days 3 and 5 and the season's limited crate on day 7 (Green Light; a Rush Hour crate once it has retired). The CHALLENGES tab shows it as a 7-day DAILY REWARDS calendar. Missing one day keeps the streak (`Streak.GraceDays`).
+- **Daily streak.** The first join of each UTC day pays cash ($150, 200, 300, 300, 400, 400, then $950 on day 7: $2,700 a week, then repeating), plus a free 🛡️ Insurance on day 1. No crates since 2026-12-07 (days 3, 5 and 7 pay more cash instead). The CHALLENGES tab shows it as a 7-day DAILY REWARDS calendar. Missing one day keeps the streak (`Streak.GraceDays`).
 - **Car spotting.** Stay within 45 studs of another player's collection car for 4 seconds: the first time you see a car it pays cash once ($5 Common to $100 Legendary), and every sighting counts for the "park next to" challenges.
 - **Sets.** Finishing a set pays $2,500 once and adds 5% to driving pay (🔩 Bolts) for good (55% at most: all 11 regular sets count; raise `MaxDriveBonus` with each new set). Game-pass cars never count toward a set, so a pass never buys set rewards. A limited set (Green Light) has no set reward either: a late player couldn't finish it once its crate has retired.
 
@@ -165,7 +165,7 @@ One record per player in DataStore `RoadRage_Garage_v1` (a separate store in Stu
 ## Check in Studio
 
 1. Press Play and open GARAGE: tabs CARS, CRATES and CHALLENGES. CARS shows twelve set sections plus Originals (no Showroom Exclusives until one of its cars has a pass id), with today's deals on top.
-2. On a new save, stay three minutes: "Commuter Crate earned" appears (after the first one, a crate comes every 15 minutes of playtime, so a save that already has its first crate waits longer; the CRATES tab shows the countdown). Open it on the CRATES tab and watch the delivery (silhouette, the light climbing to the car's rarity, the reveal, the papers; a tap skips); DRIVE IT respawns you in the car with a plate over it.
+2. On a new save (or with the Player attribute `RoadRageTutorialReset`), finish the tutorial cards: "🎓 Tutorial done: a free Commuter Crate" appears. Skipping gives none, and a second finish on the same save gives none. It needs a real save: in Studio, turn on API access to DataStores first, or it is never given (temporary data). The CRATES tab says "Free Commuter Crate today: finish all 4 daily challenges (n of 4 done)". Open it on the CRATES tab and watch the delivery (silhouette, the light climbing to the car's rarity, the reveal, the papers; a tap skips); DRIVE IT respawns you in the car with a plate over it.
 3. On CRATES, tap DETAILS on each tier: every car is listed with its percent and each sheet adds up to 100%. Cars you own say "cash", and the top line gives your own odds.
 4. Tap GET on the Turbo crate, then TEST BUY (Studio only) and open it. Open several at once and check a car you already own arrives as a COPY with its own condition.
 5. On CHALLENGES, honk until a honk challenge finishes (if one is active today) and check the reward arrives.
