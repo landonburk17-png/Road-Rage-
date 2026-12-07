@@ -151,6 +151,16 @@ local function showsUp(part: BasePart): boolean
 	return math.max(part.Size.X, part.Size.Y, part.Size.Z) <= MC.MaxPartSize -- no stray baseplates or display stands
 end
 
+-- True for a decal or texture image listed in CarModels.BlockedImages (asset ids that fail to load).
+local function blockedImage(content: string): boolean
+	for _, id in CarModels.BlockedImages or {} do
+		if string.find(content, tostring(id), 1, true) then
+			return true
+		end
+	end
+	return false
+end
+
 -- A copy of one part with only its looks. The copy is never parented before this strips it.
 local function copyOf(part: BasePart): BasePart?
 	local wasArchivable = part.Archivable
@@ -161,7 +171,9 @@ local function copyOf(part: BasePart): BasePart?
 		return nil
 	end
 	for _, child in copy:GetChildren() do
-		if APPEARANCE[child.ClassName] then
+		if (child:IsA("Decal") or child:IsA("Texture")) and blockedImage(child.Texture) then
+			child:Destroy() -- an image Roblox won't serve to this game: it only fills the output with errors
+		elseif APPEARANCE[child.ClassName] then
 			child:ClearAllChildren()
 		else
 			child:Destroy()
