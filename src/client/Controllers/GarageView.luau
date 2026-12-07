@@ -14,6 +14,9 @@
 	copies of one rarity on the left; the right side lists every car the contract can give with its
 	exact percent (worked out by CarTradeUp, the module the server rolls with), the condition and the
 	edition of the result, and only then offers SIGN CONTRACT (two taps).
+	With trading on (Config.Collection.Trading) a fifth tab, TRADE, swaps copies with another player
+	in the server. It is its own module, GarageTradeView; this view hands it the copies and every
+	state message.
 	Two overlays sit over the tabs: the odds sheet (every car a crate can give, with its percent) and
 	the crate reveal that plays when the server reports an opened crate. A Robux crate can only be
 	bought from inside its odds sheet, so nobody pays without the odds on screen (Roblox's paid random
@@ -39,6 +42,8 @@ local Config = require(RS.RoadRage.Config)
 local Body = require(RS.RoadRage.CarBody)
 local Copies = require(RS.RoadRage.CarCopies) -- several copies of a car, each with a condition
 local TradeUp = require(RS.RoadRage.CarTradeUp) -- the trade-up contract's rules and exact odds
+local Trading = require(RS.RoadRage.CarTrading) -- player trading: what may be offered, the warnings
+local TradeView = require(script.Parent.GarageTradeView) -- the TRADE tab
 local CarReveal = require(script.Parent.CarReveal) -- the full-screen delivery for one new car
 local Customize = require(script.Parent.CustomizeController) -- the paint shop, opened from an owned car
 local C = UI.Colors
@@ -1623,6 +1628,7 @@ function GarageView.new(gui, legacy, request, onClose)
 	local tab, tabs = "cars", {}
 	local noticeNow = function(_text) end -- the book's own notice bar, made further down (view.notice)
 	local cratesPage, challengesPage, tradePage, sheet, reveal
+	local swapPage -- the TRADE tab (player trading); `tradePage` is the TRADE UP tab
 	local tradeSeen, pendingTrade = nil, nil
 	local crateTotal, challengesOpen = 0, 0
 	local openSeen, pendingOpen = nil, nil
@@ -1966,7 +1972,7 @@ function GarageView.new(gui, legacy, request, onClose)
 		end)
 	end
 
-	-- Tabs: y 44..72, three across the book. Only the active tab's page is visible; switching only
+	-- Tabs: y 44..72, three to five across the book. Only the active tab's page is visible; switching only
 	-- flips Visible, so no thumbnail is ever rebuilt.
 	local function paintTabs()
 		for id, b in tabs do
@@ -1977,6 +1983,8 @@ function GarageView.new(gui, legacy, request, onClose)
 		-- Unopened crates are the one thing worth pulling the eye to another tab for.
 		if crateTotal > 0 and tab ~= "crates" then tabs.crates.TextColor3 = C.Warning end
 		tabs.challenges.Text = if challengesOpen > 0 then string.format("CHALLENGES (%d)", challengesOpen) else "CHALLENGES"
+		-- So is an invite that is waiting, or a trade that is open.
+		if swapPage and tab ~= "trade" and swapPage.calling() then tabs.trade.TextColor3 = C.Warning end
 	end
 	local function showTab(id)
 		tab = id
@@ -1986,6 +1994,13 @@ function GarageView.new(gui, legacy, request, onClose)
 		if tradePage then
 			tradePage.frame.Visible = id == "tradeup"
 			if id == "tradeup" then tradePage.refresh(copiesByCar, selected, state) end
+		end
+		if swapPage then
+			swapPage.frame.Visible = id == "trade"
+			if id == "trade" then
+				swapPage.refresh(copiesByCar, selected)
+				swapPage.opened()
+			end
 		end
 		paintTabs()
 	end
@@ -1997,8 +2012,19 @@ function GarageView.new(gui, legacy, request, onClose)
 			tradePage = newTradeUpPage(panel, TOP, request, function(text) noticeNow(text) end)
 			table.insert(tabIds, "tradeup")
 		end
-		-- Three tabs are 212 px with 8 between; four are 158 with 6 (4 x 158 + 3 x 6 = 650 of 652).
-		local tabW, tabStep = if #tabIds > 3 then 158 else 212, if #tabIds > 3 then 164 else 220
+		if Trading.enabled then
+			swapPage = TradeView.new(panel, TOP, request, { label = label, button = button, fit = fit, rarityColorOf = rarityColorOf,
+				H = H, PAGE_W = PAGE_W, LEFT_W = LEFT_W, RIGHT_X = RIGHT_X, RIGHT_W = RIGHT_W })
+			table.insert(tabIds, "trade")
+		end
+		-- Three tabs are 212 px with 8 between; four are 158 with 6 (4 x 158 + 3 x 6 = 650 of 652);
+		-- five are 126 with 5 (5 x 126 + 4 x 5 = 650).
+		local tabW, tabStep = 212, 220
+		if #tabIds == 4 then
+			tabW, tabStep = 158, 164
+		elseif #tabIds > 4 then
+			tabW, tabStep = 126, 131
+		end
 		for position, id in tabIds do
 			local b = button(panel, "Tab" .. id, if id == "tradeup" then "TRADE UP" else string.upper(id),
 				14 + (position - 1) * tabStep, 44, tabW, 28, C.Panel, function()
@@ -2059,6 +2085,7 @@ function GarageView.new(gui, legacy, request, onClose)
 		challengesPage.tick(state, received)
 		if copiesSheet then copiesSheet.tick() end
 		if tradePage then tradePage.tick() end
+		if swapPage then swapPage.tick() end
 	end
 
 	local function refreshAll()
@@ -2107,6 +2134,7 @@ function GarageView.new(gui, legacy, request, onClose)
 			sheet.refresh(state)
 			if copiesSheet then copiesSheet.refresh(copiesByCar, selected, copiesTotal) end
 			if tradePage and tab == "tradeup" then tradePage.refresh(copiesByCar, selected, state) end
+			if swapPage then swapPage.refresh(copiesByCar, selected) end
 			paintTabs()
 			tickTimers()
 		end
@@ -2242,6 +2270,8 @@ function GarageView.new(gui, legacy, request, onClose)
 				request("garage", "copies")
 			end
 		end
+		-- Trading: the trade's state rides along the same way (the page asks when it missed one).
+		if swapPage then swapPage.take(state) end
 		-- The host resends state often (every bump and cash tick): only redraw the book while it's open.
 		if panel.Visible then
 			refreshAll()

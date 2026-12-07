@@ -294,4 +294,175 @@ local wheel = contract({ a = { c = "C1", w = 0.2 }, b = { c = "C2", w = 0.4 }, c
 local refused = Ledger.tradeUp(wheel, { "a", "b" }, "out", upgrade)
 assert(not refused.ok and refused.driving and wheel.items.a and wheel.items.b)
 assert(Ledger.tradeUp(wheel, { "a", "c" }, "out", upgrade).ok and wheel.items.b and wheel.owned.R1 and not wheel.owned.C1)
+
+-- Trading: two saves swap copies in steps, and whatever step is the last one that happened, every
+-- copy ends up in exactly one garage.
+local function garage(mints, selected)
+	return Ledger.checkpoint(nil, "A", { seconds = 7200, now = 3600, rules = false, selected = selected, selectionTime = 5, mints = mints }, {})
+end
+-- Every copy two saves hold between them, in `items` or set aside: "<car>@<wear>" -> how many.
+local function census(...)
+	local seen = {}
+	for _, record in { ... } do
+		local function add(item)
+			local key = item.c .. "@" .. item.w
+			seen[key] = (seen[key] or 0) + 1
+		end
+		for _, item in record.items do add(item) end
+		for _, entry in record.trades do
+			for _, item in entry.give or {} do add(item) end
+		end
+	end
+	return seen
+end
+local function same(a, b)
+	for key, amount in a do if b[key] ~= amount then return false end end
+	for key, amount in b do if a[key] ~= amount then return false end end
+	return true
+end
+local function total(record)
+	local n = 0
+	for _ in record.items do n += 1 end
+	return n
+end
+local LIMITS = { cap = 5, daily = 2, minSeconds = 3600 }
+local OPTS = { now = 5000, day = 10, relock = 300, logSize = 2 }
+-- Ann gives her "L-Van" and a Signature Buggy for Bob's "L-Van" (the same uid in both saves).
+local function pair()
+	local ann = garage({ ["L-Van"] = { c = "Van", w = 0.1, o = "legacy" }, a2 = { c = "Buggy", w = 0.05, s = true }, a3 = { c = "Buggy", w = 0.3 } }, "Buggy")
+	local bob = garage({ ["L-Van"] = { c = "Van", w = 0.6, p = true }, b2 = { c = "Truck", w = 0.2 } }, "Truck")
+	return ann, bob
+end
+local function dealFor(role, with, give, get, t)
+	return { role = role, with = with, t = t or 5000, day = 10, give = give, get = get, limits = LIMITS }
+end
+local ANN_GIVES = { ["L-Van"] = { c = "Van", w = 0.1, s = false, p = true }, a2 = { c = "Buggy", w = 0.05, s = true, p = false } }
+local BOB_GIVES = { ["L-Van"] = { c = "Van", w = 0.6, s = false, p = true } }
+local TO_BOB = { b2 = { c = "Van", w = 0.1, p = true }, n2 = { c = "Buggy", w = 0.05, s = true } } -- b2: a uid Bob still uses
+local TO_ANN = { ["L-Van"] = { c = "Van", w = 0.6, p = true } } -- the uid of the Van Ann is giving away
+
+do -- the whole handoff
+	local ann, bob = pair()
+	local before = census(ann, bob)
+	assert(Ledger.tradeHold(ann, "T", dealFor("lead", 2, ANN_GIVES, TO_ANN)).ok)
+	assert(not ann.items["L-Van"] and not ann.items.a2 and ann.items.a3 and ann.trades.T.st == "held" and not ann.owned.Van)
+	assert(Ledger.tradeHold(ann, "T", dealFor("lead", 2, ANN_GIVES, TO_ANN)).again) -- asked twice: still one hold
+	assert(Ledger.tradeHold(bob, "T", dealFor("follow", 1, BOB_GIVES, TO_BOB)).ok)
+	assert(same(before, census(ann, bob)))
+	local lead = Ledger.tradeCommit(ann, "T", OPTS)
+	assert(lead.ok and #lead.got == 1 and #lead.gave == 2 and ann.trades.T.st == "done" and not ann.trades.T.give)
+	assert(ann.items["L-Van"].w == 0.6 and ann.items["L-Van"].o == "trade" and ann.items["L-Van"].h == 5300 and ann.items["L-Van"].p == true)
+	assert(Ledger.tradeCommit(ann, "T", OPTS).again and total(ann) == 2) -- twice: nothing more arrives
+	assert(not Ledger.tradeVoid(ann, "T").ok) -- a decided trade can't be undone
+	assert(Ledger.tradeVerdict(ann, "T", 9999, 180) == "done")
+	local follow = Ledger.tradeCommit(bob, "T", OPTS)
+	assert(follow.ok and #follow.got == 2 and not bob.trades.T and bob.items.n2.s == true and not bob.items["L-Van"])
+	-- A uid that is taken gets a new key instead of replacing the copy that has it.
+	assert(bob.items.b2.c == "Truck" and bob.items.b2x.c == "Van" and bob.items.b2x.w == 0.1)
+	-- Whatever arrives in a trade counts as paid for, even a copy that came out of a free crate.
+	assert(bob.items.n2.p == true and bob.items.n2.o == "trade")
+	assert(Ledger.tradeCommit(bob, "T", OPTS).gone and total(bob) == 3)
+	assert(Ledger.tradeAck(ann, "T") and not ann.trades.T and not Ledger.tradeAck(ann, "T"))
+	assert(same(before, census(ann, bob)) and ann.owned.Van and bob.owned.Buggy)
+	assert(#ann.tradeLog == 1 and ann.tradeLog[1].w == 2 and #ann.tradeLog[1].g == 2 and #ann.tradeLog[1].r == 1)
+	assert(ann.tradeDay == 10 and ann.tradeDayCount == 1 and ann.stats.trades == 1 and bob.tradeDayCount == 1)
+	-- A copy that just arrived is on hold: it can't go straight into the next trade.
+	local held = Ledger.tradeHold(ann, "U", dealFor("lead", 2, { ["L-Van"] = { c = "Van", w = 0.6, s = false, p = true } }, {}, 5100))
+	assert(not held.ok and held.why == "hold")
+	assert(Ledger.tradeHold(ann, "U", dealFor("lead", 2, { ["L-Van"] = { c = "Van", w = 0.6, s = false, p = true } }, {}, 5301)).ok)
+	-- A later checkpoint from either session leaves the handoff alone, and so does reading the save.
+	local later = Ledger.checkpoint(ann, "A", { seconds = 7300, now = 5310, rules = false, tradeStale = 180 }, {})
+	assert(later.trades.U.st == "held" and later.trades.U.give["L-Van"] and not later.items["L-Van"])
+end
+
+do -- the server dies after the lead's hold: the save undoes it by itself, but not before it is old
+	local ann, bob = pair()
+	local before = census(ann, bob)
+	Ledger.tradeHold(ann, "T", dealFor("lead", 2, ANN_GIVES, TO_ANN))
+	local young = Ledger.checkpoint(ann, "B", { seconds = 1, now = 5100, rules = false, tradeStale = 180 }, {})
+	assert(young.trades.T and not young.items.a2)
+	local old = Ledger.checkpoint(ann, "B", { seconds = 1, now = 5180, rules = false, tradeStale = 180 }, {})
+	assert(not old.trades.T and old.items.a2.s == true and old.items["L-Van"].w == 0.1 and old.owned.Van)
+	assert(same(before, census(old, bob)) and #old.tradeLog == 0 and old.tradeDayCount == 0)
+	-- The load does the same, so the cars are back the moment the player is.
+	assert(Ledger.daily(ann, 200, 1, { now = 5100, stale = 180 }).trades.T)
+	local loaded = Ledger.daily(ann, 200, 1, { now = 5180, stale = 180 })
+	assert(not loaded.trades.T and loaded.items.a2 and loaded.owned.Van)
+end
+
+do -- it dies after both holds: the follower waits for the lead's save, then both take their own back
+	local ann, bob = pair()
+	local before = census(ann, bob)
+	Ledger.tradeHold(ann, "T", dealFor("lead", 2, ANN_GIVES, TO_ANN))
+	Ledger.tradeHold(bob, "T", dealFor("follow", 1, BOB_GIVES, TO_BOB))
+	local verdict, changed = Ledger.tradeVerdict(ann, "T", 5100, 180)
+	assert(verdict == "wait" and not changed and ann.trades.T)
+	-- The follower's own checkpoint never undoes its side.
+	assert(Ledger.checkpoint(bob, "B", { seconds = 1, now = 99999, rules = false, tradeStale = 180 }, {}).trades.T)
+	verdict, changed = Ledger.tradeVerdict(ann, "T", 5180, 180)
+	assert(verdict == "void" and changed and not ann.trades.T and ann.items.a2)
+	assert(not Ledger.tradeCommit(ann, "T", OPTS).ok) -- the lead's commit can't land any more
+	assert(Ledger.tradeVerdict(ann, "T", 5181, 180) == "void")
+	assert(Ledger.tradeVoid(bob, "T").back == 1 and bob.items["L-Van"].w == 0.6 and Ledger.tradeVoid(bob, "T").gone)
+	assert(same(before, census(ann, bob)) and total(ann) == 3 and total(bob) == 2)
+end
+
+do -- it dies after the lead's commit: the follower commits whenever it is next loaded
+	local ann, bob = pair()
+	local before = census(ann, bob)
+	Ledger.tradeHold(ann, "T", dealFor("lead", 2, ANN_GIVES, TO_ANN))
+	Ledger.tradeHold(bob, "T", dealFor("follow", 1, BOB_GIVES, TO_BOB))
+	Ledger.tradeCommit(ann, "T", OPTS)
+	local weeks = Ledger.checkpoint(ann, "C", { seconds = 1, now = 5000 + 30 * 86400, rules = false, tradeStale = 180 }, {})
+	assert(weeks.trades.T.st == "done") -- the note waits for the follower, however long
+	assert(Ledger.tradeVerdict(weeks, "T", 5000 + 30 * 86400, 180) == "done")
+	assert(Ledger.tradeCommit(bob, "T", { now = 9000, day = 40, relock = 300, logSize = 2 }).ok and Ledger.tradeAck(weeks, "T"))
+	assert(same(before, census(weeks, bob)) and bob.tradeDay == 40 and bob.tradeDayCount == 1)
+end
+
+do -- what a save refuses, each leaving it untouched
+	local ann = pair()
+	local function refuse(why, give, get, limits, t)
+		local deal = dealFor("lead", 2, give, get, t)
+		deal.limits = limits or LIMITS
+		local had = total(ann)
+		local out = Ledger.tradeHold(ann, "X", deal)
+		assert(not out.ok and out.why == why, why .. " expected, got " .. tostring(out.why))
+		assert(not ann.trades.X and total(ann) == had)
+	end
+	refuse("gone", { nope = { c = "Van", w = 0.1 } }, {})
+	refuse("gone", { a3 = { c = "Buggy", w = 0.31 } }, {}) -- not the copy the screen showed
+	refuse("gone", { a3 = { c = "Buggy", w = 0.3, p = true } }, {})
+	refuse("driving", { a2 = { c = "Buggy", w = 0.05, s = true }, a3 = { c = "Buggy", w = 0.3 } }, {})
+	refuse("full", {}, { x1 = { c = "Van", w = 0.1 }, x2 = { c = "Van", w = 0.1 }, x3 = { c = "Van", w = 0.1 } })
+	refuse("empty", {}, {})
+	refuse("playtime", { a3 = { c = "Buggy", w = 0.3 } }, {}, { minSeconds = 7201 })
+	ann.tradeDay, ann.tradeDayCount = 10, 2
+	refuse("daily", { a3 = { c = "Buggy", w = 0.3 } }, {})
+	ann.tradeDay = 9 -- yesterday's count doesn't block today
+	assert(Ledger.tradeHold(ann, "Y", dealFor("lead", 2, { a3 = { c = "Buggy", w = 0.3 } }, {})).ok)
+	refuse("pending", { a2 = { c = "Buggy", w = 0.05, s = true } }, {}) -- one trade at a time
+	Ledger.tradeCommit(ann, "Y", OPTS)
+	assert(ann.tradeDay == 10 and ann.tradeDayCount == 1)
+	-- The history keeps the newest `logSize` rows.
+	for round = 1, 3 do
+		local deal = dealFor("follow", 2, {}, { ["z" .. round] = { c = "Van", w = round / 10 } })
+		deal.limits = nil
+		assert(Ledger.tradeHold(ann, "Z" .. round, deal).ok)
+		Ledger.tradeCommit(ann, "Z" .. round, { now = 6000 + round, day = 11, relock = 0, logSize = 2 })
+	end
+	assert(#ann.tradeLog == 2 and ann.tradeLog[1].t == 6003 and ann.items.z3 and ann.items.z3.h == nil)
+	-- Rows older than `logAge` go when the next trade is written.
+	local late = dealFor("follow", 2, {}, { late = { c = "Van", w = 0.9 } })
+	late.limits = nil
+	assert(Ledger.tradeHold(ann, "Late", late).ok)
+	Ledger.tradeCommit(ann, "Late", { now = 6000 + 100 * 86400, day = 120, relock = 0, logSize = 5, logAge = 90 * 86400 })
+	assert(#ann.tradeLog == 1 and ann.tradeLog[1].w == 2 and ann.tradeLog[1].n == nil and ann.items.late.p == true)
+	-- A save read by a server that knows nothing new keeps a trade entry as it is.
+	local last = dealFor("lead", 2, { z3 = { c = "Van", w = 0.3, p = true } }, {}, 7000)
+	last.limits = nil
+	assert(Ledger.tradeHold(ann, "K", last).ok)
+	local reread = Ledger.read(Ledger.read(ann))
+	assert(reread.trades.K.give.z3.c == "Van" and not reread.items.z3 and reread.trades.Y.st == "done")
+end
 print("garage-ledger: all tests passed")
