@@ -698,7 +698,7 @@ local function buildLayout()
 		-- the right side down to the speed pill to themselves.
 		auto = if touch
 			then { size = Vector2.new(130, 34), anchor = Vector2.new(0, 1), position = UDim2.new(0, margin, 1, -(margin + 80 + 10)) }
-			else { size = Vector2.new(124, 44), anchor = Vector2.new(0, 1), position = UDim2.new(0.5, 125 + 10, 1, -(margin + 6)) },
+			else { size = Vector2.new(164, 44), anchor = Vector2.new(0, 1), position = UDim2.new(0.5, 125 + 10, 1, -(margin + 6)) },
 		gas = { size = Vector2.new(76, pedalHeight), anchor = Vector2.new(1, 1), position = UDim2.new(1, -margin, 1, -margin) },
 		brake = { size = Vector2.new(72, 72), anchor = Vector2.new(1, 1), position = UDim2.new(1, -(margin + 76 + 10), 1, -margin) },
 		left = { size = Vector2.new(80, 80), anchor = Vector2.new(0, 1), position = UDim2.new(0, margin, 1, -margin) },

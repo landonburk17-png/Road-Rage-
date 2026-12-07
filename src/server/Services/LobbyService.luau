@@ -194,8 +194,8 @@ local function buildBay(index: number)
 	local base = bayCFrame(index)
 	local width = LC.MaxParty * LC.SlotGap + 20
 	local depth = 60
-	local floorColor = Color3.fromRGB(28, 33, 46)
-	local wallColor = Color3.fromRGB(20, 25, 36)
+	local floorColor = Color3.fromRGB(52, 58, 74)
+	local wallColor = Color3.fromRGB(44, 52, 72)
 	local amber = Color3.fromRGB(255, 196, 46)
 	part(model, "Floor", Vector3.new(width + 40, 1, depth + 60), base * CFrame.new(0, -0.5, 10), floorColor, Enum.Material.Concrete)
 	part(model, "BackWall", Vector3.new(width, 26, 2), base * CFrame.new(0, 13, -depth / 2), wallColor)
@@ -215,9 +215,11 @@ local function buildBay(index: number)
 		lamp.CanCollide = false
 		local light = Instance.new("SpotLight")
 		light.Face = Enum.NormalId.Bottom
-		light.Angle = 70
-		light.Range = 34
-		light.Brightness = 3
+		-- The lamps hang 25 studs up: a 34-stud range left the floor and cars almost black at night,
+		-- and the bay is the first thing a new player sees. Wide and long enough to reach the walls.
+		light.Angle = 110
+		light.Range = 60
+		light.Brightness = 6
 		light.Color = Color3.fromRGB(255, 236, 200)
 		light.Parent = lamp
 	end
