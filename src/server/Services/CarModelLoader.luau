@@ -332,14 +332,19 @@ local function prepare(key: string, whole: Instance, entry, fitLength: number, f
 	elseif #parts > MC.MaxParts then
 		return nil, string.format("it has %d visible parts (the limit is %d, Config.Collection.Models.MaxParts)", #parts, MC.MaxParts)
 	end
-	-- The car's box in its own frame (nose to -Z).
+	-- The car's box in its own frame (nose to -Z). `plainTop` leaves the props out (CarModels.isProp):
+	-- NPC traffic wears the model without them, so its roof is lower than a taxi sign.
 	local low = Vector3.new(math.huge, math.huge, math.huge)
 	local high = -low
+	local plainTop = -math.huge
 	for _, part in parts do
 		local cf = back * part.CFrame
 		local half = reach(cf, part.Size)
 		low = low:Min(cf.Position - half)
 		high = high:Max(cf.Position + half)
+		if not CarModels.isProp(part.Name) then
+			plainTop = math.max(plainTop, cf.Position.Y + half.Y)
+		end
 	end
 	local size = high - low
 	if size.X < 0.5 or size.Z < 0.5 then
@@ -405,6 +410,7 @@ local function prepare(key: string, whole: Instance, entry, fitLength: number, f
 	template:SetAttribute("Length", size.Z * scale)
 	template:SetAttribute("Width", size.X * scale)
 	template:SetAttribute("Height", size.Y * scale + lift) -- the roof, over the chassis centre
+	template:SetAttribute("PlainHeight", (math.max(plainTop, low.Y) - low.Y) * scale + lift) -- the same without props
 	template:SetAttribute("Parts", #pairsMade)
 	return template, nil
 end

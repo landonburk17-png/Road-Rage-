@@ -152,7 +152,8 @@ def car_profile(L, hw, uf, ur, rf, rr, belt, nose_z, hood_z, deck_z, tail_z, roo
 	zs_tail = tail_z - 0.02 if rw1 < 0.985 else max(belt, shoulder_r - 0.04)
 	prof = {
 		"hw": S([(0, nose_hw), (0.05, lerp(nose_hw, hw, 0.7)), (uf, hw), (mid, hw - waist), (ur, hw), (0.96, lerp(hw, tail_hw, 0.5)), (1, tail_hw)]),
-		"zb": S([(0, zb + 0.07), (0.06, zb), (0.94, zb), (1, zb + 0.08)]),
+		# monotone: a natural spline through these four points sags ~0.2 between the wheels
+		"zb": P([(0, zb + 0.07), (0.06, zb), (0.94, zb), (1, zb + 0.08)]),
 		# the shoulder flows from the front fender back to the windscreen base, then eases into the belt
 		"zs": P([(0, nose_z - 0.02), (uf * 0.45, lerp(nose_z, shoulder_f, 0.75)), (uf, shoulder_f),
 			(lerp(uf, ws0, 0.55), lerp(shoulder_f, max(belt, hood_z - 0.02), 0.45)), (ws0, max(belt, min(shoulder_f, hood_z + 0.02))),
@@ -237,6 +238,10 @@ class Mats:
 		self.add("tail", "BrakeLight", (0.6, 0.02, 0.02), rough=0.1, emit=(1.0, 0.05, 0.04))
 		self.add("amber", "Blinker", (0.9, 0.45, 0.02), rough=0.1, emit=(1.0, 0.5, 0.05))
 		self.add("white", "White", (0.85, 0.85, 0.82), rough=0.5)
+		self.add("seat", "Seat", srgb((58, 42, 34)), rough=0.6)  # leather; BRIEF "^seat" in game
+		# neon in the accent, or in the paint when the accent is dark (the game's CarBody.glowColor); BRIEF "^glow"
+		lit = accent if max(accent) >= 128 else paint
+		self.add("glow", "Glow", srgb(lit), rough=0.2, emit=srgb(lit))
 
 	def add(self, key, name, color, metallic=0.0, rough=0.4, coat=0.0, emit=None):
 		m = bpy.data.materials.new(name)
@@ -258,7 +263,7 @@ class Mats:
 
 # Region material -> part name (one part per material on the shell, as the brief asks)
 PART_NAMES = {"paint": "Body", "glass": "Glass", "trim": "Trim_Body", "accent": "Accent_Body", "chrome": "Chrome_Body",
-	"head": "Headlight", "tail": "BrakeLight", "amber": "Blinker", "white": "White_Trim"}
+	"head": "Headlight", "tail": "BrakeLight", "amber": "Blinker", "white": "White_Trim", "seat": "Seat_Body", "glow": "Glow_Body"}
 
 # ---------------------------------------------------------------------------------------------- objects
 def mesh_object(name, verts, faces, mats=None, fmat=None, smooth=None):
@@ -297,6 +302,19 @@ def join(objs, target, name=None):
 	if name:
 		target.name = name
 	return target
+
+def densify(outline, length_of, step=0.25):
+	"""Adds points along each edge of a closed outline so no edge is longer than `step` (in studs, as
+	measured by length_of(a, b)): decals then follow a curved skin without long chords."""
+	out = []
+	n = len(outline)
+	for i in range(n):
+		a, b = outline[i], outline[(i + 1) % n]
+		m = max(1, int(math.ceil(length_of(a, b) / step)))
+		for j in range(m):
+			t = j / m
+			out.append((a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t))
+	return out
 
 class Kit:
 	def __init__(self, body, paint=None, accent=None):
@@ -475,6 +493,157 @@ class Kit:
 	def flat(self, name, pts, z0, z1, mat):
 		"""A plan-view outline (x, y) extruded from z0 to z1 (splitters, canards, skid plates)."""
 		return self.extrude_profile(name, pts, z0, z1, mat, axis="Z")
+
+	def tube(self, name, points, r, mat, segs=8, caps=True):
+		"""A round tube swept along 3-D points (headers, radius rods, roll hoops, nerf bars). r is a number
+		or one radius per point. Frames are carried along the path, so the tube never twists."""
+		pts = [np.array(p, float) for p in points]
+		n = len(pts)
+		rs = r if isinstance(r, (list, tuple)) else [r] * n
+		tans = []
+		for i in range(n):
+			t = pts[min(i + 1, n - 1)] - pts[max(i - 1, 0)]
+			tans.append(t / (np.linalg.norm(t) or 1.0))
+		ref = np.array([0.0, 0.0, 1.0]) if abs(tans[0][2]) < 0.9 else np.array([1.0, 0.0, 0.0])
+		nrm = np.cross(tans[0], ref); nrm /= np.linalg.norm(nrm)
+		verts, faces = [], []
+		for i in range(n):
+			if i:
+				nrm = nrm - np.dot(nrm, tans[i]) * tans[i]
+				nrm /= (np.linalg.norm(nrm) or 1.0)
+			bi = np.cross(tans[i], nrm)
+			for k in range(segs):
+				a = 2 * math.pi * k / segs
+				verts.append(tuple(pts[i] + rs[i] * (math.cos(a) * nrm + math.sin(a) * bi)))
+		for i in range(n - 1):
+			for k in range(segs):
+				k2 = (k + 1) % segs
+				faces.append((i * segs + k, i * segs + k2, (i + 1) * segs + k2, (i + 1) * segs + k))
+		if caps:
+			faces.append(tuple(range(segs - 1, -1, -1)))
+			faces.append(tuple((n - 1) * segs + k for k in range(segs)))
+		ob = mesh_object(name, verts, faces, [self.M[mat]])
+		select_only(ob)
+		bpy.ops.object.mode_set(mode="EDIT"); bpy.ops.mesh.select_all(action="SELECT")
+		bpy.ops.mesh.normals_make_consistent(inside=False); bpy.ops.object.mode_set(mode="OBJECT")
+		return ob
+
+	def decal(self, name, outlines, mat, off=0.008, sides=(-1, 1)):
+		"""Flat shapes (flames, scallops, stripes) laid on the shell's side: each outline is a list of (u, z)
+		points, projected onto the side `off` out from the skin and filled. One part for all of them."""
+		objs = []
+		for side in sides:
+			bm = bmesh.new()
+			for outline in outlines:
+				pts = densify(outline, lambda a, b: math.hypot((b[0] - a[0]) * self.L, b[1] - a[1]))
+				vs = [bm.verts.new((side * (self.side_x(u, z) + off), self.y_of(u), z)) for (u, z) in pts]
+				f = bm.faces.new(vs if side > 0 else vs[::-1])
+				bmesh.ops.triangulate(bm, faces=[f], quad_method="BEAUTY", ngon_method="BEAUTY")
+			# long chords cut through a curved side: split what is left and put every point back on the skin
+			for _ in range(2):
+				long = [e for e in bm.edges if e.calc_length() > 0.4]
+				if not long:
+					break
+				bmesh.ops.subdivide_edges(bm, edges=long, cuts=1, use_grid_fill=True)
+				bmesh.ops.triangulate(bm, faces=bm.faces[:], quad_method="BEAUTY", ngon_method="BEAUTY")
+			for v in bm.verts:
+				v.co.x = side * (self.side_x(self.u_of(v.co.y), v.co.z) + off)
+			bm.normal_update()
+			for f in bm.faces:
+				if f.normal.x * side < 0:
+					f.normal_flip()  # each face out from the car: outlines may wind either way
+			me = bpy.data.meshes.new(name)
+			bm.to_mesh(me); bm.free()
+			# orient() leaves these alone (as it does the shell): each face is already set out from the car
+			tag = me.attributes.new("kit_shell", "INT", "FACE")
+			tag.data.foreach_set("value", [1] * len(me.polygons))
+			ob = bpy.data.objects.new(name, me)
+			bpy.context.collection.objects.link(ob)
+			me.materials.append(self.M[mat])
+			objs.append(ob)
+		return join(objs[1:], objs[0], name)
+
+	def decal_top(self, name, outlines, mat, off=0.008):
+		"""Flat shapes laid on the shell's top (racing stripes, bonnet graphics): each outline is a list of
+		(u, x) points, projected down onto the bonnet, roof or deck `off` above the skin. One part."""
+		bm = bmesh.new()
+		for outline in outlines:
+			pts = densify(outline, lambda a, b: math.hypot((b[0] - a[0]) * self.L, b[1] - a[1]), step=0.3)
+			vs = [bm.verts.new((x, self.y_of(u), self.surface_z(u, abs(x)) + off)) for (u, x) in pts]
+			f = bm.faces.new(vs)
+			bmesh.ops.triangulate(bm, faces=[f], quad_method="BEAUTY", ngon_method="BEAUTY")
+		for _ in range(2):
+			long = [e for e in bm.edges if e.calc_length() > 0.45]
+			if not long:
+				break
+			bmesh.ops.subdivide_edges(bm, edges=long, cuts=1, use_grid_fill=True)
+			bmesh.ops.triangulate(bm, faces=bm.faces[:], quad_method="BEAUTY", ngon_method="BEAUTY")
+		for v in bm.verts:
+			v.co.z = self.surface_z(self.u_of(v.co.y), abs(v.co.x)) + off
+		bm.normal_update()
+		for f in bm.faces:
+			if f.normal.z < 0:
+				f.normal_flip()
+		me = bpy.data.meshes.new(name)
+		bm.to_mesh(me); bm.free()
+		tag = me.attributes.new("kit_shell", "INT", "FACE")  # set facing up already: orient() skips it
+		tag.data.foreach_set("value", [1] * len(me.polygons))
+		ob = bpy.data.objects.new(name, me)
+		bpy.context.collection.objects.link(ob)
+		me.materials.append(self.M[mat])
+		return ob
+
+	def wrap(self, name, end, u_end, z0, z1, mat, off=0.0, depth=0.06, n_side=4, steps=4):
+		"""A band round the nose (end="front") or the tail ("rear") between heights z0 and z1, from u_end on
+		one side round to u_end on the other: bumpers, rub strips, lamp bands. It follows the shell's plan
+		outline at both heights (round the rounded corner of the end cap too), its back just inside the skin
+		and its face `off + depth` out from it. Keep z0..z1 on the body side (between zb and the shoulder)."""
+		front = end == "front"
+		r = self.shell_info["caps"][0 if front else 1]
+		u_tip = 0.0 if front else 1.0
+		sgn = 1.0 if front else -1.0
+		y_tip = self.y_of(u_tip)
+		def outline(z):
+			pts = [(self.side_x(u, z), self.y_of(u)) for u in np.linspace(u_end, u_tip, n_side)]
+			xs = pts[-1][0]
+			for k in range(1, steps + 1):
+				th = (math.pi / 2) * k / steps
+				pts.append((xs - r * (1 - math.cos(th)), y_tip + sgn * r * math.sin(th)))
+			pts.append((0.0, y_tip + sgn * r))
+			return pts
+		def normals(pts):
+			out = []
+			for i in range(len(pts)):
+				a = pts[max(i - 1, 0)]; b = pts[min(i + 1, len(pts) - 1)]
+				tx, ty = b[0] - a[0], b[1] - a[1]
+				ln = math.hypot(tx, ty) or 1.0
+				nx, ny = ty / ln * sgn, -tx / ln * sgn  # outward: away from the car's middle
+				if nx * pts[i][0] + ny * (pts[i][1] - (self.YF - self.L / 2)) < 0:
+					nx, ny = -nx, -ny
+				out.append((nx, ny))
+			return out
+		lo, hi = outline(z0), outline(z1)
+		# the whole path: left side, round the end, right side (the centre point once)
+		lo = [(-x, y) for (x, y) in lo[:-1]] + lo[::-1]
+		hi = [(-x, y) for (x, y) in hi[:-1]] + hi[::-1]
+		nlo, nhi = normals(lo), normals(hi)
+		verts, faces = [], []
+		for (pl, nl, ph, nh) in zip(lo, nlo, hi, nhi):
+			for (p, n, z, d) in ((pl, nl, z0, -0.01), (pl, nl, z0, off + depth), (ph, nh, z1, off + depth), (ph, nh, z1, -0.01)):
+				verts.append((p[0] + n[0] * d, p[1] + n[1] * d, z))
+		m = len(lo)
+		for i in range(m - 1):
+			for j in range(4):
+				a, b = i * 4 + j, i * 4 + (j + 1) % 4
+				faces.append((a, b, b + 4, a + 4))
+		faces.append((0, 1, 2, 3)); last = (m - 1) * 4
+		faces.append((last + 3, last + 2, last + 1, last))
+		ob = mesh_object(name, verts, faces, [self.M[mat]])
+		select_only(ob)
+		bpy.ops.object.mode_set(mode="EDIT"); bpy.ops.mesh.select_all(action="SELECT")
+		bpy.ops.mesh.remove_doubles(threshold=1e-5)
+		bpy.ops.mesh.normals_make_consistent(inside=False); bpy.ops.object.mode_set(mode="OBJECT")
+		return ob
 
 	def pair(self, fn, name_l, name_r):
 		"""Calls fn(side) for side = -1 (left) and +1 (right) and names the results."""
@@ -689,7 +858,7 @@ class Kit:
 		tag = me.attributes.new("kit_shell", "INT", "FACE")  # orient() skips these; finish() removes it
 		tag.data.foreach_set("value", [1] * len(me.polygons))
 		self._rows, self._verts = rows, verts
-		self.shell_info = {"front": [verts[i] for i in rows[0]], "rear": [verts[i] for i in rows[-1]], "ring": ring, "section": section, "order": order}
+		self.shell_info = {"front": [verts[i] for i in rows[0]], "rear": [verts[i] for i in rows[-1]], "ring": ring, "section": section, "order": order, "caps": (cap_front, cap_rear)}
 		# wheel arches
 		if self.bp["wheels"]:
 			self.cut_arches(ob, arch_gap, arch_x_in, arch_keep_top)
@@ -786,7 +955,8 @@ class Kit:
 		return (self.YF - y) / self.L
 
 	# ------------------------------------------------------------------ wheels
-	def wheels(self, style="sport", spokes=5, caliper=True, dish=0.0, tire_profile=0.32, rim_scale=1.0, whitewall=False):
+	def wheels(self, style="sport", spokes=5, caliper=True, dish=0.0, tire_profile=0.32, rim_scale=1.0, whitewall=False, segs=32):
+		"""segs: segments around a tyre (32 for Legendary bodies; fewer keeps cheaper rarities in budget)."""
 		out = []
 		for idx, wh in enumerate(self.bp["wheels"]):
 			sides = (-1, 1) if wh["pair"] else (0,)
@@ -794,10 +964,10 @@ class Kit:
 				tag = ("F" if wh["y"] > 0 else "R") + ("L" if side < 0 else "R" if side > 0 else "C")
 				if len([w for w in self.bp["wheels"] if (w["y"] > 0) == (wh["y"] > 0)]) > 1:
 					tag += str(idx)
-				out.append(self.wheel(tag, wh, side, style, spokes, caliper, dish, tire_profile, rim_scale, whitewall))
+				out.append(self.wheel(tag, wh, side, style, spokes, caliper, dish, tire_profile, rim_scale, whitewall, segs))
 		return out
 
-	def wheel(self, tag, wh, side, style, spokes, caliper, dish, tire_profile, rim_scale, whitewall):
+	def wheel(self, tag, wh, side, style, spokes, caliper, dish, tire_profile, rim_scale, whitewall, segs=32):
 		R = wh["r"]; W = wh["w"]; y = wh["y"]; zc = wh["zc"]
 		xc = side * wh["x"] if side != 0 else 0.0
 		sgn = side if side != 0 else 1
@@ -814,15 +984,16 @@ class Kit:
 		for k in range(0, 3):
 			t = k / 2
 			prof.append((hw - 0.03 * math.sin(t * math.pi), R - sh - (R - sh - rb) * t))
-		tire = self.lathe("Tire_" + tag, prof, 32, (xc, y, zc), "tire", side=sgn)
+		tire = self.lathe("Tire_" + tag, prof, segs, (xc, y, zc), "tire", side=sgn)
+		s_hub, s_disc = max(12, round(segs * 0.625)), max(12, round(segs * 0.75))
 		parts = []
 		face = hw - dish  # where the spokes sit
-		rim = self.lathe("Rim_" + tag, [(-hw + 0.06, rb - 0.01), (hw - 0.02, rb - 0.01), (hw + 0.005, rb + 0.01), (hw + 0.005, rb - 0.05), (hw - 0.08, rb - 0.06)], 32, (xc, y, zc), "rim", side=sgn, closed=True)
+		rim = self.lathe("Rim_" + tag, [(-hw + 0.06, rb - 0.01), (hw - 0.02, rb - 0.01), (hw + 0.005, rb + 0.01), (hw + 0.005, rb - 0.05), (hw - 0.08, rb - 0.06)], segs, (xc, y, zc), "rim", side=sgn, closed=True)
 		if whitewall:
 			# its own part, so it keeps a fixed white (BRIEF "^white") instead of the rim colour
-			self.lathe("White_Wall_" + tag, [(hw + 0.002, rb + 0.03), (hw + 0.014, rb + (R - rb) * 0.3), (hw + 0.014, rb + (R - rb) * 0.62), (hw + 0.002, rb + (R - rb) * 0.68)], 32, (xc, y, zc), "white", side=sgn)
+			self.lathe("White_Wall_" + tag, [(hw + 0.002, rb + 0.03), (hw + 0.014, rb + (R - rb) * 0.3), (hw + 0.014, rb + (R - rb) * 0.62), (hw + 0.002, rb + (R - rb) * 0.68)], segs, (xc, y, zc), "white", side=sgn)
 		hub_r = rb * 0.24
-		parts.append(self.lathe("hub", [(face - 0.1, 0.0), (face - 0.1, hub_r), (face - 0.02, hub_r * 1.05), (face, hub_r * 0.7), (face, 0.0)], 20, (xc, y, zc), "rim", side=sgn))
+		parts.append(self.lathe("hub", [(face - 0.1, 0.0), (face - 0.1, hub_r), (face - 0.02, hub_r * 1.05), (face, hub_r * 0.7), (face, 0.0)], s_hub, (xc, y, zc), "rim", side=sgn))
 		if style in ("sport", "multi", "offroad", "truck"):
 			pairs = {"sport": (spokes, (-0.13, 0.13)), "multi": (spokes * 2, (0.0,)), "offroad": (spokes, (0.0,)), "truck": (spokes, (0.0,))}[style]
 			count, offs = pairs
@@ -842,17 +1013,17 @@ class Kit:
 		elif style in ("disc", "classic", "steel"):
 			# a dished disc with a hubcap
 			cap_r = rb * (0.62 if style == "classic" else 0.5)
-			parts.append(self.lathe("disc", [(face - 0.05, rb - 0.04), (face - 0.02, rb * 0.8), (face - 0.06, rb * 0.6), (face - 0.04, 0.0)], 24, (xc, y, zc), "rim", side=sgn))
-			parts.append(self.lathe("cap", [(face - 0.04, cap_r), (face + 0.02, cap_r * 0.9), (face + 0.06, cap_r * 0.5), (face + 0.075, 0.0)], 24, (xc, y, zc), "rim" if style != "steel" else "chrome", side=sgn))
+			parts.append(self.lathe("disc", [(face - 0.05, rb - 0.04), (face - 0.02, rb * 0.8), (face - 0.06, rb * 0.6), (face - 0.04, 0.0)], s_disc, (xc, y, zc), "rim", side=sgn))
+			parts.append(self.lathe("cap", [(face - 0.04, cap_r), (face + 0.02, cap_r * 0.9), (face + 0.06, cap_r * 0.5), (face + 0.075, 0.0)], s_disc, (xc, y, zc), "rim" if style != "steel" else "chrome", side=sgn))
 			if style == "steel":
 				for k in range(6):
 					a = 2 * math.pi * k / 6
 					hole = self.cyl("hole", rb * 0.09, 0.03, (xc + sgn * (face - 0.02), y + rb * 0.68 * math.cos(a), zc + rb * 0.68 * math.sin(a)), "trim", axis="X", verts=10)
 					parts.append(hole)
 		elif style == "aero":
-			parts.append(self.lathe("aero", [(face - 0.05, rb - 0.03), (face, rb * 0.7), (face + 0.01, rb * 0.25), (face, 0.0)], 32, (xc, y, zc), "rim", side=sgn))
+			parts.append(self.lathe("aero", [(face - 0.05, rb - 0.03), (face, rb * 0.7), (face + 0.01, rb * 0.25), (face, 0.0)], segs, (xc, y, zc), "rim", side=sgn))
 		join(parts, rim)
-		disc = self.lathe("disc", [(hw - 0.32, 0.0), (hw - 0.32, rb * 0.85), (hw - 0.24, rb * 0.85), (hw - 0.24, 0.0)], 24, (xc, y, zc), "disc", side=sgn)
+		disc = self.lathe("disc", [(hw - 0.32, 0.0), (hw - 0.32, rb * 0.85), (hw - 0.24, rb * 0.85), (hw - 0.24, 0.0)], s_disc, (xc, y, zc), "disc", side=sgn)
 		join([disc], tire)
 		cal = None
 		if caliper:

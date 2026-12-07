@@ -7,29 +7,35 @@ game-pass candidates.
 
 | File | Job |
 |---|---|
-| `kit.py` | The shared toolkit: lofted body shell (11-point cross-sections, end caps, wheel arches, regions that become parts), wheels in eight styles, lamps, wings, pods, mirrors, decals, the part naming, the face check and the export. Its header explains the shell's control points. |
+| `kit.py` | The shared toolkit: lofted body shell (11-point cross-sections, end caps, wheel arches, regions that become parts), wheels in eight styles, lamps, wings, pods, mirrors, tubes (`tube`: roll bars, exhausts, ladders), decals that hug the shell (`decal` on the sides, `decal_top` on the hood and roof: stripes, flames, checkers), bands round the nose or tail (`wrap`: bumpers), the part naming, the face check and the export. Its header explains the shell's control points. |
 | `bodies/<Body>.py` | One body each, `build(k)`. Sizes and wheel positions come from the body's part-built blueprint (`src/shared/CarBlueprints.luau`), so the mesh car keeps the stance and footprint players know. |
 | `make.py` | `python3 make.py <Body> [views] [samples]` builds one body and writes `out/<Body>.fbx` (for Studio), `.glb`, `.blend` and renders (`front,rear,side,top,chase,nose`, or `none`), plus `<Body>_sheet.jpg`. |
 
 Setup once: `pip install bpy` (Blender 5.3 as a module; renders use Cycles on the CPU, about 15 s each).
 `out/` is not committed: rebuild it, or take the delivered files from the project files
-(`car-models/wave1/`).
+(`car-models/wave1/`, `wave2/`, ...).
 
 ## Rules every body follows
 
 - **Part names are the brief's** (`CarModels.BriefRoles` reads them in game): `Body...` (paint),
   `Accent_...`, `Glass...`, `Rim_<wheel>`, `Tire_<wheel>`, `Headlight...`, `BrakeLight...`, `Blinker...`,
-  `Chrome_...`, `Trim_...` (dark), `White_...` (fixed white) and `Glow_...` (neon in the car's accent).
-  A model with a part `Body` and parts `Tire_...` needs no `CarModels` entry.
-- **Triangle budget** by rarity, from the brief: Legendary and game-pass bodies stay under 20,000
-  triangles in all; `make.py` prints `PARTS n TRIS n`.
+  `Chrome_...`, `Trim_...` (dark), `White_...` (fixed white), `Seat_...` (leather) and `Glow_...` (neon in
+  the car's accent). A model with a part `Body` and parts `Tire_...` needs no `CarModels` entry; a body
+  with no wheels (Hover) has one, because it can't be recognised by its tyres.
+- **`_Prop_` marks a part traffic cars leave off** (`Glow_Prop_TaxiSign`, `Accent_Prop_Stripes`): NPCs wear
+  the traffic bodies' meshes (Hatch, Taxi, Wagon, Coupe, Muscle, Rig, Bus, Pickup, Van), and the sign
+  or stripes are what make the collection's car special.
+- **Triangle budget** by the rarest car on the body, from the brief: Legendary and game-pass 12k to 20k,
+  Epic 8k to 14k, Rare 5k to 9k, Common and Uncommon 3k to 6k; traffic bodies stay at the low end
+  (fewer shell stations and samples, `wheels(segs=16)`). `make.py` prints `PARTS n TRIS n`.
 - **Every face faces outward.** Roblox draws only the front of a mesh face, while Cycles draws both,
   so the renders can't show a part that is inside out. `Kit.orient()` (run by `finish`) fixes every
   part but the shell, and `make.py` prints `[kit] warning: <part> faces away...` for anything left.
-  A thin sheet seen from both sides has to be a solid (`lathe(..., closed=True)`, boxes, pods).
+  A thin sheet seen from both sides has to be a solid (`lathe(..., closed=True)`, boxes, pods). Decals
+  are flipped face by face to point away from the shell, and `orient` leaves them alone.
 - **Export:** scene units None and "FBX Unit Scale" (Roblox's Blender guide), so 1 unit is 1 stud with
   the importer's default Scale Unit; the nose is +Y in Blender and -Z (Roblox's front) in the file.
-- No real brands, badges or text.
+- No real brands or badges; words only when generic (the taxi sign's TAXI).
 
 ## Getting a body into the game
 

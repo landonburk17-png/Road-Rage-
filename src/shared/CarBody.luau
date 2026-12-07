@@ -99,6 +99,8 @@ end
 --   each    function(piece, row, flip): called for every part built, to rename or recolour it
 --           (`row` is nil for the parts of a mesh model)
 --   mesh    false: always the part-built body, even when a mesh model is ready
+--   props   false: leaves out a mesh model's props (parts named "_Prop_": the taxi's roof sign, racing
+--           stripes; CarModels.isProp), as `keep` does for blueprint parts
 function CarBody.build(model, spec, root, opts)
 	local blueprint = Blueprints[spec.body]
 	if not blueprint then
@@ -121,9 +123,10 @@ function CarBody.build(model, spec, root, opts)
 	end
 	local template = if opts and opts.mesh == false then nil else CarBody.template(spec)
 	if template then
+		local dropProps = opts and opts.props == false
 		-- The template's parts already sit in the chassis frame, stripped and non-colliding.
 		for _, part in template:GetChildren() do
-			if part:IsA("BasePart") then
+			if part:IsA("BasePart") and not (dropProps and CarModels.isProp(part.Name)) then
 				local piece = part:Clone()
 				if scale ~= 1 then
 					piece.Size = part.Size * scale

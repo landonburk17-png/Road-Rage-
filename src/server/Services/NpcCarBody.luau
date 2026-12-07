@@ -11,7 +11,9 @@
 
 	Bodies with a real mesh model ready (shared/CarModels: today the sedan, SUV, coupe, pickup and van,
 	and any body whose model is placed in ServerStorage) wear the mesh when
-	Config.Traffic.Bodies.Meshes is on; the rest are part-built.
+	Config.Traffic.Bodies.Meshes is on; the rest are part-built. A mesh's props (parts named "_Prop_",
+	such as the taxi's roof sign and the muscle car's stripes) are left off, as TrafficBodies.Skip leaves
+	the same things off a part-built body, and the car is measured without them (PlainHeight).
 
 	The names the clients animate are kept: "BrakeLight", "BlinkerL" / "BlinkerR" (TrafficVisualsController)
 	and "Headlight" (WorldController's night lights), plus a hidden "Tailpipe" for the exhaust.
@@ -93,7 +95,7 @@ function NpcCarBody.build(personality, paint: Color3, rng: Random)
 	local L = back - front
 	local centre = (front + back) / 2 -- the root sits here, so the lane simulation steers the middle of the whole vehicle
 	local ground = CarBody.GROUND * scale -- the road, from the root's centre
-	local roof = measure("Height", blueprint.height + CarBody.GROUND) * scale
+	local roof = measure("PlainHeight", measure("Height", blueprint.height + CarBody.GROUND)) * scale -- the roof, not the taxi sign
 	local boxHeight = 1.5 * scale
 	local function at(x: number, y: number, z: number): CFrame
 		return CFrame.new(x, y, z - centre)
@@ -122,6 +124,7 @@ function NpcCarBody.build(personality, paint: Color3, rng: Random)
 	CarBody.build(model, spec, body, {
 		scale = scale,
 		mesh = mesh ~= nil,
+		props = false,
 		offset = CFrame.new(0, 0, -centre),
 		keep = function(row)
 			if trailer > 0 and row[3] == "tail" then

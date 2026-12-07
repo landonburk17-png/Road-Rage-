@@ -45,14 +45,18 @@
 	                    in ServerStorage.<Sources> replaces that asset (`placed = { yaw = 180 }`)
 	  roles    { { pattern, role } }  part names (Lua patterns, lower case; a part's folder or model
 	                    name counts too) and the blueprint role each gives: "paint", "accent", "glass",
-	                    "rim", "tire", "dark", "chrome", "white", "light", "tail", "amber", "glow". The
+	                    "rim", "tire", "dark", "chrome", "white", "seat", "light", "tail", "amber", "glow". The
 	                    first match wins. "glow" is neon in the car's accent (or paint, when the accent is
 	                    dark), like a part-built body's, and takes the underglow colour in the paint shop.
 	                    Glass, tyres, trim and lamps then look like a part-built car's (CarBody.styleRole)
 	                    and CarMods can tint and recolour them. BRIEF below is the naming every model
 	                    made from our artist brief follows (Body..., Accent_..., Glass, Rim_..., Tire_...,
 	                    Headlight, BrakeLight, Trim_...). A hand-placed model named that way gets it by
-	                    itself; one loaded by asset id needs `roles = BRIEF` in its entry. ]]
+	                    itself; one loaded by asset id needs `roles = BRIEF` in its entry.
+
+	Props: a part with "_Prop_" in its name (the brief's way of marking what makes the collection's car
+	special: the taxi's roof sign, racing stripes) is left off NPC traffic cars, which wear these models
+	too (CarBody.build's `props = false`), so the traffic stays plain sedans and coupes. ]]
 
 export type Entry = {
 	asset: number?,
@@ -84,6 +88,7 @@ local BRIEF: { { string } } = {
 	{ "^blinker", "amber" },
 	{ "^glow", "glow" },
 	{ "^white", "white" },
+	{ "^seat", "seat" },
 	{ "^chrome", "chrome" },
 	{ "^tailpipe", "chrome" },
 	{ "^trim", "dark" },
@@ -95,6 +100,12 @@ local BRIEF: { { string } } = {
 -- colour variants and a visible suspension rig under the floor, which is left out.
 -- Part names were read from the assets in Studio on 2026-12-03.
 local RIG = { "^floorpanel$", "^redressmount$", "^torsionbar", "^steeringrack", "^steeringknucklearm$", "^arm$", "^strutmount$" }
+
+-- True for a prop part (see the header): "Glow_Prop_TaxiSign", "Accent_Prop_Stripes".
+local function isProp(name: string): boolean
+	local lower = string.lower(name)
+	return string.find(lower, "_prop_", 1, true) ~= nil or string.sub(lower, -5) == "_prop"
+end
 
 local CarModels = {
 	-- ReplicatedStorage folder the prepared models are put in (made by the server, not saved).
@@ -117,12 +128,15 @@ local CarModels = {
 		Buggy = { asset = 6433272094, drop = RIG, paint = { "^fender_front$", "^fender_rear$" } }, -- Dune Buggy
 		-- Claude's own meshes (tools/car-mesh, FBX files in the project files' car-models folder) need no
 		-- line here: imported into ServerStorage.<Sources> under their body's name, they are found and
-		-- read with BRIEF by themselves. A model placed there under Super replaces the Supercar above.
+		-- read with BRIEF by themselves. A model placed there under Super or Taxi replaces the asset above.
+		-- The exception is a body with no wheels, which can't be recognised by its tyres:
+		Hover = { roles = BRIEF, lift = 0.3 }, -- Claude's mesh: floats 0.3 studs over the road on its glowing pads
 	} :: { [string]: Entry },
 	-- By car id: wins over the body's model (a one-off for a Legendary or a game-pass car).
 	Cars = {} :: { [string]: Entry },
 	-- The artist brief's part names as `roles` (see above), for entries written elsewhere.
 	BriefRoles = BRIEF,
+	isProp = isProp,
 }
 
 return CarModels
