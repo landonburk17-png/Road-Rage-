@@ -9,8 +9,9 @@
 	and writes the horn on the model. It is idempotent and can run again on the same model whenever
 	the mods change: the first time it touches a part it remembers the part's stock look in
 	attributes, and "stock" puts that back. So it works the same on part-built bodies and on real
-	mesh models (whose glass and rims are found by material and name, since the loader only marks
-	the bodywork), and a car that loses an option looks exactly as it did before.
+	mesh models (the loader marks the bodywork, and every part of a model whose entry has `roles`;
+	other models' glass and rims are found by material and name), and a car that loses an option
+	looks exactly as it did before.
 
 	CarMods.tune(spec, mods) turns the tuning slots into the numbers CarRig drives with. The top
 	speed bonus never takes a car past Config.Customize.SpeedCap, so tuning can't make a crate car
@@ -73,7 +74,7 @@ local function byKind(mods)
 	return out
 end
 
--- Mesh models only mark paint and accent; glass and rims are recognised here, from the part's stock
+-- Mesh models without `roles` only mark paint and accent; their glass and rims are recognised here, from the part's stock
 -- look (a tint changes its transparency later), and the answer is written as its Role so every
 -- later pass takes the Role path.
 local function meshRole(part)

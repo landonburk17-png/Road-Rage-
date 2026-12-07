@@ -53,6 +53,24 @@ local FINISHES = {
 CarBody.FINISHES = FINISHES -- read by CarMods (customization) for the Finish slot
 local SMALL = 1.1 -- parts with no side longer than this cast no shadow (door handles, lamps)
 
+-- Gives one part of a mesh model the look a blueprint part of `role` has, so a model whose parts are
+-- named by role (CarModels `roles`, the artist brief's names) gets dark tyres, tinted glass and lit
+-- lamps without anyone fixing it by hand in Studio. Paint and accent are only marked: `build` colours
+-- them per car. A textured part keeps its texture and only learns its role (CarMods still tints glass
+-- and recolours rims by it). CarModelLoader calls this once per template, at server start.
+function CarBody.styleRole(part: BasePart, role: string)
+	part:SetAttribute("Role", role)
+	if role == "paint" or role == "accent" then
+		return
+	end
+	if part:FindFirstChildWhichIsA("SurfaceAppearance") or (part:IsA("MeshPart") and part.TextureID ~= "") then
+		return
+	end
+	part.Color = ROLE_COLORS[role] or ROLE_COLORS.dark
+	part.Material = if NEON[role] then Enum.Material.Neon else Enum.Material.SmoothPlastic
+	part.Reflectance = ROLE_REFLECTANCE[role] or 0
+end
+
 -- The prepared mesh model for a car, if the server has one ready: the car's own, else its body's.
 function CarBody.template(spec)
 	local folder = ReplicatedStorage:FindFirstChild(CarModels.Folder)

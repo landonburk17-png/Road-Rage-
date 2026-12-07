@@ -34,7 +34,14 @@
 	  pick     string   when the source holds several cars (colour variants side by side), the name
 	                    (pattern, lower case) of the one to use; default the first
 	  drop     { string }  names of parts or folders to leave out (a taxi sign, a spoiler)
-	  keepColors boolean   true keeps the model's own colours (for a model that is one textured mesh) ]]
+	  keepColors boolean   true keeps the model's own colours (for a model that is one textured mesh)
+	  roles    { { pattern, role } }  part names (Lua patterns, lower case; a part's folder or model
+	                    name counts too) and the blueprint role each gives: "paint", "accent", "glass",
+	                    "rim", "tire", "dark", "chrome", "light", "tail", "amber". The first match wins.
+	                    Glass, tyres, trim and lamps then look like a part-built car's (CarBody.styleRole)
+	                    and CarMods can tint and recolour them. BRIEF below is the naming every model
+	                    made from our artist brief follows (Body..., Accent_..., Glass, Rim_..., Tire_...,
+	                    Headlight, BrakeLight, Trim_...), so such a model needs only `roles = BRIEF`. ]]
 
 export type Entry = {
 	asset: number?,
@@ -46,6 +53,27 @@ export type Entry = {
 	pick: string?,
 	drop: { string }?,
 	keepColors: boolean?,
+	roles: { { string } }?,
+}
+
+-- The part names of the artist brief (the "Car model artist brief" doc, 2026-12-07), as roles.
+-- Anchored at the start of the name, so "Trim_Body" is trim, not bodywork.
+local BRIEF: { { string } } = {
+	{ "^body", "paint" },
+	{ "^accent", "accent" },
+	{ "^glass", "glass" },
+	{ "^window", "glass" },
+	{ "^rim", "rim" },
+	{ "^tire", "tire" },
+	{ "^tyre", "tire" },
+	{ "^headlight", "light" },
+	{ "^brakelight", "tail" },
+	{ "^taillight", "tail" },
+	{ "^blinker", "amber" },
+	{ "^chrome", "chrome" },
+	{ "^tailpipe", "chrome" },
+	{ "^trim", "dark" },
+	{ "^interior", "dark" },
 }
 
 -- Roblox's own drivable vehicles (Creator Store, creator "Roblox", published 2021): mesh bodies of 25
@@ -73,9 +101,15 @@ local CarModels = {
 		Pickup = { asset = 6418225759, pick = "white", drop = RIG, paint = { "_door$", "_door_mirror_frame$", "_fender$", "^body$", "^roof$" }, accent = { "^trim_red$" } }, -- Pickup Truck
 		Van = { asset = 6433316269, pick = "white", drop = RIG, paint = { "^l_door$", "^r_door$", "^roof_hood$", "^sides$" } }, -- Van
 		Buggy = { asset = 6433272094, drop = RIG, paint = { "^fender_front$", "^fender_rear$" } }, -- Dune Buggy
+		-- Claude's mesh pilot (2026-12-07, Hyper.fbx in the project files), and any later Hyper model made
+		-- from the brief: used once a model named "Hyper" is in ServerStorage.<Sources>; until then
+		-- this entry does nothing and the Hyper cars stay part-built.
+		Hyper = { roles = BRIEF },
 	} :: { [string]: Entry },
 	-- By car id: wins over the body's model (a one-off for a Legendary or a game-pass car).
 	Cars = {} :: { [string]: Entry },
+	-- The artist brief's part names as `roles` (see above), for entries written elsewhere.
+	BriefRoles = BRIEF,
 }
 
 return CarModels

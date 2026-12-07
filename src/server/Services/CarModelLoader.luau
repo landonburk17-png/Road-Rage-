@@ -9,7 +9,8 @@
 	    parented into the game and none of its scripts is copied, so nothing in it can run;
 	  * turned so the nose points to -Z, scaled to the car's collision box, wheels on the road, centred
 	    on the chassis (the same frame the part-built blueprints use);
-	  * the bodywork marked (attribute Role = "paint" / "accent") so each car keeps its own colours.
+	  * the bodywork marked (attribute Role = "paint" / "accent") so each car keeps its own colours,
+	    and, when the entry has `roles`, every named part marked and styled (glass, tyres, trim, lamps).
 
 	Templates go to ReplicatedStorage.<CarModels.Folder>, named by body style or car id, where the
 	server (cars on the road) and the clients (the collection book's thumbnails) clone them through
@@ -63,6 +64,26 @@ local function named(instance: Instance, top: Instance, patterns): boolean
 		node = node.Parent
 	end
 	return false
+end
+
+-- The role an entry's `roles` list gives `instance` by its name, or by the name of a folder or model
+-- that wraps only it (an importer may wrap each mesh in a model named after it). A group holding
+-- several parts never names them: Roblox's vehicles keep wheels and trim inside a model called "Body".
+local function roleFor(instance: Instance, top: Instance, roles): string?
+	local node: Instance? = instance
+	while node and node ~= top do
+		if node ~= instance and #node:GetChildren() > 1 then
+			return nil
+		end
+		local lower = string.lower(node.Name)
+		for _, pair in roles do
+			if string.find(lower, pair[1]) then
+				return pair[2]
+			end
+		end
+		node = node.Parent
+	end
+	return nil
 end
 
 -- Half the size of a turned box along the three axes of the frame `cf` is expressed in.
@@ -202,6 +223,11 @@ local function markPaint(parts: { { source: BasePart, copy: BasePart } }, entry)
 	end
 	local found = false
 	for _, pair in parts do
+		if pair.copy:GetAttribute("Role") == "paint" then
+			found = true -- already marked by the entry's `roles`
+		end
+	end
+	for _, pair in parts do
 		-- By the part's own name: Roblox's vehicles keep every panel in a model called "Body".
 		if entry.accent and matches(pair.source.Name, entry.accent) then
 			pair.copy:SetAttribute("Role", "accent")
@@ -335,6 +361,17 @@ local function prepare(key: string, whole: Instance, entry, fitLength: number, f
 			copy.CastShadow = math.max(copy.Size.X, copy.Size.Y, copy.Size.Z) > MC.ShadowMinSize
 			copy.Parent = template
 			table.insert(pairsMade, { source = part, copy = copy })
+		end
+	end
+	if entry.roles and not entry.keepColors then
+		-- Parts named by role (the artist brief's names): glass, tyres, trim and lamps get the look of a
+		-- part-built car's, bodywork and accents are marked for each car's own colours. An imported
+		-- mesh arrives as plain plastic in whatever colours its file had, so nothing is fixed by hand.
+		for _, pair in pairsMade do
+			local role = roleFor(pair.source, source, entry.roles)
+			if role then
+				CarBody.styleRole(pair.copy, role)
+			end
 		end
 	end
 	markPaint(pairsMade, entry)
