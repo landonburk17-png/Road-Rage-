@@ -237,7 +237,8 @@ local function click()
 end
 
 local function hookButton(inst: Instance)
-	if inst:IsA("GuiButton") and not NO_CLICK[inst.Name] then
+	-- Roblox's own touch controls (thumbstick, ContextActionService buttons) are held for driving.
+	if inst:IsA("GuiButton") and not NO_CLICK[inst.Name] and not inst:FindFirstAncestor("ContextActionGui") and not inst:FindFirstAncestor("TouchGui") then
 		inst.Activated:Connect(click)
 	end
 end
@@ -346,7 +347,7 @@ local function buildPanel()
 		settings.muted = not settings.muted
 		changed()
 	end)
-	local hint = if UI.isTouch then "Music: Roblox-licensed APM tracks" else "K mutes everything  •  Music: Roblox-licensed APM tracks"
+	local hint = if UI.isTouch then "Music: Roblox-licensed APM tracks" else "K mutes the game  •  Music: Roblox-licensed APM tracks"
 	UI.label({ Text = hint, Font = UI.LightFont, TextColor3 = C.Muted, Size = UDim2.new(1, 0, 0, 14), LayoutOrder = 25, Parent = panel })
 	local close = UI.button({ Name = "Close", Text = "DONE", BackgroundColor3 = C.Blue, Size = UDim2.new(1, 0, 0, 40), LayoutOrder = 30, Parent = panel })
 	close.Activated:Connect(function()
@@ -446,7 +447,9 @@ function SoundController.start()
 				inst.SoundGroup = groups[byId[inst.SoundId]]
 			end
 		end
-		readSaved()
+		if not ui.touched then
+			readSaved()
+		end
 		applyVolumes()
 		updateBed()
 	end)

@@ -292,15 +292,7 @@ local function lightning()
 	end
 	if Config.Sounds.Thunder ~= "" then
 		task.wait(0.6 + math.random() * 1.5)
-		local sound = Instance.new("Sound")
-		sound.SoundId = Config.Sounds.Thunder
-		sound.Volume = 0.7
-		sound.SoundGroup = Sfx.group("ambience")
-		sound.Parent = SoundService
-		sound:Play()
-		sound.Ended:Once(function()
-			sound:Destroy()
-		end)
+		Sfx.play("Thunder") -- the ambience group; cleaned up even if it never loads
 	end
 end
 

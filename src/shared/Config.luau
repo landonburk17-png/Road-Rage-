@@ -1787,7 +1787,7 @@ Config.Audio = {
 	-- menu tile (saved with their profile). The server only stores the numbers; nothing is recorded.
 	Enabled = true,
 	MuteKey = Enum.KeyCode.K, -- mute / unmute everything (keyboard)
-	-- A new player's settings. 0..1 each; `music` = false turns the radio off.
+	-- A new player's settings. 0..1 each; `musicOn` = false turns the radio off.
 	Defaults = { master = 0.8, effects = 1, ambience = 0.7, music = 0.45, interface = 0.6, musicOn = true, muted = false },
 	SaveDelay = 3, -- seconds after the last slider move before the settings are sent to be saved
 	-- How loud each Config.Sounds key plays (Sound.Volume, before the player's group volume). 0.5 if missing.

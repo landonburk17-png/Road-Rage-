@@ -70,9 +70,12 @@ local function publish(player: Player, audio)
 end
 
 local function onPlayer(player: Player)
-	local profile = DataService.waitFor(player, 30)
+	publish(player, defaults()) -- working defaults at once, replaced by the saved ones below
+	local profile = nil
+	while player.Parent and not profile do
+		profile = DataService.waitFor(player, 30) -- a slow DataStore: keep waiting, never save over it
+	end
 	if not profile or not player.Parent then
-		publish(player, defaults()) -- a temporary profile still gets working defaults
 		return
 	end
 	local settings = if type(profile.settings) == "table" then profile.settings else {}
@@ -85,11 +88,11 @@ local function onSettings(player: Player, kind: any, data: any)
 	if kind ~= "audio" or type(data) ~= "table" then
 		return
 	end
-	if not limit:allow(player) then
-		return
-	end
 	local profile = DataService.get(player)
 	if not profile then
+		return -- not loaded yet: the client's defaults stand until the saved ones arrive
+	end
+	if not limit:allow(player) then
 		return
 	end
 	local settings = if type(profile.settings) == "table" then profile.settings else {}
