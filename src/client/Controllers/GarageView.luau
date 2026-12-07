@@ -6,6 +6,10 @@
 	              it and the DRIVE / BUY button.
 	  CRATES      one card per crate tier: how many you have, its odds by rarity, OPEN, and DETAILS.
 	  CHALLENGES  today's and this week's challenges with their progress and reward.
+	With copies on (Config.Collection.Copies) a car can be held several times over, each copy with
+	its own condition and maybe a Signature edition: the car's COPIES button lists them, best first,
+	with SCRAP. The server sends the list only when it changes (`copies`, with `copiesRev` on every
+	state), and the view asks again when it has fallen behind.
 	Two overlays sit over the tabs: the odds sheet (every car a crate can give, with its percent) and
 	the crate reveal that plays when the server reports an opened crate. A Robux crate can only be
 	bought from inside its odds sheet, so nobody pays without the odds on screen (Roblox's paid random
@@ -29,12 +33,15 @@ local UI = require(script.Parent.UI)
 local Catalog = require(RS.RoadRage.CarCatalog)
 local Config = require(RS.RoadRage.Config)
 local Body = require(RS.RoadRage.CarBody)
+local Copies = require(RS.RoadRage.CarCopies) -- several copies of a car, each with a condition
 local CarReveal = require(script.Parent.CarReveal) -- the full-screen delivery for one new car
 local Customize = require(script.Parent.CustomizeController) -- the paint shop, opened from an owned car
 local C = UI.Colors
 local CC = Config.Collection
 local CRATES = CC.Crates
 local TIERS = CRATES.Tiers
+local CP = CC.Copies
+local COPIES = Copies.enabled
 local GarageView = {}
 
 local W, H = 680, 430
@@ -305,8 +312,20 @@ local function newOddsSheet(panel, request)
 				table.insert(cashParts, string.format("%s %s", rarity, money(CRATES.DuplicateCash[rarity] or 0)))
 			end
 		end
-		line(order + 1, 20, "A car you already own (marked cash) is paid out as cash instead:", 12, C.Text, UI.BodyFont)
-		fit(line(order + 2, 18, table.concat(cashParts, "   ·   "), 12, C.Cash), 12)
+		if COPIES then
+			-- Condition and edition are part of what the crate gives, so their odds are listed too.
+			line(order + 1, 20, "Every car comes in a condition, rolled separately with these odds:", 12, C.Text, UI.BodyFont)
+			fit(line(order + 2, 18, Copies.oddsLine(), 12, C.Good), 12)
+			line(order + 3, 18, string.format("%s%% of cars are a %s %s edition, whatever the car and condition.",
+				tostring(CP.SignatureChance), CP.SignatureMark, CP.SignatureLabel), 12, C.Text, UI.BodyFont)
+			line(order + 4, 18, string.format("A car you already own is kept as another copy. Any copy can be scrapped (%s edition x%s):",
+				CP.SignatureLabel, tostring(CP.SignatureScrap)), 11, C.Text, UI.BodyFont)
+			fit(line(order + 5, 18, table.concat(cashParts, "   ·   "), 12, C.Cash), 12)
+			order += 3
+		else
+			line(order + 1, 20, "A car you already own (marked cash) is paid out as cash instead:", 12, C.Text, UI.BodyFont)
+			fit(line(order + 2, 18, table.concat(cashParts, "   ·   "), 12, C.Cash), 12)
+		end
 		line(order + 3, 16, "The odds are exact, not rounded, and add up to 100%.", 10, C.Muted, UI.BodyFont)
 		line(order + 4, 16, "Every car in this crate is also sold at the dealership for cash (CARS tab).", 10, C.Muted, UI.BodyFont)
 		list.CanvasPosition = Vector2.new(0, 0)
@@ -337,7 +356,9 @@ local function newOddsSheet(panel, request)
 		-- this player owns turns into its cash payout, so its cell says so and the line on top gives
 		-- the two totals.
 		-- `earned` is what the server's roll checks: the saved cars, without bought game-pass cars.
-		local owned = state and (state.earned or state.owned)
+		-- With copies on nothing is once-only: a car you own comes again as another copy, so every
+		-- player's odds are the ones listed.
+		local owned = if COPIES then nil else state and (state.earned or state.owned)
 		local newCar, all = 0, 0
 		for id, cell in cells do
 			local mine = owned ~= nil and owned[id] == true
@@ -348,7 +369,9 @@ local function newOddsSheet(panel, request)
 			cell.chance.Text = if mine then percent(cell.item.chance) .. " cash" else percent(cell.item.chance)
 		end
 		if yours then
-			if not owned then
+			if COPIES then
+				yours.Text = "You keep every car you pull: one you already own is added as another copy."
+			elseif not owned then
 				yours.Text = ""
 			elseif newCar <= 0 then
 				yours.Text = "Your odds right now: you own every car in this crate, so it pays cash every time."
@@ -774,6 +797,23 @@ end
 	face-down cards that turn over one by one. It is driven by `step` from the book's one render
 	loop, a tap skips to the result, and any error simply closes it: the cars are already in the
 	collection, so the reveal must never stand between the player and the book. ]]
+-- A crate result that was paid out as cash (copies off). With copies on every result is a car.
+local function paidOut(result)
+	return result.duplicate == true and result.uid == nil
+end
+-- A crate copy's condition as text, or nil when the result carries none.
+local function conditionOf(result)
+	return if type(result.w) == "number" then Copies.label(result.w, result.s == true) else nil
+end
+-- What a result card says under the car: "NEW!  ·  Garage Kept", "COPY  ·  Beater", "+$50".
+local function outcomeOf(result)
+	if paidOut(result) then return "+" .. money(num(result.cash, 0)), C.Warning end
+	local condition = conditionOf(result)
+	local head = if result.duplicate then "COPY" else "NEW!"
+	local color = if result.s == true then CP.SignatureColor elseif result.duplicate then C.Text else C.Cash
+	return if condition then head .. "  ·  " .. condition else head, color
+end
+
 local function newReveal(panel, byId, request, deliver)
 	local reveal = {}
 	local run, model, angle = nil, nil, 0
@@ -842,16 +882,11 @@ local function newReveal(panel, byId, request, deliver)
 		rarity.Text = string.upper(tostring(result.rarity or (entry and entry.spec.rarity) or ""))
 		rarity.TextColor3 = color
 		viewStroke.Color = color
-		if result.duplicate then
-			outcome.Text = "DUPLICATE   +" .. money(num(result.cash, 0))
-			outcome.TextColor3 = C.Warning
-		else
-			outcome.Text = "NEW!"
-			outcome.TextColor3 = C.Cash
-		end
+		outcome.Text, outcome.TextColor3 = outcomeOf(result)
+		if paidOut(result) then outcome.Text = "DUPLICATE   " .. outcome.Text end
 		hint.Text = ""
 		run.popAt = os.clock()
-		placeButtons(entry ~= nil and not result.duplicate)
+		placeButtons(entry ~= nil and not paidOut(result))
 	end
 
 	-- Several crates: turn one card over.
@@ -865,8 +900,7 @@ local function newReveal(panel, byId, request, deliver)
 		card.name.Text = if entry then entry.spec.label else result.id
 		card.name.TextColor3 = color
 		card.rarity.Text = string.upper(tostring(result.rarity or (entry and entry.spec.rarity) or ""))
-		card.outcome.Text = if result.duplicate then "+" .. money(num(result.cash, 0)) else "NEW!"
-		card.outcome.TextColor3 = if result.duplicate then C.Warning else C.Cash
+		card.outcome.Text, card.outcome.TextColor3 = outcomeOf(result)
 		if entry then
 			buildModel(entry, card.thumb)
 			aim(card.camera, entry, -0.62)
@@ -875,11 +909,13 @@ local function newReveal(panel, byId, request, deliver)
 	local function finishMany()
 		run.done = true
 		for position = 1, #cards do faceUp(position) end
-		local fresh, duplicates, cash = 0, 0, 0
+		local fresh, duplicates, cash, extra = 0, 0, 0, 0
 		for _, result in run.results do
-			if result.duplicate then
+			if paidOut(result) then
 				duplicates += 1
 				cash += num(result.cash, 0)
+			elseif result.duplicate then
+				extra += 1
 			else
 				fresh += 1
 			end
@@ -887,6 +923,9 @@ local function newReveal(panel, byId, request, deliver)
 		local parts = {}
 		if fresh > 0 then
 			table.insert(parts, string.format("%d new %s", fresh, if fresh == 1 then "car" else "cars"))
+		end
+		if extra > 0 then
+			table.insert(parts, string.format("%d extra %s", extra, if extra == 1 then "copy" else "copies"))
 		end
 		if duplicates > 0 then
 			table.insert(parts, string.format("%d %s: +%s", duplicates, if duplicates == 1 then "duplicate" else "duplicates", money(cash)))
@@ -921,8 +960,8 @@ local function newReveal(panel, byId, request, deliver)
 		local function delivery(result, onDone)
 			local entry = byId[result.id]
 			return entry ~= nil and deliver ~= nil and deliver(entry, { rarity = result.rarity, source = tierName,
-				sourceColor = if tier then tier.color else nil, duplicate = result.duplicate == true,
-				cash = num(result.cash, 0), onDone = onDone })
+				sourceColor = if tier then tier.color else nil, duplicate = paidOut(result),
+				condition = conditionOf(result), cash = num(result.cash, 0), onDone = onDone })
 		end
 		-- One crate is the full-screen delivery (CarReveal). What follows it here is the fallback
 		-- for when that can't play.
@@ -972,8 +1011,10 @@ local function newReveal(panel, byId, request, deliver)
 			for _, result in results do
 				local entry = byId[result.id]
 				local row = Catalog.rarities[result.rarity or (entry and entry.spec.rarity)]
-				if entry and not result.duplicate and row and row.rank > bestRank then
-					best, bestRank = result, row.rank
+				-- A Signature beats a plain copy of the same rarity; a new car beats one more copy.
+				local rank = if row then row.rank * 4 + (if result.s == true then 2 else 0) + (if result.duplicate then 0 else 1) else 0
+				if entry and not paidOut(result) and rank > bestRank then
+					best, bestRank = result, rank
 				end
 			end
 			local mine = run
@@ -1041,6 +1082,108 @@ local function newReveal(panel, byId, request, deliver)
 	end
 
 	return reveal
+end
+
+--[[ The copies sheet: every copy of one car the player holds, best first, each with its condition,
+	its exact wear and SCRAP (two taps). The first row is the copy they drive. It only sends the
+	intent ("garage", "scrap", uid): the server decides what the copy pays and whether it can go. ]]
+local function newCopiesSheet(panel, request)
+	local INNER = PAGE_W - 20
+	local sheet = {}
+	local current, shownKey = nil, nil
+	local confirming, confirmAt = nil, 0
+	local rows = {}
+
+	local root = overlay(panel, "Copies", 10, 0)
+	local title = fit(label(root, 18, 9, 420, 27, 18, C.Text), 18)
+	local have = label(root, 424, 9, 200, 27, 13, C.Muted, UI.BodyFont)
+	have.TextXAlignment = Enum.TextXAlignment.Right
+	button(root, "Close", "X", W - 46, 8, 32, 30, C.PanelLight, function() sheet.hide() end)
+	local list = UI.new("ScrollingFrame", { Name = "List", Position = UDim2.fromOffset(14, 46), Size = UDim2.fromOffset(PAGE_W, 326),
+		BackgroundColor3 = C.Panel, BorderSizePixel = 0, ScrollBarThickness = 5, ScrollBarImageColor3 = C.Good,
+		AutomaticCanvasSize = Enum.AutomaticSize.Y, CanvasSize = UDim2.new(), Parent = root }, { UI.corner(10) })
+	UI.new("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder, Parent = list })
+	UI.new("UIPadding", { PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 10),
+		PaddingTop = UDim.new(0, 8), PaddingBottom = UDim.new(0, 8), Parent = list })
+	local status = label(root, 18, 380, W - 36, 38, 11, C.Muted, UI.BodyFont)
+	status.TextWrapped = true
+	status.Text = "You drive your best copy: a Signature first, then the least wear. Scrapping a copy pays cash and can't be undone."
+
+	local function paint()
+		for _, row in rows do
+			local asking = confirming == row.copy.uid and os.clock() < confirmAt
+			row.scrap.Visible = not row.locked
+			row.scrap.Text = if asking then "TAP AGAIN" else "SCRAP  +" .. money(row.value)
+			row.scrap.BackgroundColor3 = if asking then C.Rage else C.PanelLight
+		end
+	end
+
+	-- `copies` = this car's copies, best first. `driving` = it is the equipped car.
+	function sheet.refresh(byCar, selected, total)
+		if not root.Visible or not current then return end
+		local copies = byCar[current.id] or {}
+		have.Text = string.format("%d in your garage  ·  %d / %d cars", #copies, total, CP.MaxCopies)
+		local key = if selected == current.id then "d" else "-"
+		for _, copy in copies do key ..= copy.uid end
+		if key == shownKey then paint(); return end
+		shownKey = key
+		for _, row in rows do row.frame:Destroy() end
+		table.clear(rows)
+		local rarity = current.spec.rarity
+		for position, copy in copies do
+			local band = Copies.condition(copy.wear)
+			local frame = UI.new("Frame", { Size = UDim2.fromOffset(INNER, 40), BackgroundColor3 = C.Ink, BorderSizePixel = 0,
+				LayoutOrder = position, Parent = list }, { UI.corner(8) })
+			local name = label(frame, 12, 4, 300, 18, 14, if copy.signature then CP.SignatureColor else band.color)
+			name.Text = if copy.signature
+				then string.format("%s %s  ·  %s", CP.SignatureMark, string.upper(CP.SignatureLabel), band.label)
+				else band.label
+			-- The wear bar: the whole 0..100% scale, so two copies of one band can be told apart.
+			local track = UI.new("Frame", { Position = UDim2.fromOffset(12, 27), Size = UDim2.fromOffset(200, 5),
+				BackgroundColor3 = C.PanelLight, BorderSizePixel = 0, Parent = frame }, { UI.corner(3) })
+			UI.new("Frame", { Size = UDim2.fromScale(math.clamp(1 - copy.wear, 0.02, 1), 1), BackgroundColor3 = band.color,
+				BorderSizePixel = 0, Parent = track }, { UI.corner(3) })
+			label(frame, 222, 21, 120, 16, 10, C.Muted, UI.BodyFont).Text = Copies.wearText(copy.wear)
+			-- The last copy of the car being driven stays (the server refuses it too).
+			local locked = selected == current.id and #copies <= 1
+			local tag = label(frame, 330, 0, 130, 40, 11, C.Cash)
+			tag.TextXAlignment = Enum.TextXAlignment.Right
+			tag.Text = if position == 1 and selected == current.id then "DRIVING" elseif position == 1 then "BEST" else ""
+			local row = { frame = frame, copy = copy, locked = locked, value = Copies.scrapValue(rarity, copy.signature) }
+			row.scrap = button(frame, "Scrap", "", INNER - 152, 5, 144, 30, C.PanelLight, function()
+				if row.locked then return end
+				if confirming == copy.uid and os.clock() < confirmAt then
+					confirming = nil
+					request("garage", "scrap", copy.uid)
+				else
+					confirming, confirmAt = copy.uid, os.clock() + 4
+				end
+				paint()
+			end)
+			fit(row.scrap, 13)
+			table.insert(rows, row)
+		end
+		paint()
+	end
+
+	function sheet.show(entry, byCar, selected, total)
+		current, shownKey, confirming = entry, nil, nil
+		title.Text = string.upper(entry.spec.label) .. "   ·   YOUR COPIES"
+		title.TextColor3 = rarityColorOf(entry.spec.rarity)
+		list.CanvasPosition = Vector2.new(0, 0)
+		root.Visible = true
+		sheet.refresh(byCar, selected, total)
+	end
+
+	function sheet.hide()
+		root.Visible = false
+		current = nil
+	end
+	function sheet.tick()
+		if root.Visible then paint() end -- lets "TAP AGAIN" fall back by itself
+	end
+
+	return sheet
 end
 
 function GarageView.new(gui, legacy, request, onClose)
@@ -1125,7 +1268,14 @@ function GarageView.new(gui, legacy, request, onClose)
 	local index, model, angle = 1, nil, 0.65
 	local state, selected, oldOwned, cash, received = nil, nil, {}, 0, 0
 	local confirming, confirmAt = nil, 0
-	local primary, pass, customize
+	local primary, pass, customize, copiesButton
+	-- Copies by car id, best first (the server sends the list only when it changes), and the
+	-- revision it belongs to.
+	local copiesByCar, copiesRev, copiesTotal, copiesAskedAt = {}, nil, 0, 0
+	local copiesSheet
+	local function copiesOf(entry)
+		return if COPIES and entry.collection then copiesByCar[entry.id] or {} else {}
+	end
 	-- Tabs and overlays exist only with the collection on.
 	local tab, tabs = "cars", {}
 	local cratesPage, challengesPage, sheet, reveal
@@ -1190,7 +1340,7 @@ function GarageView.new(gui, legacy, request, onClose)
 				info.setDone = setHave >= setTotal and not options.duplicate
 			end
 		end
-		local item = { entry = entry, rarity = options.rarity, source = options.source, sourceColor = options.sourceColor,
+		local item = { entry = entry, rarity = options.rarity, condition = options.condition, source = options.source, sourceColor = options.sourceColor,
 			duplicate = options.duplicate, cash = options.cash, info = info, onDone = options.onDone,
 			onFail = options.onFail or options.onDone }
 		if not options.duplicate then
@@ -1249,9 +1399,15 @@ function GarageView.new(gui, legacy, request, onClose)
 	end
 
 	local function cardStatus(entry)
-		if selected == entry.id and owned(entry) then return "EQUIPPED", C.Cash end
+		if selected == entry.id and owned(entry) then
+			local count = #copiesOf(entry)
+			return if count > 1 then "EQUIPPED  x" .. count else "EQUIPPED", C.Cash
+		end
 		if onTrial(entry) and not kept(entry) then return "Free trial", C.Text end
-		if owned(entry) then return "Owned", C.Text end
+		if owned(entry) then
+			local count = #copiesOf(entry)
+			return if count > 1 then "Owned  x" .. count else "Owned", C.Text
+		end
 		local _, short = requirement(entry)
 		return short, C.Muted
 	end
@@ -1295,6 +1451,12 @@ function GarageView.new(gui, legacy, request, onClose)
 			how.Text = "Loading your garage…"
 		elseif has then
 			how.Text = if active then "Your current ride" else "In your collection"
+			-- The copy you drive is your best one: say what it is.
+			local best = copiesOf(e)[1]
+			if best then
+				how.Text ..= "\n" .. (if best.signature then CP.SignatureMark .. " " .. CP.SignatureLabel .. "  ·  " else "")
+					.. Copies.condition(best.wear).label
+			end
 		else
 			how.Text = long
 		end
@@ -1316,6 +1478,16 @@ function GarageView.new(gui, legacy, request, onClose)
 		pass.Visible = state ~= nil and not kept(e) and e.collection and car.passId ~= nil and car.passId > 0
 		if customize then
 			customize.Visible = state ~= nil and e.collection and has and Customize.available(e.id) and not pass.Visible
+		end
+		-- COPIES shares the row with CUSTOMIZE (or takes all of it).
+		if copiesButton then
+			local count = #copiesOf(e)
+			copiesButton.Visible = state ~= nil and count > 0 and not pass.Visible
+			copiesButton.Text = string.format("COPIES (%d)", count)
+			local both = copiesButton.Visible and customize ~= nil and customize.Visible
+			if customize then customize.Size = UDim2.fromOffset(if both then 140 else RIGHT_W, Y.passH) end
+			copiesButton.Position = UDim2.fromOffset(if both then RIGHT_X + 146 else RIGHT_X, Y.pass)
+			copiesButton.Size = UDim2.fromOffset(if both then RIGHT_W - 146 else RIGHT_W, Y.passH)
 		end
 	end
 
@@ -1375,6 +1547,17 @@ function GarageView.new(gui, legacy, request, onClose)
 	end)
 	customize.TextColor3 = C.Ink
 	customize.Visible = false
+	fit(customize, 15)
+	if COPIES then
+		copiesButton = button(carsPage, "Copies", "COPIES", RIGHT_X, Y.pass, RIGHT_W, Y.passH, C.PanelLight, function()
+			local e = entries[index]
+			if state and copiesSheet and #copiesOf(e) > 0 then
+				copiesSheet.show(e, copiesByCar, selected, copiesTotal)
+			end
+		end)
+		copiesButton.Visible = false
+		fit(copiesButton, 13)
+	end
 
 	-- Cards, grouped by set. Thumbnails are built a few per frame the first time the book opens.
 	local sections = {}
@@ -1469,6 +1652,7 @@ function GarageView.new(gui, legacy, request, onClose)
 		end
 		-- Made last so they are also later siblings of everything they cover.
 		sheet = newOddsSheet(panel, request)
+		if COPIES then copiesSheet = newCopiesSheet(panel, request) end
 		reveal = newReveal(panel, byId, request, deliver)
 		paintTabs()
 	end
@@ -1515,6 +1699,7 @@ function GarageView.new(gui, legacy, request, onClose)
 		dealsText.Text = if dayEnds then "TODAY'S DEALS\n" .. spanLabel(dayEnds - (os.clock() - received)) .. " left" else "TODAY'S DEALS"
 		cratesPage.tick(state, received)
 		challengesPage.tick(state, received)
+		if copiesSheet then copiesSheet.tick() end
 	end
 
 	local function refreshAll()
@@ -1561,6 +1746,7 @@ function GarageView.new(gui, legacy, request, onClose)
 			crateTotal = cratesPage.refresh(state)
 			challengesOpen = challengesPage.refresh(state)
 			sheet.refresh(state)
+			if copiesSheet then copiesSheet.refresh(copiesByCar, selected, copiesTotal) end
 			paintTabs()
 			tickTimers()
 		end
@@ -1671,6 +1857,17 @@ function GarageView.new(gui, legacy, request, onClose)
 	function view.state(legacyCash, legacyOwned, equipped, progress)
 		cash, oldOwned, selected, state, received = legacyCash or 0, legacyOwned or {}, equipped, progress, os.clock()
 		lastCash = cash
+		-- Copies: the list rides along only when it changed. A revision without its list means this
+		-- view missed one (it was built after the message went out): ask for it, not too often.
+		if COPIES and state then
+			local rev = num(state.copiesRev, nil)
+			if type(state.copies) == "table" then
+				copiesByCar, copiesRev, copiesTotal = Copies.group(state.copies), rev, #state.copies
+			elseif rev and rev ~= copiesRev and os.clock() >= copiesAskedAt then
+				copiesAskedAt = os.clock() + 3
+				request("garage", "copies")
+			end
+		end
 		-- The host resends state often (every bump and cash tick): only redraw the book while it's open.
 		if panel.Visible then
 			refreshAll()
@@ -1725,6 +1922,7 @@ function GarageView.new(gui, legacy, request, onClose)
 			if model then model:Destroy(); model = nil end
 			if enabled then
 				sheet.hide()
+				if copiesSheet then copiesSheet.hide() end
 				reveal.close()
 			end
 			stopRender()
