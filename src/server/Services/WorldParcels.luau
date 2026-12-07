@@ -949,6 +949,12 @@ local function tryJoin(street, info)
 		-- The tip may have backed off the barrier (above): reach that much further to find it.
 		local hit = workspace:Raycast(from, dir * (JOINS.EndGap + backed + 5), rayParams)
 		if not (hit and hit.Instance.Name == "Barrier") then
+			-- No barrier there at all (the stub's own centre ray finds none): the road is on an
+			-- embankment or a deck here, so this end simply doesn't point at a joinable stretch.
+			-- That is the silent case, like an end that points nowhere near the jam.
+			if lateral == 0 then
+				return
+			end
 			return clash("the jam's barrier isn't whole in front of it")
 		end
 	end
