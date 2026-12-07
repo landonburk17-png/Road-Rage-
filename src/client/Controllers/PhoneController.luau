@@ -52,6 +52,7 @@ local PhoneCatalog = require(Shared:WaitForChild("PhoneCatalog"))
 local Remotes = require(Shared:WaitForChild("Remotes"))
 local WorldClock = require(Shared:WaitForChild("WorldClock"))
 local UI = require(script.Parent:WaitForChild("UI"))
+local Sfx = require(Shared:WaitForChild("Sfx"))
 local Feed = require(script.Parent:WaitForChild("Phone"):WaitForChild("Feed"))
 local Camera = require(script.Parent:WaitForChild("Phone"):WaitForChild("Camera"))
 local Texts = require(script.Parent:WaitForChild("Phone"):WaitForChild("Texts"))
@@ -544,6 +545,9 @@ function Phone.open(which: string?, gamepad: boolean?)
 		return
 	end
 	gamepadOpen = (isOpen and gamepadOpen) or gamepad == true
+	if not isOpen then
+		Sfx.play("PhoneOpen") -- the side-button click as it comes up (in the player's interface volume)
+	end
 	isOpen = true
 	firstPerson(true)
 	sendUp()
@@ -582,6 +586,8 @@ end
 
 function Phone.toggle(gamepad: boolean?)
 	if isOpen then
+		-- Only a close the player asked for clicks: the lobby putting the phone away stays silent.
+		Sfx.play("PhoneClose")
 		Phone.close()
 	else
 		Phone.open(nil, gamepad)
