@@ -1732,19 +1732,116 @@ Config.Cyclists = {
 }
 
 Config.Sounds = {
-	-- Use audio you own or Roblox-made library sounds (Creator Store -> Audio).
-	-- "" = silent. The game still shows visual feedback for every sound.
-	Horn = "",
-	ClownHorn = "",
-	Siren = "",
-	TrainHorn = "",
-	Thunder = "", -- storms (WorldController)
-	Rain = "", -- a loop while it rains
-	Moo = "", -- the cow roadside event (it also says MOO! in a speech bubble)
-	RevealRise = "", -- the delivery: each step of the rarity climb (played a little higher each time)
-	RevealHit = "", -- the delivery: the car is shown
-	RevealBig = "", -- the delivery: an Epic or Legendary is shown
-	Bell = "", -- a cyclist's bell (it also shows a 🔔 speech bubble)
+	-- Every id here is Roblox-licensed audio from the Creator Store (Pro Sound Effects and APM Music,
+	-- which Roblox licenses for every experience) and was checked to load in Studio on 2026-12-07.
+	-- Swap any of them for audio you own or other Roblox-licensed audio. "" = silent: the game still
+	-- shows visual feedback for every sound. How loud each plays is Config.Audio.Volume.
+	Horn = "rbxassetid://9113019382", -- a car horn honk (pitched per car by the CUSTOMIZE horn)
+	ClownHorn = "rbxassetid://9125994570", -- squeaky toy honk (the Clown Horn sabotage)
+	Siren = "rbxassetid://9119160209", -- siren blat, looped while your 🚨 Siren runs
+	TrainHorn = "rbxassetid://9120249206",
+	Thunder = "rbxassetid://9120016037", -- storms (WorldController)
+	Rain = "rbxassetid://9118029218", -- a loop while it rains
+	Moo = "rbxassetid://9113626093", -- the cow roadside event (it also says MOO! in a speech bubble)
+	RevealRise = "rbxassetid://9126073001", -- the delivery: each step of the rarity climb (played a little higher each time)
+	RevealHit = "rbxassetid://9116394545", -- the delivery: the car is shown
+	RevealBig = "rbxassetid://9114898840", -- the delivery: an Epic or Legendary is shown (kazoo fanfare)
+	Bell = "rbxassetid://9125390319", -- a cyclist's bell (it also shows a 🔔 speech bubble)
+
+	-- Rage (SoundController, from the Effect remote)
+	RageReady = "rbxassetid://9117297453", -- the meter is full
+	RageMode = "rbxassetid://9116303194", -- Rage Mode starts (a roar)
+	-- Sabotage and jam effects on you (SoundController plays the Effect / JamEvent of the same name)
+	Sabotaged = "rbxassetid://9119198140", -- slide whistle: someone got you
+	Mud = "rbxassetid://9125703162",
+	Splash = "rbxassetid://9120497292", -- 💦 a water balloon landed on you
+	Toss = "rbxassetid://9126229255", -- something thrown out of a window near you
+	Snack = "rbxassetid://9113734494", -- 🍩 crunch
+	Spinout = "rbxassetid://9113661328", -- Oil Slick tyre screech
+	FlatTire = "rbxassetid://9113263649",
+	EMP = "rbxassetid://9114277757",
+	Launch = "rbxassetid://9118592471",
+	Nitro = "rbxassetid://9126009951",
+	Brights = "rbxassetid://9119717523", -- High Beams: the click of the switch
+	FlipCam = "rbxassetid://9119197920",
+	NukeWarning = "rbxassetid://9119663098", -- klaxon
+	Swap = "rbxassetid://9116385087", -- Car Swap, Airlift
+	DriveAway = "rbxassetid://9126104015", -- tyre chirp
+	Standstill = "rbxassetid://9116625799", -- 🚨 fender bender ahead
+	StandstillOver = "rbxassetid://9113138088", -- the honk chorus cleared it
+	MatchFound = "rbxassetid://9126073318",
+	NewNeighbor = "rbxassetid://9126076030",
+	Notify = "rbxassetid://9126073026", -- toasts, invites
+	-- Interface
+	Click = "rbxassetid://9119717529", -- any button
+	Buy = "rbxassetid://9113728049", -- cash register
+	Error = "rbxassetid://9113085665", -- a buy that didn't go through
+	-- Ambience around your car (SoundController)
+	TrafficBed = "rbxassetid://9114804192", -- highway pass-bys, a quiet loop while you're on the road
+	CityHorns = { "rbxassetid://9113211434", "rbxassetid://9117090951" }, -- impatient horns from NPC cars near you
+}
+
+Config.Audio = {
+	-- 🔊 SOUND (SoundController, SettingsService, shared Sfx). Every sound plays in one of four
+	-- SoundGroups in SoundService.RoadRageAudio, and each player sets their own volumes in the SOUND
+	-- menu tile (saved with their profile). The server only stores the numbers; nothing is recorded.
+	Enabled = true,
+	MuteKey = Enum.KeyCode.K, -- mute / unmute everything (keyboard)
+	-- A new player's settings. 0..1 each; `music` = false turns the radio off.
+	Defaults = { master = 0.8, effects = 1, ambience = 0.7, music = 0.45, interface = 0.6, musicOn = true, muted = false },
+	SaveDelay = 3, -- seconds after the last slider move before the settings are sent to be saved
+	-- How loud each Config.Sounds key plays (Sound.Volume, before the player's group volume). 0.5 if missing.
+	Volume = {
+		Horn = 0.8, ClownHorn = 0.9, Siren = 0.35, TrainHorn = 0.6, Thunder = 0.7, Rain = 0.5,
+		RevealRise = 0.5, RevealHit = 0.7, RevealBig = 0.7, Bell = 0.6, Moo = 0.7,
+		RageReady = 0.6, RageMode = 0.8, Sabotaged = 0.6, NukeWarning = 0.6, Standstill = 0.45,
+		StandstillOver = 0.7, Click = 0.35, Buy = 0.5, Error = 0.4, Notify = 0.35,
+		TrafficBed = 0.18, CityHorns = 0.35,
+	},
+	-- Which group each key plays in ("effects" if missing).
+	Group = {
+		Thunder = "ambience", Rain = "ambience", TrainHorn = "ambience", Moo = "ambience", Bell = "ambience",
+		TrafficBed = "ambience", CityHorns = "ambience",
+		Click = "interface", Buy = "interface", Error = "interface", Notify = "interface",
+	},
+	-- Ambience while you drive (not in the lobby).
+	TrafficBedOnRoadOnly = true,
+	CityHornGap = { 7, 18 }, -- seconds between impatient NPC horns...
+	CityHornRadius = 140, -- ...from an NPC car this close to you (nothing plays if none is)
+	ClickGap = 0.06, -- seconds; a burst of button events plays one click
+	-- Server events -> Config.Sounds key, played on this device by SoundController. (The 🚨 Siren
+	-- plays its own loop in EffectsController, and horns play on the car itself from the server.)
+	On = {
+		Effect = {
+			RageReady = "RageReady", RageMode = "RageMode", Sabotaged = "Sabotaged",
+			Mud = "Mud", Splash = "Splash", Spinout = "Spinout", FlatTire = "FlatTire", EMP = "EMP",
+			Launch = "Launch", Nitro = "Nitro", Brights = "Brights", FlipCam = "FlipCam",
+			NukeWarning = "NukeWarning", Swap = "Swap", Helicopter = "Swap", DriveAway = "DriveAway",
+			BrakeChecked = "Spinout", Toast = "Notify",
+		},
+		JamEvent = {
+			Standstill = "Standstill", StandstillOver = "StandstillOver", MatchFound = "MatchFound",
+			MatchTogether = "MatchFound", NewNeighbor = "NewNeighbor", Snack = "Snack", Toss = "Toss",
+			Bounced = "Splash", Joined = "Notify", Buddy = "Buy",
+		},
+		LobbyEvent = { Invite = "Notify" },
+		RideEvent = { Invite = "Notify" },
+	},
+	-- 📻 Music. Roblox-licensed APM tracks, checked to load 2026-12-07. The lobby plays its own
+	-- track; the jam shuffles the radio. Rage Mode turns the radio down so the roar lands.
+	Music = {
+		Lobby = { "rbxassetid://9046862941" }, -- Sunset Chill (Bed Version)
+		Jam = {
+			"rbxassetid://1847195711", -- Driving My Car
+			"rbxassetid://1840434670", -- Funky (A)
+			"rbxassetid://9048510043", -- Neon Sky
+			"rbxassetid://9038367768", -- Funky Disco Beats
+		},
+		TrackVolume = 0.5,
+		LobbyVolume = 0.2, -- the garage bay stays quiet (a soft bed while you gather the party)
+		FadeSeconds = 2,
+		RageDuck = 0.35, -- music volume multiplier during Rage Mode
+	},
 }
 
 -- Screen scaling for every HUD layer (UI.canvas in src/client/Controllers/UI.luau). Screens are

@@ -39,6 +39,11 @@ table.insert(EVENTS, "PhoneEvent")
 -- "buy" or "equip"; server -> client ("state", data) and ("result", ok, text).
 table.insert(EVENTS, "Customize")
 
+-- Player settings (SettingsService): client -> server ("audio", { master, effects, ambience, music,
+-- interface, musicOn, muted }). The server clamps and saves them and mirrors them in the Player
+-- attribute RoadRageAudio, so there is no server -> client message.
+table.insert(EVENTS, "Settings")
+
 local folder: Instance
 if RunService:IsServer() then
 	folder = ReplicatedStorage:FindFirstChild(FOLDER_NAME) or Instance.new("Folder")

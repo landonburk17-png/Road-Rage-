@@ -28,6 +28,7 @@ local ORDER = {
 	"CustomizeController",
 	"DriverAvatarController",
 	"CarFxController",
+	"SoundController", -- 🔊 event sounds, clicks, traffic ambience, the radio, and the SOUND panel
 }
 
 local loaded = {}

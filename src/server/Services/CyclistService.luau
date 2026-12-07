@@ -45,6 +45,7 @@ local TweenService = game:GetService("TweenService")
 local Shared = ReplicatedStorage:WaitForChild("RoadRage")
 local Config = require(Shared:WaitForChild("Config"))
 local LaneMath = require(Shared:WaitForChild("LaneMath"))
+local Sfx = require(Shared:WaitForChild("Sfx"))
 
 local Services = script.Parent
 local TrafficService = require(Services:WaitForChild("TrafficService"))
@@ -307,16 +308,8 @@ local function say(c, text: string, seconds: number)
 	end
 end
 
-local function playSound(parent: Instance, id: string)
-	if id == "" then
-		return
-	end
-	local sound = Instance.new("Sound")
-	sound.SoundId = id
-	sound.RollOffMaxDistance = 90
-	sound.Parent = parent
-	sound:Play()
-	Debris:AddItem(sound, 4)
+local function playSound(parent: Instance, key: string)
+	Sfx.play(key, parent, { range = 90, lifetime = 4 })
 end
 
 --------------------------------------------------------------------------------------------------
@@ -781,7 +774,7 @@ local function step(dt: number, now: number)
 			if distance <= C.BellRange and now - (c.rung[car.player] or -math.huge) >= C.BellCooldown then
 				c.rung[car.player] = now
 				say(c, "🔔 Ding ding!", C.BellBubbleSeconds)
-				playSound(c.root, Config.Sounds.Bell)
+				playSound(c.root, "Bell")
 				RageService.add(car.player, C.RageFromBell, "Cyclist")
 			end
 		end

@@ -24,10 +24,10 @@
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
-local SoundService = game:GetService("SoundService")
 local UI = require(script.Parent.UI)
 local Catalog = require(RS.RoadRage.CarCatalog)
 local Config = require(RS.RoadRage.Config)
+local Sfx = require(RS.RoadRage:WaitForChild("Sfx")) -- sounds play in the player's SOUND groups
 local Body = require(RS.RoadRage.CarBody)
 local C = UI.Colors
 local RC = Config.Collection.Reveal
@@ -65,18 +65,7 @@ local function play(id: string?, volume: number, pitch: number?)
 	if type(id) ~= "string" or id == "" then
 		return
 	end
-	local sound = Instance.new("Sound")
-	sound.SoundId = id
-	sound.Volume = volume
-	sound.PlaybackSpeed = pitch or 1
-	sound.Parent = SoundService
-	sound.Ended:Once(function()
-		sound:Destroy()
-	end)
-	sound:Play()
-	task.delay(8, function()
-		sound:Destroy() -- a sound that never loads never ends
-	end)
+	Sfx.play(id, nil, { volume = volume, pitch = pitch, lifetime = 8 })
 end
 
 -- `tools` = { build = (entry, parent) -> Model, aim = (camera, entry, angle, lift) }: the book's own
