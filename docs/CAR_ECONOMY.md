@@ -9,7 +9,7 @@ It is built in five stages, each its own pull request. This file is the design f
 | Stage | What | Status |
 |---|---|---|
 | 1 | Copies: several of one car, each with a condition and maybe a Signature edition. Scrap. | Built (`Config.Collection.Copies`) |
-| 2 | Trade-up contract | Designed below |
+| 2 | Trade-up contract: 5 copies of one rarity for 1 car of the next | Built (`Config.Collection.TradeUp`) |
 | 3 | Player trading | Designed below |
 | 4 | Cash market | Designed below |
 | 5 | Retired crates | Designed below |
@@ -46,14 +46,18 @@ It is built in five stages, each its own pull request. This file is the design f
 - **Scrap.** Any copy can be scrapped for cash: `Crates.DuplicateCash` for its rarity ($50 to $750), twice that for a Signature. The last copy of the car you are driving can't be scrapped. Scrapping your last copy takes the car out of your collection and your set (a set reward already paid stays paid, and isn't paid again). The cash is first written into the save as owed and only then paid into the wallet, so leaving at the wrong moment doesn't lose it: it arrives on the next visit.
 - **Rollback:** `Copies.Enabled = false`: a repeat pays its duplicate cash again and the book hides COPIES. Copies already in saves stay there.
 
-## Stage 2: trade-up contract
+## Stage 2: trade-up contract (built)
 
-- Hand in **5 copies of one rarity**, get **1 random car of the next rarity** (Common → Uncommon → Rare → Epic → Legendary). Legendary cars can't be traded up. CSGO uses 10; with 54 cars and about one free crate a day, 10 would take weeks. `Config.Collection.TradeUp.Inputs`.
-- **Which car:** weighted by the sets of the inputs. Each input adds one ticket to its own set; the result's set is drawn by tickets, then a car of the next rarity in that set evenly. A set with no car of the next rarity gives its tickets to the whole next-rarity pool. (Three Retro Rides cars in: 60% a Retro Rides car out.)
+`Config.Collection.TradeUp`, shared `CarTradeUp` (the rules and the exact odds), `GarageLedger.tradeUp`, `GarageService` request `"tradeup"`, the TRADE UP tab of the book.
+
+- Hand in **5 copies of one rarity**, get **1 random car of the next rarity** (Common → Uncommon → Rare → Epic → Legendary). Legendary cars can't be traded up, and game-pass cars are never a result. CSGO uses 10; with 54 cars and about one free crate a day, 10 would take weeks. `TradeUp.Inputs`.
+- **Which car:** each input gives a fifth of the chance to the cars of the next rarity in its own set, evenly between them. Three Retro Rides Commons and two Neon Nights Commons: 60% a Retro Rides Uncommon, 40% a Neon Nights one. A set with no car of the next rarity gives its share to every car of that rarity (today: Rush Hour Regulars Uncommons, Weekend Warriors Rares, and Working Stiffs, Road Ragers and Night Shift Epics).
 - **Condition:** the average wear of the five inputs. No roll.
 - **Signature:** only if all five inputs are Signature.
-- **Before confirming** the contract shows every possible car with its exact percent, the resulting condition and edition. Refused for restricted accounts when any input was paid for.
-- The inputs are destroyed and the result is minted in one write.
+- **Odds before signing.** The contract lists every possible car with its exact percent (whole units of 0.0001% that add up to exactly 100, like crate odds), plus the condition and edition of the result. SIGN CONTRACT takes two taps and only works with that list on screen. The server works the contract out again from the save and rolls on the same list.
+- **Restricted accounts** (`ArePaidRandomItemsRestricted`) can't sign a contract that holds a paid-for copy (a crate tier that is sold, the dealership, or the result of such a contract). Contracts made only of free-crate copies stay open to them.
+- The five inputs leave and the result arrives in one write (`GarageLedger.tradeUp`); if anything doesn't hold, nothing changes. The car you are driving keeps at least one copy.
+- An Epic or Legendary result is announced to the server, and the result shows over your car like a crate pull.
 
 ## Stage 3: trading
 
@@ -73,6 +77,15 @@ It is built in five stages, each its own pull request. This file is the design f
 
 - Crate tiers get seasons. A retired tier is no longer earned or sold; unopened ones can still be opened, and its cars stay tradeable and at the market, so they get rarer over time.
 - A retired crate's cars leave the dealership too, or the dealership would cap their price.
+
+## What to check in Studio (stage 2)
+
+1. The book has a fourth tab, TRADE UP. Its rarity buttons show how many copies you have of each.
+2. Tap five Commons: the right side fills, shows "Gives 1 Uncommon car" with a condition, and lists the possible cars with percents that add up to 100.
+3. The only copy of the car you are driving says DRIVING and can't be picked.
+4. SIGN CONTRACT, then TAP AGAIN: the delivery plays for the new car, the five are gone from COPIES, and the new car's condition is the average.
+5. Five Signature copies give a Signature; four don't.
+6. With four cars in the contract SIGN does nothing.
 
 ## What to check in Studio (stage 1)
 

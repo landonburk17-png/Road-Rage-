@@ -10,6 +10,10 @@
 	its own condition and maybe a Signature edition: the car's COPIES button lists them, best first,
 	with SCRAP. The server sends the list only when it changes (`copies`, with `copiesRev` on every
 	state), and the view asks again when it has fallen behind.
+	With trade-ups on (Config.Collection.TradeUp) a fourth tab, TRADE UP, builds a contract: pick five
+	copies of one rarity on the left; the right side lists every car the contract can give with its
+	exact percent (worked out by CarTradeUp, the module the server rolls with), the condition and the
+	edition of the result, and only then offers SIGN CONTRACT (two taps).
 	Two overlays sit over the tabs: the odds sheet (every car a crate can give, with its percent) and
 	the crate reveal that plays when the server reports an opened crate. A Robux crate can only be
 	bought from inside its odds sheet, so nobody pays without the odds on screen (Roblox's paid random
@@ -34,6 +38,7 @@ local Catalog = require(RS.RoadRage.CarCatalog)
 local Config = require(RS.RoadRage.Config)
 local Body = require(RS.RoadRage.CarBody)
 local Copies = require(RS.RoadRage.CarCopies) -- several copies of a car, each with a condition
+local TradeUp = require(RS.RoadRage.CarTradeUp) -- the trade-up contract's rules and exact odds
 local CarReveal = require(script.Parent.CarReveal) -- the full-screen delivery for one new car
 local Customize = require(script.Parent.CustomizeController) -- the paint shop, opened from an owned car
 local C = UI.Colors
@@ -1187,6 +1192,338 @@ local function newCopiesSheet(panel, request)
 	return sheet
 end
 
+--[[ The TRADE UP tab: a contract of `TradeUp.inputs` copies of one rarity for one car of the next.
+	Left: the player's copies of the chosen rarity; a tap puts one in or takes it out. Right: the
+	contract's slots, what it gives (condition, edition) and every possible car with its exact chance.
+	SIGN CONTRACT (two taps) only works with that list on screen: the result is random and the cars
+	may have been paid for, so Roblox's paid random items rules apply. It sends only the uids; the
+	server works the contract out again from the save. ]]
+local function newTradeUpPage(panel, top, request, notify)
+	local page = {}
+	local PAGE_H = H - top - 14
+	local SIDE_X = RIGHT_X - 14 -- the page's own coordinates start 14 px into the book
+	local NEED = TradeUp.inputs
+	local frame = UI.new("Frame", { Name = "TradeUp", Position = UDim2.fromOffset(14, top), Size = UDim2.fromOffset(PAGE_W, PAGE_H),
+		BackgroundTransparency = 1, Visible = false, Parent = panel })
+	page.frame = frame
+
+	local byCar, selected, state = {}, nil, nil
+	local rarity = nil -- the rarity being listed
+	local chosen = {} -- uids in the contract, in the order they were picked
+	local rows, rowsKey = {}, nil
+	local plan, listed, oddsKey = nil, false, nil
+	local confirmAt, busyUntil = 0, 0
+
+	-- Rarities a contract can take (every one but the top), lowest first.
+	local tradeable, rarityButtons = {}, {}
+	for _, name in RARITY_ORDER do
+		if TradeUp.nextRarity(name) then table.insert(tradeable, name) end
+	end
+
+	local list = UI.new("ScrollingFrame", { Name = "Copies", Position = UDim2.fromOffset(0, 32), Size = UDim2.fromOffset(LEFT_W, PAGE_H - 32),
+		BackgroundColor3 = C.Panel, BorderSizePixel = 0, ScrollBarThickness = 5, ScrollBarImageColor3 = C.Good,
+		AutomaticCanvasSize = Enum.AutomaticSize.Y, CanvasSize = UDim2.new(), Parent = frame }, { UI.corner(10) })
+	UI.new("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder, Parent = list })
+	UI.new("UIPadding", { PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 10),
+		PaddingTop = UDim.new(0, 6), PaddingBottom = UDim.new(0, 6), Parent = list })
+	local empty = label(frame, 14, 44, LEFT_W - 28, 40, 12, C.Muted, UI.BodyFont)
+	empty.TextWrapped = true
+	empty.TextYAlignment = Enum.TextYAlignment.Top
+
+	-- The contract side: title 0..20, slots from 22 (18 px each), result, possible cars, status, buttons.
+	local slotsEnd = 22 + NEED * 18
+	local title = label(frame, SIDE_X, 0, RIGHT_W, 20, 14, C.Text)
+	local slots = {}
+	for position = 1, NEED do
+		local slot = label(frame, SIDE_X, 22 + (position - 1) * 18, RIGHT_W, 16, 11, C.Muted, UI.BodyFont)
+		slot.TextTruncate = Enum.TextTruncate.AtEnd
+		slots[position] = slot
+	end
+	local result = label(frame, SIDE_X, slotsEnd + 2, RIGHT_W, 30, 11, C.Text, UI.BodyFont)
+	result.TextWrapped = true
+	result.TextYAlignment = Enum.TextYAlignment.Top
+	local oddsHead = label(frame, SIDE_X, slotsEnd + 34, RIGHT_W, 14, 10, C.Muted)
+	local oddsY = slotsEnd + 50
+	local odds = UI.new("ScrollingFrame", { Name = "Odds", Position = UDim2.fromOffset(SIDE_X, oddsY),
+		Size = UDim2.fromOffset(RIGHT_W, math.max(40, PAGE_H - 62 - oddsY)), BackgroundColor3 = C.Panel, BorderSizePixel = 0,
+		ScrollBarThickness = 4, ScrollBarImageColor3 = C.Good, AutomaticCanvasSize = Enum.AutomaticSize.Y,
+		CanvasSize = UDim2.new(), Parent = frame }, { UI.corner(8) })
+	UI.new("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder, Parent = odds })
+	UI.new("UIPadding", { PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 10),
+		PaddingTop = UDim.new(0, 4), PaddingBottom = UDim.new(0, 4), Parent = odds })
+	local status = label(frame, SIDE_X, PAGE_H - 60, RIGHT_W, 24, 10, C.Muted, UI.BodyFont)
+	status.TextWrapped = true
+	local clear, sign
+
+	local function copyByUid(uid)
+		for _, copies in byCar do
+			for _, copy in copies do
+				if copy.uid == uid then return copy end
+			end
+		end
+		return nil
+	end
+	local function isChosen(uid)
+		return table.find(chosen, uid) ~= nil
+	end
+	-- How many copies of a car are in the contract.
+	local function chosenOf(carId)
+		local total = 0
+		for _, uid in chosen do
+			local copy = copyByUid(uid)
+			if copy and copy.car == carId then total += 1 end
+		end
+		return total
+	end
+	-- The car being driven keeps one copy out of the contract (the server refuses otherwise).
+	local function lastOfDriven(copy)
+		return copy.car == selected and #(byCar[copy.car] or {}) - chosenOf(copy.car) <= 1
+	end
+
+	local function paintSide()
+		local full = #chosen == NEED
+		title.Text = string.format("CONTRACT   %d / %d", #chosen, NEED)
+		local inputs, anyPaid = {}, false
+		for position = 1, NEED do
+			local copy = chosen[position] and copyByUid(chosen[position])
+			local slot = slots[position]
+			if copy then
+				local car = Catalog.byId[copy.car]
+				slot.Text = string.format("%d   %s  ·  %s", position, if car then car.label else copy.car, Copies.label(copy.wear, copy.signature))
+				slot.TextColor3 = if car then rarityColorOf(car.rarity) else C.Text
+				table.insert(inputs, { car = copy.car, wear = copy.wear, signature = copy.signature })
+				anyPaid = anyPaid or copy.paid == true
+			else
+				slot.Text = string.format("%d   empty", position)
+				slot.TextColor3 = C.Muted
+			end
+		end
+		-- The possible cars: only for a full contract, and only if the list could be worked out.
+		-- Rebuilt only when the contract changed, so a state message doesn't scroll it back to the top.
+		local up = rarity and TradeUp.nextRarity(rarity)
+		local key = if full then table.concat(chosen, ",") else ""
+		if key ~= oddsKey then
+			oddsKey = key
+			for _, child in odds:GetChildren() do
+				if child:IsA("GuiObject") then child:Destroy() end
+			end
+			plan, listed = nil, false
+		end
+		if full and not plan then
+			local ok, made = pcall(TradeUp.plan, inputs)
+			if ok and made then
+				plan = made
+				listed = pcall(function()
+					for position, outcome in made.outcomes do
+						local row = UI.new("Frame", { Size = UDim2.fromOffset(RIGHT_W - 18, 16), BackgroundTransparency = 1,
+							LayoutOrder = position, Parent = odds })
+						local name = label(row, 0, 0, RIGHT_W - 90, 16, 11, rarityColorOf(outcome.car.rarity), UI.BodyFont)
+						name.TextTruncate = Enum.TextTruncate.AtEnd
+						name.Text = outcome.car.label
+						local chance = label(row, RIGHT_W - 90, 0, 72, 16, 11, C.Text)
+						chance.TextXAlignment = Enum.TextXAlignment.Right
+						chance.Text = percent(outcome.chance)
+					end
+				end)
+			end
+		end
+		if plan then
+			result.Text = string.format("Gives 1 %s car: %s%s, %s.", plan.next,
+				if plan.signature then CP.SignatureMark .. " " .. CP.SignatureLabel .. " " else "",
+				Copies.condition(plan.wear).label, Copies.wearText(plan.wear))
+			result.TextColor3 = rarityColorOf(plan.next)
+			oddsHead.Text = "POSSIBLE CARS  ·  EXACT ODDS, ADD UP TO 100%"
+		else
+			result.Text = if up
+				then string.format("Pick %d %s cars. You get 1 %s car with their average condition, a %s only if all %d are.",
+					NEED, rarity, up, CP.SignatureLabel, NEED)
+				else "Open crates to get cars for a contract."
+			result.TextColor3 = C.Text
+			oddsHead.Text = if up then "POSSIBLE CARS: SHOWN ONCE THE CONTRACT IS FULL" else ""
+		end
+		-- Signing: the list must be on screen, and a restricted account can't use a paid-for copy.
+		local allowed = false
+		status.TextColor3 = C.Muted
+		if not full then
+			status.Text = "Cars from the sets you put in are more likely to come out."
+		elseif not listed then
+			status.Text = "The possible cars could not be shown, so this contract can't be signed right now."
+		elseif anyPaid and state and state.paidCrates == false then
+			status.Text = "Not available for your account: this contract holds a car from a bought crate or the dealership."
+			status.TextColor3 = C.Warning
+		elseif anyPaid and not (state and state.paidCrates == true) then
+			status.Text = "Checking availability…"
+		else
+			status.Text = string.format("The %d cars are gone for good once you sign.", NEED)
+			allowed = true
+		end
+		local asking = allowed and os.clock() < confirmAt
+		sign.Text = if asking then "TAP AGAIN TO SIGN" else "SIGN CONTRACT"
+		sign.BackgroundColor3 = if not allowed then C.PanelLight elseif asking then C.Rage else C.Blue
+		sign.TextColor3 = if allowed then C.Text else C.Muted
+		page.allowed = allowed
+		clear.Visible = #chosen > 0
+	end
+
+	local function paintRows()
+		for _, row in rows do
+			local picked = isChosen(row.copy.uid)
+			local locked = not picked and lastOfDriven(row.copy)
+			row.frame.BackgroundColor3 = if picked then C.PanelLight else C.Ink
+			row.stroke.Enabled = picked
+			row.tag.Text = if picked then "IN CONTRACT" elseif locked then "DRIVING" else ""
+			row.tag.TextColor3 = if picked then C.Cash else C.Muted
+			row.name.TextTransparency = if locked then 0.5 else 0
+		end
+	end
+
+	local function toggle(copy)
+		local at = table.find(chosen, copy.uid)
+		if at then
+			table.remove(chosen, at)
+		elseif #chosen >= NEED then
+			notify(string.format("The contract is full: %d cars.", NEED))
+			return
+		elseif lastOfDriven(copy) then
+			local car = Catalog.byId[copy.car]
+			notify(string.format("Keep one %s: you're driving it.", if car then car.label else "copy"))
+			return
+		else
+			table.insert(chosen, copy.uid)
+		end
+		confirmAt = 0
+		paintRows()
+		paintSide()
+	end
+
+	local function buildRows()
+		-- Copies that have left (a signed contract, a scrap) drop out of the contract.
+		for position = #chosen, 1, -1 do
+			if not copyByUid(chosen[position]) then table.remove(chosen, position) end
+		end
+		local shown = {}
+		for carId, copies in byCar do
+			local car = Catalog.byId[carId]
+			if car and car.rarity == rarity and TradeUp.accepts(carId) then
+				for _, copy in copies do
+					table.insert(shown, { copy = copy, car = car })
+				end
+			end
+		end
+		table.sort(shown, function(a, b)
+			if a.car.label ~= b.car.label then return a.car.label < b.car.label end
+			return Copies.better(a.copy, b.copy)
+		end)
+		local key = tostring(rarity) .. "|" .. tostring(selected)
+		for _, item in shown do key ..= item.copy.uid end
+		if key ~= rowsKey then
+			rowsKey = key
+			for _, row in rows do row.frame:Destroy() end
+			table.clear(rows)
+			for position, item in shown do
+				local copy, car = item.copy, item.car
+				local band = Copies.condition(copy.wear)
+				local b = UI.new("TextButton", { Name = copy.uid, Text = "", AutoButtonColor = true, Size = UDim2.fromOffset(LEFT_W - 22, 30),
+					BackgroundColor3 = C.Ink, BorderSizePixel = 0, LayoutOrder = position, Parent = list }, { UI.corner(6) })
+				local stroke = UI.stroke(C.Cash, 2)
+				stroke.Enabled = false
+				stroke.Parent = b
+				local name = label(b, 10, 0, 128, 30, 12, rarityColorOf(car.rarity))
+				name.TextTruncate = Enum.TextTruncate.AtEnd
+				name.Text = car.label
+				local condition = label(b, 142, 0, 132, 30, 11, if copy.signature then CP.SignatureColor else band.color, UI.BodyFont)
+				condition.TextTruncate = Enum.TextTruncate.AtEnd
+				condition.Text = Copies.label(copy.wear, copy.signature) .. string.format("  %.0f%%", copy.wear * 100)
+				local tag = label(b, 276, 0, 90, 30, 10, C.Cash)
+				tag.TextXAlignment = Enum.TextXAlignment.Right
+				b.Activated:Connect(function() toggle(copy) end)
+				table.insert(rows, { frame = b, stroke = stroke, name = name, tag = tag, copy = copy })
+			end
+			list.CanvasPosition = Vector2.new(0, 0)
+		end
+		empty.Text = if #shown > 0 then ""
+			elseif rarity then string.format("You have no %s cars. A contract takes %d cars of one rarity.", rarity, NEED)
+			else ""
+		paintRows()
+	end
+
+	local function paintRarities()
+		local counts = {}
+		for carId, copies in byCar do
+			local car = Catalog.byId[carId]
+			if car and TradeUp.accepts(carId) then counts[car.rarity] = (counts[car.rarity] or 0) + #copies end
+		end
+		for name, b in rarityButtons do
+			b.Text = string.format("%s (%d)", string.upper(name), counts[name] or 0)
+			b.BackgroundColor3 = if name == rarity then C.PanelLight else C.Panel
+			b.TextColor3 = if name == rarity then rarityColorOf(name) else C.Muted
+		end
+		return counts
+	end
+
+	local function pickRarity(name)
+		if name == rarity then return end
+		rarity = name
+		table.clear(chosen) -- a contract is one rarity
+		confirmAt = 0
+		paintRarities()
+		buildRows()
+		paintSide()
+	end
+
+	local each = math.floor((LEFT_W - 6 * math.max(0, #tradeable - 1)) / math.max(1, #tradeable))
+	for position, name in tradeable do
+		local b = button(frame, name, string.upper(name), (position - 1) * (each + 6), 0, each, 26, C.Panel, function()
+			pickRarity(name)
+		end)
+		fit(b, 11)
+		rarityButtons[name] = b
+	end
+	clear = button(frame, "Clear", "CLEAR", SIDE_X, PAGE_H - 34, 64, 34, C.PanelLight, function()
+		table.clear(chosen)
+		confirmAt = 0
+		paintRows()
+		paintSide()
+	end)
+	fit(clear, 12)
+	sign = button(frame, "Sign", "SIGN CONTRACT", SIDE_X + 70, PAGE_H - 34, RIGHT_W - 70, 34, C.Blue, function()
+		if not page.allowed or not plan or not listed or #chosen ~= NEED or os.clock() < busyUntil then return end
+		if os.clock() < confirmAt then
+			confirmAt = 0
+			busyUntil = os.clock() + 2 -- one contract per answer
+			request("garage", "tradeup", table.clone(chosen))
+		else
+			confirmAt = os.clock() + 4
+		end
+		paintSide()
+	end)
+	fit(sign, 14)
+
+	-- `copies` by car id, best first; `equipped` = the car being driven; `garage` = the snapshot.
+	function page.refresh(copies, equipped, garage)
+		byCar, selected, state = copies, equipped, garage
+		local counts = paintRarities()
+		-- Start on the lowest rarity the player has cars of.
+		if not rarity then
+			for _, name in tradeable do
+				if (counts[name] or 0) > 0 then rarity = name; break end
+			end
+			rarity = rarity or tradeable[1]
+			paintRarities()
+		end
+		buildRows()
+		paintSide()
+	end
+	local wasAsking = false
+	function page.tick()
+		-- Lets "TAP AGAIN" fall back by itself, without rebuilding the list every second.
+		local asking = os.clock() < confirmAt
+		if wasAsking and not asking and frame.Visible then paintSide() end
+		wasAsking = asking
+	end
+	return page
+end
+
 function GarageView.new(gui, legacy, request, onClose)
 	local enabled = CC.Enabled == true
 	local entries, byId = {}, {}
@@ -1279,7 +1616,9 @@ function GarageView.new(gui, legacy, request, onClose)
 	end
 	-- Tabs and overlays exist only with the collection on.
 	local tab, tabs = "cars", {}
-	local cratesPage, challengesPage, sheet, reveal
+	local noticeNow = function(_text) end -- the book's own notice bar, made further down (view.notice)
+	local cratesPage, challengesPage, tradePage, sheet, reveal
+	local tradeSeen, pendingTrade = nil, nil
 	local crateTotal, challengesOpen = 0, 0
 	local openSeen, pendingOpen = nil, nil
 
@@ -1639,16 +1978,29 @@ function GarageView.new(gui, legacy, request, onClose)
 		carsPage.Visible = id == "cars"
 		cratesPage.frame.Visible = id == "crates"
 		challengesPage.frame.Visible = id == "challenges"
+		if tradePage then
+			tradePage.frame.Visible = id == "tradeup"
+			if id == "tradeup" then tradePage.refresh(copiesByCar, selected, state) end
+		end
 		paintTabs()
 	end
 	if enabled then
 		cratesPage = newCratesPage(panel, TOP, request, function(tierId) sheet.show(tierId, state) end)
 		challengesPage = newChallengesPage(panel, TOP)
-		for position, id in { "cars", "crates", "challenges" } do
-			local b = button(panel, "Tab" .. id, string.upper(id), 14 + (position - 1) * 220, 44, 212, 28, C.Panel, function()
-				showTab(id)
-			end)
+		local tabIds = { "cars", "crates", "challenges" }
+		if TradeUp.enabled then
+			tradePage = newTradeUpPage(panel, TOP, request, function(text) noticeNow(text) end)
+			table.insert(tabIds, "tradeup")
+		end
+		-- Three tabs are 212 px with 8 between; four are 158 with 6 (4 x 158 + 3 x 6 = 650 of 652).
+		local tabW, tabStep = if #tabIds > 3 then 158 else 212, if #tabIds > 3 then 164 else 220
+		for position, id in tabIds do
+			local b = button(panel, "Tab" .. id, if id == "tradeup" then "TRADE UP" else string.upper(id),
+				14 + (position - 1) * tabStep, 44, tabW, 28, C.Panel, function()
+					showTab(id)
+				end)
 			b.TextSize = 13
+			fit(b, 13) -- "CHALLENGES (3)" in the narrower tab
 			tabs[id] = b
 		end
 		-- Made last so they are also later siblings of everything they cover.
@@ -1701,6 +2053,7 @@ function GarageView.new(gui, legacy, request, onClose)
 		cratesPage.tick(state, received)
 		challengesPage.tick(state, received)
 		if copiesSheet then copiesSheet.tick() end
+		if tradePage then tradePage.tick() end
 	end
 
 	local function refreshAll()
@@ -1748,6 +2101,7 @@ function GarageView.new(gui, legacy, request, onClose)
 			challengesOpen = challengesPage.refresh(state)
 			sheet.refresh(state)
 			if copiesSheet then copiesSheet.refresh(copiesByCar, selected, copiesTotal) end
+			if tradePage and tab == "tradeup" then tradePage.refresh(copiesByCar, selected, state) end
 			paintTabs()
 			tickTimers()
 		end
@@ -1845,6 +2199,18 @@ function GarageView.new(gui, legacy, request, onClose)
 	local noticeId = 0
 
 	local view = {}
+	-- A trade-up contract's result: the delivery when it can play, a line on the notice bar if not.
+	local function showTrade(traded)
+		local entry = byId[traded.id]
+		if not entry then return end
+		local condition = if type(traded.w) == "number" then Copies.label(traded.w, traded.s == true) else nil
+		local function plain()
+			noticeNow(string.format("🔁 Trade-up: %s%s", entry.spec.label, if condition then " (" .. condition .. ")" else ""))
+		end
+		if not deliver(entry, { rarity = entry.spec.rarity, condition = condition, source = "TRADE-UP CONTRACT", onFail = plain }) then
+			plain()
+		end
+	end
 	function view.notice(text)
 		if type(text) ~= "string" or text == "" or not panel.Visible then return end
 		noticeId += 1
@@ -1855,6 +2221,7 @@ function GarageView.new(gui, legacy, request, onClose)
 			if id == noticeId then noticeBar.Visible = false end
 		end)
 	end
+	noticeNow = view.notice
 	function view.state(legacyCash, legacyOwned, equipped, progress)
 		cash, oldOwned, selected, state, received = legacyCash or 0, legacyOwned or {}, equipped, progress, os.clock()
 		lastCash = cash
@@ -1895,6 +2262,17 @@ function GarageView.new(gui, legacy, request, onClose)
 			end
 			freshSeen = math.max(freshSeen, #fresh)
 			if not popup.Visible and #queue > 0 then showNext() end
+		end
+		-- A signed trade-up contract, the same way as a crate open below.
+		if enabled and state and tradePage then
+			local traded = state.traded
+			local seq = if type(traded) == "table" then num(traded.seq, 0) else 0
+			if tradeSeen == nil then
+				tradeSeen = seq
+			elseif seq > tradeSeen and type(traded.id) == "string" then
+				tradeSeen = seq
+				if panel.Visible then showTrade(traded) else pendingTrade = traded end
+			end
 		end
 		-- Play a crate open the server reports. The first snapshot only sets the mark: an open from
 		-- before this view existed must not play again.
@@ -1937,6 +2315,11 @@ function GarageView.new(gui, legacy, request, onClose)
 		refreshAll()
 		display()
 		startRender()
+		if pendingTrade then
+			local traded = pendingTrade
+			pendingTrade = nil
+			showTrade(traded)
+		end
 		if pendingOpen then
 			local opened = pendingOpen
 			pendingOpen = nil

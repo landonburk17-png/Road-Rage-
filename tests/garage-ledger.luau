@@ -269,4 +269,28 @@ assert(paid.owed == 0 and paid.visits.A.claimed == 100)
 assert(Ledger.checkpoint(paid, "A", { seconds = 3, now = 3600, rules = false, claimed = 100 }, {}).owed == 0)
 local unpaid = Ledger.checkpoint(driven, "B", { seconds = 1, now = 3600, rules = false }, {}) -- another visit, nothing claimed
 assert(unpaid.owed == 100)
+-- Trade-up: the inputs leave and one copy arrives, or nothing changes at all.
+local function contract(mints, selected)
+	return Ledger.checkpoint(nil, "A", { seconds = 1, now = 3600, rules = false, selected = selected, selectionTime = 5, mints = mints }, {})
+end
+local function upgrade(inputs) -- stands in for CarTradeUp: needs two Commons, gives a Rare of their average wear
+	if #inputs ~= 2 then return nil end
+	return { c = "R1", w = (inputs[1].w + inputs[2].w) / 2, s = inputs[1].s and inputs[2].s, p = inputs[1].p or inputs[2].p, o = "tradeup" }
+end
+local desk = contract({ a = { c = "C1", w = 0.2, s = true }, b = { c = "C2", w = 0.4, s = true, p = true }, c = { c = "C1", w = 0.5 } })
+local t1 = Ledger.tradeUpOnce(desk, "A", 1, { "a", "b" }, "out1", upgrade)
+assert(t1.ok and t1.id == "R1" and t1.uid == "out1" and t1.s == true and not t1.duplicate and math.abs(t1.w - 0.3) < 1e-9)
+assert(not desk.items.a and not desk.items.b and desk.items.c and desk.items.out1.p == true and desk.items.out1.o == "tradeup")
+assert(desk.owned.R1 and desk.owned.C1 and not desk.owned.C2 and desk.stats.tradeups == 1 and #t1.used == 2)
+assert(Ledger.tradeUpOnce(desk, "A", 1, { "c", "out1" }, "out2", upgrade) == t1 and desk.items.c) -- the same number: the first answer
+-- A missing copy, the same copy twice, a taken uid or a contract the rule refuses changes nothing.
+for _, bad in { { "c", "gone" }, { "c", "c" }, { "c" } } do
+	assert(not Ledger.tradeUp(desk, bad, "out3", upgrade).ok and desk.items.c and desk.items.out1 and not desk.items.out3)
+end
+assert(not Ledger.tradeUp(desk, { "c", "out1" }, "out1", upgrade).ok and desk.items.c)
+-- The equipped car keeps a copy: its only one can't go in, a spare can.
+local wheel = contract({ a = { c = "C1", w = 0.2 }, b = { c = "C2", w = 0.4 }, c = { c = "C1", w = 0.6 } }, "C2")
+local refused = Ledger.tradeUp(wheel, { "a", "b" }, "out", upgrade)
+assert(not refused.ok and refused.driving and wheel.items.a and wheel.items.b)
+assert(Ledger.tradeUp(wheel, { "a", "c" }, "out", upgrade).ok and wheel.items.b and wheel.owned.R1 and not wheel.owned.C1)
 print("garage-ledger: all tests passed")

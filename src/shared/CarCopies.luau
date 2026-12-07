@@ -14,8 +14,10 @@ local Config = require(script.Parent.Config)
 local CP = Config.Collection.Copies
 
 export type Condition = { id: string, label: string, max: number, odds: number, color: Color3 }
--- One copy as the book sees it (GarageService.snapshot sends { uid, car, wear, signature } rows).
-export type Copy = { uid: string, car: string, wear: number, signature: boolean }
+-- One copy as the book sees it (GarageService.snapshot sends { uid, car, wear, signature, paid } rows).
+-- `paid` = it came from something bought (a crate tier that is sold, the dealership, a contract that
+-- held such a copy): what Roblox's paid random items rules look at.
+export type Copy = { uid: string, car: string, wear: number, signature: boolean, paid: boolean? }
 
 local STEP = 10000 -- wear is kept to four decimals
 
@@ -95,7 +97,7 @@ function Copies.scrapValue(rarity: string, signature: boolean?): number
 	return math.floor(base * (if signature then CP.SignatureScrap else 1) + 0.5)
 end
 
--- The snapshot's rows ({ uid, car, wear, signature }) as copies grouped by car, best first.
+-- The snapshot's rows ({ uid, car, wear, signature, paid }) as copies grouped by car, best first.
 function Copies.group(rows: any): { [string]: { Copy } }
 	local byCar: { [string]: { Copy } } = {}
 	if type(rows) ~= "table" then
@@ -108,7 +110,7 @@ function Copies.group(rows: any): { [string]: { Copy } }
 				list = {}
 				byCar[row[2]] = list
 			end
-			table.insert(list, { uid = row[1], car = row[2], wear = row[3], signature = row[4] == true })
+			table.insert(list, { uid = row[1], car = row[2], wear = row[3], signature = row[4] == true, paid = row[5] == true })
 		end
 	end
 	for _, list in byCar do
