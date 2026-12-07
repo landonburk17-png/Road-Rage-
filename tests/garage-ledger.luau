@@ -494,4 +494,132 @@ do -- what a save refuses, each leaving it untouched
 	local reread = Ledger.read(Ledger.read(ann))
 	assert(reread.trades.K.give.z3.c == "Van" and not reread.items.z3 and reread.trades.Y.st == "done")
 end
+
+-- The Cash market: a listed copy waits in the seller's save; one write there decides a purchase,
+-- and whatever step is the last one that happened, the copy and the cash each end up in one place.
+do
+	local function seller()
+		local record = Ledger.read(nil)
+		record.items = {
+			v1 = { c = "Van", w = 0.2, p = true }, v2 = { c = "Van", w = 0.6 },
+			b1 = { c = "Buggy", w = 0.05, s = true }, held = { c = "Buggy", w = 0.3, h = 9000 },
+		}
+		record.selected = "Buggy"
+		return Ledger.read(record)
+	end
+	local LIST = { price = 900, now = 1000, expires = 5000, max = 2 }
+	local sam = seller()
+	-- Listing: the copy leaves `items` and waits in the listing, as it was.
+	assert(Ledger.marketList(sam, "L1", "v1", { c = "Van", w = 0.2 }, LIST).ok)
+	assert(not sam.items.v1 and sam.listings.L1.c.c == "Van" and sam.listings.L1.c.p == true and sam.listings.L1.p == 900)
+	assert(sam.owned.Van, "the second Van is still in the garage")
+	-- Asked again (the write landed but said it failed): the same answer, nothing listed twice.
+	local again = Ledger.marketList(sam, "L1", "v1", { c = "Van", w = 0.2 }, LIST)
+	assert(again.ok and again.again)
+	-- Refused: a copy that changed, one on hold, the equipped car's last copy, too many listings.
+	assert(Ledger.marketList(sam, "L2", "v2", { c = "Van", w = 0.61 }, LIST).why == "gone")
+	assert(Ledger.marketList(sam, "L2", "nope", { c = "Van", w = 0.6 }, LIST).why == "gone")
+	assert(Ledger.marketList(sam, "L2", "held", { c = "Buggy", w = 0.3 }, LIST).why == "hold")
+	assert(Ledger.marketList(sam, "L2", "v2", { c = "Van", w = 0.6 }, LIST).ok)
+	assert(Ledger.marketList(sam, "L3", "b1", { c = "Buggy", w = 0.05, s = true }, LIST).why == "max")
+	LIST.max = 9
+	sam.items.held = nil
+	assert(Ledger.marketList(sam, "L3", "b1", { c = "Buggy", w = 0.05, s = true }, LIST).why == "driving")
+	-- A re-read keeps a listing and its copy exactly.
+	local reread = Ledger.read(Ledger.read(sam))
+	assert(reread.listings.L1.c.w == 0.2 and reread.listings.L1.u == "v1" and reread.listings.L1.x == 5000)
+	-- Cancel: the copy is back under its own uid, and a second cancel finds nothing.
+	local back = Ledger.marketCancel(sam, "L2")
+	assert(back.ok and back.uid == "v2" and sam.items.v2.w == 0.6 and not sam.listings.L2)
+	assert(Ledger.marketCancel(sam, "L2").gone)
+
+	-- A purchase, step by step. The buyer's cash ($900) was taken by the wallet before step 1.
+	local function buyer()
+		return Ledger.read({ items = { x = { c = "Truck", w = 0.5 } } })
+	end
+	local bea = buyer()
+	local NOTE = { lid = "L1", s = 1, p = 900, c = "Van", t = 1100 }
+	assert(Ledger.marketBuyNote(bea, "B1", NOTE, { day = 10, daily = 2, cap = 5, pending = 2 }).ok)
+	assert(Ledger.marketBuyNote(bea, "B1", NOTE, { day = 10, daily = 2, cap = 5, pending = 2 }).again)
+	assert(bea.buyDayCount == 1 and bea.buys.B1.p == 900)
+	-- Before the seller's save has decided: wait. A wrong price or a void purchase is refused.
+	assert(Ledger.marketVerdict(sam, "L1", "B1", 1150, 1100, 180) == "wait")
+	assert(Ledger.marketSell(sam, "L1", "B1", { buyer = 2, price = 800, fee = 80, now = 1150 }).why == "price")
+	-- The decision: the listing goes, a note stays for the buyer, the seller is owed the price less the fee.
+	local sale = Ledger.marketSell(sam, "L1", "B1", { buyer = 2, price = 900, fee = 90, now = 1150, logSize = 5 })
+	assert(sale.ok and sale.net == 810 and sale.copy.c == "Van" and sale.copy.w == 0.2)
+	assert(not sam.listings.L1 and sam.owed == 810 and sam.sold.L1.bid == "B1" and sam.marketLog[1].k == "sold")
+	-- Asked again: the same sale, paid once. Another buyer: gone.
+	local twice = Ledger.marketSell(sam, "L1", "B1", { buyer = 2, price = 900, fee = 90, now = 1160 })
+	assert(twice.ok and twice.again and sam.owed == 810)
+	assert(Ledger.marketSell(sam, "L1", "B9", { buyer = 3, price = 900, fee = 90, now = 1160 }).why == "gone")
+	-- The verdict: done for this purchase, void for anyone else's.
+	local verdict, changed, copy = Ledger.marketVerdict(sam, "L1", "B1", 1200, 1100, 180)
+	assert(verdict == "done" and not changed and copy.c == "Van")
+	assert(Ledger.marketVerdict(sam, "L1", "B9", 1200, 1100, 180) == "void")
+	-- The copy arrives once, under a new uid, bought, paid for and on hold; then the note is acked.
+	local took = Ledger.marketBuyTake(bea, "B1", sale.copy, "new1", { now = 1200, relock = 300, logSize = 5 })
+	assert(took.ok and bea.items.new1.c == "Van" and bea.items.new1.w == 0.2 and bea.items.new1.o == "market")
+	assert(bea.items.new1.p == true and bea.items.new1.h == 1500 and not bea.buys.B1 and bea.owned.Van)
+	assert(Ledger.marketBuyTake(bea, "B1", sale.copy, "new2", { now = 1200 }).gone and not bea.items.new2)
+	assert(Ledger.marketBuyRefund(bea, "B1").gone and bea.owed == 0, "a purchase that arrived can't be refunded too")
+	assert(Ledger.marketAck(sam, "L1", "B1") and not sam.sold.L1 and not Ledger.marketAck(sam, "L1", "B1"))
+
+	-- A purchase that lost: the listing is gone, so the cash is owed back, once.
+	local late = buyer()
+	Ledger.marketBuyNote(late, "B2", { lid = "L1", s = 1, p = 900, c = "Van", t = 1300 })
+	assert(Ledger.marketVerdict(sam, "L1", "B2", 1310, 1300, 180) == "void")
+	local refund = Ledger.marketBuyRefund(late, "B2")
+	assert(refund.ok and refund.cash == 900 and late.owed == 900 and Ledger.marketBuyRefund(late, "B2").gone and late.owed == 900)
+
+	-- A purchase whose step 2 never arrived: wait while it is young, then void, and that sticks.
+	assert(Ledger.marketList(sam, "L5", "v2", { c = "Van", w = 0.6 }, LIST).ok)
+	assert(Ledger.marketVerdict(sam, "L5", "B3", 2000, 1900, 180) == "wait")
+	local said, wrote = Ledger.marketVerdict(sam, "L5", "B3", 2100, 1900, 180)
+	assert(said == "void" and wrote and sam.marketVoid.B3 == 2100)
+	assert(Ledger.marketSell(sam, "L5", "B3", { buyer = 2, price = 900, fee = 90, now = 2101 }).why == "void")
+	assert(sam.listings.L5, "the listing is still for sale to someone else")
+	-- A listing that has run out can't be bought, and the sweep brings it back.
+	assert(Ledger.marketSell(sam, "L5", "B4", { buyer = 2, price = 900, fee = 90, now = 5000 }).why == "gone")
+	assert(#Ledger.marketSweep(sam, 4999) == 0 and #Ledger.marketSweep(sam, 5000) == 1 and sam.items.v2 and not sam.listings.L5)
+	-- The checkpoint sweeps too, and drops void marks after a day.
+	Ledger.marketList(sam, "L6", "v2", { c = "Van", w = 0.6 }, { price = 500, now = 6000, expires = 7000 })
+	local swept = Ledger.checkpoint(sam, "S", { seconds = 1, now = 2100 + 86401, rules = false }, {})
+	assert(swept.items.v2 and not swept.listings.L6 and swept.marketVoid.B3 == nil)
+
+	-- Limits on the buyer's side: purchases a day, purchases in flight, room in the garage.
+	local lim = buyer()
+	assert(Ledger.marketBuyNote(lim, "N1", NOTE, { day = 10, daily = 2, cap = 3, pending = 2 }).ok)
+	assert(Ledger.marketBuyNote(lim, "N2", NOTE, { day = 10, daily = 2, cap = 3, pending = 2 }).ok)
+	assert(Ledger.marketBuyNote(lim, "N3", NOTE, { day = 10, daily = 9, cap = 9, pending = 2 }).why == "pending")
+	assert(Ledger.marketBuyNote(lim, "N3", NOTE, { day = 10, daily = 2, cap = 9, pending = 9 }).why == "daily")
+	assert(Ledger.marketBuyNote(lim, "N3", NOTE, { day = 10, daily = 9, cap = 3, pending = 9 }).why == "full")
+	assert(Ledger.marketBuyNote(lim, "N3", NOTE, { day = 11, daily = 2, cap = 9, pending = 9 }).ok and lim.buyDayCount == 1)
+	-- A purchase that never reached the seller (its note's write couldn't be confirmed): the cash
+	-- is owed back once, whether the note landed or not, and nothing can pay it again.
+	local back = Ledger.marketBuyBack(lim, "N3", 900, 8000)
+	assert(back.ok and back.cash == 900 and lim.owed == 900 and not lim.buys.N3 and lim.marketVoid.N3 == 8000)
+	assert(Ledger.marketBuyBack(lim, "N3", 900, 8001).again and lim.owed == 900)
+	assert(Ledger.marketBuyNote(lim, "N3", NOTE).why == "void", "a note can't land after its cash went back")
+	lim.buys.N3 = { lid = "L1", s = 1, p = 900, c = "Van", t = 1100 } -- ... and if one somehow did:
+	local ghost = Ledger.marketBuyRefund(lim, "N3", 8002)
+	assert(ghost.ok and ghost.again and ghost.cash == 0 and lim.owed == 900 and not lim.buys.N3)
+	local never = Ledger.marketBuyBack(lim, "N4", 700, 8003) -- no note at all
+	assert(never.ok and never.cash == 700 and lim.owed == 1600)
+	-- A refund that the seller's verdict asked for leaves the same mark, so a late give-back pays nothing.
+	local both = buyer()
+	Ledger.marketBuyNote(both, "N5", NOTE)
+	assert(Ledger.marketBuyRefund(both, "N5", 8004).cash == 900 and both.marketVoid.N5 == 8004)
+	assert(Ledger.marketBuyBack(both, "N5", 900, 8005).again and both.owed == 900)
+	lim.owed = 0
+	-- The log keeps the newest rows.
+	for round = 1, 3 do
+		Ledger.marketBuyNote(lim, "R" .. round, NOTE)
+		Ledger.marketBuyTake(lim, "R" .. round, { c = "Van", w = 0.1 }, "r" .. round, { now = 7000 + round, logSize = 2 })
+	end
+	assert(#lim.marketLog == 2 and lim.marketLog[1].t == 7003 and lim.items.r3.h == nil)
+	-- A listing a newer server wrote in a shape this one can't read is kept and left alone.
+	local odd = Ledger.read({ listings = { Q = { future = true } } })
+	assert(odd.listings.Q.future and not Ledger.marketCancel(odd, "Q").ok and #Ledger.marketSweep(odd, 1e9) == 0)
+end
 print("garage-ledger: all tests passed")
