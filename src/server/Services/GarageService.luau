@@ -15,6 +15,10 @@
 	  * Robux crates are paid random items: the book shows every car's odds before a purchase, and
 	    players PolicyService reports as restricted can neither buy nor open them. A crate is never
 	    sold for cash, because cash can be bought with Robux.
+	  * Cars are copies (Config.Collection.Copies, shared CarCopies): several of one car, each with a
+	    condition and maybe a Signature edition. The save holds them (`items`), and they only ever
+	    change inside a write: a crate adds one, the dealership hands one over as a `mint`, SCRAP
+	    takes one out for cash. `s.owned` (car id -> true) is worked out from them after every write.
 	  * The host's cash, products and receipts stay in their own stores; this module never touches the
 	    wallet. When something here pays cash (the streak, a challenge, a duplicate car, a spotted
 	    car, a finished set) it fires `Garage.Reward` and the host script pays it into whichever
@@ -38,12 +42,15 @@ local RunService = game:GetService("RunService")
 local CarBody = require(RS.RoadRage.CarBody)
 local Catalog = require(RS.RoadRage.CarCatalog)
 local Config = require(RS.RoadRage.Config)
+local Copies = require(RS.RoadRage.CarCopies) -- condition and the Signature edition of each copy
 local Ledger = require(script.Parent.GarageLedger)
 local CarModelLoader = require(script.Parent.CarModelLoader) -- real car models, prepared once at start
 local RateLimiter = require(script.Parent.Parent:WaitForChild("Util"):WaitForChild("RateLimiter"))
 
 local CC = Config.Collection
 local CR = CC.Crates
+local CP = CC.Copies
+local COPIES = Copies.enabled -- several copies of a car, each with a condition (docs/CAR_ECONOMY.md)
 -- What Garage.addStat counts: the `stat` names of Config.Collection.Challenges. `spots` is added by
 -- car spotting below; `crates` (opened) is counted by Ledger.open inside the save, never from here.
 local STAT_KEYS = { honks = true, chats = true, rages = true, sabotages = true, spots = true, crates = true }
@@ -177,6 +184,66 @@ local function crateCount(s, tierId)
 		if tier == tierId then total += 1 end
 	end
 	return total
+end
+
+-- A uid for a new copy. Copies will move between players (trading), so it is random, not a counter.
+local function newUid()
+	return string.sub(string.gsub(HttpService:GenerateGUID(false), "-", ""), 1, 16)
+end
+
+-- The session's copies: what the last write stored plus the ones still waiting for a write.
+local function eachCopy(s)
+	local all = table.clone(s.items)
+	for uid, item in s.mints do
+		all[uid] = item
+	end
+	return all
+end
+
+-- Works `s.owned` out again from the copies, and tells the book they changed.
+local function recount(s)
+	local owned = {}
+	for _, item in s.items do owned[item.c] = true end
+	for _, item in s.mints do owned[item.c] = true end
+	s.owned = owned
+	s.itemsRev += 1
+end
+
+local function copiesOf(s, carId)
+	local total = 0
+	for _, item in eachCopy(s) do
+		if item.c == carId then total += 1 end
+	end
+	return total
+end
+
+-- The best copy of a car the session holds (a Signature first, then the least wear), or nil.
+local function bestCopy(s, carId)
+	local best = nil
+	for uid, item in eachCopy(s) do
+		if item.c == carId then
+			local copy = { uid = uid, car = item.c, wear = item.w, signature = item.s == true }
+			if not best or Copies.better(copy, best) then best = copy end
+		end
+	end
+	return best
+end
+
+local function sameCopies(a, b)
+	for uid, item in a do
+		local other = b[uid]
+		if not other or other.c ~= item.c or other.w ~= item.w or other.s ~= item.s then return false end
+	end
+	for uid in b do
+		if not a[uid] then return false end
+	end
+	return true
+end
+
+-- What scrapping a copy pays. Pure (it runs inside the save's transform).
+local function scrapValue(item)
+	local car = Catalog.byId[item.c]
+	return if car then Copies.scrapValue(car.rarity, item.s == true) else 0
 end
 
 local function money(amount)
@@ -363,7 +430,7 @@ local function write(player, s, operation)
 	s.saving = true
 	local day = today()
 	local snap = {
-		seconds = elapsed(s), owned = table.clone(s.owned), selected = s.selected,
+		seconds = elapsed(s), mints = table.clone(s.mints), claimed = s.claimed, selected = s.selected,
 		selectionTime = s.selectionTime, now = os.time(),
 		stats = table.clone(s.visitStats), spotted = table.clone(s.spotted), setsPaid = table.clone(s.setsPaid),
 		streakPaid = s.streak.paid,
@@ -396,7 +463,22 @@ local function write(player, s, operation)
 		for key, total in record.stats do
 			s.stats[key] = total - (snap.stats[key] or 0)
 		end
-		for id in record.owned do s.owned[id] = true end
+		-- The record's copies are the truth. Mints this write carried are in it now (or were, and
+		-- have left again); ones made while it was in flight wait for the next write.
+		for uid in snap.mints do s.mints[uid] = nil end
+		if not sameCopies(s.items, record.items) or next(snap.mints) ~= nil then
+			local driven = if COPIES and s.selected then bestCopy(s, s.selected) else nil
+			s.items = table.clone(record.items)
+			recount(s)
+			refresh = true
+			-- The plate shows the best copy of the car being driven: redraw it when that changed.
+			local now = if COPIES and s.selected then bestCopy(s, s.selected) else nil
+			if (driven and driven.uid) ~= (now and now.uid) and not s.leftAt then
+				task.defer(function()
+					if sessions[player] == s and not s.leftAt then Garage.refreshPlate(player) end
+				end)
+			end
+		end
 		for id in record.spotted do s.spotted[id] = true end
 		for id in record.setsPaid do s.setsPaid[id] = true end
 		s.streak.paid = math.max(s.streak.paid, record.streak.paid)
@@ -408,7 +490,7 @@ local function write(player, s, operation)
 		for key in snap.marks do s.marks[key] = nil end
 		s.playCrates, s.crateDay, s.crateDayCount = record.playCrates, record.crateDay, record.crateDayCount
 		local challenges = record.challenges
-		refresh = earned > 0 or challenges.day ~= s.challenges.day or challenges.week ~= s.challenges.week
+		refresh = refresh or earned > 0 or challenges.day ~= s.challenges.day or challenges.week ~= s.challenges.week
 		s.challenges = {
 			day = challenges.day, week = challenges.week,
 			dayBase = table.clone(challenges.dayBase), weekBase = table.clone(challenges.weekBase),
@@ -425,6 +507,22 @@ local function write(player, s, operation)
 		local last = type(visit) == "table" and visit.opened
 		if type(last) == "table" and type(last.seq) == "number" and last.seq > s.openSeq and not s.leftAt then
 			deliver(player, s, last)
+			refresh = true
+		end
+		-- Scrap cash. The save holds what it owes (`owed`) until a session has paid it and said so
+		-- (`claimed`, in the next checkpoint), so leaving mid-write loses nothing: the next write or
+		-- the next visit pays it. Writes are serialised, so nothing was claimed while this one flew.
+		-- Paying before the claim is stored favours the player, like the streak's cash (Garage.load).
+		local scrapped = type(visit) == "table" and visit.scrapped
+		local fresh = type(scrapped) == "table" and type(scrapped.seq) == "number" and scrapped.seq > s.scrapSeq
+		if fresh then s.scrapSeq = scrapped.seq end
+		local owed = if type(record.owed) == "number" then math.max(0, math.floor(record.owed)) else 0
+		if owed > 0 and not s.leftAt then
+			s.claimed += owed
+			s.dirty = true
+			local car = fresh and type(scrapped.cars) == "table" and Catalog.byId[scrapped.cars[1]]
+			pay(player, owed, if car then string.format("♻ Scrapped %s: +%s", car.label, money(owed))
+				else string.format("♻ Scrap cash you were owed: +%s", money(owed)))
 			refresh = true
 		end
 		if earned > 0 and CC.Enabled and not s.leftAt then
@@ -455,11 +553,19 @@ end
 
 local function grant(player, s, id)
 	if sessions[player] == s and s.ready and not s.leftAt and not s.owned[id] then
-		s.owned[id] = true
+		-- A dealership car: one new copy, handed to the save as a mint (Ledger.mint adds it once).
+		-- Nothing about it is random: a fixed wear, never a Signature.
+		s.mints[newUid()] = { c = id, w = Copies.round(CP.DealerWear), o = "dealer", p = true, t = os.time() }
+		recount(s)
 		s.dirty = true
 		table.insert(s.fresh, id)
 		evaluate(player, s) -- a bought car can finish a set
 		changed:Fire(player)
+		-- The cash is already spent, so don't leave the car to the next autosave.
+		if usable(s) then
+			s.lastSave = os.clock()
+			task.spawn(save, player, s)
+		end
 	end
 end
 
@@ -516,6 +622,10 @@ function Garage.load(player, joinedAt, walletOk)
 		joined = joinedAt, played = 0, tickAt = os.clock(), visit = HttpService:GenerateGUID(false), owned = {}, base = 0, pass = {},
 		stats = {}, visitStats = {}, spotted = {}, setsPaid = {}, streak = { day = 0, count = 0, best = 0, paid = 0 },
 		fresh = {}, near = {}, sighted = {}, setCount = 0,
+		-- Copies: `items` is what the last write stored, `mints` are new ones waiting for a write.
+		-- itemsRev counts changes, so the book is only sent the list when it has changed.
+		items = {}, mints = {}, itemsRev = 0, scrapSeq = 0,
+		claimed = 0, -- scrap cash this visit has paid out of the save's `owed`
 		-- Crates: `crates` is what the last write stored; `marks` are reward crates (a challenge flag
 		-- or "streak" -> tier) earned since, which the next write hands to the record.
 		crates = {}, marks = {}, playCrates = 0, crateDay = 0, crateDayCount = 0,
@@ -550,6 +660,9 @@ function Garage.load(player, joinedAt, walletOk)
 	end
 	local record = Ledger.read(data)
 	s.base, s.owned, s.selected = record.seconds, record.owned, record.selected
+	s.items, s.itemsRev = record.items, 1
+	-- Scrap cash an earlier visit left unpaid: the first write pays it, so ask for one soon.
+	if record.owed > 0 then s.dirty = true end
 	s.stats, s.spotted, s.setsPaid, s.streak = record.stats, record.spotted, record.setsPaid, record.streak
 	s.crates = record.crates
 	s.playCrates, s.crateDay, s.crateDayCount = record.playCrates, record.crateDay, record.crateDayCount
@@ -624,6 +737,8 @@ function Garage.equip(player, id)
 	local s = sessions[player]
 	if not s or not s.ready or s.leftAt then return false end
 	if Catalog.byId[id] and not has(s, id) then return false end
+	-- A scrap of this car is being written: it was allowed because the car wasn't being driven.
+	if s.scrapping == id then return false end
 	s.selected = id
 	s.selectionTime = DateTime.now().UnixTimestampMillis
 	s.dirty = true
@@ -638,6 +753,8 @@ function Garage.priceFor(player, id)
 	if not s or not s.ready or s.leftAt or not car or s.owned[id] or s.pass[id] == "owned" or not car.price then return nil end
 	-- A garage that didn't load can't keep the car, so it doesn't sell one (Studio may, for testing).
 	if not usable(s) and not studio then return nil end
+	-- A full garage takes no more copies (crates refuse too).
+	if COPIES and Ledger.copyCount({ items = eachCopy(s) }) >= CP.MaxCopies then return nil end
 	return dailyDeals()[id] or car.price
 end
 
@@ -741,6 +858,21 @@ function Garage.snapshot(player)
 			weekly = challengeRows(s, weekly, "w" .. week .. ":", now, s.challenges.weekBase, s.challenges.week == week),
 		}
 		snapshot.opened = s.opened -- the latest crate open of this visit: { seq, tier, results }
+		if COPIES then
+			-- Every copy as { uid, car id, wear, Signature }. The host resends state on every bump
+			-- and cash tick, so the list only goes out when it has changed since it was last sent;
+			-- `copiesRev` always goes, and a book that is behind asks again ("copies").
+			snapshot.copiesRev = s.itemsRev
+			snapshot.copiesMax = CP.MaxCopies
+			if s.itemsSent ~= s.itemsRev then
+				s.itemsSent = s.itemsRev
+				local rows = {}
+				for uid, item in eachCopy(s) do
+					table.insert(rows, { uid, item.c, item.w, item.s == true })
+				end
+				snapshot.copies = rows
+			end
+		end
 	end
 	return snapshot
 end
@@ -778,6 +910,29 @@ local function addPlate(player, model, root)
 		label.Text = string.format("%s  ·  ★ %d", string.upper(car.label), points)
 		label.TextColor3 = Catalog.rarities[car.rarity].color
 		model:SetAttribute("Rarity", car.rarity)
+		-- The copy being driven is the player's best one of this car: its condition goes on a second
+		-- line, and a Signature is marked in front of the name. (A game-pass car has no copy.)
+		local copy = if COPIES then bestCopy(s, car.id) else nil
+		if copy then
+			if copy.signature then label.Text = CP.SignatureMark .. " " .. label.Text end
+			local band = Copies.condition(copy.wear)
+			local condition = Instance.new("TextLabel")
+			condition.Name = "Condition"
+			condition.Size = UDim2.new(1, 0, 0, 13)
+			-- Above the name. The plate is centred on its anchor, so it grows 13 px at both ends and
+			-- the name moves down 13: the name stays exactly where it was on screen.
+			plate.Size = UDim2.fromOffset(190, 96)
+			label.Position = UDim2.fromOffset(0, 13)
+			condition.BackgroundTransparency = 1
+			condition.Font = Enum.Font.GothamBold
+			condition.TextSize = 10
+			condition.TextStrokeTransparency = 0.4
+			condition.TextColor3 = if copy.signature then CP.SignatureColor else band.color
+			condition.Text = string.upper(if copy.signature then CP.SignatureLabel .. "  ·  " .. band.label else band.label)
+			condition.Parent = plate
+			model:SetAttribute("Wear", copy.wear)
+			model:SetAttribute("Signature", copy.signature)
+		end
 	else
 		label.Text = string.format("★ %d", points)
 		label.TextColor3 = Color3.fromRGB(204, 220, 255)
@@ -845,7 +1000,7 @@ local function reveal(player, car)
 			gui.Name = "CrateReveal"
 			-- Anchored where the name tag and the plate are, and tall enough that its two lines (the
 			-- top 46 px) sit above the plate's text whatever the distance: see Garage.decorate.
-			gui.Size = UDim2.fromOffset(280, 170)
+			gui.Size = UDim2.fromOffset(280, 196) -- (196: clear of the plate's condition line too)
 			gui.StudsOffset = Vector3.new(0, CarBody.tagHeight(Catalog.byId[model:GetAttribute("CarId")]), 0)
 			gui.MaxDistance = CR.RevealDistance
 			gui.AlwaysOnTop = true -- five seconds of showing off, even with a truck in the way
@@ -885,16 +1040,21 @@ function deliver(player, s, opened)
 	local cash, duplicates, best = 0, 0, nil
 	for _, result in opened.results do
 		local car = Catalog.byId[result.id]
-		if result.duplicate then
+		-- With copies on every pull is a car (result.uid); a duplicate is paid out only with them off.
+		local paidOut = result.duplicate and result.uid == nil
+		if paidOut then
 			cash += result.cash
 			duplicates += 1
 		elseif car and Catalog.rarities[car.rarity].rank >= CC.AnnounceRank then
-			notice:Fire(nil, string.format("✨ %s pulled the %s %s from a %s!",
-				player.DisplayName, string.upper(car.rarity), car.label, label))
+			local what = string.upper(car.rarity) .. " " .. car.label
+			if type(result.w) == "number" then
+				what ..= " (" .. Copies.label(result.w, result.s == true) .. ")"
+			end
+			notice:Fire(nil, string.format("✨ %s pulled the %s from a %s!", player.DisplayName, what, label))
 		end
-		-- The best pull goes over the car; between equals, a new car beats a duplicate.
+		-- The best pull goes over the car; between equals, a Signature, then a new car beats a duplicate.
 		if car then
-			local rank = Catalog.rarities[car.rarity].rank * 2 + (if result.duplicate then 0 else 1)
+			local rank = Catalog.rarities[car.rarity].rank * 4 + (if result.s == true then 2 else 0) + (if paidOut then 0 else 1)
 			if not best or rank > best.rank then best = { car = car, rank = rank } end
 		end
 	end
@@ -927,12 +1087,23 @@ end
 for tierId, tier in CR.Tiers do
 	if type(tier.cashPrice) == "number" and tier.cashPrice > 0 then
 		local back = 0
+		-- With copies every pull can be scrapped, and a Signature scraps for more.
+		local signature = if COPIES then 1 + CP.SignatureChance / 100 * (CP.SignatureScrap - 1) else 1
 		for _, entry in Catalog.cratePool(tierId) do
-			back += entry.chance / 100 * (CR.DuplicateCash[entry.car.rarity] or 0)
+			back += entry.chance / 100 * (CR.DuplicateCash[entry.car.rarity] or 0) * signature
 		end
 		if back >= tier.cashPrice * 0.9 then
 			warn(string.format("[RoadRage] %s: duplicates pay back $%d of its $%d price. Lower DuplicateCash or raise cashPrice.", tierId, math.floor(back), math.floor(tier.cashPrice)))
 		end
+	end
+end
+
+-- Condition odds are printed on the odds sheet as they are written, so they must add up.
+do
+	local total = 0
+	for _, band in CP.Conditions do total += band.odds end
+	if COPIES and math.abs(total - 100) > 1e-6 then
+		warn(string.format("[RoadRage] Config.Collection.Copies.Conditions odds add up to %s, not 100.", tostring(total)))
 	end
 end
 
@@ -954,9 +1125,24 @@ local function openCrates(player, s, tierId, tier, amount)
 	local have = crateCount(s, tierId)
 	if have < 1 then return "You don't have a " .. tier.label .. " to open." end
 	amount = math.min(amount, have)
-	local rolls = table.create(amount)
+	if COPIES then
+		local room = CP.MaxCopies - Ledger.copyCount({ items = eachCopy(s) })
+		if room < 1 then
+			return string.format("Your garage is full (%d cars). Scrap a copy first.", CP.MaxCopies)
+		end
+		amount = math.min(amount, room)
+	end
+	-- Everything random about each crate is drawn here, before the write: which car ([0, 1)), and
+	-- the copy's wear and edition. A copy out of a tier that is sold counts as paid for.
+	local paid = tier.productId ~= nil or type(tier.cashPrice) == "number"
+	local rolls, now = table.create(amount), os.time()
 	for i = 1, amount do
-		rolls[i] = rng:NextNumber() -- [0, 1)
+		rolls[i] = {
+			roll = rng:NextNumber(), uid = newUid(),
+			w = Copies.rollWear(rng:NextNumber(), rng:NextNumber()),
+			s = Copies.rollSignature(rng:NextNumber()),
+			p = paid, o = "crate:" .. tierId, t = now,
+		}
 	end
 	local pool = Catalog.cratePool(tierId)
 	-- The number is used up only by an open that landed. If a write lands but reports a failure, the
@@ -964,7 +1150,9 @@ local function openCrates(player, s, tierId, tier, amount)
 	-- it (see `write`), and a retry carrying the same number gets it back instead of opening more.
 	local seq = s.openSeq + 1
 	local saved, _, opened = write(player, s, function(record)
-		return Ledger.openOnce(record, s.visit, seq, tierId, amount, rolls, pool, CR.DuplicateCash)
+		-- Copies on: every crate adds a copy, up to the cap. Off: a car already owned pays cash.
+		return Ledger.openOnce(record, s.visit, seq, tierId, amount, rolls, pool,
+			if COPIES then nil else CR.DuplicateCash, if COPIES then CP.MaxCopies else nil)
 	end)
 	if not saved or type(opened) ~= "table" then return "Couldn't open that crate. Try again." end
 	if #opened.results == 0 then
@@ -972,6 +1160,32 @@ local function openCrates(player, s, tierId, tier, amount)
 		return "You don't have a " .. tier.label .. " to open."
 	end
 	return nil -- `write` has already delivered it
+end
+
+-- Scraps one copy for cash (Copies.scrapValue). The record decides in the write whether the copy is
+-- still there; the cash is paid by `write` once the save holds the scrap.
+local function scrapCopy(player, s, uid)
+	local item = s.items[uid]
+	if not item then
+		return if s.mints[uid] then "That car is still being delivered. Try again in a moment." else "You don't have that copy any more."
+	end
+	local car = Catalog.byId[item.c]
+	if s.selected == item.c and copiesOf(s, item.c) <= 1 then
+		return string.format("You're driving your only %s. Switch cars first.", if car then car.label else "copy")
+	end
+	local seq = s.scrapSeq + 1
+	s.scrapping = item.c -- Garage.equip refuses this car until the write is back
+	local ran, saved, _, scrapped = pcall(write, player, s, function(record)
+		return Ledger.scrapOnce(record, s.visit, seq, { uid }, scrapValue)
+	end)
+	s.scrapping = nil
+	if not ran then error(saved, 0) end
+	if not saved or type(scrapped) ~= "table" then return "Couldn't scrap that car. Try again." end
+	if scrapped.count == 0 then
+		changed:Fire(player)
+		return "That copy can't be scrapped right now."
+	end
+	return nil -- `write` has already paid it
 end
 
 -- The host's cash wallet, for crates sold for cash (tier.cashPrice). The garage never reaches into a
@@ -1044,6 +1258,8 @@ end
 --   "open", tierId, count   open up to `count` crates of that tier
 --   "buy", tierId           buy one crate: for cash (tier.cashPrice) or Robux (tier.productId)
 --   "pass", carId           check (and offer) that car's game pass
+--   "copies"                send the list of copies again (the book missed a change)
+--   "scrap", uid            scrap that copy for cash
 function Garage.request(player, what, a, b)
 	local s = sessions[player]
 	if not s or not s.ready or s.leftAt or type(what) ~= "string" then return nil end
@@ -1051,6 +1267,28 @@ function Garage.request(player, what, a, b)
 	if what == "pass" then
 		if type(a) ~= "string" then return nil end
 		return Garage.checkPass(player, a)
+	end
+	if what == "copies" then
+		if COPIES and os.clock() >= (s.copiesAfter or 0) then
+			s.copiesAfter = os.clock() + 2
+			s.itemsSent = nil
+			changed:Fire(player)
+		end
+		return nil
+	end
+	if what == "scrap" then
+		if not COPIES or type(a) ~= "string" or #a > 40 then return nil end
+		if not usable(s) then return "Your garage didn't load this visit, so cars can't be scrapped. Rejoin to try again." end
+		if s.busy or os.clock() < (s.scrapAfter or 0) then return nil end
+		s.busy = true
+		local ran, message = pcall(scrapCopy, player, s, a)
+		s.busy = nil
+		s.scrapAfter = os.clock() + CP.ScrapCooldown
+		if not ran then
+			warn("[RoadRage] Garage request scrap failed: " .. tostring(message))
+			return "Something went wrong. Try again."
+		end
+		return message
 	end
 	if what ~= "open" and what ~= "buy" then return nil end
 	if not CC.Enabled or type(a) ~= "string" then return nil end

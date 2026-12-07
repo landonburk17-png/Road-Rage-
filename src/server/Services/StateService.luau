@@ -17,6 +17,7 @@ local RageService = require(script.Parent:WaitForChild("RageService"))
 local SabotageService = require(script.Parent:WaitForChild("SabotageService"))
 local RideService = require(script.Parent:WaitForChild("RideService"))
 local TrafficService = require(script.Parent:WaitForChild("TrafficService"))
+local TutorialService = require(script.Parent:WaitForChild("TutorialService"))
 local HostBridge = require(script.Parent.Parent:WaitForChild("HostBridge"))
 
 local PUSH_INTERVAL = 0.25
@@ -58,6 +59,7 @@ function StateService.start()
 					match = MatchService.getState(player), -- looking to chat: queue, match, where they are
 					autoDrive = AutoDriveService.getState(player), -- 🚗 Auto Drive on / off, seconds left
 					lobby = lobbyState(player), -- party lobby: in the garage?, party, invites
+					tutorial = TutorialService.getState(player), -- 🎓 new-player tutorial: nil once done or not for them
 				})
 			end
 		end

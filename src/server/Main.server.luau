@@ -34,6 +34,7 @@ local ORDER = {
 	"JamPayService",
 	"RoadsideEventService",
 	"CyclistService",
+	"TutorialService", -- the new-player tutorial: who gets it, the honk check, the free first rage, the saved result
 	"StateService",
 	"PhoneService",
 	"TextsService", -- the phone's private chats on TextChatService (needs PhoneService: registerAction, shutsOut)

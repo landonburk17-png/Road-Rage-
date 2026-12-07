@@ -59,6 +59,10 @@ local CarModels = {
 	Folder = "RoadRageCarModels",
 	-- ServerStorage folder for models inserted by hand in Studio.
 	Sources = "RoadRageCarModelSources",
+	-- Decal / texture images inside source models that Roblox refuses to serve ("Asset is not
+	-- approved for the requester"). They are left off the copy: each one printed an error per car.
+	-- 2919629328: the "rear1-1" badge decal on the Pickup Truck's rear fender (seen 2026-12-06).
+	BlockedImages = { 2919629328 } :: { number },
 	-- By body style (CarCatalog `body`): every car on that body gets the model, in its own colours.
 	Bodies = {
 		Coupe = { asset = 6433323089, pick = "red", drop = RIG, paint = { "^body$", "^bumper$", "^left_door$", "^right_door$" } }, -- Sports Car

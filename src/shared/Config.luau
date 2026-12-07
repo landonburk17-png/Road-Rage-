@@ -946,6 +946,41 @@ Config.Collection = {
 	SetDriveBonus = 0.05, -- +5% driving cash per completed set
 	MaxDriveBonus = 0.55, -- every crate set counts: 11 x 5% since the 2026-12-03 car expansion. Raise it with each new set,
 	-- or the book and the set notice promise a bonus the cap swallows.
+	--[[ Copies (docs/CAR_ECONOMY.md): the base of the car economy. You can hold several copies of a car,
+		and every copy has its own condition (`wear`, 0 = perfect, 1 = wrecked) and may be a Signature
+		edition. Two copies of one car are therefore worth different amounts, which is what trade-ups,
+		trading and the market are built on.
+		A copy's condition and edition are rolled with the crate, so they are part of a paid crate's
+		outcome: the odds sheet prints `Conditions[].odds` and `SignatureChance` (Roblox's paid random
+		items policy). Both must stay exact numbers a player can read.
+		Enabled = false is the rollback: one car of each kind again, a repeat pays DuplicateCash. ]]
+	Copies = {
+		Enabled = true,
+		-- Copies one player can hold, all cars together. A crate can't be opened with a full garage
+		-- (scrap or trade up first). It also keeps the save far below DataStore's 4 MB.
+		MaxCopies = 250,
+		-- Best first. `max` is the top of the band (a copy's wear is below it); `odds` is the percent
+		-- chance a crate copy lands in the band and must add up to 100. Inside a band every wear
+		-- value is equally likely. `id` is saved nowhere (the wear number is), so labels may change.
+		Conditions = {
+			{ id = "FF", label = "Factory Fresh", max = 0.07, odds = 10, color = Color3.fromRGB(110, 230, 160) },
+			{ id = "GK", label = "Garage Kept", max = 0.15, odds = 20, color = Color3.fromRGB(150, 210, 255) },
+			{ id = "DD", label = "Daily Driver", max = 0.38, odds = 35, color = Color3.fromRGB(204, 220, 255) },
+			{ id = "HM", label = "High Mileage", max = 0.45, odds = 20, color = Color3.fromRGB(230, 190, 120) },
+			{ id = "BT", label = "Beater", max = 1, odds = 15, color = Color3.fromRGB(200, 130, 110) },
+		} :: { { id: string, label: string, max: number, odds: number, color: Color3 } },
+		SignatureChance = 10, -- percent of crate copies that are the Signature edition
+		SignatureLabel = "Signature",
+		SignatureMark = "⭐", -- Emoji 5.1: Roblox draws it
+		SignatureColor = Color3.fromRGB(255, 214, 90),
+		-- A dealership car is the exact car for a fixed price, so nothing about it is random: always
+		-- this wear (a Daily Driver) and never a Signature. The best copies only come out of crates.
+		DealerWear = 0.25,
+		-- SCRAP: any copy can be turned into cash, Crates.DuplicateCash for its rarity (what a
+		-- duplicate used to pay by itself). A Signature pays this many times that.
+		SignatureScrap = 2,
+		ScrapCooldown = 0.5, -- seconds between a player's scrap requests
+	},
 	-- Daily streak: the first join of each UTC day counts. Missing GraceDays days keeps the streak.
 	Streak = {
 		GraceDays = 1,
@@ -1007,7 +1042,8 @@ Config.Collection = {
 			Gold = { label = "Gold Crate", color = Color3.fromRGB(255, 190, 60), cashPrice = 2500,
 				odds = { Rare = 48, Epic = 39, Legendary = 13 } },
 		} :: { [string]: { label: string, color: Color3, productId: number?, cashPrice: number?, odds: { [string]: number } } },
-		-- A car you already own comes out as cash instead (a twentieth of its dealership price).
+		-- What scrapping a copy pays (Config.Collection.Copies), by rarity: a twentieth of its
+		-- dealership price. (With Copies off: what a crate pays for a car you already own.)
 		-- Kept well under every cash crate's price (GarageService warns at startup otherwise), so buying
 		-- crates you can only get duplicates from never makes money.
 		DuplicateCash = { Common = 50, Uncommon = 100, Rare = 200, Epic = 400, Legendary = 750 },
@@ -2052,6 +2088,28 @@ Config.Graphics = {
 	LobbyDepthOfField = true,
 	LobbyFocusRadius = 16, -- studs either side of the car that stay sharp
 	LobbyFarBlur = 0.5,
+}
+
+-- 🎓 NEW-PLAYER TUTORIAL (TutorialService, TutorialController, steps in shared/TutorialSteps).
+-- The first time someone reaches the jam, four short coach cards walk them through HONK, RAGE, the
+-- SHOP (their free 🔥 Nitro token works alone, so an empty server is fine) and FIND SOMEONE. Until a
+-- step reaches them, the buttons it hasn't explained yet stay hidden (the menu bar, AUTO, the phone,
+-- CHAT, AWAY and the 👥 panel). Skippable at any time, saved once finished or skipped
+-- (profile.tutorial), and never shown to players who were already playing before it existed.
+Config.Tutorial = {
+	Enabled = true,
+	-- Only saves with at most this many minutes of jam pay see it (new players). Older saves are left
+	-- alone. Once a player has started it, it finishes even if they pass this mid-way.
+	NewPlayerMinutes = 3,
+	StartDelay = 4, -- seconds on the road (out of the lobby, at the wheel) before the first card
+	-- A "Next" button appears on a card after this many seconds, so nobody gets stuck on a step.
+	NextAfter = 20,
+	DoneHold = 1.2, -- seconds a finished step's ✅ shows before the next card
+	-- The RAGE step fills the meter once per save (the first Rage Mode is on the house, so a new
+	-- player sees the game's best moment in their first minute). Only after the server saw them honk.
+	GiveRage = true,
+	-- Studio only: show it every time, whatever the save says (for testing). Off by default.
+	AlwaysInStudio = false,
 }
 
 return Config

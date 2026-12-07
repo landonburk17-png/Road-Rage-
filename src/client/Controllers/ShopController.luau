@@ -497,13 +497,15 @@ local function loadPrices()
 	end)
 end
 
-function Shop.open(newMode: string?)
+-- `startCategory` ("Boost", "Sabotage"...) opens on that tab; the tutorial opens on Boost so the
+-- free Nitro is in view.
+function Shop.open(newMode: string?, startCategory: string?)
 	mode = newMode or "normal"
 	local state = hud().state
 	if mode == "revenge" and not (state and state.revenge) then
 		mode = "normal"
 	end
-	category = "All"
+	category = if startCategory and categoryButtons[startCategory] then startCategory else "All"
 	list.CanvasPosition = Vector2.zero
 	UI.openModal(panel, backdrop)
 	loadPrices()
@@ -513,6 +515,10 @@ end
 function Shop.close()
 	UI.closeModal(panel, backdrop)
 	mode = "normal"
+end
+
+function Shop.isOpen(): boolean
+	return panel ~= nil and panel.Visible
 end
 
 function Shop.toggle()

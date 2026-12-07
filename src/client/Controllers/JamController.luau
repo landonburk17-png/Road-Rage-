@@ -200,6 +200,16 @@ function Jam.togglePanel()
 	Jam.refresh()
 end
 
+-- The HUD pieces the new-player tutorial (TutorialController) keeps hidden until it explains them.
+function Jam.pieces(): { [string]: GuiObject? }
+	return { chat = refs.chatButton, away = refs.awayButton, people = refs.people, panel = refs.card }
+end
+
+-- Whether looking to chat is available (Config.Match.Enabled and the server has sent its state).
+function Jam.canSeek(): boolean
+	return matchState ~= nil
+end
+
 -- 🔍 Looking to chat on / off. While matched, off means "leave this chat" (your match keeps looking).
 function Jam.toggleSeek()
 	local m = matchState

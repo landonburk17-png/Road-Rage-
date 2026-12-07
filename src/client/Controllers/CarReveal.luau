@@ -16,7 +16,7 @@
 	never suggests a chance that wasn't there (the odds are on the crate's DETAILS sheet).
 
 	GarageView owns one of these and feeds it:
-	  reveal.play(item)   item = { entry, rarity?, source, duplicate?, cash?, info?, onDrive?,
+	  reveal.play(item)   item = { entry, rarity?, condition?, source, duplicate?, cash?, info?, onDrive?,
 	                               onCustomize?, onDone?, onFail? }   (queued when one is already playing)
 	  reveal.busy()       true while one is on screen
 	  reveal.close()      drop everything; each dropped item's onFail runs if its car was never shown
@@ -230,6 +230,10 @@ function CarReveal.new(layer: LayerCollector, tools)
 		name.TextColor3 = color
 		local set = Catalog.setById[item.entry.spec.set]
 		line.Text = (if now.rarity then string.upper(now.rarity) else "ORIGINAL") .. (if set then "   ·   " .. string.upper(set.label) else "")
+		-- A crate copy's condition (and Signature edition) rides on the same line.
+		if type(item.condition) == "string" and item.condition ~= "" then
+			line.Text ..= "   ·   " .. string.upper(item.condition)
+		end
 		line.TextColor3 = color
 		hint.Text = ""
 		local info = item.info or {}

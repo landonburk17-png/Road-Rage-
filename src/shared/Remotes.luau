@@ -44,6 +44,11 @@ table.insert(EVENTS, "Customize")
 -- attribute RoadRageAudio, so there is no server -> client message.
 table.insert(EVENTS, "Settings")
 
+-- New-player tutorial (TutorialService): client -> server (action, arg) with action "begin",
+-- "rage" (fill the meter once, after a honk), "step" (step index finished) or "finish" (skipped:
+-- boolean); server -> client ("honked") when the server saw the honk step's honk.
+table.insert(EVENTS, "Tutorial")
+
 local folder: Instance
 if RunService:IsServer() then
 	folder = ReplicatedStorage:FindFirstChild(FOLDER_NAME) or Instance.new("Folder")
