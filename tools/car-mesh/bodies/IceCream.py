@@ -21,11 +21,13 @@ DOOR = (WS1 + 0.008, BOX_U - 0.004)
 HATCH = ((YF + 0.4) / L, (YF + 3.4) / L, 2.5, 3.55)   # the serving hatch: u0, u1, z0, z1 (right side)
 
 
-def van_profile(hw=HW, roof_z=4.02, belt=1.75, ws0=WS0, ws1=WS1, length=L, wheel_y=WHEEL_Y, r=R):
+def van_profile(hw=HW, roof_z=4.02, belt=1.75, ws0=WS0, ws1=WS1, length=L, wheel_y=WHEEL_Y, r=R, y_front=None):
 	"""A van's sides run straight up from the skirt to the roof: the shoulder's inner edge sits just
 	inside its crest everywhere (xi_in 0.06, no pinch over the wheels), so the box's upper sides stay
-	flush. The arch tops stay under the shoulder (fender_skin)."""
-	uf, ur = (length / 2 - wheel_y[0]) / length, (length / 2 - wheel_y[1]) / length
+	flush. The arch tops stay under the shoulder (fender_skin). y_front: where the shell's nose is, when
+	it isn't the whole car (a cab in front of a separate box); a wheel behind it is left out."""
+	yf = length / 2 if y_front is None else y_front
+	uf, ur = (yf - wheel_y[0]) / length, min((yf - wheel_y[1]) / length, 0.9)
 	return car_profile(length, hw, uf, ur, r, r, belt=belt, nose_z=1.5, hood_z=1.82, deck_z=roof_z - 0.07,
 		tail_z=roof_z - 0.07, roof_z=roof_z, ws0=ws0, ws1=ws1, rw0=0.985, rw1=1.0, sill_x=hw - 0.12,
 		roof_x=hw - 0.2, zb=0.45, nose_hw=hw - 0.15, tail_hw=hw - 0.03, waist=0.0, crown=0.04, hood_crown=0.03,

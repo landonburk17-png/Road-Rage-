@@ -659,14 +659,16 @@ class Kit:
 	# ------------------------------------------------------------------ the shell
 	def shell(self, prof, L, y_front, regions, recess=None, samples=None, corners=(1, 5), stations=70,
 			cap_front=0.1, cap_rear=0.12, arch_gap=0.08, arch_x_in=None, arch_keep_top=None, extra_u=(),
-			intakes=None, region_mats=None):
+			intakes=None, region_mats=None, arch_verts=48, cap_steps=(3, 3)):
 		"""Builds the lofted shell.
 		prof: dict of profile functions of u (0 = nose, 1 = tail): hw, zb, zs, z7, x7, z8, x8, z10 and the
 		optional xs (shoulder crest x as a share of hw, default 0.94), xi (fender top inner x),
 		k3 (height of the widest point as a share between zb and zs, default 0.45), x9f (x of point 9 as a
 		share of x8, default 0.55), z9 (height of point 9, default z10 - 0.012).
 		regions: list of (name, u0, u1, s0, s1) or callables (u, s) -> name|None, first match wins.
-		recess: {region: depth} pushes those faces into the body along the surface normal."""
+		recess: {region: depth} pushes those faces into the body along the surface normal.
+		arch_verts: sides of the round cutter that makes each wheel arch (fewer for the cheap rarities).
+		cap_steps: rings that round off the nose and the tail (fewer where the rounding is small)."""
 		self.L, self.YF = L, y_front
 		samples = samples or [3, 2, 3, 3, 2, 2, 3, 4, 3, 3]
 		nseg = len(samples)
@@ -783,13 +785,13 @@ class Kit:
 				out.append((unloop(row), r * math.sin(th)))
 			return out
 		yf0 = y_front
-		front_caps = cap(us[0], cap_front)
+		front_caps = cap(us[0], cap_front, cap_steps[0])
 		for row, dy in reversed(front_caps):
 			rows.append(add_ring(row, yf0 + dy)); rows_u.append(-dy / L)
 		for u in us:
 			rows.append(add_ring(ring(u), y_front - u * L)); rows_u.append(u)
 		yr0 = y_front - L
-		rear_caps = cap(us[-1], cap_rear)
+		rear_caps = cap(us[-1], cap_rear, cap_steps[1])
 		for row, dy in rear_caps:
 			rows.append(add_ring(row, yr0 - dy)); rows_u.append(1 + dy / L)
 		n = len(ring_s)
@@ -869,11 +871,11 @@ class Kit:
 		self.shell_info = {"front": [verts[i] for i in rows[0]], "rear": [verts[i] for i in rows[-1]], "ring": ring, "section": section, "order": order, "caps": (cap_front, cap_rear)}
 		# wheel arches
 		if self.bp["wheels"]:
-			self.cut_arches(ob, arch_gap, arch_x_in, arch_keep_top)
+			self.cut_arches(ob, arch_gap, arch_x_in, arch_keep_top, arch_verts)
 		self.shell_obj = ob
 		return ob
 
-	def cut_arches(self, ob, gap, x_in=None, keep_top=None):
+	def cut_arches(self, ob, gap, x_in=None, keep_top=None, verts=48):
 		for wh in self.bp["wheels"]:
 			if not wh["pair"]:
 				continue  # a centred wheel (a trike's) gets its own arch from the body file
@@ -883,7 +885,7 @@ class Kit:
 			for side in (1, -1):
 				cx = side * (xin + xout) / 2
 				depth = xout - xin
-				bpy.ops.mesh.primitive_cylinder_add(vertices=48, radius=r, depth=depth, location=(cx, wh["y"], wh["zc"]), rotation=(0, math.pi / 2, 0))
+				bpy.ops.mesh.primitive_cylinder_add(vertices=verts, radius=r, depth=depth, location=(cx, wh["y"], wh["zc"]), rotation=(0, math.pi / 2, 0))
 				c = bpy.context.active_object
 				c.data.materials.append(self.M["trim"])
 				mod = ob.modifiers.new("arch", "BOOLEAN")
@@ -963,8 +965,10 @@ class Kit:
 		return (self.YF - y) / self.L
 
 	# ------------------------------------------------------------------ wheels
-	def wheels(self, style="sport", spokes=5, caliper=True, dish=0.0, tire_profile=0.32, rim_scale=1.0, whitewall=False, segs=32):
-		"""segs: segments around a tyre (32 for Legendary bodies; fewer keeps cheaper rarities in budget)."""
+	def wheels(self, style="sport", spokes=5, caliper=True, dish=0.0, tire_profile=0.32, rim_scale=1.0, whitewall=False, segs=32, lite=False):
+		"""segs: segments around a tyre (32 for Legendary bodies; fewer keeps cheaper rarities in budget).
+		lite: for the Common and Uncommon budget: a plainer tyre section (the inner sidewall is one
+		straight band) and, behind a disc or hubcap that hides them, no hub and no brake disc."""
 		out = []
 		for idx, wh in enumerate(self.bp["wheels"]):
 			sides = (-1, 1) if wh["pair"] else (0,)
@@ -972,10 +976,10 @@ class Kit:
 				tag = ("F" if wh["y"] > 0 else "R") + ("L" if side < 0 else "R" if side > 0 else "C")
 				if len([w for w in self.bp["wheels"] if (w["y"] > 0) == (wh["y"] > 0)]) > 1:
 					tag += str(idx)
-				out.append(self.wheel(tag, wh, side, style, spokes, caliper, dish, tire_profile, rim_scale, whitewall, segs))
+				out.append(self.wheel(tag, wh, side, style, spokes, caliper, dish, tire_profile, rim_scale, whitewall, segs, lite))
 		return out
 
-	def wheel(self, tag, wh, side, style, spokes, caliper, dish, tire_profile, rim_scale, whitewall, segs=32):
+	def wheel(self, tag, wh, side, style, spokes, caliper, dish, tire_profile, rim_scale, whitewall, segs=32, lite=False):
 		R = wh["r"]; W = wh["w"]; y = wh["y"]; zc = wh["zc"]
 		xc = side * wh["x"] if side != 0 else 0.0
 		sgn = side if side != 0 else 1
@@ -983,17 +987,24 @@ class Kit:
 		rb = R * (1 - tire_profile) * rim_scale  # rim radius
 		sh = min(0.1, R * 0.12)
 		prof = []
-		for k in range(3):
-			t = k / 2
-			prof.append((-hw + 0.03 * math.sin(t * math.pi), rb + (R - sh - rb) * t))
-		for k in range(1, 6):
-			a = math.pi * k / 6
-			prof.append((-hw * math.cos(a), R - sh + sh * math.sin(a)))
+		if lite:
+			prof += [(-hw, rb), (-hw, R - sh)]
+			for k in range(1, 4):
+				a = math.pi * k / 4
+				prof.append((-hw * math.cos(a), R - sh + sh * math.sin(a)))
+		else:
+			for k in range(3):
+				t = k / 2
+				prof.append((-hw + 0.03 * math.sin(t * math.pi), rb + (R - sh - rb) * t))
+			for k in range(1, 6):
+				a = math.pi * k / 6
+				prof.append((-hw * math.cos(a), R - sh + sh * math.sin(a)))
 		for k in range(0, 3):
 			t = k / 2
 			prof.append((hw - 0.03 * math.sin(t * math.pi), R - sh - (R - sh - rb) * t))
 		tire = self.lathe("Tire_" + tag, prof, segs, (xc, y, zc), "tire", side=sgn)
-		s_hub, s_disc = max(12, round(segs * 0.625)), max(12, round(segs * 0.75))
+		s_hub, s_disc = max(12, round(segs * 0.625)), max(8 if lite else 12, round(segs * 0.75))
+		covered = lite and style in ("disc", "classic", "steel")  # the disc and the cap hide what is behind
 		parts = []
 		face = hw - dish  # where the spokes sit
 		rim = self.lathe("Rim_" + tag, [(-hw + 0.06, rb - 0.01), (hw - 0.02, rb - 0.01), (hw + 0.005, rb + 0.01), (hw + 0.005, rb - 0.05), (hw - 0.08, rb - 0.06)], segs, (xc, y, zc), "rim", side=sgn, closed=True)
@@ -1001,7 +1012,8 @@ class Kit:
 			# its own part, so it keeps a fixed white (BRIEF "^white") instead of the rim colour
 			self.lathe("White_Wall_" + tag, [(hw + 0.002, rb + 0.03), (hw + 0.014, rb + (R - rb) * 0.3), (hw + 0.014, rb + (R - rb) * 0.62), (hw + 0.002, rb + (R - rb) * 0.68)], segs, (xc, y, zc), "white", side=sgn)
 		hub_r = rb * 0.24
-		parts.append(self.lathe("hub", [(face - 0.1, 0.0), (face - 0.1, hub_r), (face - 0.02, hub_r * 1.05), (face, hub_r * 0.7), (face, 0.0)], s_hub, (xc, y, zc), "rim", side=sgn))
+		if not covered:
+			parts.append(self.lathe("hub", [(face - 0.1, 0.0), (face - 0.1, hub_r), (face - 0.02, hub_r * 1.05), (face, hub_r * 0.7), (face, 0.0)], s_hub, (xc, y, zc), "rim", side=sgn))
 		if style in ("sport", "multi", "offroad", "truck"):
 			pairs = {"sport": (spokes, (-0.13, 0.13)), "multi": (spokes * 2, (0.0,)), "offroad": (spokes, (0.0,)), "truck": (spokes, (0.0,))}[style]
 			count, offs = pairs
@@ -1031,8 +1043,9 @@ class Kit:
 		elif style == "aero":
 			parts.append(self.lathe("aero", [(face - 0.05, rb - 0.03), (face, rb * 0.7), (face + 0.01, rb * 0.25), (face, 0.0)], segs, (xc, y, zc), "rim", side=sgn))
 		join(parts, rim)
-		disc = self.lathe("disc", [(hw - 0.32, 0.0), (hw - 0.32, rb * 0.85), (hw - 0.24, rb * 0.85), (hw - 0.24, 0.0)], s_disc, (xc, y, zc), "disc", side=sgn)
-		join([disc], tire)
+		if not covered:
+			disc = self.lathe("disc", [(hw - 0.32, 0.0), (hw - 0.32, rb * 0.85), (hw - 0.24, rb * 0.85), (hw - 0.24, 0.0)], s_disc, (xc, y, zc), "disc", side=sgn)
+			join([disc], tire)
 		cal = None
 		if caliper:
 			cal = self.box("Accent_Caliper_" + tag, (0.16, rb * 0.5, 0.16), (xc + sgn * (hw - 0.2), y - (0.3 * rb if y > 0 else -0.3 * rb), zc + rb * 0.5), "accent", bevel=0.04)

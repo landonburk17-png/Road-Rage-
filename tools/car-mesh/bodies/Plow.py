@@ -66,7 +66,7 @@ def place(ob, yaw, at):
 	return ob
 
 
-def front(k):
+def front(k, plow_lights=True):
 	yf = k.shell_info["front"][0][1]
 	k.box("Trim_GrilleSurround", (2.75, 0.08, 1.12), (0, yf - 0.02, 1.8), "trim", bevel=0.04, segments=1)
 	bars = [k.box("b", (2.6, 0.08, 0.1), (0, yf + 0.02, 1.38 + i * 0.21), "chrome") for i in range(5)]
@@ -79,6 +79,8 @@ def front(k):
 		lens.append(k.box("l", (0.74, 0.05, 0.34), (x, yf + 0.03, 1.98), "head", bevel=0.03, segments=1))
 		bl.append(k.box("a", (0.56, 0.05, 0.16), (x, yf - 0.01, 1.55), "amber", bevel=0.02, segments=1))
 	join(bez[1:], bez[0], "Chrome_LampBezels"); join(lens[1:], lens[0], "Headlight"); join(bl[1:], bl[0], "Blinker_Front")
+	if not plow_lights:
+		return
 	# plow lights on posts over the hood's front corners (the blade hides the headlights)
 	posts, pods, plens = [], [], []
 	for side in (-1, 1):
@@ -91,7 +93,7 @@ def front(k):
 	join(posts[1:], posts[0], "Trim_PlowLightPosts"); join(pods[1:], pods[0], "Chrome_PlowLights"); join(plens[1:], plens[0], "Headlight_Plow")
 
 
-def cab_bits(k):
+def cab_bits(k, beacons=True):
 	ym = k.y_of(WS0 + 0.03)
 	mirrors = []
 	for side in (-1, 1):
@@ -109,14 +111,15 @@ def cab_bits(k):
 	yr = k.y_of(WS1 + 0.03)
 	zr = k.surface_z(WS1 + 0.03, 0.0)
 	k.box("Trim_BeaconBar", (3.6, 0.36, 0.1), (0, yr, zr + 0.05), "trim", bevel=0.02, segments=1)
-	beacons = [k.lathe("b", [(0.0, 0.2), (0.12, 0.2), (0.24, 0.13), (0.28, 0.0)], 10, (x, yr, zr + 0.1), "amber", axis="Z") for x in (-1.45, 1.45)]
-	join(beacons[1:], beacons[0], "Blinker_Beacons")
+	if beacons:
+		lamps = [k.lathe("b", [(0.0, 0.2), (0.12, 0.2), (0.24, 0.13), (0.28, 0.0)], 10, (x, yr, zr + 0.1), "amber", axis="Z") for x in (-1.45, 1.45)]
+		join(lamps[1:], lamps[0], "Blinker_Beacons")
 	marks = [k.box("m", (0.22, 0.06, 0.07), (x, yr + 0.2, zr + 0.05), "amber") for x in (-0.5, 0.0, 0.5)]  # on the bar's front
 	join(marks[1:], marks[0], "Blinker_RoofMarkers")
 	k.box("Glass_Rear", (2.6, 0.04, 0.55), (0, k.shell_info["rear"][0][1] - 0.012, 3.15), "glass", bevel=0.02, segments=1)
 
 
-def dump_body(k):
+def dump_body(k, load="sand", tail_tape=True):
 	yr = k.shell_info["rear"][0][1]
 	ribs = []
 	for side in (-1, 1):
@@ -138,16 +141,18 @@ def dump_body(k):
 	gate = [k.box("h", (0.3, 0.14, 0.22), (side * 2.3, yr - 0.05, BODY_TOP - 0.12), "trim") for side in (-1, 1)]
 	gate += [k.box("s", (2 * HW - 0.5, 0.03, 0.05), (0, yr - 0.012, BODY_TOP - 0.3), "trim")]
 	join(gate[1:], gate[0], "Trim_Tailgate")
-	tape_r, tape_w = [], []
-	for i in range(6):
-		x = -2.5 + i * 1.0
-		(tape_r if i % 2 == 0 else tape_w).append(k.box("t", (0.96, 0.03, 0.14), (x, yr - 0.012, BODY_ZB + 0.16), "red" if i % 2 == 0 else "white"))
-	join(tape_r[1:], tape_r[0], "Red_TailTape"); join(tape_w[1:], tape_w[0], "White_TailTape")
+	if tail_tape:
+		tape_r, tape_w = [], []
+		for i in range(6):
+			x = -2.5 + i * 1.0
+			(tape_r if i % 2 == 0 else tape_w).append(k.box("t", (0.96, 0.03, 0.14), (x, yr - 0.012, BODY_ZB + 0.16), "red" if i % 2 == 0 else "white"))
+		join(tape_r[1:], tape_r[0], "Red_TailTape"); join(tape_w[1:], tape_w[0], "White_TailTape")
 	# the load: a heap of sand over the rails
-	k.sphere("Tan_Sand", 1.0, (0, BODY_Y - BODY_L / 2, BODY_TOP - 0.38), "tan", scale=(2.5, 2.0, 0.5), segs=12, rings=6)
+	if load == "sand":
+		k.sphere("Tan_Sand", 1.0, (0, BODY_Y - BODY_L / 2, BODY_TOP - 0.38), "tan", scale=(2.5, 2.0, 0.5), segs=12, rings=6)
 
 
-def chassis(k):
+def chassis(k, spreader=True):
 	rails = [k.box("r", (0.3, 10.3, 0.48), (x, -0.15, 1.5), "trim") for x in (-0.95, 0.95)]
 	rails += [k.box("s", (0.3, BODY_L - 0.1, 0.46), (x, BODY_Y - BODY_L / 2, 1.97), "trim") for x in (-0.95, 0.95)]  # the dump body's sub-frame
 	join(rails[1:], rails[0], "Trim_Frame")
@@ -180,6 +185,8 @@ def chassis(k):
 	rv = [k.box("v", (0.22, 0.05, 0.16), (side * 1.55, -5.62, 1.05), "white", bevel=0.02, segments=1) for side in (-1, 1)]
 	join(rv[1:], rv[0], "White_Reverse")
 	k.box("White_Plate", (0.8, 0.04, 0.26), (-0.75, -5.62, 1.05), "white", bevel=0.02, segments=1)
+	if not spreader:
+		return
 	# the spreader: a chute under the tailgate down to a spinner disc, between the frame rails and
 	# under the body's overhang (behind it would make the truck longer than its collision box)
 	k.lathe("Trim_Spreader", [(0.0, 0.32), (0.42, 0.12), (0.42, 0.0)], 12, (0.0, -5.3, BODY_ZB - 0.02), "trim", axis="Z", side=-1)
