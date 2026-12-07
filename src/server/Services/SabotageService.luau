@@ -302,6 +302,10 @@ local function validate(buyer: Player, item, rawTarget: any, skipCooldown: boole
 	elseif item.target == "Player" then
 		local target = resolveTarget(buyer, rawTarget)
 		if not target or not target.Parent then
+			-- Alone in the server, "pick a target" reads like a broken shop: say what's really missing.
+			if #Players:GetPlayers() <= 1 then
+				return false, "Nobody else is on the road yet. Invite a friend to sabotage 😈", nil
+			end
 			return false, "Pick a target who's on the road", nil
 		end
 		if target == buyer then

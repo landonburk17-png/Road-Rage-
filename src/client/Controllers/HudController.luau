@@ -229,6 +229,18 @@ local function build()
 	refs.bannerText:FindFirstChildOfClass("UITextSizeConstraint").MaxTextSize = 46
 	UI.textStroke(refs.bannerText, 3, 0)
 
+	-- Toasts get a layer of their own above the sabotage shop (25) and the collection book (20):
+	-- "not enough Bolts" or "nobody to hit" used to show underneath the open shop, so a failed
+	-- buy looked like a dead button. Still under the lobby (30), which hides it like every HUD layer.
+	local toastGui = UI.new("ScreenGui", {
+		Name = "RoadRageToasts",
+		ResetOnSpawn = false,
+		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+		DisplayOrder = 28,
+		Parent = player:WaitForChild("PlayerGui"),
+	})
+	local toastRoot = UI.canvas(toastGui)
+
 	refs.toast = UI.chip({
 		Name = "Toast",
 		AnchorPoint = Vector2.new(0.5, 1),
@@ -243,7 +255,7 @@ local function build()
 		BackgroundTransparency = 0.08,
 		Visible = false,
 		ZIndex = 5,
-		Parent = root,
+		Parent = toastRoot,
 	})
 	-- Long toasts wrap onto a second line instead of running off a phone screen.
 	UI.new("UISizeConstraint", { MaxSize = Vector2.new(if isTouch then 420 else 540, math.huge), Parent = refs.toast })
