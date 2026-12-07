@@ -992,6 +992,39 @@ Config.Collection = {
 		Inputs = 5, -- CSGO takes 10; we have 54 cars and about one free crate a day
 		Cooldown = 1.5, -- seconds between a player's contracts
 	},
+	--[[ Player trading (docs/CAR_ECONOMY.md, shared CarTrading, server GarageTrades): two players in
+		the same server swap copies, car for car. Both put copies in, both lock in, CONFIRM opens after
+		a countdown, and the swap happens when both have confirmed. Changing an offer unlocks both.
+		Cars are paid items (crates and the dealership cost cash, and cash is sold for Robux), so
+		trading is only for accounts where PolicyService reports IsPaidItemTradingAllowed, checked for
+		BOTH players, and unknown counts as no. No cash moves in a trade and nothing leaves the game.
+		Needs Copies. Enabled = false closes the TRADE tab; a swap that was half done is still finished. ]]
+	Trading = {
+		Enabled = true,
+		MaxOffer = 6, -- copies each side can put in one trade (the TRADE tab has room for 6 a side, no more)
+		ConfirmSeconds = 5, -- after both lock in, CONFIRM stays shut this long: time to read the other side
+		InviteSeconds = 45, -- an invite nobody answered goes away
+		InviteCooldown = 5, -- seconds between a player's invites
+		DeclineMuteSeconds = 300, -- after DECLINE, that player's invites don't reach you for this long
+		Cooldown = 10, -- seconds between a player's finished trades
+		DailyLimit = 10, -- finished trades per UTC day, per player
+		-- A copy that arrived in a trade can't be traded on for this long. It slows a stolen or scammed
+		-- car down, and cars being passed along a chain of accounts.
+		RelockDays = 3,
+		-- New accounts can't trade: a throwaway account would be a free-crate farm for a main one.
+		MinAccountAgeDays = 3, -- Roblox account age
+		MinPlayMinutes = 60, -- active playtime in this game
+		StudioSkipGuards = true, -- Studio test players are brand new: skip the two limits above there
+		LogSize = 50, -- trades kept in each save's history
+		-- A history row names another player (by user id), so it doesn't stay for ever.
+		LogDays = 90,
+		-- The swap is two saves. If a server dies between them, the half-done trade is undone (or
+		-- finished) by whichever server loads either save next, once it is this old.
+		StaleSeconds = 180,
+		-- The one-time cash for finishing a set is only paid for cars you pulled, bought or traded up
+		-- yourself. Otherwise one full set lent around a group would pay every one of them.
+		SetCashNeedsOwnCars = true,
+	},
 	-- Daily streak: the first join of each UTC day counts. Missing GraceDays days keeps the streak.
 	Streak = {
 		GraceDays = 1,

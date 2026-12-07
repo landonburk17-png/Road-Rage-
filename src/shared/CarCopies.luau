@@ -14,10 +14,11 @@ local Config = require(script.Parent.Config)
 local CP = Config.Collection.Copies
 
 export type Condition = { id: string, label: string, max: number, odds: number, color: Color3 }
--- One copy as the book sees it (GarageService.snapshot sends { uid, car, wear, signature, paid } rows).
+-- One copy as the book sees it (GarageService.snapshot sends { uid, car, wear, signature, paid, hold } rows).
 -- `paid` = it came from something bought (a crate tier that is sold, the dealership, a contract that
 -- held such a copy): what Roblox's paid random items rules look at.
-export type Copy = { uid: string, car: string, wear: number, signature: boolean, paid: boolean? }
+-- `hold` = the time (os.time) until which it can't be traded: it arrived in a trade (shared CarTrading).
+export type Copy = { uid: string, car: string, wear: number, signature: boolean, paid: boolean?, hold: number? }
 
 local STEP = 10000 -- wear is kept to four decimals
 
@@ -110,7 +111,8 @@ function Copies.group(rows: any): { [string]: { Copy } }
 				list = {}
 				byCar[row[2]] = list
 			end
-			table.insert(list, { uid = row[1], car = row[2], wear = row[3], signature = row[4] == true, paid = row[5] == true })
+			table.insert(list, { uid = row[1], car = row[2], wear = row[3], signature = row[4] == true, paid = row[5] == true,
+				hold = if type(row[6]) == "number" then row[6] else nil })
 		end
 	end
 	for _, list in byCar do
