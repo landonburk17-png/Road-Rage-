@@ -50,6 +50,8 @@ local TradeUp = require(RS.RoadRage.CarTradeUp) -- the trade-up contract's rules
 local Trading = require(RS.RoadRage.CarTrading) -- player trading: what may be offered, the warnings
 local Seasons = require(RS.RoadRage.CrateSeasons) -- limited crates and when they retire
 local TradeView = require(script.Parent.GarageTradeView) -- the TRADE tab
+local Market = require(RS.RoadRage.CarMarket) -- the Cash market's rules (is it on, price limits)
+local MarketView = require(script.Parent.GarageMarketView) -- the MARKET tab
 local CarReveal = require(script.Parent.CarReveal) -- the full-screen delivery for one new car
 local Customize = require(script.Parent.CustomizeController) -- the paint shop, opened from an owned car
 local C = UI.Colors
@@ -73,7 +75,7 @@ local MAX_DEAL_BUTTONS = 3 -- what fits in the deals bar
 -- window instead of sitting small in the middle (it was 1.1, which left everything tiny).
 local MAX_SCALE = 1.5
 -- What each tab says. The icons are Emoji 5.0 or older, which Roblox draws.
-local TAB_LABELS = { cars = "🚗 CARS", crates = "📦 CRATES", challenges = "🎯 CHALLENGES", tradeup = "🔁 TRADE UP", trade = "🤝 TRADE" }
+local TAB_LABELS = { cars = "🚗 CARS", crates = "📦 CRATES", challenges = "🎯 CHALLENGES", tradeup = "🔁 TRADE UP", trade = "🤝 TRADE", market = "💰 MARKET" }
 local MAX_REVEAL_CARDS = 10 -- two rows of five result cards
 
 -- Rarity names, lowest rank first: the order the odds are listed in.
@@ -1808,6 +1810,7 @@ function GarageView.new(gui, legacy, request, onClose)
 	local noticeNow = function(_text) end -- the book's own notice bar, made further down (view.notice)
 	local cratesPage, challengesPage, tradePage, sheet, reveal
 	local swapPage -- the TRADE tab (player trading); `tradePage` is the TRADE UP tab
+	local marketPage -- the MARKET tab (cars for cash, GarageMarketView)
 	local thumbQueue, thumbsRunning = {}, false -- car pictures the TRADE tab is waiting for
 	local tradeSeen, pendingTrade = nil, nil
 	local crateTotal, challengesOpen = 0, 0
@@ -2221,6 +2224,13 @@ function GarageView.new(gui, legacy, request, onClose)
 				swapPage.opened()
 			end
 		end
+		if marketPage then
+			marketPage.frame.Visible = id == "market"
+			if id == "market" then
+				marketPage.refresh(copiesByCar, selected)
+				marketPage.opened()
+			end
+		end
 		paintTabs()
 	end
 	if enabled then
@@ -2232,7 +2242,8 @@ function GarageView.new(gui, legacy, request, onClose)
 			table.insert(tabIds, "tradeup")
 		end
 		if Trading.enabled then
-			swapPage = TradeView.new(panel, TOP, request, { label = label, button = button, fit = fit, rarityColorOf = rarityColorOf,
+			-- What the TRADE and MARKET pages borrow from the book, so all three look the same.
+			local pageKit = { label = label, button = button, fit = fit, rarityColorOf = rarityColorOf,
 				H = H, PAGE_W = PAGE_W, LEFT_W = LEFT_W, RIGHT_X = RIGHT_X, RIGHT_W = RIGHT_W,
 				-- A small picture of a car, for the cards on the trade table. The cars are built a few
 				-- per frame, like the CARS tab's thumbnails: a full table is twelve of them at once.
@@ -2261,16 +2272,23 @@ function GarageView.new(gui, legacy, request, onClose)
 						end
 					end
 					return viewport
-				end })
+				end }
+			swapPage = TradeView.new(panel, TOP, request, pageKit)
 			table.insert(tabIds, "trade")
+			if Market.enabled then
+				marketPage = MarketView.new(panel, TOP, request, pageKit)
+				table.insert(tabIds, "market")
+			end
 		end
 		-- Three tabs are 212 px with 8 between; four are 158 with 6 (4 x 158 + 3 x 6 = 650 of 652);
-		-- five are 126 with 5 (5 x 126 + 4 x 5 = 650).
+		-- five are 126 with 5 (5 x 126 + 4 x 5 = 650); six are 105 with 4 (6 x 105 + 5 x 4 = 650).
 		local tabW, tabStep = 212, 220
 		if #tabIds == 4 then
 			tabW, tabStep = 158, 164
-		elseif #tabIds > 4 then
+		elseif #tabIds == 5 then
 			tabW, tabStep = 126, 131
+		elseif #tabIds > 5 then
+			tabW, tabStep = 105, 109
 		end
 		for position, id in tabIds do
 			local b = button(panel, "Tab" .. id, TAB_LABELS[id] or string.upper(id),
@@ -2343,6 +2361,7 @@ function GarageView.new(gui, legacy, request, onClose)
 		if copiesSheet then copiesSheet.tick() end
 		if tradePage then tradePage.tick() end
 		if swapPage then swapPage.tick() end
+		if marketPage then marketPage.tick() end
 	end
 
 	local function refreshAll()
@@ -2404,6 +2423,7 @@ function GarageView.new(gui, legacy, request, onClose)
 			if copiesSheet then copiesSheet.refresh(copiesByCar, selected, copiesTotal) end
 			if tradePage and tab == "tradeup" then tradePage.refresh(copiesByCar, selected, state) end
 			if swapPage then swapPage.refresh(copiesByCar, selected) end
+			if marketPage and tab == "market" then marketPage.refresh(copiesByCar, selected) end
 			paintTabs()
 			tickTimers()
 		end
@@ -2543,6 +2563,7 @@ function GarageView.new(gui, legacy, request, onClose)
 		end
 		-- Trading: the trade's state rides along the same way (the page asks when it missed one).
 		if swapPage then swapPage.take(state) end
+		if marketPage then marketPage.take(state) end
 		-- The host resends state often (every bump and cash tick): only redraw the book while it's open.
 		if panel.Visible then
 			refreshAll()

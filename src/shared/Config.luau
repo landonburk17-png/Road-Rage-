@@ -1034,6 +1034,48 @@ Config.Collection = {
 		-- yourself. Otherwise one full set lent around a group would pay every one of them.
 		SetCashNeedsOwnCars = true,
 	},
+	--[[ The Cash market (docs/CAR_ECONOMY.md stage 4, shared CarMarket, server GarageMarket): a player
+		lists a copy for a fixed cash price, and any player on any server can buy it. The listed copy
+		is held in the seller's save until it sells, is cancelled or runs out; a fee leaves the
+		economy with every sale; nothing can be cashed out of the game.
+		Built on Landon's decision (2026-12-07: "it doesn't violate TOS"); no written answer from
+		Roblox is on file. Enabled = false (publish, then restart the servers) closes the MARKET tab:
+		every listing comes back to its owner the next time their save is written, and a purchase in
+		flight is still finished.
+		Cars are paid items, so listing and buying need PolicyService IsPaidItemTradingAllowed, and
+		the trading guards apply (Trading.MinAccountAgeDays / MinPlayMinutes / RelockDays).
+		Buying is a fixed price for an exact copy (car, condition and edition shown), so nothing
+		about it is random. Listings are anonymous and carry no text a player wrote. Needs Copies. ]]
+	Market = {
+		Enabled = true,
+		FeePercent = 10, -- of the price, taken from what the seller is paid; it leaves the economy
+		-- The lowest and highest price a copy may be listed for, by rarity. The floor keeps a sale
+		-- (after the fee) above what SCRAP pays; the ceiling keeps the market from being a way to
+		-- hand a fortune to another account. A Signature may ask SignatureMax times the ceiling.
+		PriceMin = { Common = 100, Uncommon = 200, Rare = 400, Epic = 800, Legendary = 1500 } :: { [string]: number },
+		PriceMax = { Common = 3000, Uncommon = 6000, Rare = 12000, Epic = 24000, Legendary = 45000 } :: { [string]: number },
+		SignatureMax = 2,
+		MaxListings = 6, -- copies one player can have on the market at once
+		ListingDays = 3, -- a listing nobody bought comes back to its owner after this long
+		DailyBuys = 20, -- purchases per UTC day, per player
+		Cooldown = 5, -- seconds between a player's market actions (list, cancel, buy): each is a save write
+		MaxPending = 2, -- purchases one save may have in flight
+		BrowseRows = 12, -- the cheapest listings of a car that the book shows
+		-- The index is one MemoryStore sorted map, and Roblox's limits scale with players (read
+		-- 2026-12-07): 64 KB + 1.2 KB per user of memory, and 1,000 + 120 per player request units
+		-- a minute, where reading a range costs one unit PER LISTING. A listing is about 100 bytes,
+		-- so 300 of them are 30 KB, and a server that re-reads 300 every 3 minutes spends 100 units
+		-- a minute: less than one player brings. Raise these two together, and only with players.
+		BoardSeconds = 180, -- how long a server reuses what it last read of the market
+		BoardMax = 300, -- listings in the whole game: a new one is refused while the market is this full
+		SalesSeconds = 300, -- how long a server reuses a car's recent sale prices (one DataStore read)
+		SalesKept = 12, -- recent sale prices remembered per car
+		SalesDays = 7, -- ... and for how long
+		LogSize = 20, -- a player's own recent sales and purchases kept in their save
+		-- A purchase is two saves (the buyer's and the seller's). If a server dies between them, the
+		-- seller's save says what happened; a purchase it knows nothing about is void after this long.
+		StaleSeconds = 180,
+	},
 	-- Daily streak: the first join of each UTC day counts. Missing GraceDays days keeps the streak.
 	Streak = {
 		GraceDays = 1,

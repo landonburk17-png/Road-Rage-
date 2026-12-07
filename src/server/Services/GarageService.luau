@@ -22,6 +22,9 @@
 	    takes one out for cash. `s.owned` (car id -> true) is worked out from them after every write.
 	  * Players can trade copies with each other (Config.Collection.Trading): GarageTrades runs the
 	    trade on these sessions, and the two saves swap the copies in GarageLedger's handoff.
+	  * Players can sell copies to each other for cash (Config.Collection.Market): GarageMarket runs
+	    the market on these sessions; the listed copy waits in the seller's save, and what a sale
+	    pays (or a void purchase gives back) is added to the save's `owed` and paid by `write`.
 	  * The host's cash, products and receipts stay in their own stores; this module never touches the
 	    wallet. When something here pays cash (the streak, a challenge, a duplicate car, a spotted
 	    car, a finished set) it fires `Garage.Reward` and the host script pays it into whichever
@@ -32,8 +35,8 @@
 	    challenges and purchases can be play-tested without API access.
 
 	The host script requires this module before the add-on boots, so it must not require services
-	that need the road or traffic (Config, CarCatalog, CarBody, GarageLedger, GarageTrades and the
-	RateLimiter helper only).
+	that need the road or traffic (Config, CarCatalog, CarBody, GarageLedger, GarageTrades,
+	GarageMarket and the RateLimiter helper only).
 
 	Limited crates (shared CrateSeasons): a retired tier is refused by "buy" and never handed out (a
 	reward that names it gives its `retiredGives`), and its cars are refused by the dealership.
@@ -54,6 +57,7 @@ local TradeUp = require(RS.RoadRage.CarTradeUp) -- the trade-up contract's rules
 local Seasons = require(RS.RoadRage.CrateSeasons) -- limited crates and when they retire
 local Ledger = require(script.Parent.GarageLedger)
 local Trades = require(script.Parent.GarageTrades) -- player trading, run on this module's sessions
+local Market = require(script.Parent.GarageMarket) -- the Cash market, run on this module's sessions
 local CarModelLoader = require(script.Parent.CarModelLoader) -- real car models, prepared once at start
 local RateLimiter = require(script.Parent.Parent:WaitForChild("Util"):WaitForChild("RateLimiter"))
 
@@ -419,7 +423,8 @@ local function evaluate(player, s)
 	if CC.Enabled and COPIES and TR.SetCashNeedsOwnCars and next(setsDone) ~= nil then
 		local own = {}
 		for _, item in eachCopy(s) do
-			if item.o ~= "trade" then own[item.c] = true end
+			-- (A car bought on the market counts like a traded one.)
+			if item.o ~= "trade" and item.o ~= "market" then own[item.c] = true end
 		end
 		for id, kind in s.pass do
 			if kind == "owned" then own[id] = true end
@@ -598,7 +603,7 @@ local function write(player, s, operation)
 			end
 			refresh = true
 		end
-		-- Scrap cash. The save holds what it owes (`owed`) until a session has paid it and said so
+		-- Scrap cash, market sales and market refunds. The save holds what it owes (`owed`) until a session has paid it and said so
 		-- (`claimed`, in the next checkpoint), so leaving mid-write loses nothing: the next write or
 		-- the next visit pays it. Writes are serialised, so nothing was claimed while this one flew.
 		-- Paying before the claim is stored favours the player, like the streak's cash (Garage.load).
@@ -611,7 +616,7 @@ local function write(player, s, operation)
 			s.dirty = true
 			local car = fresh and type(scrapped.cars) == "table" and Catalog.byId[scrapped.cars[1]]
 			pay(player, owed, if car then string.format("♻ Scrapped %s: +%s", car.label, money(owed))
-				else string.format("♻ Scrap cash you were owed: +%s", money(owed)))
+				else string.format("💵 From your garage (sales, refunds, scrap): +%s", money(owed)))
 			refresh = true
 		end
 		-- Trading: the day's count, the history, and any half-done trade the record still holds.
@@ -620,6 +625,13 @@ local function write(player, s, operation)
 		if not synced then
 			warn("[RoadRage] Trade sync failed: " .. tostring(more))
 		elseif more then
+			refresh = true
+		end
+		-- The market: the player's listings and log, and any purchase the record still has to finish.
+		local listed, moreMarket = pcall(Market.sync, player, s, record)
+		if not listed then
+			warn("[RoadRage] Market sync failed: " .. tostring(moreMarket))
+		elseif moreMarket then
 			refresh = true
 		end
 		if earned > 0 and CC.Enabled and not s.leftAt then
@@ -783,6 +795,9 @@ function Garage.load(player, joinedAt, walletOk)
 	s.ready, s.real = true, success and walletOk ~= false
 	-- Trading: the day's count and history, and a trade a dead server left half done is settled now.
 	Trades.attach(player, s, record)
+	-- The market: their listings, and a purchase a dead server left half done is settled now.
+	local attached, attachErr = pcall(Market.attach, player, s, record)
+	if not attached then warn("[RoadRage] Market attach failed: " .. tostring(attachErr)) end
 	if CC.Enabled then
 		s.policyRetryAt = os.clock() + 30
 		task.spawn(function()
@@ -1006,6 +1021,8 @@ function Garage.snapshot(player)
 			end
 			local sent, err = pcall(Trades.snapshot, player, s, snapshot)
 			if not sent then warn("[RoadRage] Trade state failed: " .. tostring(err)) end
+			local marketSent, marketErr = pcall(Market.snapshot, player, s, snapshot)
+			if not marketSent then warn("[RoadRage] Market state failed: " .. tostring(marketErr)) end
 		end
 	end
 	return snapshot
@@ -1517,6 +1534,8 @@ end
 --   "tradeup", { uid, ... } sign a trade-up contract with those copies
 --   "trade", action, arg    player trading (GarageTrades): invite / accept / decline (a user id),
 --                           add / remove (a uid), lock, unlock, confirm, cancel, state, log
+--   "market", action, arg   the Cash market (GarageMarket): state, board, browse (a car id), log,
+--                           list ({ uid, price }), cancel (a listing id), buy ({ listing id, price })
 function Garage.request(player, what, a, b)
 	local s = sessions[player]
 	if not s or not s.ready or s.leftAt or type(what) ~= "string" then return nil end
@@ -1525,6 +1544,14 @@ function Garage.request(player, what, a, b)
 		local ran, message = pcall(Trades.request, player, s, a, b)
 		if not ran then
 			warn("[RoadRage] Garage request trade failed: " .. tostring(message))
+			return "Something went wrong. Try again."
+		end
+		return message
+	end
+	if what == "market" then
+		local ran, message = pcall(Market.request, player, s, a, b)
+		if not ran then
+			warn("[RoadRage] Garage request market failed: " .. tostring(message))
 			return "Something went wrong. Try again."
 		end
 		return message
@@ -1816,6 +1843,28 @@ Trades.init({
 	studio = studio,
 })
 
+Market.init({
+	sessions = sessions,
+	write = write,
+	update = updateRecord,
+	usable = usable,
+	seconds = function(s) return s.base + elapsed(s) end,
+	changed = function(player) changed:Fire(player) end,
+	notify = function(player, text) notice:Fire(player, text) end,
+	uid = newUid,
+	copyCount = function(s, carId) return Ledger.copyCount({ items = eachCopy(s) }, carId) end,
+	offered = Trades.offered,
+	-- The host's cash wallet (Garage.setWallet). Without one nothing can be bought.
+	spend = function(player, amount)
+		return walletSpend ~= nil and walletRefund ~= nil and walletSpend(player, amount) == true
+	end,
+	refund = function(player, amount)
+		if walletRefund then walletRefund(player, amount) end
+	end,
+	money = money,
+	studio = studio,
+})
+
 function Garage.start()
 	if started then return end
 	started = true
@@ -1854,7 +1903,7 @@ function Garage.start()
 		-- A swap that is running only needs the saves: give it a moment to reach its end. (If it
 		-- doesn't, the saves settle it at the next load.)
 		local waited = 0
-		while Trades.busy() and waited < 15 do waited += task.wait(0.1) end
+		while (Trades.busy() or Market.busy()) and waited < 15 do waited += task.wait(0.1) end
 	end)
 	task.spawn(function()
 		local sinceSpot, day = 0, today()
