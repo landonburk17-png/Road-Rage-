@@ -652,18 +652,9 @@ local Specials: { Special } = {
 		depth = 44,
 		face = WEST,
 	},
-	{
-		id = "StaffParking",
-		kind = "ParkingLot",
-		variant = "Single",
-		name = WorldPlan.Names.StaffParking,
-		landmark = "Factory",
-		take = "z",
-		at = at(2171, 0),
-		width = 100,
-		depth = 44,
-		face = WEST,
-	},
+	-- No staff car park at the Factory: the factory stands on River Rd's verge itself (x 2154 to
+	-- 2218) with its container yard on both sides, so the lot never fitted and was skipped with a
+	-- warning on every start (checked in Studio 2026-12-06, level with it and 62 studs either way).
 	{
 		id = "DonutParking",
 		kind = "ParkingLot",
