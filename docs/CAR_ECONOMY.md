@@ -10,7 +10,7 @@ It is built in five stages, each its own pull request. This file is the design f
 |---|---|---|
 | 1 | Copies: several of one car, each with a condition and maybe a Signature edition. Scrap. | Built (`Config.Collection.Copies`) |
 | 2 | Trade-up contract: 5 copies of one rarity for 1 car of the next | Built (`Config.Collection.TradeUp`) |
-| 3 | Player trading | Designed below |
+| 3 | Player trading: car for car, between two players in a server | Built (`Config.Collection.Trading`) |
 | 4 | Cash market | Designed below |
 | 5 | Retired crates | Designed below |
 
@@ -61,18 +61,53 @@ It is built in five stages, each its own pull request. This file is the design f
 - The delivery runs its rarity climb straight through for a contract (`known`): the rarity was named before signing, so it must not hint at a higher one.
 - Policy basis (Community Standards, read 2026-12-06): "Combination Type Items that can be consumed or exchanged in combination with other items to access random outcomes" are paid random items, so the odds go on screen "before they spend".
 
-## Stage 3: trading
+## Stage 3: trading (built)
 
-Policy read on 2026-12-06 (paid random items page and Community Standards): trading the results of paid random items and other paid items is allowed only for accounts where `PolicyService` reports `IsPaidItemTradingAllowed`, checked for BOTH players, failing closed. Dealership cars are "other paid items", so the gate covers every copy, not only crate cars.
+`Config.Collection.Trading`, shared `CarTrading`, server `GarageTrades` (run by `GarageService`), save transforms in `GarageLedger` ("Trading"), client `GarageTradeView` (the TRADE tab).
 
-- Car-for-car between two players in the same server: each side offers up to 6 copies, both lock in, a 5-second countdown, both confirm. Changing an offer unlocks both sides.
-- The swap is two saves. It runs as a two-phase handoff keyed by a trade id, so a server crash can't duplicate or lose a copy: copies are locked in both saves first, then moved, and an unfinished trade is finished or undone at the next load.
-- **Guards:** a copy received in a trade can't be traded again for 3 days; 10 trades a day; no cash in trades (cash moves through the market, where the fee applies); accounts under 3 days of playtime can't trade; a log of the last 50 trades in each save.
-- Trading away your last copy takes the car out of your collection, and you can't drive it any more.
+**Policy, read again on 2026-12-07** (create.roblox.com/docs/production/monetization/paid-random-items): "When `IsPaidItemTradingAllowed` is true, the user can trade virtual items that they purchased with game currency or Robux", and for everyone else creators "must not allow them to access the ability to trade the resulting outcome of a paid random item or other paid items". Every car can be paid for (crates and the dealership cost cash, and cash is sold for Robux), so the whole feature sits behind that flag, for BOTH players, and anything but a clear yes is a no. Another player is never told why someone can't trade (that would give away their age or region): the list only says "Can't trade right now".
+
+**The flow.** TRADE tab, pick a player, INVITE. They ACCEPT (or DECLINE, which also keeps that player's invites away for five minutes). Both tap copies into their offer, up to 6 each. Both LOCK IN; any change to either offer unlocks both. After both are locked, CONFIRM stays shut for 5 seconds, then both CONFIRM and the cars swap. LOCK IN and CONFIRM carry the number of the offer the player was looking at, and the server refuses them if the offer changed since, so nobody confirms a deal they didn't see. The right side always shows what you give and what you get, and warns in red when you get nothing back, give far more than you get, or give the last copy of a car. Cars for cars only: no cash, nothing random, no typed text.
+
+**Guards** (all in `Config.Collection.Trading`):
+
+| Guard | Value | Why |
+|---|---|---|
+| Roblox account age | 3 days | throwaway accounts |
+| Active playtime in this game | 60 minutes | an alt would be a free-crate farm for a main account |
+| Trades a day | 10 | |
+| Pause between trades | 10 s | |
+| A received copy can't be traded on | 3 days | slows a scammed car and cars passed down a chain. A trade-up keeps the hold of its inputs |
+| The equipped car keeps one copy | always | same rule as scrap and trade-ups |
+| A copy in an open offer | can't be scrapped or put in a contract | |
+| Set cash reward | only for sets finished with cars you didn't get in a trade | one full set lent around a group would pay every one of them. The set still counts for the driving bonus |
+| A received copy counts as paid for | always | the other player may have bought it, and the save can't tell. It keeps the trade-up rule for restricted accounts honest |
+| History | last 50 trades in each save, 90 days | HISTORY on the TRADE tab. A row keeps the other player's user id, never a name: the name is looked up when the list is shown |
+| Scams | a line under the list | "Selling cars for Robux or real money breaks Roblox's rules. Report scams from the Roblox menu." |
+
+**The swap is two saves**, and no write covers both, so it is a handoff in steps under one trade id. One player is the lead (the inviter), the other follows:
+
+1. `tradeHold` on the lead's save, then the follower's: each save checks its own copies against what the screen showed and sets them aside (`trades[id]`, held), with a note of what it is to receive.
+2. `tradeCommit` on the lead's save. This one write is the decision: its held copies are gone, the received ones arrive, and a "done" note stays.
+3. `tradeCommit` on the follower's save, then `tradeAck` clears the lead's note.
+
+If a server dies or a write can't be confirmed, nothing is guessed. The lead's save is the one truth: still held and old (`StaleSeconds`, 3 minutes) means anyone may undo it there, atomically; "done" means the follower commits too, whenever it is next loaded; gone means the follower takes its own copies back. A follower never undoes by itself, and the "done" note is only removed once the follower has let go of its side, so the two saves can't disagree about who has a copy. A copy is always in `items` or in exactly one held entry. Received copies get new uids (migrated saves all use `L-<car>`). `tests/garage-ledger.luau` walks through a crash after every step.
+
+A swap that has started runs to the end even if a player leaves: it only needs the saves.
+
+**Not built:** trading with players in other servers, trade offers left for later, and cash in a trade (that is the market's job, if Roblox allows one).
+
+**To check in Studio** (two players: Test tab, Local Server, 2 players; `StudioSkipGuards` lets brand-new test accounts trade):
+- TRADE is the fifth tab and the five tabs fit; the other player is listed; INVITE shows a toast on their screen and ACCEPT / DECLINE in their list.
+- Tapping cars fills YOU GIVE on one screen and YOU GET on the other; changing an offer after LOCK IN unlocks both.
+- CONFIRM counts down from 5, the swap lands, both get a toast, the copies lists change, and the plate changes if the best copy of the driven car left.
+- A traded copy shows ON HOLD in the next trade; the only copy of the car you're driving can't be offered; a copy in the offer can't be scrapped.
+- HISTORY lists the trade; one player leaving mid-offer cancels it with a toast for the other.
+- With `StudioSkipGuards = false` the tab says "Play 60 more minutes to unlock trading" (or the account age line).
 
 ## Stage 4: the Cash market
 
-**Not confirmed as allowed.** The current Community Standards say nothing about selling such items to other players for an in-game currency, and an older help-centre article said users "may not trade or sell the resulting assets for Robux, real currency, or anything else of value on Roblox". Cash is bought with Robux, so confirm with Roblox (or find the current rule) before building this stage. If it isn't allowed, the fallback is car-for-car trading only.
+**Not confirmed as allowed. Don't build it before Roblox answers in writing.** Read again on 2026-12-07: the Community Standards (about.roblox.com/community-standards, "Paid Item Trading" and "Peer Trading") allow trading paid items between eligible users ("creators must use the IsPaidItemTradingAllowed attribute of PolicyService to ensure paid item trading is only accessible by eligible users"), but say nothing about SELLING them to other players for an in-game currency that is bought with Robux. An older help-centre article said users "may not trade or sell the resulting assets for Robux, real currency, or anything else of value on Roblox". A market also turns crates into something close to a gambling loop (open, sell, open again) and moves Robux-bought cash from one player to another, two things Roblox treats strictly. The question to send Roblox (Creator Hub support, or the DevForum): "May players sell items that came from paid random items to other players for an in-experience currency that can be bought with Robux, if nothing can be cashed out?" If the answer is no or never comes, the game stays car-for-car.
 
 - List a copy for cash (min and max price per rarity). Listings live in a `MemoryStoreSortedMap` per car with the copy held in escrow in the seller's save.
 - The book shows the lowest listing and a 7-day price history per car and condition.

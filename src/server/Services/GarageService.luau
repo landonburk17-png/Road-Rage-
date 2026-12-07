@@ -19,6 +19,8 @@
 	    condition and maybe a Signature edition. The save holds them (`items`), and they only ever
 	    change inside a write: a crate adds one, the dealership hands one over as a `mint`, SCRAP
 	    takes one out for cash. `s.owned` (car id -> true) is worked out from them after every write.
+	  * Players can trade copies with each other (Config.Collection.Trading): GarageTrades runs the
+	    trade on these sessions, and the two saves swap the copies in GarageLedger's handoff.
 	  * The host's cash, products and receipts stay in their own stores; this module never touches the
 	    wallet. When something here pays cash (the streak, a challenge, a duplicate car, a spotted
 	    car, a finished set) it fires `Garage.Reward` and the host script pays it into whichever
@@ -29,8 +31,8 @@
 	    challenges and purchases can be play-tested without API access.
 
 	The host script requires this module before the add-on boots, so it must not require services
-	that need the road or traffic (Config, CarCatalog, CarBody, GarageLedger and the RateLimiter
-	helper only). ]]
+	that need the road or traffic (Config, CarCatalog, CarBody, GarageLedger, GarageTrades and the
+	RateLimiter helper only). ]]
 local DataStoreService = game:GetService("DataStoreService")
 local Debris = game:GetService("Debris")
 local HttpService = game:GetService("HttpService")
@@ -45,6 +47,7 @@ local Config = require(RS.RoadRage.Config)
 local Copies = require(RS.RoadRage.CarCopies) -- condition and the Signature edition of each copy
 local TradeUp = require(RS.RoadRage.CarTradeUp) -- the trade-up contract's rules and exact odds
 local Ledger = require(script.Parent.GarageLedger)
+local Trades = require(script.Parent.GarageTrades) -- player trading, run on this module's sessions
 local CarModelLoader = require(script.Parent.CarModelLoader) -- real car models, prepared once at start
 local RateLimiter = require(script.Parent.Parent:WaitForChild("Util"):WaitForChild("RateLimiter"))
 
@@ -53,6 +56,7 @@ local CR = CC.Crates
 local CP = CC.Copies
 local COPIES = Copies.enabled -- several copies of a car, each with a condition (docs/CAR_ECONOMY.md)
 local TU = CC.TradeUp
+local TR = CC.Trading
 -- What Garage.addStat counts: the `stat` names of Config.Collection.Challenges. `spots` is added by
 -- car spotting below; `crates` (opened) is counted by Ledger.open inside the save, never from here.
 local STAT_KEYS = { honks = true, chats = true, rages = true, sabotages = true, spots = true, crates = true }
@@ -366,15 +370,35 @@ local function evaluate(player, s)
 	-- Sets only exist with the collection on: with it off the catalog is six cars, and a "set" of one
 	-- would count as complete.
 	local setsDone = if CC.Enabled then Ledger.completedSets(owned, Catalog.order) else {}
+	-- The one-time cash is for sets finished with cars of the player's own (pulled, bought, traded
+	-- up): a set that needs a car received in a trade counts for everything else, but doesn't pay,
+	-- or one full set lent around a group would pay every one of them.
+	local cashSets = setsDone
+	if CC.Enabled and COPIES and TR.SetCashNeedsOwnCars and next(setsDone) ~= nil then
+		local own = {}
+		for _, item in eachCopy(s) do
+			if item.o ~= "trade" then own[item.c] = true end
+		end
+		for id, kind in s.pass do
+			if kind == "owned" then own[id] = true end
+		end
+		cashSets = Ledger.completedSets(own, Catalog.order)
+	end
 	local paid = false
 	for setId in setsDone do
-		if not s.setsPaid[setId] then
+		local set = Catalog.setById[setId]
+		if s.setsPaid[setId] then
+			continue
+		elseif cashSets[setId] then
 			s.setsPaid[setId] = true
 			paid = true
-			local set = Catalog.setById[setId]
 			-- No cash on a save that didn't load: it can't remember the payment, so it would pay every visit.
 			pay(player, if usable(s) then CC.SetCashReward else 0, string.format("🏆 Set complete: %s! +%s and +%d%% driving cash",
 				if set then set.label else setId, money(CC.SetCashReward), math.floor(CC.SetDriveBonus * 100 + 0.5)))
+		elseif not s.setsTold[setId] then
+			s.setsTold[setId] = true -- said once a visit
+			pay(player, 0, string.format("🏆 Set complete: %s! +%d%% driving cash. The %s is paid once every car is one you didn't get in a trade.",
+				if set then set.label else setId, math.floor(CC.SetDriveBonus * 100 + 0.5), money(CC.SetCashReward)))
 		end
 	end
 	s.setCount = 0
@@ -441,6 +465,8 @@ local function write(player, s, operation)
 		day = day,
 		playtime = if CC.Enabled then CR.Playtime else nil,
 		rules = if CC.Enabled then false else nil,
+		-- A trade this save leads and a dead server left half done is undone once it is this old.
+		tradeStale = TR.StaleSeconds,
 	}
 	s.dirty = false
 	local outcome = nil
@@ -546,6 +572,14 @@ local function write(player, s, operation)
 				else string.format("♻ Scrap cash you were owed: +%s", money(owed)))
 			refresh = true
 		end
+		-- Trading: the day's count, the history, and any half-done trade the record still holds.
+		-- (Behind a pcall: an error here would leave `s.saving` set and stop every later save.)
+		local synced, more = pcall(Trades.sync, player, s, record)
+		if not synced then
+			warn("[RoadRage] Trade sync failed: " .. tostring(more))
+		elseif more then
+			refresh = true
+		end
 		if earned > 0 and CC.Enabled and not s.leftAt then
 			local tier = CR.Tiers[CR.Playtime.Tier]
 			local label = if tier then tier.label else "Crate"
@@ -629,9 +663,17 @@ local function checkPolicy(player, s)
 	if checked and type(info) == "table" then
 		s.policyKnown = true
 		s.paidOk = info.ArePaidRandomItemsRestricted == false -- anything but a clear "not restricted" is a no
+		-- Trading paid items (every car: crates and the dealership cost cash) has its own flag, and
+		-- only a clear yes counts.
+		s.tradeOk = info.IsPaidItemTradingAllowed == true
 	else
 		s.policyKnown = studio
 		s.paidOk = studio
+		s.tradeOk = studio
+	end
+	-- Whether this player can trade is now known: their TRADE tab and the others' lists say so.
+	if s.policyKnown then
+		task.defer(function() pcall(Trades.roster) end)
 	end
 	return s.paidOk
 end
@@ -642,7 +684,7 @@ function Garage.load(player, joinedAt, walletOk)
 	local s = {
 		joined = joinedAt, played = 0, tickAt = os.clock(), visit = HttpService:GenerateGUID(false), owned = {}, base = 0, pass = {},
 		stats = {}, visitStats = {}, spotted = {}, setsPaid = {}, streak = { day = 0, count = 0, best = 0, paid = 0 },
-		fresh = {}, near = {}, sighted = {}, setCount = 0,
+		fresh = {}, near = {}, sighted = {}, setCount = 0, setsTold = {}, tradeOk = false,
 		-- Copies: `items` is what the last write stored, `mints` are new ones waiting for a write.
 		-- itemsRev counts changes, so the book is only sent the list when it has changed.
 		items = {}, mints = {}, itemsRev = 0, scrapSeq = 0,
@@ -657,13 +699,15 @@ function Garage.load(player, joinedAt, walletOk)
 	}
 	sessions[player] = s
 	local success, data, day = false, nil, today()
+	-- A trade this save leads that a dead server left half done is undone as the save loads.
+	local tradeSweep = { now = os.time(), stale = TR.StaleSeconds }
 	if store then
 		if CC.Enabled and walletOk ~= false then
 			-- The load is also the daily check-in (and starts the challenge day), done inside one
 			-- UpdateAsync so two servers can't both count the same day.
 			success, data = retry(function()
 				return store:UpdateAsync(tostring(player.UserId), function(old)
-					return (Ledger.daily(old, day, CC.Streak.GraceDays))
+					return (Ledger.daily(old, day, CC.Streak.GraceDays, tradeSweep))
 				end)
 			end)
 		else
@@ -695,6 +739,8 @@ function Garage.load(player, joinedAt, walletOk)
 	}
 	s.challengePaid = record.challenges.paid
 	s.ready, s.real = true, success and walletOk ~= false
+	-- Trading: the day's count and history, and a trade a dead server left half done is settled now.
+	Trades.attach(player, s, record)
 	if CC.Enabled then
 		s.policyRetryAt = os.clock() + 30
 		task.spawn(function()
@@ -732,6 +778,7 @@ function Garage.load(player, joinedAt, walletOk)
 		task.spawn(save, player, s)
 	end
 	evaluate(player, s)
+	Trades.roster() -- the others' lists of players to trade with gain this one
 	-- The first join of a new server can beat the car models: give them a moment, so the car the
 	-- host spawns next gets its real body.
 	CarModelLoader.wait(CC.Models.WaitSeconds)
@@ -762,6 +809,8 @@ function Garage.equip(player, id)
 	if Catalog.byId[id] and not has(s, id) then return false end
 	-- A scrap of this car is being written: it was allowed because the car wasn't being driven.
 	if s.leaving[id] then return false end
+	-- Every copy of it is in the player's trade offer: it would leave while being driven.
+	if Trades.offersAll(player, s, id) then return false end
 	s.selected = id
 	s.selectionTime = DateTime.now().UnixTimestampMillis
 	s.dirty = true
@@ -883,7 +932,7 @@ function Garage.snapshot(player)
 		snapshot.opened = s.opened -- the latest crate open of this visit: { seq, tier, results }
 		snapshot.traded = s.traded -- the latest trade-up contract of this visit: { seq, id, w, s, duplicate }
 		if COPIES then
-			-- Every copy as { uid, car id, wear, Signature, paid for }. The host resends state on every bump
+			-- Every copy as { uid, car id, wear, Signature, paid for, on hold until }. The host resends state on every bump
 			-- and cash tick, so the list only goes out when it has changed since it was last sent;
 			-- `copiesRev` always goes, and a book that is behind asks again ("copies").
 			snapshot.copiesRev = s.itemsRev
@@ -892,10 +941,12 @@ function Garage.snapshot(player)
 				s.itemsSent = s.itemsRev
 				local rows = {}
 				for uid, item in eachCopy(s) do
-					table.insert(rows, { uid, item.c, item.w, item.s == true, item.p == true })
+					table.insert(rows, { uid, item.c, item.w, item.s == true, item.p == true, item.h })
 				end
 				snapshot.copies = rows
 			end
+			local sent, err = pcall(Trades.snapshot, player, s, snapshot)
+			if not sent then warn("[RoadRage] Trade state failed: " .. tostring(err)) end
 		end
 	end
 	return snapshot
@@ -1198,6 +1249,7 @@ local function scrapCopy(player, s, uid)
 		return if s.mints[uid] then "That car is still being delivered. Try again in a moment." else "You don't have that copy any more."
 	end
 	local car = Catalog.byId[item.c]
+	if Trades.offered(player, uid) then return "That car is in your trade offer. Take it out first." end
 	if s.selected == item.c and copiesOf(s, item.c) <= 1 then
 		return string.format("You're driving your only %s. Switch cars first.", if car then car.label else "copy")
 	end
@@ -1226,6 +1278,7 @@ local function tradeUp(player, s, uids)
 	for _, uid in uids do
 		local item = s.items[uid]
 		if not item then return "You don't have one of those copies any more." end
+		if Trades.offered(player, uid) then return "One of those cars is in your trade offer. Take it out first." end
 		table.insert(inputs, { car = item.c, wear = item.w, signature = item.s == true })
 		paid = paid or item.p == true
 		perCar[item.c] = (perCar[item.c] or 0) + 1
@@ -1243,17 +1296,20 @@ local function tradeUp(player, s, uids)
 	local roll, outUid, now = rng:NextNumber(), newUid(), os.time()
 	-- Pure: runs inside the save's transform, on the record's own copies.
 	local function resolve(items)
-		local list, anyPaid = {}, false
+		local list, anyPaid, hold = {}, false, nil
 		for _, item in items do
 			table.insert(list, { car = item.c, wear = item.w, signature = item.s == true })
 			anyPaid = anyPaid or item.p == true
+			-- A contract must not wash a trade hold off: the result waits as long as its inputs would.
+			if type(item.h) == "number" then hold = math.max(hold or 0, item.h) end
 		end
 		local agreed = TradeUp.plan(list)
 		if not agreed then return nil end
 		-- The policy gate above was passed for what the session saw: a paid-for copy it didn't see
 		-- as one must not slip through.
 		if anyPaid and not paid then return nil end
-		return { c = TradeUp.pick(agreed, roll).id, w = agreed.wear, s = agreed.signature, p = anyPaid, o = "tradeup", t = now }
+		return { c = TradeUp.pick(agreed, roll).id, w = agreed.wear, s = agreed.signature, p = anyPaid, o = "tradeup", t = now,
+			h = if hold and hold > now then hold else nil }
 	end
 	local seq = s.tradeSeq + 1
 	-- Cars whose every copy is going in can't be equipped while the write is out.
@@ -1357,10 +1413,20 @@ end
 --   "copies"                send the list of copies again (the book missed a change)
 --   "scrap", uid            scrap that copy for cash
 --   "tradeup", { uid, ... } sign a trade-up contract with those copies
+--   "trade", action, arg    player trading (GarageTrades): invite / accept / decline (a user id),
+--                           add / remove (a uid), lock, unlock, confirm, cancel, state, log
 function Garage.request(player, what, a, b)
 	local s = sessions[player]
 	if not s or not s.ready or s.leftAt or type(what) ~= "string" then return nil end
 	if not requestLimit:allow(player) then return nil end
+	if what == "trade" then
+		local ran, message = pcall(Trades.request, player, s, a, b)
+		if not ran then
+			warn("[RoadRage] Garage request trade failed: " .. tostring(message))
+			return "Something went wrong. Try again."
+		end
+		return message
+	end
 	if what == "pass" then
 		if type(a) ~= "string" then return nil end
 		return Garage.checkPass(player, a)
@@ -1559,6 +1625,61 @@ local function spotCars()
 	end
 end
 
+--[[ A write to ANY player's save, for the one case that needs it: a trade asks the other player's
+	save what became of it, and may undo or clear a note there (GarageLedger "Trading").
+	`fn(record)` gets a clean copy (Ledger.read) and returns (changed, value); nothing is written
+	unless it changed. Pure, like every transform. Returns (the call worked, value). ]]
+local function updateRecord(userId, fn)
+	-- Studio's in-memory record stands in for the store here too.
+	for player, s in sessions do
+		if player.UserId == userId and s.sandbox then
+			local record = Ledger.read(s.sandbox)
+			local ran, altered, value = pcall(fn, record)
+			if not ran then return false, nil end
+			if altered then
+				s.sandbox = record
+				s.dirty = true
+			end
+			return true, value
+		end
+	end
+	if not store then return false, nil end
+	local value = nil
+	local worked = retry(function()
+		store:UpdateAsync(tostring(userId), function(old)
+			local record = Ledger.read(old)
+			local altered, result = fn(record)
+			value = result
+			return if altered then record else nil
+		end)
+		return true
+	end)
+	if worked then
+		-- A session of theirs here shows what its next write finds.
+		for player, s in sessions do
+			if player.UserId == userId and not s.leftAt then s.dirty = true end
+		end
+	end
+	return worked, value
+end
+
+Trades.init({
+	sessions = sessions,
+	write = write,
+	update = updateRecord,
+	usable = usable,
+	seconds = function(s) return s.base + elapsed(s) end,
+	tradeAllowed = function(player, s)
+		if not s.policyKnown then checkPolicy(player, s) end
+		return s.tradeOk == true
+	end,
+	changed = function(player) changed:Fire(player) end,
+	notify = function(player, text) notice:Fire(player, text) end,
+	uid = newUid,
+	copyCount = function(s, carId) return Ledger.copyCount({ items = eachCopy(s) }, carId) end,
+	studio = studio,
+})
+
 function Garage.start()
 	if started then return end
 	started = true
@@ -1575,9 +1696,13 @@ function Garage.start()
 		pendingStreakItems[player] = nil -- the add-on never booted: nothing to hand over
 		local s = sessions[player]
 		if not s then return end
+		-- An open trade is cancelled (a swap already running goes on: it only needs the saves).
+		local left, err = pcall(Trades.left, player)
+		if not left then warn("[RoadRage] Trade cleanup failed: " .. tostring(err)) end
 		s.leftAt = os.clock()
 		save(player, s)
 		sessions[player] = nil
+		pcall(Trades.roster)
 	end)
 	game:BindToClose(function()
 		local pending = 0
@@ -1590,6 +1715,10 @@ function Garage.start()
 			end)
 		end
 		while pending > 0 do task.wait(0.1) end
+		-- A swap that is running only needs the saves: give it a moment to reach its end. (If it
+		-- doesn't, the saves settle it at the next load.)
+		local waited = 0
+		while Trades.busy() and waited < 15 do waited += task.wait(0.1) end
 	end)
 	task.spawn(function()
 		local sinceSpot, day = 0, today()

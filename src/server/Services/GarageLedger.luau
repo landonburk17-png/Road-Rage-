@@ -18,6 +18,12 @@
 	    the challenge day / week only move forward inside `rollover`.
 	  * playtime crates are counted from the record's own total playtime (`playCrates` remembers how
 	    many that total has already paid for), so no server can grant the same one twice.
+	  * a trade between two players is two saves, so it is a handoff in steps under one trade id (see
+	    "Trading" below): both saves first set their copies aside (`trades[id]`, held), then the
+	    LEAD's save decides (done, or the entry is gone = undone), then the other save follows that
+	    decision. Every step can be asked twice, and a half-done trade is finished or undone by
+	    whichever server loads either save next. A copy is in `items` or in exactly one `trades`
+	    entry, never both and never neither.
 	  * unopened crates are a plain count that only this module changes: `open` takes them and gives
 	    cars (or cash for a duplicate), `purchase` adds one per Robux receipt id, once. Both run on the
 	    record inside the same UpdateAsync as a checkpoint, so the transform may run again safely as
@@ -55,6 +61,8 @@ local function copyOf(value)
 	-- A car from before copies existed may have come from a bought crate or the dealership, and the
 	-- save can't tell: it counts as paid for, so the paid random item rules cover it.
 	item.p = if value.p == true or value.o == "legacy" then true else nil
+	-- h = on hold until this time (os.time): it arrived in a trade and can't be traded on yet.
+	item.h = if type(value.h) == "number" and value.h == value.h then value.h else nil
 	return item
 end
 
@@ -64,6 +72,25 @@ local function copies(value)
 		for uid, item in value do
 			if type(uid) == "string" then
 				out[uid] = copyOf(item)
+			end
+		end
+	end
+	return out
+end
+
+-- Trades in flight: id -> { role, st, with, t, give, get }. Nothing is ever dropped here: an
+-- entry may be holding copies, so even one this version can't read stays in the save as it is.
+local function tradesOf(value)
+	local out = {}
+	if type(value) == "table" then
+		for id, entry in value do
+			if type(id) == "string" and type(entry) == "table" then
+				local clean = table.clone(entry)
+				clean.give = if type(entry.give) == "table" then copies(entry.give) else nil
+				clean.get = if type(entry.get) == "table" then copies(entry.get) else nil
+				out[id] = clean
+			else
+				out[id] = entry
 			end
 		end
 	end
@@ -114,6 +141,10 @@ function Ledger.read(raw)
 	data.owned = ownedFrom(data.items)
 	-- Scrap cash the save still owes the player (see Ledger.scrapOnce).
 	data.owed = count(old.owed)
+	-- Trading: trades in flight, the history, and how many trades the save made on its last trade day.
+	data.trades = tradesOf(old.trades)
+	data.tradeLog = if type(old.tradeLog) == "table" then table.clone(old.tradeLog) else {}
+	data.tradeDay, data.tradeDayCount = count(old.tradeDay), count(old.tradeDayCount)
 	data.visits = if type(old.visits) == "table" then table.clone(old.visits) else {}
 	data.stats = counters(old.stats)
 	data.spotted = flags(old.spotted)
@@ -305,8 +336,13 @@ end
 -- The daily check-in. `today` is the UTC day number (os.time() // 86400). Returns the new record and
 -- whether today was newly counted. A gap of up to 1 + grace days keeps the streak going.
 -- It also starts the challenge day (and week), so a fresh session can judge today's challenges at once.
-function Ledger.daily(old, today, grace)
+-- `sweep` = { now, stale } (optional): a trade this save leads that a dead server left held is undone
+-- here, so its cars are back the moment the player is (Ledger.tradeSweep).
+function Ledger.daily(old, today, grace, sweep)
 	local result = Ledger.read(old)
+	if type(sweep) == "table" then
+		Ledger.tradeSweep(result, sweep.now, sweep.stale)
+	end
 	Ledger.rollover(result, today)
 	local streak = result.streak
 	if streak.day >= today then
@@ -339,7 +375,9 @@ end
 		challengePaid  flags of challenge rewards this visit handed out
 		day            the UTC day: moves the challenge day / week forward
 		playtime       Config.Collection.Crates.Playtime: grants the playtime crates (needs `day`)
-		rules = false  the collection is on, so there are no rule-unlocked cars to look for ]]
+		rules = false  the collection is on, so there are no rule-unlocked cars to look for
+		tradeStale     seconds after which a trade this save leads and still holds is undone
+		               (Ledger.tradeSweep) ]]
 function Ledger.checkpoint(old, visitId, snap, cars)
 	local result = Ledger.read(old)
 	local previous = if type(result.visits[visitId]) == "table" then result.visits[visitId] else nil
@@ -441,6 +479,9 @@ function Ledger.checkpoint(old, visitId, snap, cars)
 	end
 	for id, entry in result.visits do
 		if type(entry) ~= "table" or count(entry.seen) < snap.now - 7 * 86400 then result.visits[id] = nil end
+	end
+	if snap.tradeStale then
+		Ledger.tradeSweep(result, snap.now, snap.tradeStale)
 	end
 	result.owned = ownedFrom(result.items)
 	return result
@@ -557,8 +598,6 @@ function Ledger.scrapOnce(record, visitId, seq, uids, valueOf)
 	return scrapped
 end
 
--- One Robux crate purchase. Returns false when this purchase id was already granted. Only the
--- newest `maxReceipts` ids are kept: Roblox stops resending a receipt once it has been acknowledged.
 --[[ A trade-up contract: the copies `uids` leave and one new copy arrives under `outUid`, in one
 	step. `resolve(inputs)` is the caller's pure rule (CarTradeUp, with the roll it drew beforehand):
 	given the record's own copies for those uids, in order, it returns the new copy or nil when they
@@ -622,6 +661,243 @@ function Ledger.tradeUpOnce(record, visitId, seq, uids, outUid, resolve)
 	return traded
 end
 
+--[[ Trading. A trade moves copies between TWO saves, and no write covers both, so it is a handoff
+	in steps under one trade id. One player is the LEAD (their save decides), the other FOLLOWS:
+
+	  1. tradeHold on the lead's save, then on the follower's: each save checks its own copies and
+	     sets them aside in `trades[id]` (state "held") with a note of what it is to receive.
+	  2. tradeCommit on the lead's save: THE decision. Its held copies are dropped, the received ones
+	     arrive, and the entry stays as "done" so the follower can still be told.
+	  3. tradeCommit on the follower's save, then tradeAck on the lead's (the "done" note goes).
+
+	If anything stops in between, the lead's save is the one truth (tradeVerdict reads it):
+	  held  not decided yet. Once it is old (`stale`) anyone may undo it there, atomically.
+	  done  the follower must commit too.
+	  gone  it was undone (or never held): the follower takes its own copies back (tradeVoid).
+	A follower never undoes by itself, and a "done" note is only removed after the follower has
+	let go of its side, so the two saves can never disagree about who has a copy.
+
+	Received copies get NEW uids (`deal.get` is keyed by them): uids such as "L-<car>" of a migrated
+	save are the same in every save. Each function changes only the record it is given and gives the
+	same answer for the same record, so all of them are safe inside UpdateAsync and safe to ask twice. ]]
+
+-- { { c, w, s } } of a map of copies, in uid order (the same list on every server).
+local function brief(map)
+	local uids = {}
+	for uid in map do
+		table.insert(uids, uid)
+	end
+	table.sort(uids)
+	local out = {}
+	for _, uid in uids do
+		local item = map[uid]
+		table.insert(out, { c = item.c, w = item.w, s = item.s })
+	end
+	return out
+end
+
+-- A free key for a copy coming (back) into `items`.
+local function freeUid(items, uid)
+	while items[uid] do
+		uid ..= "x"
+	end
+	return uid
+end
+
+--[[ Step 1, on either save. `deal` = {
+		role = "lead" | "follow", with = the other player's user id, t = now, day = the UTC day,
+		give = { [uid] = { c, w, s, p } }  the copies this save hands over, as the trade screen showed
+		                                them: one that has changed or left refuses the whole trade
+		get  = { [new uid] = copy }     what it is to receive
+		limits = { cap, daily, minSeconds }  all optional
+	}
+	Returns { ok } or { ok = false, why }: "pending" (an earlier trade isn't finished), "playtime",
+	"daily", "gone", "hold" (a copy on hold), "driving" (the equipped car's last copy), "full", "empty". ]]
+function Ledger.tradeHold(record, id, deal)
+	local existing = record.trades[id]
+	if existing then
+		-- Asked again after a write that landed but reported a failure.
+		local same = type(existing) == "table" and existing.st == "held" and existing.role == deal.role and existing.with == deal.with
+		return { ok = same, again = true, why = if same then nil else "pending" }
+	end
+	for _, entry in record.trades do
+		if type(entry) == "table" and entry.st == "held" then
+			return { ok = false, why = "pending" }
+		end
+	end
+	local limits = if type(deal.limits) == "table" then deal.limits else {}
+	if limits.minSeconds and record.seconds < limits.minSeconds then
+		return { ok = false, why = "playtime" }
+	end
+	if limits.daily and deal.day and record.tradeDay >= deal.day and record.tradeDayCount >= limits.daily then
+		return { ok = false, why = "daily" }
+	end
+	local giving, perCar = 0, {}
+	for uid, expected in deal.give do
+		local item = if type(uid) == "string" then record.items[uid] else nil
+		if not item or type(expected) ~= "table" or item.c ~= expected.c or item.w ~= expected.w
+			or (item.s == true) ~= (expected.s == true) or (item.p == true) ~= (expected.p == true) then
+			return { ok = false, why = "gone" }
+		end
+		if item.h and item.h > deal.t then
+			return { ok = false, why = "hold" }
+		end
+		giving += 1
+		perCar[item.c] = (perCar[item.c] or 0) + 1
+	end
+	local get = copies(deal.get)
+	local getting = size(get)
+	if giving + getting < 1 then
+		return { ok = false, why = "empty" }
+	end
+	local driven = record.selected
+	if driven and perCar[driven] and Ledger.copyCount(record, driven) - perCar[driven] < 1 then
+		return { ok = false, why = "driving" }
+	end
+	if limits.cap and size(record.items) - giving + getting > limits.cap then
+		return { ok = false, why = "full" }
+	end
+	local give = {}
+	for uid in deal.give do
+		give[uid] = record.items[uid]
+		record.items[uid] = nil
+	end
+	record.trades[id] = { role = deal.role, st = "held", with = deal.with, t = deal.t, give = give, get = get }
+	record.owned = ownedFrom(record.items)
+	return { ok = true }
+end
+
+--[[ Steps 2 and 3: a held trade goes through on this save. The set-aside copies are gone for good
+	and the received ones arrive, marked as traded (`o`), on hold for `opts.relock` seconds (`h`)
+	and counted as paid for (`p`): what was given for them may have been bought, so the paid random
+	item rules must cover whatever they are turned into next (a trade-up contract).
+	The lead's entry stays as a "done" note; the follower's entry goes.
+	The history row keeps the other player's user id only, never a name (a name can change or be
+	moderated later), and rows older than `opts.logAge` seconds are dropped.
+	`opts` = { now, day, relock, logSize, logAge }.
+	Returns { ok, got = { { uid, c, w, s } }, gave = { { c, w, s } }, with }, or
+	{ ok = true, again = true } for the lead's "done" note, or { ok = false, gone = true } when the
+	save holds nothing under this id (already finished, or undone). ]]
+function Ledger.tradeCommit(record, id, opts)
+	local entry = record.trades[id]
+	if type(entry) ~= "table" then
+		return { ok = false, gone = true }
+	end
+	if entry.st == "done" then
+		return { ok = true, again = true }
+	end
+	if entry.st ~= "held" then
+		return { ok = false }
+	end
+	local arriving = entry.get or {}
+	local uids = {}
+	for uid in arriving do
+		table.insert(uids, uid)
+	end
+	table.sort(uids)
+	local got = {}
+	for _, uid in uids do
+		local copy = table.clone(arriving[uid])
+		copy.o, copy.t, copy.p = "trade", opts.now, true
+		copy.h = if opts.relock and opts.relock > 0 then opts.now + opts.relock else nil
+		local key = freeUid(record.items, uid)
+		record.items[key] = copy
+		table.insert(got, { uid = key, c = copy.c, w = copy.w, s = copy.s == true })
+	end
+	local gave = brief(entry.give or {})
+	-- The history, newest first.
+	local log = { { t = opts.now, w = entry.with, g = gave, r = brief(arriving) } }
+	local keep = math.max(1, count(opts.logSize))
+	for _, row in record.tradeLog do
+		if #log >= keep then
+			break
+		end
+		if type(row) == "table" and not (opts.logAge and count(row.t) < opts.now - opts.logAge) then
+			table.insert(log, row)
+		end
+	end
+	record.tradeLog = log
+	-- The day's count only moves forward, like the streak's day.
+	if opts.day and opts.day > record.tradeDay then
+		record.tradeDay, record.tradeDayCount = opts.day, 0
+	end
+	record.tradeDayCount += 1
+	record.stats.trades = (record.stats.trades or 0) + 1
+	if entry.role == "lead" then
+		record.trades[id] = { role = "lead", st = "done", with = entry.with, t = opts.now }
+	else
+		record.trades[id] = nil
+	end
+	record.owned = ownedFrom(record.items)
+	return { ok = true, got = got, gave = gave, with = entry.with }
+end
+
+-- Undoes a held trade on this save: its copies come back. Only ever called on the lead's save, or
+-- on the follower's once the lead's save says the trade is gone. A "done" note can't be undone.
+-- Returns { ok, back = how many copies returned }.
+function Ledger.tradeVoid(record, id)
+	local entry = record.trades[id]
+	if type(entry) ~= "table" then
+		return { ok = true, back = 0, gone = true }
+	end
+	if entry.st ~= "held" then
+		return { ok = false, done = entry.st == "done" }
+	end
+	local back = 0
+	for uid, copy in entry.give or {} do
+		record.items[freeUid(record.items, uid)] = copy
+		back += 1
+	end
+	record.trades[id] = nil
+	record.owned = ownedFrom(record.items)
+	return { ok = true, back = back }
+end
+
+--[[ What the LEAD's save says about a trade: "done", "void" or "wait" (held and not old yet). A held
+	trade that is `stale` seconds old is undone here and now, which is what makes "void" final: the
+	lead's commit can't land any more. Returns (verdict, whether the record changed). ]]
+function Ledger.tradeVerdict(record, id, now, stale)
+	local entry = record.trades[id]
+	if type(entry) ~= "table" then
+		return "void", false
+	end
+	if entry.st == "done" then
+		return "done", false
+	end
+	if entry.st == "held" and entry.role == "lead" and now - count(entry.t) >= stale then
+		Ledger.tradeVoid(record, id)
+		return "void", true
+	end
+	return "wait", false
+end
+
+-- The follower has let go of its side: the lead's "done" note can go. Returns whether it did.
+function Ledger.tradeAck(record, id)
+	local entry = record.trades[id]
+	if type(entry) == "table" and entry.role == "lead" and entry.st == "done" then
+		record.trades[id] = nil
+		return true
+	end
+	return false
+end
+
+-- Undoes every trade this save LEADS and has held for `stale` seconds: the server running it died,
+-- or lost the save. (A trade it follows waits for the lead's verdict instead.) Returns how many.
+function Ledger.tradeSweep(record, now, stale)
+	local old = {}
+	for id, entry in record.trades do
+		if type(entry) == "table" and entry.st == "held" and entry.role == "lead" and now - count(entry.t) >= stale then
+			table.insert(old, id)
+		end
+	end
+	for _, id in old do
+		Ledger.tradeVoid(record, id)
+	end
+	return #old
+end
+
+-- One Robux crate purchase. Returns false when this purchase id was already granted. Only the
+-- newest `maxReceipts` ids are kept: Roblox stops resending a receipt once it has been acknowledged.
 function Ledger.purchase(record, purchaseId, tierId, now, maxReceipts)
 	if record.receipts[purchaseId] then
 		return false
