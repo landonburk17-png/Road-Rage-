@@ -489,9 +489,9 @@ local function knockDown(c, car)
 		socket.Parent = part
 	end
 
-	-- A cartoon yelp and the bike clattering (cartoonish on purpose: no pain sounds, no reward sting).
+	-- A cartoon slide whistle and the bike clattering (cartoonish on purpose: no pain sounds, no reward sting).
 	Sfx.play("CyclistHit", c.torso, { range = 120, lifetime = 5, pitch = 0.95 + rng:NextNumber() * 0.15 })
-	Sfx.play("Bump", c.root, { range = 120, lifetime = 5, volume = 0.4 })
+	Sfx.play("BikeCrash", c.root, { range = 120, lifetime = 5 })
 	local carVelocity = car.root.AssemblyLinearVelocity
 	local away = c.torso.Position - car.root.Position
 	away = Vector3.new(away.X, 0, away.Z)
@@ -541,7 +541,8 @@ local function knockDown(c, car)
 		gui.Parent = c.torso
 		gui.StudsOffsetWorldSpace = Vector3.new(0, 3, 0)
 	end
-	say(c, "💫 WHOA!", C.DownSeconds)
+	local lines = C.DownLines
+	say(c, if lines and #lines > 0 then lines[rng:NextInteger(1, #lines)] else "💫 WHOA!", C.DownSeconds)
 end
 
 -- The cartoon exit: a puff of smoke swells where the rider lies while the rider and the bike fade

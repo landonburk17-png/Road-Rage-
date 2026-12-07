@@ -1764,6 +1764,8 @@ Config.Cyclists = {
 	BellCooldown = 20,
 	RageFromBell = 4,
 	BellBubbleSeconds = 1.6,
+	-- What a knocked-over rider shouts (speech bubble, picked at random). Cartoon slapstick only.
+	DownLines = { "💫 MY LEG!", "💫 OOF!", "💫 MY BIKE!", "💫 WHOA!", "💫 NOT AGAIN!" },
 
 	-- Getting hit.
 	HitMargin = 0.5, -- studs added round the car's bounding box
@@ -1827,9 +1829,12 @@ Config.Sounds = {
 	TrafficBed = "rbxassetid://9114804192", -- highway pass-bys, a quiet loop while you're on the road
 	CityHorns = { "rbxassetid://9113211434", "rbxassetid://9117090951" }, -- impatient horns from NPC cars near you
 	-- Cars (CarSoundController and CyclistService)
-	Crash = "@CRASH@", -- your car (or one near you) slams into something
-	Bump = "@BUMP@", -- a small knock
-	CyclistHit = "@CYCLIST@", -- a cartoon yelp when a car knocks a cyclist over (cartoonish only: no pain sounds, no reward sting)
+	Crash = "rbxassetid://9116546326", -- Metal Crash 2: your car (or one near you) slams into something
+	Bump = "rbxassetid://9116673678", -- Metal Impact Heavy Clunking 1: a small knock
+	-- A knocked-over cyclist: a cartoon slide whistle (the "MY LEG!" joke is a speech bubble, not a
+	-- voice: cartoonish only, no pain sounds, no reward sting) and the bike clattering down.
+	CyclistHit = "rbxassetid://1836360707", -- APM "Fast Slide Down"
+	BikeCrash = { "rbxassetid://9113439352", "rbxassetid://9113439471" }, -- Bike Skids Metal Impact 5 / 6
 }
 
 Config.Audio = {
@@ -1847,7 +1852,7 @@ Config.Audio = {
 		RevealRise = 0.5, RevealHit = 0.7, RevealBig = 0.7, Bell = 0.6, Moo = 0.7,
 		RageReady = 0.6, RageMode = 0.8, Sabotaged = 0.6, NukeWarning = 0.6, Standstill = 0.45,
 		StandstillOver = 0.7, Click = 0.35, Buy = 0.5, Error = 0.4, Notify = 0.35,
-		TrafficBed = 0.18, CityHorns = 0.35, Crash = 0.8, Bump = 0.5, CyclistHit = 0.8,
+		TrafficBed = 0.18, CityHorns = 0.35, Crash = 0.8, Bump = 0.5, CyclistHit = 1, BikeCrash = 0.6,
 	},
 	-- Which group each key plays in ("effects" if missing).
 	Group = {
@@ -1892,10 +1897,13 @@ Config.Audio = {
 		LoadDown = 4, -- ...and fall back
 		IdleShare = 0.45, -- volume at idle as a share of full
 		OthersShare = 0.6, -- other players' engines, relative to your own
+		LobbyShare = 0.35, -- engines in the party lobby's garage bay, which stays quiet
 	},
 	-- Which engine a car has: body style first (trucks rumble, sci-fi cars whine), then rarity, so
 	-- better cars sound better. Unknown cars (the host's originals) get EngineDefault.
 	EngineDefault = "Small",
+	-- Set directly by car id: the host's original cars (ReplicatedStorage.RoadRageConfig.Cars).
+	EngineById = { Sport = "Sport", Truck = "Diesel", Tank = "Diesel" },
 	EngineByRarity = { Common = "Small", Uncommon = "Small", Rare = "Sport", Epic = "V8", Legendary = "Super" },
 	EngineByBody = {
 		Bus = "Diesel", Rig = "Diesel", Dump = "Diesel", Mixer = "Diesel", Garbage = "Diesel", FireTruck = "Diesel",
@@ -1904,19 +1912,26 @@ Config.Audio = {
 		Super = "Super", Hyper = "Super",
 		Hover = "Electric", Pod = "Electric", Rocket = "Electric",
 	},
-	-- Engine loops: id (Roblox-licensed), volume, and the pitch range (PlaybackSpeed).
+	-- Engine loops: id (Roblox-licensed), volume, and the pitch range (PlaybackSpeed). Roblox's licensed
+	-- library has one steady engine recording (PSE "1983 Ford Mustang Car 2", 9112977202; the rest are
+	-- drive-bys and starts), so the petrol classes share it and differ in pitch, rev and loudness.
+	-- Swap in our own uploads per class later. Electric is PSE "Motor Whine Electric 8". Checked to
+	-- load 2026-12-07.
 	Engines = {
-		Small = { id = "@E_SMALL@", volume = 0.35, idlePitch = 0.8, topPitch = 1.5, rev = 0.25 },
-		Sport = { id = "@E_SPORT@", volume = 0.4, idlePitch = 0.8, topPitch = 1.6, rev = 0.3 },
-		V8 = { id = "@E_V8@", volume = 0.45, idlePitch = 0.75, topPitch = 1.45, rev = 0.3 },
-		Super = { id = "@E_SUPER@", volume = 0.45, idlePitch = 0.8, topPitch = 1.7, rev = 0.35 },
-		Diesel = { id = "@E_DIESEL@", volume = 0.45, idlePitch = 0.75, topPitch = 1.25, rev = 0.2 },
-		Electric = { id = "@E_ELECTRIC@", volume = 0.3, idlePitch = 0.7, topPitch = 1.8, rev = 0.2 },
+		Small = { id = "rbxassetid://9112977202", volume = 0.3, idlePitch = 0.9, topPitch = 1.7, rev = 0.25 },
+		Sport = { id = "rbxassetid://9112977202", volume = 0.4, idlePitch = 0.8, topPitch = 1.6, rev = 0.3 },
+		V8 = { id = "rbxassetid://9112977202", volume = 0.5, idlePitch = 0.65, topPitch = 1.35, rev = 0.3 },
+		Super = { id = "rbxassetid://9112977202", volume = 0.5, idlePitch = 0.75, topPitch = 1.9, rev = 0.35 },
+		Diesel = { id = "rbxassetid://9112977202", volume = 0.5, idlePitch = 0.5, topPitch = 0.95, rev = 0.2 },
+		Electric = { id = "rbxassetid://9116980190", volume = 0.3, idlePitch = 0.7, topPitch = 1.8, rev = 0.2 },
 	},
 	-- 💥 Crashes (CarSoundController): a car that loses MinDrop studs/s of speed within Window seconds,
 	-- decelerating harder than MinDecel studs/s² (braking tops out near Config.CarRig.MaxAccel = 150),
 	-- hit something. BigDrop and up is a crash, less is a bump.
-	Crash = { Window = 0.15, MinDrop = 14, MinDecel = 190, BigDrop = 30, Cooldown = 0.6 },
+	-- The deceleration counts from the first moment of the peak speed (replicated velocity arrives in
+	-- steps). Only flat speed counts. A car more than TeleportStuds from where its velocity put it was
+	-- placed, not crashed, and is left alone for QuietSeconds (as is a car that just spawned).
+	Crash = { Window = 0.2, MinDrop = 12, MinDecel = 260, BigDrop = 30, Cooldown = 0.6, TeleportStuds = 6, QuietSeconds = 0.6 },
 	-- 📻 Music. Roblox-licensed APM tracks, checked to load 2026-12-07. The lobby plays its own
 	-- track; the jam shuffles the radio. Rage Mode turns the radio down so the roar lands.
 	Music = {
