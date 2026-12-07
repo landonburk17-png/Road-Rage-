@@ -11,7 +11,7 @@ It is built in five stages, each its own pull request. This file is the design f
 | 1 | Copies: several of one car, each with a condition and maybe a Signature edition. Scrap. | Built (`Config.Collection.Copies`) |
 | 2 | Trade-up contract: 5 copies of one rarity for 1 car of the next | Built (`Config.Collection.TradeUp`) |
 | 3 | Player trading: car for car, between two players in a server | Built (`Config.Collection.Trading`) |
-| 4 | Cash market | Designed below |
+| 4 | Cash market | Built 2026-12-07 on Landon's decision (no written Roblox answer on file), `Market.Enabled` switch |
 | 5 | Limited crates that retire | Built (shared `CrateSeasons`, the Green Light Crate) |
 
 ## Rules that hold for every stage
@@ -97,7 +97,7 @@ If a server dies or a write can't be confirmed, nothing is guessed. The lead's s
 
 A swap that has started runs to the end even if a player leaves: it only needs the saves.
 
-**Not built:** trading with players in other servers, trade offers left for later, and cash in a trade (that is the market's job, if Roblox allows one).
+**Not built:** trading with players in other servers, trade offers left for later, and cash in a trade (that is the market's job).
 
 **To check in Studio** (two players: Test tab, Local Server, 2 players; `StudioSkipGuards` lets brand-new test accounts trade):
 - TRADE is the fifth tab and the five tabs fit; the other player is listed; INVITE shows a toast on their screen and ACCEPT / DECLINE in their list.
@@ -107,14 +107,57 @@ A swap that has started runs to the end even if a player leaves: it only needs t
 - HISTORY lists the trade; one player leaving mid-offer cancels it with a toast for the other.
 - With `StudioSkipGuards = false` the tab says "Play 60 more minutes to unlock trading" (or the account age line).
 
-## Stage 4: the Cash market
+## Stage 4: the Cash market (built)
 
-**Not confirmed as allowed. Don't build it before Roblox answers in writing.** Read again on 2026-12-07: the Community Standards (about.roblox.com/community-standards, "Paid Item Trading" and "Peer Trading") allow trading paid items between eligible users ("creators must use the IsPaidItemTradingAllowed attribute of PolicyService to ensure paid item trading is only accessible by eligible users"), but say nothing about SELLING them to other players for an in-game currency that is bought with Robux. An older help-centre article said users "may not trade or sell the resulting assets for Robux, real currency, or anything else of value on Roblox". A market also turns crates into something close to a gambling loop (open, sell, open again) and moves Robux-bought cash from one player to another, two things Roblox treats strictly. The question to send Roblox (Creator Hub support, or the DevForum): "May players sell items that came from paid random items to other players for an in-experience currency that can be bought with Robux, if nothing can be cashed out?" If the answer is no or never comes, the game stays car-for-car.
+`Config.Collection.Market`, shared `CarMarket`, server `Services/GarageMarket` (run by GarageService), client `GarageMarketView`, save rules in `GarageLedger` ("The Cash market").
 
-- List a copy for cash (min and max price per rarity). Listings live in a `MemoryStoreSortedMap` per car with the copy held in escrow in the seller's save.
-- The book shows the lowest listing and a 7-day price history per car and condition.
-- **Fee:** 10% of the sale leaves the economy.
-- Buying is a fixed price for an exact copy (car, condition, edition shown), so nothing about it is random.
+**Whose call this is.** On 2026-12-06 the policy pages were read and the answer was "unclear": the Community Standards ("Paid Item Trading", "Peer Trading") allow trading paid items between eligible users through `IsPaidItemTradingAllowed`, but say nothing about SELLING them to other players for an in-game currency that is bought with Robux, and an older help-centre article said users "may not trade or sell the resulting assets for Robux, real currency, or anything else of value on Roblox". Landon decided on 2026-12-07 that it does not break the Terms of Use and asked for it to be built. **No written answer from Roblox is on file in this repo.** If Roblox ever says no, set `Config.Collection.Market.Enabled = false`, publish, and restart the servers (the switch is read when a server starts): the MARKET tab goes, nothing new can be listed or bought, and every listing comes back to its owner the next time their save is written. If there is a written answer, paste it here with its date.
+
+**What a player sees.** MARKET is the sixth tab of the book.
+- **BUY:** every car that has a listing, with its lowest price. Picking a car shows its cheapest listings, each an exact copy (condition, wear, Signature or not) at a fixed price, and what that car sold for in the last 7 days. BUY has to be tapped twice. Nothing about a purchase is random, so it is not a paid random item.
+- **SELL:** the player's copies, a price set with - and + buttons between the car's lowest and highest allowed price (never typed, so no player-written text; prices move in round steps and the server takes no other price, so a listing can't be marked for a friend with an odd number), what the seller is paid after the fee, LIST, and MY LISTINGS with TAKE DOWN.
+- The page says that selling cars or cash for Robux or real money breaks Roblox's rules, and the BUY button's second tap says the car can't be sold or traded for 3 days.
+- Listings are anonymous. Nobody sees who is selling or who bought, and nothing a player wrote is shown.
+
+**Rules** (all in `Config.Collection.Market`):
+- **Fee:** 10% of the price is taken from what the seller is paid and leaves the economy.
+- **Price limits by rarity:** Common $100 to $3,000, Uncommon $200 to $6,000, Rare $400 to $12,000, Epic $800 to $24,000, Legendary $1,500 to $45,000; a Signature may ask twice the ceiling. The floor keeps a sale above what SCRAP pays; the ceiling limits how much cash one sale can move to another account.
+- 6 listings per player, 3 days each, then the car comes back by itself. 20 purchases a day. 5 seconds between a player's market actions (each is a save write). 300 listings in the whole game at once (`BoardMax`, see the limits below).
+- **Who may use it:** the same guards as trading. PolicyService `IsPaidItemTradingAllowed` must be true (unknown = no, and the player is only told "The market isn't available for your account"), the account is 3 days old, 60 minutes of play. If an account loses the right to trade, its listings are taken down for it. TAKE DOWN always works.
+- A bought copy counts as paid for, can't be sold or traded for 3 days (`Trading.RelockDays`), and never earns a set's one-time cash.
+- **No cash-out.** Cash only buys cars and crates in this game. Nothing here pays Robux, and nothing leaves Roblox.
+- Any car that can be traded can be sold, limited-crate cars included; game-pass cars never (`CarMarket.accepts`).
+
+**How a listing is kept.** The listed copy leaves `items` and is held in the seller's own save (`listings[lid]`), so it can't be driven, scrapped, traded or listed twice. One `MemoryStoreSortedMap` (`RoadRage_Market_v1`) is only the index every server reads: listing id, seller, car, wear, Signature, expiry, sorted by price. Losing the index loses nothing: the save is the truth, and each seller's server puts its rows back every ten minutes. Only a listing's own seller can take its row off the index. In Studio, when MemoryStore can't be reached, the index is a table in the server's memory. Each server reads the index at most every 3 minutes (`BoardSeconds`) and answers the front page and each car's listings from that copy, so a listing made on another server can take 3 minutes to show; one made on the same server shows at once.
+
+**How a purchase runs** (two saves, like a trade; `tests/garage-ledger.luau` walks through it):
+1. The buyer's cash is taken and a note of the purchase is written in the buyer's save. If that write can't be confirmed, the purchase stops and the cash comes back through the buyer's save, once, whether or not the note landed (`marketBuyBack`, with a mark that stops a second payment); it is never put straight back in the wallet on a guess.
+2. ONE `UpdateAsync` on the seller's save decides: if the listing is still there at that price, it is removed, `owed` grows by the price less the fee and a `sold` note is left. A second buyer of the same listing loses here.
+3. The buyer's save takes the copy under a new uid, or gets the cash back through `owed`.
+4. The seller's `sold` note is acknowledged.
+If a server dies in between, the seller's save answers what happened the next time the buyer's save is loaded: sold to this purchase (take the car), sold to someone else or gone (refund), or still listed. A purchase the seller's save knows nothing about after 3 minutes is voided there with a marker, then refunded, so it can never land later. The seller is paid the next time their save is written, in any server ("💵 From your garage (sales, refunds, scrap)").
+
+**Known limits.**
+- **Size.** Roblox's MemoryStore limits grow with players (read 2026-12-07: 64 KB + 1.2 KB per user of memory; 1,000 + 120 per player request units a minute, and reading a range costs one unit per listing). So the market holds 300 listings (about 30 KB) and each server re-reads them at most every 3 minutes. Raise `BoardMax` and lower `BoardSeconds` only as the player count grows; past a few thousand listings, split the index by rarity or by car.
+- Recent sale prices are a display only (`RoadRage_MarketSales_v1`), last write wins.
+- Two accounts can still move cash by agreeing on a listing; the price ceilings, the fee, the holds, the round prices and the daily cap limit how much. The ceilings are well above the dealership's prices (a Common may ask $3,000) so rare conditions and retired cars have room; lower `PriceMax` if cash selling outside Roblox shows up.
+- A copy fresh out of a paid crate can be listed at once (only traded and bought copies are on hold). If "open, sell, open again" has to be slowed, give crate copies a short hold before they can be listed.
+- A seller's right to trade is checked when they list and while they are online. If Roblox withdraws it while they are away, their listings can still sell until they run out (3 days at most) or they next join, when they are taken down.
+- Cash a save owes (`owed`: sales, refunds, scrap) is paid into the wallet before the save has recorded the payment, as scrap cash always was. If every later write of that visit fails, the next visit pays it again. A sale makes that amount bigger than scrap did; it needs a DataStore outage, which a player can't cause.
+- If a purchase's first write can't be confirmed and no later write to that save works either (five tries over 20 seconds), the cash stays taken and the server logs a `[RoadRage] Market:` warning with the amount.
+
+**Not built:** buy orders, offers below the asking price, a price chart, selling crates.
+
+**To check in Studio** (two players: Test tab, Local Server, 2 players; `Trading.StudioSkipGuards` lets new test accounts in):
+- MARKET is the sixth tab and six tabs fit. BUY says "Nothing is for sale right now" on an empty market.
+- SELL: pick a copy, move the price with the buttons (it stops at the limits), "You get" shows the price less 10%, LIST moves the copy to MY LISTINGS and off the CARS tab's copies; the only copy of the car you are driving and a copy on hold can't be listed.
+- The second player (same server) sees the car on BUY when they open the tab, with the right condition and price. The seller's own listing says YOUR LISTING.
+- BUY, tap again (the second tap says the car can't be sold or traded for 3 days): the buyer's cash drops by the price, the car arrives ("on hold" for 3 days), the seller gets a toast and the price less the fee.
+- Two buyers on one listing: one gets the car, the other gets the cash back.
+- TAKE DOWN returns the copy. Seven listings: the seventh is refused.
+- With `StudioSkipGuards = false` the page says how many minutes of play unlock the market.
+- Output shows no `[RoadRage]` warning about the market. The MemoryStore calls (`SetAsync` with a sort key, `GetAsync`, `GetRangeAsync` paging, `RemoveAsync`) were written from the docs and have not run yet: with the place published, list a car, stop, start again and check it is still on BUY.
+- Run `tests/garage-ledger.luau` (the "Cash market" block is new and has not been run: there is no Luau runtime in the cloud).
 
 ## Stage 5: limited crates that retire (built)
 

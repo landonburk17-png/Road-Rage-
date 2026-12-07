@@ -24,6 +24,12 @@
 	    decision. Every step can be asked twice, and a half-done trade is finished or undone by
 	    whichever server loads either save next. A copy is in `items` or in exactly one `trades`
 	    entry, never both and never neither.
+	  * a copy listed on the Cash market waits in `listings[id]` in its seller's save (see "The Cash
+	    market" below): a purchase is decided by ONE write to that save, which takes the listing
+	    out, leaves a `sold` note for the buyer and adds the price (less the fee) to `owed`. The
+	    buyer's save holds a `buys` note from before that write until the copy has arrived or the
+	    cash is owed back. So a copy is in `items`, in one `trades` entry or in one `listings`
+	    entry, and never in two places.
 	  * unopened crates are a plain count that only this module changes: `open` takes them and gives
 	    cars (or cash for a duplicate), `purchase` adds one per Robux receipt id, once. Both run on the
 	    record inside the same UpdateAsync as a checkpoint, so the transform may run again safely as
@@ -97,6 +103,36 @@ local function tradesOf(value)
 	return out
 end
 
+-- Market listings: id -> { c = the copy, u = its uid, p = price, t = listed, x = runs out }. Like
+-- `trades`, nothing is ever dropped here: an entry holds a copy, so one this version can't read
+-- stays in the save as it is.
+local function listingsOf(value)
+	local out = {}
+	if type(value) == "table" then
+		for id, entry in value do
+			if type(id) == "string" and type(entry) == "table" then
+				local clean = table.clone(entry)
+				clean.c = copyOf(entry.c) or entry.c
+				out[id] = clean
+			else
+				out[id] = entry
+			end
+		end
+	end
+	return out
+end
+
+-- Notes keyed by an id (a sale waiting for its buyer, a purchase waiting for its car): kept as they are.
+local function notesOf(value)
+	local out = {}
+	if type(value) == "table" then
+		for id, entry in value do
+			out[id] = if type(entry) == "table" then table.clone(entry) else entry
+		end
+	end
+	return out
+end
+
 -- Car id -> true for every car there is at least one copy of.
 local function ownedFrom(items)
 	local owned = {}
@@ -145,6 +181,15 @@ function Ledger.read(raw)
 	data.trades = tradesOf(old.trades)
 	data.tradeLog = if type(old.tradeLog) == "table" then table.clone(old.tradeLog) else {}
 	data.tradeDay, data.tradeDayCount = count(old.tradeDay), count(old.tradeDayCount)
+	-- The Cash market: copies up for sale, sales the buyer hasn't collected, purchases still being
+	-- finished, purchases this save has declared void, the player's own recent sales and
+	-- purchases, and how many they bought on their last buying day.
+	data.listings = listingsOf(old.listings)
+	data.sold = notesOf(old.sold)
+	data.buys = notesOf(old.buys)
+	data.marketVoid = counters(old.marketVoid)
+	data.marketLog = if type(old.marketLog) == "table" then table.clone(old.marketLog) else {}
+	data.buyDay, data.buyDayCount = count(old.buyDay), count(old.buyDayCount)
 	data.visits = if type(old.visits) == "table" then table.clone(old.visits) else {}
 	data.stats = counters(old.stats)
 	data.spotted = flags(old.spotted)
@@ -347,6 +392,7 @@ function Ledger.daily(old, today, grace, sweep)
 	local result = Ledger.read(old)
 	if type(sweep) == "table" then
 		Ledger.tradeSweep(result, sweep.now, sweep.stale)
+		Ledger.marketSweep(result, sweep.now) -- listings that ran out while the player was away
 	end
 	Ledger.rollover(result, today)
 	local streak = result.streak
@@ -487,6 +533,12 @@ function Ledger.checkpoint(old, visitId, snap, cars)
 	end
 	if snap.tradeStale then
 		Ledger.tradeSweep(result, snap.now, snap.tradeStale)
+	end
+	-- Market listings that have run out come back, and void marks older than a day go: the
+	-- purchase they refused was given up minutes after it began.
+	Ledger.marketSweep(result, snap.now)
+	for bid, at in result.marketVoid do
+		if at < snap.now - 86400 then result.marketVoid[bid] = nil end
 	end
 	result.owned = ownedFrom(result.items)
 	return result
@@ -908,6 +960,285 @@ function Ledger.tradeSweep(record, now, stale)
 		Ledger.tradeVoid(record, id)
 	end
 	return #old
+end
+
+--[[ The Cash market. A listed copy leaves `items` and waits in `listings[id]` in its SELLER's save;
+	a server-wide index (GarageMarket) only says which listings exist, and is never trusted.
+
+	A purchase is two saves, and no write covers both, so it is a handoff under one purchase id:
+
+	  1. marketBuyNote on the buyer's save (their cash is already taken): "I am buying listing L".
+	  2. marketSell on the seller's save: THE decision. The listing goes, a `sold` note stays for
+	     the buyer, and the price less the fee is added to `owed` (paid to the seller by their next
+	     write, like scrap cash).
+	  3. marketBuyTake on the buyer's save (the copy arrives under a new uid, the note goes), then
+	     marketAck on the seller's (the `sold` note goes).
+
+	If anything stops in between, the seller's save is the one truth (marketVerdict reads it):
+	  done  its `sold` note names this purchase: the buyer takes the copy.
+	  void  the listing is gone (sold to someone else, cancelled, run out), or this purchase was
+	        declared void there: the buyer's cash is owed back (marketBuyRefund).
+	  wait  the listing is still up and the purchase is young: step 2 may still be on its way. Once
+	        it is `stale` the verdict writes a void mark, and marketSell refuses that purchase id.
+	A buyer's note is only ever removed by taking the copy or by a refund that follows a "void", and
+	a `sold` note only after the buyer's save has let go, so cash and copy can't both be kept.
+
+	Each function changes only the record it is given and gives the same answer for the same
+	record, so all of them are safe inside UpdateAsync and safe to ask twice. ]]
+
+-- A listing this version can read.
+local function listed(entry)
+	return type(entry) == "table" and type(entry.c) == "table" and type(entry.c.c) == "string"
+end
+
+-- The player's own recent sales and purchases, newest first.
+local function marketRow(record, row, keep)
+	local log = { row }
+	for _, old in record.marketLog do
+		if #log >= math.max(1, count(keep)) then
+			break
+		end
+		if type(old) == "table" then
+			table.insert(log, old)
+		end
+	end
+	record.marketLog = log
+end
+
+--[[ Puts the copy `uid` up for sale as listing `id`. `expected` = { c, w, s } is the copy as the
+	seller saw it: one that has changed or left is refused. `opts` = { price, now, expires, max }.
+	Returns { ok } or { ok = false, why }: "gone", "hold" (it arrived in a trade and is on hold),
+	"driving" (the equipped car's last copy), "max" (too many listings). ]]
+function Ledger.marketList(record, id, uid, expected, opts)
+	if type(id) ~= "string" or type(uid) ~= "string" then
+		return { ok = false, why = "gone" }
+	end
+	local existing = record.listings[id]
+	if existing ~= nil then
+		-- Asked again after a write that landed but reported a failure.
+		local same = listed(existing) and existing.u == uid
+		return { ok = same, again = true, why = if same then nil else "gone" }
+	end
+	local item = record.items[uid]
+	if not item or type(expected) ~= "table" or item.c ~= expected.c or item.w ~= expected.w
+		or (item.s == true) ~= (expected.s == true) then
+		return { ok = false, why = "gone" }
+	end
+	if item.h and item.h > opts.now then
+		return { ok = false, why = "hold" }
+	end
+	if record.selected == item.c and Ledger.copyCount(record, item.c) <= 1 then
+		return { ok = false, why = "driving" }
+	end
+	if opts.max and size(record.listings) >= opts.max then
+		return { ok = false, why = "max" }
+	end
+	record.items[uid] = nil
+	record.listings[id] = { c = item, u = uid, p = count(opts.price), t = opts.now, x = opts.expires }
+	record.owned = ownedFrom(record.items)
+	return { ok = true }
+end
+
+-- Takes a listing down: its copy comes back. Returns { ok, uid, c = car id }, or
+-- { ok = false, gone = true } when the save holds no such listing (sold, or already back).
+function Ledger.marketCancel(record, id)
+	local entry = record.listings[id]
+	if entry == nil then
+		return { ok = false, gone = true }
+	end
+	if not listed(entry) then
+		return { ok = false } -- written by a newer server: left alone
+	end
+	local uid = freeUid(record.items, if type(entry.u) == "string" then entry.u else id)
+	record.items[uid] = entry.c
+	record.listings[id] = nil
+	record.owned = ownedFrom(record.items)
+	return { ok = true, uid = uid, c = entry.c.c }
+end
+
+-- Every listing that has run out comes back. Returns their ids, in order.
+function Ledger.marketSweep(record, now)
+	local old = {}
+	for id, entry in record.listings do
+		if listed(entry) and count(entry.x) > 0 and now >= entry.x then
+			table.insert(old, id)
+		end
+	end
+	table.sort(old)
+	for _, id in old do
+		Ledger.marketCancel(record, id)
+	end
+	return old
+end
+
+--[[ Step 2, on the SELLER's save: purchase `bid` buys listing `id`. `opts` = { buyer = user id,
+	price = what the buyer was shown and has paid, fee, now, logSize }.
+	Returns { ok, copy = { c, w, s }, price, net } (and again = true when this purchase had already
+	gone through), or { ok = false, why }: "gone" (sold, cancelled or run out), "price" (it isn't
+	listed at that price), "void" (this purchase was given up on). ]]
+function Ledger.marketSell(record, id, bid, opts)
+	local note = record.sold[id]
+	if type(note) == "table" then
+		if note.bid == bid then
+			return { ok = true, again = true, copy = note.c, price = note.p }
+		end
+		return { ok = false, why = "gone" }
+	end
+	if type(bid) ~= "string" or record.marketVoid[bid] then
+		return { ok = false, why = "void" }
+	end
+	local entry = record.listings[id]
+	if not listed(entry) or (count(entry.x) > 0 and opts.now >= entry.x) then
+		return { ok = false, why = "gone" }
+	end
+	if entry.p ~= opts.price then
+		return { ok = false, why = "price" }
+	end
+	local copy = { c = entry.c.c, w = entry.c.w, s = entry.c.s }
+	local net = math.max(0, entry.p - count(opts.fee))
+	record.listings[id] = nil
+	record.sold[id] = { bid = bid, b = opts.buyer, p = entry.p, t = opts.now, c = copy }
+	record.owed = count(record.owed) + net
+	marketRow(record, { k = "sold", t = opts.now, c = copy.c, w = copy.w, s = copy.s, p = entry.p, n = net }, opts.logSize)
+	record.stats.sales = (record.stats.sales or 0) + 1
+	return { ok = true, copy = copy, price = entry.p, net = net }
+end
+
+--[[ What the SELLER's save says about purchase `bid` of listing `id`, which began at `began`:
+	"done" (with the copy), "void" or "wait". A purchase the save knows nothing about while the
+	listing is still up is void once it is `stale` seconds old, and that is written down here and
+	now so that step 2 can't land afterwards. Returns (verdict, whether the record changed, copy). ]]
+function Ledger.marketVerdict(record, id, bid, now, began, stale)
+	local note = record.sold[id]
+	if type(note) == "table" and note.bid == bid then
+		return "done", false, note.c
+	end
+	if record.marketVoid[bid] then
+		return "void", false, nil
+	end
+	-- Gone for good: a listing id is never used twice, so step 2 can't find it any more either.
+	if record.listings[id] == nil then
+		return "void", false, nil
+	end
+	if now - count(began) >= stale then
+		record.marketVoid[bid] = now
+		return "void", true, nil
+	end
+	return "wait", false, nil
+end
+
+-- The buyer has the copy: the seller's `sold` note can go. Returns whether it did.
+function Ledger.marketAck(record, id, bid)
+	local note = record.sold[id]
+	if type(note) == "table" and note.bid == bid then
+		record.sold[id] = nil
+		return true
+	end
+	return false
+end
+
+--[[ Step 1, on the BUYER's save. `note` = { lid = listing id, s = seller's user id, p = price paid,
+	c = car id, t = now }; `limits` = { day, daily, cap, pending }, all optional.
+	Returns { ok } or { ok = false, why }: "pending" (too many purchases still being finished),
+	"daily", "full" (no room in the garage, counting the cars on their way). ]]
+function Ledger.marketBuyNote(record, bid, note, limits)
+	if type(bid) ~= "string" or type(note) ~= "table" then
+		return { ok = false, why = "gone" }
+	end
+	if record.buys[bid] ~= nil then
+		return { ok = true, again = true }
+	end
+	if record.marketVoid[bid] then
+		return { ok = false, why = "void" } -- its cash has already been handed back (marketBuyBack)
+	end
+	limits = if type(limits) == "table" then limits else {}
+	if limits.pending and size(record.buys) >= limits.pending then
+		return { ok = false, why = "pending" }
+	end
+	if limits.daily and limits.day and record.buyDay >= limits.day and record.buyDayCount >= limits.daily then
+		return { ok = false, why = "daily" }
+	end
+	if limits.cap and size(record.items) + size(record.buys) + 1 > limits.cap then
+		return { ok = false, why = "full" }
+	end
+	-- The day's count only moves forward, like the streak's day.
+	if limits.day and limits.day > record.buyDay then
+		record.buyDay, record.buyDayCount = limits.day, 0
+	end
+	record.buyDayCount += 1
+	record.buys[bid] = { lid = note.lid, s = note.s, p = count(note.p), c = note.c, t = count(note.t) }
+	return { ok = true }
+end
+
+--[[ Step 3, on the buyer's save: the copy the seller's save handed over arrives under `uid` (or a
+	free one), bought (`o`), paid for (`p`) and on hold for `opts.relock` seconds like a traded car,
+	so it can't be flipped or passed along at once. `opts` = { now, relock, logSize }.
+	Returns { ok, uid, c, w, s, p = price }, or { ok = false, gone = true } when the save holds no
+	such purchase (it has already arrived, or was refunded). ]]
+function Ledger.marketBuyTake(record, bid, copy, uid, opts)
+	local note = record.buys[bid]
+	if type(note) ~= "table" then
+		return { ok = false, gone = true }
+	end
+	local item = if type(copy) == "table" then copyOf({
+		c = copy.c, w = copy.w, s = copy.s, o = "market", p = true, t = opts.now,
+		h = if opts.relock and opts.relock > 0 then opts.now + opts.relock else nil,
+	}) else nil
+	if not item or type(uid) ~= "string" then
+		return { ok = false }
+	end
+	local key = freeUid(record.items, uid)
+	record.items[key] = item
+	record.buys[bid] = nil
+	record.owned = ownedFrom(record.items)
+	marketRow(record, { k = "bought", t = opts.now, c = item.c, w = item.w, s = item.s, p = count(note.p) }, opts.logSize)
+	record.stats.buys = (record.stats.buys or 0) + 1
+	return { ok = true, uid = key, c = item.c, w = item.w, s = item.s == true, p = count(note.p) }
+end
+
+--[[ The purchase is void: its cash is owed back (paid by the next write, like scrap cash).
+	Returns { ok, cash, c = car id } or { ok = false, gone = true }.
+	With `now`, the buyer's save also remembers for a day that this purchase's cash went back (the
+	same `marketVoid` marks a seller's save keeps: purchase ids are unique, and nobody buys their own
+	listing), so marketBuyBack can't pay it a second time. A note whose mark is already there is
+	removed without paying. ]]
+function Ledger.marketBuyRefund(record, bid, now)
+	local note = record.buys[bid]
+	if type(note) ~= "table" then
+		return { ok = false, gone = true }
+	end
+	record.buys[bid] = nil
+	if record.marketVoid[bid] then
+		return { ok = true, again = true, cash = 0, c = note.c }
+	end
+	record.owed = count(record.owed) + count(note.p)
+	if type(now) == "number" then
+		record.marketVoid[bid] = now
+	end
+	return { ok = true, cash = count(note.p), c = note.c }
+end
+
+--[[ On the buyer's save: purchase `bid` took `price` out of the wallet and then never reached the
+	seller's save (step 1 couldn't be confirmed, or was refused after the player had left). The cash
+	is owed back exactly once, whether or not the note was written: a note is removed, and a mark
+	(`marketVoid[bid]`, kept a day) makes asking again, a late marketBuyRefund and a late
+	marketBuyNote all pay nothing more. Never call it for a purchase whose step 2 may have run:
+	that one is settled by the seller's save (marketVerdict).
+	Returns { ok, cash } (again = true when it had already been done). ]]
+function Ledger.marketBuyBack(record, bid, price, now)
+	if type(bid) ~= "string" or type(now) ~= "number" then
+		return { ok = false }
+	end
+	if record.marketVoid[bid] then
+		record.buys[bid] = nil
+		return { ok = true, again = true, cash = 0 }
+	end
+	local note = record.buys[bid]
+	local cash = if type(note) == "table" then count(note.p) else count(price)
+	record.buys[bid] = nil
+	record.marketVoid[bid] = now
+	record.owed = count(record.owed) + cash
+	return { ok = true, cash = cash }
 end
 
 -- One crate purchase (Robux or cash). Returns false when this purchase id was already granted. Only the
