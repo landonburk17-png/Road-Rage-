@@ -465,10 +465,10 @@ end
 local TICKET = "\u{1F39F}" -- 🎟 (the shop writes it with a variation selector after it)
 local shopRefs: { token: GuiObject?, boost: GuiObject? } = {}
 
-local function shopTarget(): GuiObject?
+local function shopTarget(): (GuiObject?, boolean)
 	local gui = player.PlayerGui:FindFirstChild("RoadRageShop")
 	if not gui then
-		return nil
+		return nil, false
 	end
 	if not (shopRefs.token and shopRefs.token:IsDescendantOf(gui)) then
 		shopRefs.token = nil
@@ -499,10 +499,10 @@ local function shopTarget(): GuiObject?
 			inView = y > top and y < bottom
 		end
 		if inView then
-			return token
+			return token, true
 		end
 	end
-	return shopRefs.boost
+	return shopRefs.boost, false
 end
 
 -- The host menu bar's SHOP tile, or the menu's ◀ / ▶ tab while the bar is tucked away (phones
@@ -585,7 +585,11 @@ function RUNNERS.shop(): boolean
 	end)
 	pointerTarget = function()
 		if shopOpen() then
-			return shopTarget(), if startTokens > 0 then "Your free Nitro: tap 🎟️" else nil
+			local target, onToken = shopTarget()
+			if onToken then
+				return target, if startTokens > 0 then "Your free Nitro: tap 🎟️" else nil
+			end
+			return target, "Boosts are here" -- opened with the key or the menu, on the All tab
 		end
 		return hostShopTile()
 	end
