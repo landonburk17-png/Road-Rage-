@@ -67,6 +67,18 @@ Read on 2026-12-03 at create.roblox.com/docs/production/monetization/paid-random
 
 Receipts go through the game's one `ProcessReceipt`: `SabotageService.processReceipt` hands crate products to `GarageService.processReceipt`, which records the purchase id and adds the crate in a single `UpdateAsync`, and only then answers `PurchaseGranted`.
 
+## The book's look (2026-12-07)
+
+Landon asked for the garage and collection screens to look better. The book (`GarageView`) keeps its pages and every button, and changes how they are dressed:
+
+- **It is bigger.** The book grows with the window up to 1.5 times its design size (`MAX_SCALE`; it stopped at 1.1 and sat small in the middle of a desktop). Text that shrinks to fit (`fit`) follows the same scale: a TextScaled label ignores a UIScale, so every limit is tagged and multiplied when the scale changes.
+- **Header and tabs.** The title is in the display font, a thin bar under it shows how much of the collection is yours, and each tab has an icon. Crates waiting to be opened and open challenges show as a count badge on the tab's corner (amber for crates).
+- **Car cards** carry their rarity: a strip of the rarity colour along the bottom (dim until the car is yours), a wash of that colour behind an owned car, a white outline on the selected one and an "x3" chip when you hold several copies.
+- **The showroom.** The selected car turns on a backdrop in its rarity colour with a pool of light under it, and SPEED and HP are two small bars measured against the best car in the book.
+- **Crate cards** have a wash of the tier's colour, a small crate in that colour, and the number you hold as an amber badge. The odds line and the DETAILS button are where they were.
+
+Client only: no request, price, odds text or rule changed.
+
 ## The delivery
 
 Getting a car should feel like getting a real one, so every new car has a full-screen delivery (`src/client/Controllers/CarReveal.luau`, numbers in `Config.Collection.Reveal`), whether it came out of a crate, was bought at the dealership or arrived with a game pass:
