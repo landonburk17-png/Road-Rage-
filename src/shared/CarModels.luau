@@ -141,7 +141,7 @@ local CarModels = {
 	-- Day One set: the Roblox-made vehicles the game wore before Claude's meshes, each on its own car so
 	-- it stays in the game after the body's mesh replaces it. Same settings as the Bodies lines above.
 	Cars = {
-		DailyDriver = { asset = 6418239833, pick = "orange", drop = RIG, paint = { "_door$", "_fender$", "_bumper$", "^hood$", "^roof$" } }, -- Sedan
+		NineToFive = { asset = 6418239833, pick = "orange", drop = RIG, paint = { "_door$", "_fender$", "_bumper$", "^hood$", "^roof$" } }, -- Sedan
 		Carpool = { asset = 6433316269, pick = "white", drop = RIG, paint = { "^l_door$", "^r_door$", "^roof_hood$", "^sides$" } }, -- Van
 		SchoolRun = { asset = 6418234850, pick = "blue", drop = RIG, paint = { "_door$", "^bumper$", "^fenders$", "^hood$", "^roof$", "^trunk$" } }, -- SUV
 		Scout = { asset = 6418221666, pick = "pink", drop = RIG, paint = { "_door$", "_fender$", "^rear_fender$", "^hood$" } }, -- Light Utility Vehicle

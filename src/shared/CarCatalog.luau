@@ -211,21 +211,21 @@ local rows: { any } = {
 
 	-- Day One: each wears a Roblox-made vehicle model by car id (CarModels.Cars). The body only gives the
 	-- collision box and the part-built fallback, so it is the closest blueprint to the model.
-	{ id = "DailyDriver", label = "Daily Driver", body = "Taxi", set = "DayOne", rarity = "Common", speed = 76, hp = 115,
+	{ id = "NineToFive", label = "Nine to Five", body = "Taxi", set = "DayOne", rarity = "Uncommon", speed = 76, hp = 115,
 		color = rgb(235, 120, 40), accent = rgb(40, 42, 48) },
-	{ id = "Carpool", label = "Carpool", body = "Van", set = "DayOne", rarity = "Common", speed = 68, hp = 160,
+	{ id = "Carpool", label = "Carpool", body = "Van", set = "DayOne", rarity = "Uncommon", speed = 68, hp = 160,
 		color = rgb(240, 240, 236), accent = rgb(60, 120, 200) },
-	{ id = "SchoolRun", label = "School Run", body = "Wagon", set = "DayOne", rarity = "Uncommon", speed = 78, hp = 150,
+	{ id = "SchoolRun", label = "School Run", body = "Wagon", set = "DayOne", rarity = "Rare", speed = 78, hp = 150,
 		color = rgb(40, 90, 180), accent = rgb(230, 230, 225) },
-	{ id = "Scout", label = "Scout", body = "Offroad", set = "DayOne", rarity = "Uncommon", speed = 74, hp = 190,
+	{ id = "Scout", label = "Scout", body = "Offroad", set = "DayOne", rarity = "Rare", speed = 74, hp = 190,
 		color = rgb(240, 110, 170), accent = rgb(40, 40, 44) },
-	{ id = "Workhorse", label = "Workhorse", body = "Pickup", set = "DayOne", rarity = "Uncommon", speed = 72, hp = 180,
+	{ id = "Workhorse", label = "Workhorse", body = "Pickup", set = "DayOne", rarity = "Rare", speed = 72, hp = 180,
 		color = rgb(245, 245, 240), accent = rgb(200, 40, 40) },
-	{ id = "DuneHopper", label = "Dune Hopper", body = "Buggy", set = "DayOne", rarity = "Rare", speed = 86, hp = 90,
+	{ id = "DuneHopper", label = "Dune Hopper", body = "Buggy", set = "DayOne", rarity = "Epic", speed = 86, hp = 90,
 		color = rgb(250, 190, 40), accent = rgb(30, 30, 34) },
-	{ id = "RedMist", label = "Red Mist", body = "Coupe", set = "DayOne", rarity = "Rare", finish = "Metallic", speed = 101, hp = 90,
+	{ id = "RedMist", label = "Red Mist", body = "Coupe", set = "DayOne", rarity = "Legendary", finish = "Pearl", speed = 104, hp = 90,
 		color = rgb(210, 30, 36), accent = rgb(30, 30, 34) },
-	{ id = "BlueStreak", label = "Blue Streak", body = "Super", set = "DayOne", rarity = "Epic", finish = "Metallic", speed = 104, hp = 90,
+	{ id = "BlueStreak", label = "Blue Streak", body = "Super", set = "DayOne", rarity = "Legendary", finish = "Metallic", speed = 105, hp = 90,
 		color = rgb(30, 90, 220), accent = rgb(230, 235, 245) },
 
 	-- Showroom Exclusives: game-pass candidates, faster than any crate car (Landon's call). They stay
