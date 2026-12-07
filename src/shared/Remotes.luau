@@ -39,6 +39,11 @@ table.insert(EVENTS, "PhoneEvent")
 -- "buy" or "equip"; server -> client ("state", data) and ("result", ok, text).
 table.insert(EVENTS, "Customize")
 
+-- New-player tutorial (TutorialService): client -> server (action, arg) with action "begin",
+-- "rage" (fill the meter once, after a honk), "step" (step index finished) or "finish" (skipped:
+-- boolean); server -> client ("honked") when the server saw the honk step's honk.
+table.insert(EVENTS, "Tutorial")
+
 local folder: Instance
 if RunService:IsServer() then
 	folder = ReplicatedStorage:FindFirstChild(FOLDER_NAME) or Instance.new("Folder")

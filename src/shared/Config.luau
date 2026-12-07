@@ -1957,4 +1957,26 @@ Config.Graphics = {
 	LobbyFarBlur = 0.5,
 }
 
+-- 🎓 NEW-PLAYER TUTORIAL (TutorialService, TutorialController, steps in shared/TutorialSteps).
+-- The first time someone reaches the jam, four short coach cards walk them through HONK, RAGE, the
+-- SHOP (their free 🔥 Nitro token works alone, so an empty server is fine) and FIND SOMEONE. Until a
+-- step reaches them, the buttons it hasn't explained yet stay hidden (the menu bar, AUTO, the phone,
+-- CHAT, AWAY and the 👥 panel). Skippable at any time, saved once finished or skipped
+-- (profile.tutorial), and never shown to players who were already playing before it existed.
+Config.Tutorial = {
+	Enabled = true,
+	-- Only saves with at most this many minutes of jam pay see it (new players). Older saves are left
+	-- alone. Once a player has started it, it finishes even if they pass this mid-way.
+	NewPlayerMinutes = 3,
+	StartDelay = 4, -- seconds on the road (out of the lobby, at the wheel) before the first card
+	-- A "Next" button appears on a card after this many seconds, so nobody gets stuck on a step.
+	NextAfter = 20,
+	DoneHold = 1.2, -- seconds a finished step's ✅ shows before the next card
+	-- The RAGE step fills the meter once per save (the first Rage Mode is on the house, so a new
+	-- player sees the game's best moment in their first minute). Only after the server saw them honk.
+	GiveRage = true,
+	-- Studio only: show it every time, whatever the save says (for testing). Off by default.
+	AlwaysInStudio = false,
+}
+
 return Config

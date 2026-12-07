@@ -124,7 +124,14 @@ The algorithm and your retention both live or die here.
 4. **First minute:** The first jam pay toast explains you earn every minute you play, more next to someone.
 5. **Right after:** "You got sabotaged by X! FREE REVENGE →" (the revenge loop keeps them tangled up with that player).
 
-*TODO: the scripted tooltips aren't built yet. The tokens and revenge are.*
+**The new-player tutorial** (2026-12-07, `Config.Tutorial`, `TutorialService`, `TutorialController`, cards in `shared/TutorialSteps`) is the scripted version of this. The play-test found eleven buttons on screen at once and nothing saying what to do, and that every sabotage needs a second player. So the first time a new player reaches the road, four coach cards come one at a time, with a bouncing 👇 on the button each one is about:
+
+1. **📯 HONK AT THE TRAFFIC** (done when the server hears the honk).
+2. **🤬 RAGE MODE**: the server fills the meter once per save, so the game's best clip happens in the first minute.
+3. **🔥 THE SABOTAGE SHOP**: opens on the Boost tab and points at the free 🔥 Nitro token, a boost that needs no other player, so it works in an empty server. The 🟤 Mud Splat is saved for a real rival.
+4. **💬 THE JAM IS A CHAT ROOM**: FIND SOMEONE (looking to chat) or Done.
+
+Buttons a card hasn't reached stay hidden (the menu bar, AUTO, 📱, CHAT, AWAY, 👥). Skip any time, a Next button after 20 s, saved once finished or skipped (`profile.tutorial`), shown only to saves with at most 3 minutes of jam pay. The steps are logged to Roblox's onboarding funnel (`AnalyticsService:LogOnboardingFunnelStepEvent`, published games only), which measures the launch gate's "first honk".
 
 ## Progression (backlog)
 
@@ -149,6 +156,7 @@ Each map is a new `Workspace.RoadRage.Roads.<Road>` with lanes. The traffic syst
 | Traffic sim, 11 NPC personalities, crashes, brake checks, cut-offs | ✅ Built |
 | Commute race (timer, standings, best-commute leaderboard) | ❌ Removed 2026-12-03 (Landon: the game is a social jam, not a race). Replaced by jam pay (`JamPayService`, `Config.JamPay`): 20 💢 a minute you actually play, +10 next to another player (since the 2026-12-04 balance pass: $20, +30). ⚠️ Not play-tested yet |
 | Sabotage shop (16 items), tokens, cash, Robux flow, Insurance, revenge, anti-grief caps | ✅ Built |
+| 🎓 New-player tutorial (2026-12-07, `Config.Tutorial`, `TutorialService`, `TutorialController`, `shared/TutorialSteps`): four coach cards (honk, free first Rage Mode, shop with the free Nitro token, Find someone), a pointer on each button, the other buttons hidden until reached, skippable, saved once, onboarding funnel events | ⚠️ Built in a cloud session. To check in Studio: with temporary data (or `TutorialService.reset(player)` before leaving the lobby) the cards start 4 s after reaching the road; the honk step clears on H and on the HONK button; RAGE fills and Rage Mode clears it; OPEN SHOP lands on Boost with the hand on Nitro's 🎟️; firing it closes the shop; step 4 shows CHAT / AWAY / 👥; Skip brings every button back; it doesn't come back on rejoin; phone layout in the device emulator |
 | 🛡️ Insurance made harder to get (2026-12-05): free only on day 1 of the daily reward calendar, then 1,000 🔩 Bolts or a Robux bundle of 5 (`Config.Sabotage.Bundles`, hidden until its product id is filled); no starting or daily Insurance | ⚠️ Built in a cloud session, needs a Studio check |
 | Rage meter, honk, Rage Mode (car launching) | ✅ Built. Since the 2026-12-01 driving fixes, Rage Mode really boosts the host's cars (55 → about 91 studs/s for 5 s, play-tested); before that it cut their engine |
 | Driving physics for the host's cars (2026-12-01 hot fixes, `Services/CarRig` + `Config.CarRig`): 5 ground rays that count NPC roofs, rounded nose and tail colliders, no levelling on the ground, drive along the slope, grip done in code (real top speed), boosts and spins as rig inputs, auto-unstick back onto the lane | ⚠️ Built and play-tested in Studio alone (flat 54.8/55, 15° ramp and lip, 0.6 curb head-on and from a standstill, side curb, NPC roof, unstick, Rage Mode, Auto Drive, wall bump). Not yet: a long jam session, 2+ players, network latency. Next: the full arcade controller (audit rework step 2) |
