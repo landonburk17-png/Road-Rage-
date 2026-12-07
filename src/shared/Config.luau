@@ -1037,11 +1037,14 @@ Config.Collection = {
 	-- Daily streak: the first join of each UTC day counts. Missing GraceDays days keeps the streak.
 	Streak = {
 		GraceDays = 1,
-		Cash = { 150, 200, 250, 300, 350, 400, 800 }, -- 💵 cash, day 1..7, then it repeats ($2,450 a week)
-		-- The daily reward calendar (shown on the CHALLENGES tab): cash every day, plus a free crate on
-		-- these days of the 7-day cycle.
-		-- Day 7 is the season's limited crate while it lasts (its `retiredGives` takes over after).
-		Crates = { [3] = "Commuter", [5] = "Commuter", [7] = "GreenLight" } :: { [number]: string },
+		-- 💵 cash, day 1..7, then it repeats ($2,700 a week). Days 3, 5 and 7 used to add a crate; since
+		-- 2026-12-07 (Landon: "daily cash not daily crates") they pay a bit more cash instead.
+		Cash = { 150, 200, 300, 300, 400, 400, 950 },
+		-- A free crate on these days of the 7-day cycle (shown on the CHALLENGES tab's calendar).
+		-- Empty on purpose: the only free crates are the daily and weekly challenge bonuses
+		-- (Challenges.*.Bonus) and the tutorial's (Config.Tutorial.Crate). A limited tier here
+		-- needs a `retiredGives`.
+		Crates = {} :: { [number]: string },
 		-- Shop items on these days of the cycle, given with that day's cash (GarageService hands
 		-- them to SabotageService, which grants them). Day 1's Insurance is the only free one in
 		-- the game (Config.Sabotage), so new players learn it; it comes back each time the week starts over.
@@ -1109,10 +1112,12 @@ Config.Collection = {
 				odds = { Uncommon = 46, Rare = 39, Epic = 12, Legendary = 3 } },
 			Turbo = { label = "Turbo Crate", color = Color3.fromRGB(190, 110, 255), cashPrice = 1000,
 				odds = { Uncommon = 35, Rare = 42, Epic = 18, Legendary = 5 } },
+			-- The top crate (Landon 2026-12-07: "make it worth Robux"): no Rares, Epic or Legendary only.
 			Gold = { label = "Gold Crate", color = Color3.fromRGB(255, 190, 60), cashPrice = 2500,
-				odds = { Rare = 48, Epic = 39, Legendary = 13 } },
+				odds = { Epic = 75, Legendary = 25 } },
 			-- Season 1's limited crate: the six Green Light cars and nothing else (25% / 25% / 17% /
-			-- 17% / 12% / 4%). Free on day 7 of the daily rewards, or for cash. It has no end date
+			-- 17% / 12% / 4%). Sold for cash; its cars are also at the dealership (it was free on day 7
+			-- of the daily rewards until 2026-12-07; `retiredGives` matters again if a reward names it). It has no end date
 			-- yet: give it one (`retires`) when the season's end is decided, then add the next
 			-- season's tier and cars.
 			GreenLight = { label = "Green Light Crate", color = Color3.fromRGB(60, 220, 110), cashPrice = 750,
@@ -1126,10 +1131,11 @@ Config.Collection = {
 		-- crates you can only get duplicates from never makes money.
 		DuplicateCash = { Common = 50, Uncommon = 100, Rare = 200, Epic = 400, Legendary = 750 },
 		-- Free crates for playing: the first after `First` seconds of total playtime, then one every `Every`.
-		-- Since 2026-12-04 (Landon) the regular free crate is the daily "Play for 1 hour" challenge
-		-- (Challenges.Daily.Fixed). This rule now only gives a brand-new player one crate after
-		-- `First` seconds, so their first car comes in the first minutes: Every is effectively never.
-		Playtime = { Tier = "Commuter", First = 180, Every = 1e9, DailyCap = 1 },
+		-- OFF since 2026-12-07 (Landon): a new player's first crate is the tutorial's
+		-- (Config.Tutorial.Crate), and the daily free crate is the bonus for finishing all the daily
+		-- challenges (Challenges.Daily.Bonus). With it on, it would hand a new player a second crate
+		-- at 3 minutes, right after the tutorial's.
+		Playtime = { Enabled = false, Tier = "Commuter", First = 180, Every = 1e9, DailyCap = 1 },
 		OpenMax = 10, -- crates opened by one request
 		OpenCooldown = 1.5, -- seconds between a player's open requests
 		RevealSeconds = 5, -- how long the pull shows over the opener's car, for the cars around them
@@ -1140,38 +1146,47 @@ Config.Collection = {
 	--[[ Challenges: `Count` of each pool are active per UTC day / week (weeks start Monday), the same
 		for everyone. `stat` is one of honks, chats, rages (Rage Mode started), sabotages, spots (cars of other players
 		you parked next to), crates (opened) or minutes (played). A reward is `cash` or a free crate
-		tier. `id` is saved, so never reuse one for a different challenge. ]]
+		tier. `id` is saved, so never reuse one for a different challenge.
+		`Fixed` ones are on every day / week, before the `Count` picked from the pool.
+		Since 2026-12-07 (Landon) each challenge pays cash, and the crate is the period's `Bonus`, paid
+		once all of that day's / week's challenges (Fixed + Count) are done: ONE Commuter crate a day, ONE Rush Hour
+		crate a week. `%d` in a bonus's text becomes that number. Keep every challenge free to do
+		(no "open N crates": the free crate only comes after all of them), keep the pool bigger
+		than Count, and keep the daily Fixed ones doable alone. Cash here plus the streak calendar is a daily player's ~$500-650 a day
+		(Dealership's note). ]]
 	Challenges = {
 		Daily = {
-			Count = 3,
-			-- Always on, every day, on top of the 3 picked from the pool: the daily free crate for an
-			-- hour of active play (Landon, 2026-12-04). The CRATES tab counts down to it.
+			-- 4 a day: the 3 fixed ones (all doable alone, so a solo player can always get the crate)
+			-- plus 1 picked from the pool, which needs another player in the server.
+			Count = 1,
 			Fixed = {
-				{ id = "d_hour", stat = "minutes", goal = 60, text = "Play for 1 hour today", crate = "Commuter" },
+				{ id = "d_honk", stat = "honks", goal = 25, text = "Honk 25 times", cash = 40 },
+				{ id = "d_rage", stat = "rages", goal = 1, text = "Go into Rage Mode", cash = 40 },
+				{ id = "d_minutes", stat = "minutes", goal = 20, text = "Play for 20 minutes", cash = 40 },
 			},
+			Bonus = { id = "d_all", text = "Finish all %d daily challenges", crate = "Commuter" },
 			Pool = {
-				{ id = "d_honk", stat = "honks", goal = 25, text = "Honk 25 times", crate = "Commuter" },
-				{ id = "d_chat", stat = "chats", goal = 2, text = "Meet 2 chat partners", crate = "Commuter" },
-				{ id = "d_rage", stat = "rages", goal = 1, text = "Go into Rage Mode", crate = "Commuter" },
-				{ id = "d_sabotage", stat = "sabotages", goal = 2, text = "Land 2 sabotages", cash = 200 },
-				{ id = "d_spot", stat = "spots", goal = 2, text = "Park next to 2 players' cars", crate = "Commuter" },
-				{ id = "d_minutes", stat = "minutes", goal = 20, text = "Play for 20 minutes", cash = 150 },
-				{ id = "d_crates", stat = "crates", goal = 2, text = "Open 2 crates", cash = 150 },
+				{ id = "d_chat", stat = "chats", goal = 2, text = "Meet 2 chat partners", cash = 60 },
+				{ id = "d_sabotage", stat = "sabotages", goal = 2, text = "Land 2 sabotages", cash = 60 },
+				{ id = "d_spot", stat = "spots", goal = 2, text = "Park next to 2 players' cars", cash = 60 },
 			},
 		},
 		Weekly = {
-			Count = 3,
+			-- 3 a week: "Play for 2 hours" plus 2 picked from the pool.
+			Count = 2,
+			Fixed = {
+				{ id = "w_minutes", stat = "minutes", goal = 120, text = "Play for 2 hours", cash = 200 },
+			},
+			Bonus = { id = "w_all", text = "Finish all %d weekly challenges", crate = "RushHour" },
 			Pool = {
-				{ id = "w_honk", stat = "honks", goal = 300, text = "Honk 300 times", crate = "RushHour" },
-				{ id = "w_chat", stat = "chats", goal = 10, text = "Meet 10 chat partners", crate = "RushHour" },
-				{ id = "w_rage", stat = "rages", goal = 8, text = "Go into Rage Mode 8 times", crate = "Turbo" },
-				{ id = "w_sabotage", stat = "sabotages", goal = 15, text = "Land 15 sabotages", crate = "RushHour" },
-				{ id = "w_spot", stat = "spots", goal = 10, text = "Park next to 10 players' cars", crate = "RushHour" },
-				{ id = "w_minutes", stat = "minutes", goal = 120, text = "Play for 2 hours", crate = "RushHour" },
-				{ id = "w_crates", stat = "crates", goal = 15, text = "Open 15 crates", cash = 1000 },
+				{ id = "w_honk", stat = "honks", goal = 300, text = "Honk 300 times", cash = 200 },
+				{ id = "w_chat", stat = "chats", goal = 10, text = "Meet 10 chat partners", cash = 300 },
+				{ id = "w_rage", stat = "rages", goal = 8, text = "Go into Rage Mode 8 times", cash = 250 },
+				{ id = "w_sabotage", stat = "sabotages", goal = 15, text = "Land 15 sabotages", cash = 250 },
+				{ id = "w_spot", stat = "spots", goal = 10, text = "Park next to 10 players' cars", cash = 250 },
 			},
 		},
-	} :: { [string]: { Count: number, Fixed: { { id: string, stat: string, goal: number, text: string, cash: number?, crate: string? } }?, Pool: { { id: string, stat: string, goal: number, text: string, cash: number?, crate: string? } } } },
+	} :: { [string]: { Count: number, Bonus: { id: string, text: string, crate: string }?, Fixed: { { id: string, stat: string, goal: number, text: string, cash: number?, crate: string? } }?, Pool: { { id: string, stat: string, goal: number, text: string, cash: number?, crate: string? } } } },
 	-- Parking next to another player's collection car: the first time you see a car it pays cash once,
 	-- and every sighting (once per player and car per visit) counts for the "spots" challenges.
 	Spot = {
@@ -2246,6 +2261,10 @@ Config.Tutorial = {
 	-- because DataStores are usually off in Studio and every other playtest would get it too. For one
 	-- player, set the Player attribute RoadRageTutorialReset = true on the server instead.
 	AlwaysInStudio = false,
+	-- A free crate for finishing the cards (not for skipping), once per account (Landon 2026-12-07).
+	-- It is a new player's first crate: the 3-minute playtime crate is off (Collection.Crates.Playtime).
+	-- Must be a tier players earn and that never retires. nil = no crate.
+	Crate = "Commuter",
 }
 
 return Config

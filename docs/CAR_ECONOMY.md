@@ -125,14 +125,14 @@ In CSGO a case holds its own collection, and when the case stops dropping its sk
 - **A limited crate has its own cars** (`exclusive = true` on the tier, `crate = "<tier>"` on each car). It gives those cars and nothing else, and no other crate gives them. Like a skin, a limited car is a special paint job on a body the book already has: the paint is what is rare.
 - **It retires on a date** (`retires = "YYYY-MM-DD"`, 00:00 UTC). From then on it is never sold and never handed out: a streak day or challenge that names it gives its `retiredGives` tier instead. Crates players still hold can be opened as before, with the same odds sheet.
 - **Its cars leave the dealership the same moment**, or the dealership would put a ceiling on their value. After that the only ways to get one are a trade, and a trade-up inside the set (five in, one out, so every contract leaves fewer of them). A limited car never comes out of a trade-up's "every car of that rarity" share.
-- **Until it retires everything about it has a free path**, like every crate car: the crate is free on day 7 of the daily rewards, and each car is sold at the dealership.
+- **Until it retires everything about it has a free path**, like every crate car: each car is sold at the dealership (the crate itself was also free on day 7 of the daily rewards until 2026-12-07, when Landon cut free crates down to the challenge bonuses and the tutorial).
 - **Limited cars never count toward a set reward.** A late player can't finish a retired set, so nothing that changes how the game plays (the set cash, the driving bonus) depends on one. They count for the collection score and the plate, and that is all.
 - **Nothing is saved about retirement.** A crate or a copy is "retired" because of its tier and the clock (`CrateSeasons.retired(tier, now)`), so every server changes over by itself at the same second, and the book counts down on the server's clock. Once a date is set and players can see it, never move it or take it away: they buy and trade on that promise.
 - **Still a paid random item.** The limited crate costs cash, so its odds sheet, the PolicyService gate and the condition and Signature odds are the same as for every cash crate. The sheet says it is limited, and how long it has left. Roblox's paid random items policy and Community Standards (read 2026-12-07) say nothing about time limits or countdowns on such items; what applies is that nothing shown may mislead, so the date on screen is the date.
 - **Restricted accounts** (`ArePaidRandomItemsRestricted`) can't buy the crate. They can open the ones they earned by playing, never ones that were bought: the save counts the bought crates of each tier (`bought`), bought ones are opened first, and a restricted account opens only the rest. This also covers the Rush Hour Crate, which is earned and sold too.
 - **A limited crate sold for Robux** (none today) must also be taken off sale in Creator Hub on its end date: a receipt is always granted, because that player has paid. GarageService warns at startup.
 
-**Season 1: the Green Light Crate** ($750, or free on day 7 of the daily rewards; `retiredGives = "RushHour"`). Six cars in signal-green liveries:
+**Season 1: the Green Light Crate** ($750; `retiredGives = "RushHour"`, used only if a free reward names it again). Six cars in signal-green liveries:
 
 | Car | Body | Rarity | Chance |
 |---|---|---|---|
@@ -150,9 +150,8 @@ It has **no end date yet**: the game hasn't launched. Put `retires = "YYYY-MM-DD
 **To check in Studio:**
 - CRATES shows a fifth card, GREEN LIGHT CRATE, tagged LIMITED with its price; DETAILS lists exactly six cars adding up to 100% and says the crate is limited. The other four crates' odds are unchanged (no Green Light car in them).
 - CARS shows a Green Light set whose header says "LIMITED · only from the Green Light Crate"; each car's detail says "Only in the Green Light Crate" with its chance and a dealership price.
-- CHALLENGES: day 7 of DAILY REWARDS shows 📦 GREEN LIGHT.
 - Buy and open one: the delivery plays, and the copy is in COPIES.
-- Then set `retires = "2020-01-01"` on the tier in Config and press Play again: the card says RETIRED and has no GET, OPEN still works on a crate you hold, DETAILS says retired and has no BUY, the Green Light cars say RETIRED where the price was and can't be bought, the set header says RETIRED, and day 7 shows 📦 RUSH HOUR. Take the date out again afterwards.
+- Then set `retires = "2020-01-01"` on the tier in Config and press Play again: the card says RETIRED and has no GET, OPEN still works on a crate you hold, DETAILS says retired and has no BUY, the Green Light cars say RETIRED where the price was and can't be bought, and the set header says RETIRED. Take the date out again afterwards.
 - TRADE UP: five Green Light Uncommons list only the two Green Light Rares; five regular Uncommons never list a Green Light car.
 
 ## What to check in Studio (stage 2)

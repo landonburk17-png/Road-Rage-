@@ -14,6 +14,8 @@
 	    tutorial is running);
 	  - saves the result (profile.tutorial = { done, skipped, step, at }) so it shows once per player
 	    (a new player who leaves before finishing or skipping gets it again next time);
+	  - gives a free crate (Config.Tutorial.Crate) for finishing it, not for skipping, once per
+	    account (GarageService.grantOnce, written into the garage save under one receipt id);
 	  - logs Roblox's onboarding funnel (AnalyticsService), which only works in published games.
 
 	The record lives in the DataService profile under a key DataService doesn't list: its
@@ -37,6 +39,7 @@ local Steps = require(Shared:WaitForChild("TutorialSteps"))
 local RateLimiter = require(script.Parent.Parent:WaitForChild("Util"):WaitForChild("RateLimiter"))
 local DataService = require(script.Parent:WaitForChild("DataService"))
 local RageService = require(script.Parent:WaitForChild("RageService"))
+local GarageService = require(script.Parent:WaitForChild("GarageService"))
 
 local TC = Config.Tutorial
 
@@ -105,6 +108,21 @@ local function eligible(player: Player): boolean
 	return saved ~= nil and saved.pending == true and saved.done ~= true
 end
 
+-- Gives the crate for finishing the tutorial (Config.Tutorial.Crate) if the save says it is owed.
+-- GarageService.grantOnce lands it at most once per account (one receipt id), so a retry after a
+-- write that did land is harmless.
+local function giveCrate(player: Player)
+	local saved = record(DataService.get(player))
+	if not saved or saved.crateOwed ~= true or saved.crateGiven == true or type(TC.Crate) ~= "string" then
+		return
+	end
+	local granted = GarageService.grantOnce(player, "tutorial", TC.Crate, "🎓 Tutorial done: a free %s! Open it in the GARAGE.")
+	if granted then
+		saved.crateGiven = true
+		saved.crateOwed = nil
+	end
+end
+
 local function finish(player: Player, skipped: boolean)
 	local profile = DataService.get(player)
 	local session = sessions[player]
@@ -122,6 +140,12 @@ local function finish(player: Player, skipped: boolean)
 	forced[player] = nil
 	if not skipped then
 		logFunnel(player, #Steps + 2)
+		-- The finishing crate: every step reported done, the honk one confirmed by the server. Owed
+		-- first, so a grant that fails (they left, the garage save didn't load) is retried next visit.
+		if type(TC.Crate) == "string" and session.honked and session.step >= #Steps and not saved.crateGiven then
+			saved.crateOwed = true
+			task.spawn(giveCrate, player)
+		end
 	end
 end
 
@@ -218,9 +242,28 @@ function TutorialService.start()
 			logFunnel(player, 2)
 		end
 	end)
-	Players.PlayerAdded:Connect(watchReset)
+	-- A crate owed from a visit whose grant failed: try again once the profile has loaded.
+	local function retryCrate(player: Player)
+		task.spawn(function()
+			for _ = 1, 60 do
+				if not player.Parent then
+					return
+				end
+				if DataService.get(player) then
+					giveCrate(player)
+					return
+				end
+				task.wait(1)
+			end
+		end)
+	end
+	Players.PlayerAdded:Connect(function(player)
+		watchReset(player)
+		retryCrate(player)
+	end)
 	for _, player in Players:GetPlayers() do
 		watchReset(player)
+		retryCrate(player)
 	end
 	Players.PlayerRemoving:Connect(function(player)
 		sessions[player] = nil

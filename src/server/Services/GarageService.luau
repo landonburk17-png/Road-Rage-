@@ -1,8 +1,8 @@
 --[[ The car collection behind the host's GARAGE button (design: docs/GARAGE.md).
 
 	Cars come out of crates or are bought outright at the cash dealership. Free crates are earned by
-	playing (playtime, the daily streak, daily and weekly challenges); the better tiers are sold for
-	Robux. One DataStore record per player holds playtime, owned cars, the equipped car, lifetime
+	playing (since 2026-12-07 only the daily and weekly challenge bonuses and the tutorial's, see
+	Config.Collection.Challenges); the better tiers are sold for Robux. One DataStore record per player holds playtime, owned cars, the equipped car, lifetime
 	counters, spotted cars, the streak, unopened crates, crate receipts and the challenge period.
 
 	How the pieces stay honest:
@@ -296,15 +296,15 @@ local function activeChallenges()
 	local day = today()
 	if day ~= challengeDay then
 		challengeDay = day
-		dailyChallenges = Ledger.challenges(CC.Challenges.Daily.Pool, CC.Challenges.Daily.Count, day)
-		-- The fixed dailies (the hour of play crate) come first, every day.
-		local fixed = CC.Challenges.Daily.Fixed
-		if type(fixed) == "table" then
-			local list = table.clone(fixed)
-			for _, challenge in dailyChallenges do table.insert(list, challenge) end
-			dailyChallenges = list
+		-- The fixed ones (Challenges.*.Fixed) come first, every day / week, then the pool's picks.
+		local function withFixed(period, picked)
+			if type(period.Fixed) ~= "table" then return picked end
+			local list = table.clone(period.Fixed)
+			for _, challenge in picked do table.insert(list, challenge) end
+			return list
 		end
-		weeklyChallenges = Ledger.challenges(CC.Challenges.Weekly.Pool, CC.Challenges.Weekly.Count, Ledger.week(day))
+		dailyChallenges = withFixed(CC.Challenges.Daily, Ledger.challenges(CC.Challenges.Daily.Pool, CC.Challenges.Daily.Count, day))
+		weeklyChallenges = withFixed(CC.Challenges.Weekly, Ledger.challenges(CC.Challenges.Weekly.Pool, CC.Challenges.Weekly.Count, Ledger.week(day)))
 	end
 	return dailyChallenges, weeklyChallenges
 end
@@ -327,9 +327,29 @@ local function counted(s)
 	return owned
 end
 
--- Pays every challenge of `list` whose goal is reached and that this period hasn't paid yet.
+-- The period's bonus (Config.Collection.Challenges.*.Bonus) with its text filled in, or nil.
+local function bonusOf(period, list)
+	local bonus = period and period.Bonus
+	if type(bonus) ~= "table" or type(bonus.id) ~= "string" or #list == 0 then return nil end
+	return { id = bonus.id, crate = bonus.crate, goal = #list,
+		text = string.format(bonus.text or "Finish all %d challenges", #list) }
+end
+
+-- How many challenges of `list` this period has paid.
+local function doneCount(s, list, prefix)
+	local done = 0
+	for _, challenge in list do
+		if s.challengePaid[prefix .. challenge.id] then done += 1 end
+	end
+	return done
+end
+
+-- Pays every challenge of `list` whose goal is reached and that this period hasn't paid yet, then
+-- the period's bonus crate once every one of them is paid (Landon 2026-12-07: one Commuter crate a
+-- day, one Rush Hour crate a week). The bonus goes through the same flag + mark as a challenge
+-- crate, so two servers can't both hand it over.
 -- Returns whether one was paid, and the total playtime at which the next "minutes" challenge is due.
-local function settle(player, s, list, title, prefix, now, base)
+local function settle(player, s, list, title, prefix, now, base, period)
 	local paid, due = false, nil
 	for _, challenge in list do
 		local key = prefix .. challenge.id
@@ -354,6 +374,18 @@ local function settle(player, s, list, title, prefix, now, base)
 			elseif challenge.stat == "minutes" then
 				due = math.min(due or math.huge, (base.seconds or 0) + challenge.goal * 60)
 			end
+		end
+	end
+	local bonus = bonusOf(period, list)
+	local key = bonus and prefix .. bonus.id
+	if bonus and not s.challengePaid[key] and doneCount(s, list, prefix) >= bonus.goal then
+		local tierId = Seasons.grants(bonus.crate, os.time())
+		local tier = tierId and CR.Tiers[tierId]
+		if tier then
+			s.challengePaid[key] = true
+			s.marks[key] = tierId
+			paid = true
+			pay(player, 0, string.format("🎉 All %s challenges done! +1 %s. Open it in the GARAGE.", string.lower(title), tier.label))
 		end
 	end
 	return paid, due
@@ -422,10 +454,10 @@ local function evaluate(player, s)
 		elseif s.challenges.day == day then
 			local now = lifetime(s)
 			local daily, weekly = activeChallenges()
-			local paidDaily, dueDaily = settle(player, s, daily, "Daily", "d" .. day .. ":", now, s.challenges.dayBase)
+			local paidDaily, dueDaily = settle(player, s, daily, "Daily", "d" .. day .. ":", now, s.challenges.dayBase, CC.Challenges.Daily)
 			local paidWeekly, dueWeekly = false, nil
 			if s.challenges.week == Ledger.week(day) then
-				paidWeekly, dueWeekly = settle(player, s, weekly, "Weekly", "w" .. s.challenges.week .. ":", now, s.challenges.weekBase)
+				paidWeekly, dueWeekly = settle(player, s, weekly, "Weekly", "w" .. s.challenges.week .. ":", now, s.challenges.weekBase, CC.Challenges.Weekly)
 			end
 			paid = paid or paidDaily or paidWeekly
 			if dueDaily or dueWeekly then
@@ -473,7 +505,7 @@ local function write(player, s, operation)
 		streakPaid = s.streak.paid,
 		marks = table.clone(s.marks), challengePaid = table.clone(s.challengePaid),
 		day = day,
-		playtime = if CC.Enabled then CR.Playtime else nil,
+		playtime = if CC.Enabled and CR.Playtime.Enabled ~= false then CR.Playtime else nil,
 		rules = if CC.Enabled then false else nil,
 		-- A trade this save leads and a dead server left half done is undone once it is this old.
 		tradeStale = TR.StaleSeconds,
@@ -869,7 +901,7 @@ end
 -- One list of challenges for the book: { { id, text, goal, progress, done, cash, crate } }.
 -- live = false while the save is still on an earlier day or week (the next write starts the new one).
 -- `crate` is the tier it gives today (the stand-in of a retired one).
-local function challengeRows(s, list, prefix, now, base, live)
+local function challengeRows(s, list, prefix, now, base, live, period)
 	local rows, clock = {}, os.time()
 	for _, challenge in list do
 		local done = s.challengePaid[prefix .. challenge.id] == true
@@ -877,6 +909,16 @@ local function challengeRows(s, list, prefix, now, base, live)
 			id = challenge.id, text = challenge.text, goal = challenge.goal,
 			progress = if done then challenge.goal elseif live then Ledger.progress(challenge, now, base) else 0,
 			done = done, cash = challenge.cash, crate = Seasons.grants(challenge.crate, clock),
+		})
+	end
+	-- The bonus crate for finishing them all is the last row, counted in challenges done.
+	local bonus = bonusOf(period, list)
+	if bonus then
+		local done = s.challengePaid[prefix .. bonus.id] == true
+		table.insert(rows, {
+			id = bonus.id, text = bonus.text, goal = bonus.goal,
+			progress = if done then bonus.goal elseif live then doneCount(s, list, prefix) else 0,
+			done = done, crate = Seasons.grants(bonus.crate, clock),
 		})
 	end
 	return rows
@@ -919,28 +961,32 @@ function Garage.snapshot(player)
 		end
 		-- nil while Roblox hasn't answered yet: the book then says it is still checking.
 		snapshot.paidCrates = if s.policyKnown then s.paidOk == true else nil
-		-- The next free crate for playing: a new player's first one (Playtime.First), then the daily
-		-- "Play for 1 hour" crate, measured from today's starting playtime. `seconds` is always the
-		-- total playtime at which it lands, so the book's countdown needs no change.
-		local hour = CC.Challenges.Daily.Fixed and CC.Challenges.Daily.Fixed[1]
-		if s.playCrates == 0 or not hour or s.challenges.day ~= day then
+		local daily, weekly = activeChallenges()
+		local dailyBonus = bonusOf(CC.Challenges.Daily, daily)
+		if CR.Playtime.Enabled ~= false and (s.playCrates == 0 or not dailyBonus) then
+			-- The playtime rule (off since 2026-12-07): `seconds` is the total playtime at the next one.
 			snapshot.nextCrate = {
-				seconds = CR.Playtime.First + s.playCrates * CR.Playtime.Every, -- total playtime at the next one
+				seconds = CR.Playtime.First + s.playCrates * CR.Playtime.Every,
 				today = if s.crateDay == day then s.crateDayCount else 0,
 				cap = CR.Playtime.DailyCap,
 			}
-		else
+		elseif dailyBonus then
+			-- Today's free crate is the bonus for finishing every daily challenge: the CRATES tab
+			-- shows how far along that is (`text`; `cap` / `today` say whether it's done).
+			local prefix = "d" .. day .. ":"
+			local done = s.challenges.day == day and s.challengePaid[prefix .. dailyBonus.id] == true
+			local tier = CR.Tiers[Seasons.grants(dailyBonus.crate, clock) or ""]
 			snapshot.nextCrate = {
-				seconds = (s.challenges.dayBase.seconds or 0) + hour.goal * 60,
-				today = if s.challengePaid["d" .. day .. ":" .. hour.id] then 1 else 0,
-				cap = 1,
+				today = if done then 1 else 0, cap = 1,
+				text = if done then nil else string.format("📦 Free %s today: finish all %d daily challenges (%d of %d done)",
+					if tier then tier.label else "crate", dailyBonus.goal,
+					if s.challenges.day == day then doneCount(s, daily, prefix) else 0, dailyBonus.goal),
 			}
 		end
 		local now = lifetime(s)
-		local daily, weekly = activeChallenges()
 		snapshot.challenges = {
-			daily = challengeRows(s, daily, "d" .. day .. ":", now, s.challenges.dayBase, s.challenges.day == day),
-			weekly = challengeRows(s, weekly, "w" .. week .. ":", now, s.challenges.weekBase, s.challenges.week == week),
+			daily = challengeRows(s, daily, "d" .. day .. ":", now, s.challenges.dayBase, s.challenges.day == day, CC.Challenges.Daily),
+			weekly = challengeRows(s, weekly, "w" .. week .. ":", now, s.challenges.weekBase, s.challenges.week == week, CC.Challenges.Weekly),
 		}
 		snapshot.opened = s.opened -- the latest crate open of this visit: { seq, tier, results }
 		snapshot.traded = s.traded -- the latest trade-up contract of this visit: { seq, id, w, s, duplicate }
@@ -1161,18 +1207,24 @@ function deliver(player, s, opened)
 	end
 end
 
--- Whether a Robux tier may be bought or opened by this player. Asks PolicyService again when the
--- check at load failed. Yields.
--- Tiers that are also handed out free (playtime, the streak, challenges).
-local EARNED_TIERS = { [CR.Playtime.Tier] = true }
+-- Tiers that are also handed out free (challenge bonuses, the tutorial, and playtime or the streak
+-- when Config gives those a crate).
+local EARNED_TIERS = {}
+if CR.Playtime.Enabled ~= false then EARNED_TIERS[CR.Playtime.Tier] = true end
+local TUTORIAL_CRATE = Config.Tutorial and Config.Tutorial.Enabled and Config.Tutorial.Crate
+if type(TUTORIAL_CRATE) == "string" then EARNED_TIERS[TUTORIAL_CRATE] = true end
 for _, tierId in CC.Streak.Crates do EARNED_TIERS[tierId] = true end
 for _, period in CC.Challenges do
-	for _, list in { period.Pool, period.Fixed or {} } do
+	for _, list in { period.Pool, period.Fixed or {}, { period.Bonus or {} } } do
 		for _, challenge in list do
 			if challenge.crate then EARNED_TIERS[challenge.crate] = true end
 		end
 	end
 end
+-- Tiers that were handed out free before the free-crate cut of 2026-12-07 (weekly Rage Mode's
+-- Turbo, the streak's day-7 Green Light): a restricted account may still open the ones it earned
+-- (the save's `bought` count keeps it off the bought ones), as before.
+local ONCE_EARNED = { Turbo = true, GreenLight = true }
 -- Limited crates (CrateSeasons), checked once at startup. A reward that names a tier with an end
 -- date needs a stand-in for afterwards, and that stand-in must already be a tier players earn
 -- (it is NOT made one here: that would open a paid-only tier to restricted accounts).
@@ -1195,7 +1247,7 @@ end
 -- by date: keep it a plain tier.
 do
 	local playTier = CR.Tiers[CR.Playtime.Tier]
-	if playTier and (playTier.retires ~= nil or playTier.exclusive) then
+	if CR.Playtime.Enabled ~= false and playTier and (playTier.retires ~= nil or playTier.exclusive) then
 		warn("[RoadRage] Config.Collection.Crates.Playtime.Tier must be a tier that never retires and isn't exclusive.")
 	end
 end
@@ -1225,6 +1277,8 @@ do
 	end
 end
 
+-- Whether a Robux tier may be bought or opened by this player. Asks PolicyService again when the
+-- check at load failed. Yields.
 local function paidAllowed(player, s)
 	if not s.policyKnown then checkPolicy(player, s) end
 	return s.paidOk == true
@@ -1240,7 +1294,7 @@ local function openCrates(player, s, tierId, tier, amount)
 	local sold = tier.productId ~= nil or type(tier.cashPrice) == "number"
 	local earnedOnly = false
 	if sold and not paidAllowed(player, s) then
-		if tier.productId ~= nil or not EARNED_TIERS[tierId] then
+		if tier.productId ~= nil or not (EARNED_TIERS[tierId] or ONCE_EARNED[tierId]) then
 			return "Robux crates aren't available for your account."
 		end
 		earnedOnly = true
@@ -1584,6 +1638,34 @@ function Garage.grantDaily(player, key, tierId)
 	return false
 end
 
+-- A free crate given once per account under `key` (TutorialService: the crate for finishing the
+-- tutorial). Written like a purchase under the id "once-<key>", so it lands once however many
+-- servers ask. Only an earned tier. Returns true when this call added it, and the tier it gave.
+-- `message` (with "%s" for the crate's name) is shown to the player when it lands.
+-- (Receipt ids are pruned after MaxStoredReceipts newer ones, so the caller must also remember it
+-- gave the crate, as TutorialService's saved `crateGiven` does.)
+function Garage.grantOnce(player, key, tierId, message)
+	if not CC.Enabled or type(key) ~= "string" or not EARNED_TIERS[tierId] or not CR.Tiers[tierId] then return false end
+	tierId = Seasons.grants(tierId, os.time())
+	if not tierId then return false end
+	local waited = 0
+	while waited < 20 and player.Parent == Players and not (sessions[player] and sessions[player].ready) do
+		waited += task.wait(0.25)
+	end
+	local s = sessions[player]
+	if not s or not s.ready or s.leftAt or not usable(s) then return false end
+	local purchaseId, now = "once-" .. key, os.time()
+	local saved, _, granted = write(player, s, function(record)
+		return Ledger.purchase(record, purchaseId, tierId, now, CR.MaxStoredReceipts, true) -- a gift, not bought
+	end)
+	if saved and granted then
+		changed:Fire(player)
+		if type(message) == "string" then pay(player, 0, string.format(message, CR.Tiers[tierId].label)) end
+		return true, tierId
+	end
+	return false
+end
+
 -- The crate tier a developer product sells, or nil when the product isn't one of ours.
 local productTier = {}
 for tierId, tier in CR.Tiers do
@@ -1795,7 +1877,7 @@ function Garage.start()
 					end
 					-- A playtime crate is due: it is granted by the checkpoint itself, so ask for one
 					-- soon instead of waiting for the minute's autosave.
-					if CC.Enabled and usable(s) and played >= CR.Playtime.First + s.playCrates * CR.Playtime.Every then
+					if CC.Enabled and CR.Playtime.Enabled ~= false and usable(s) and played >= CR.Playtime.First + s.playCrates * CR.Playtime.Every then
 						s.dirty = true
 					end
 					if newDay then changed:Fire(player) end
