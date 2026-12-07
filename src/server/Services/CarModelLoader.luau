@@ -11,6 +11,7 @@
 	    on the chassis (the same frame the part-built blueprints use);
 	  * the bodywork marked (attribute Role = "paint" / "accent") so each car keeps its own colours,
 	    and, when the entry has `roles`, every named part marked and styled (glass, tyres, trim, lamps).
+	    A hand-placed model named the artist brief's way gets `roles` without an entry (briefNamed).
 
 	Templates go to ReplicatedStorage.<CarModels.Folder>, named by body style or car id, where the
 	server (cars on the road) and the clients (the collection book's thumbnails) clone them through
@@ -84,6 +85,26 @@ local function roleFor(instance: Instance, top: Instance, roles): string?
 		node = node.Parent
 	end
 	return nil
+end
+
+-- True for a model named the artist brief's way: a part called "Body" and wheels called "Tire_..." or
+-- "Rim_..." and no seats (Claude's meshes from tools/car-mesh, or an artist's). Such a model needs no
+-- CarModels entry: the loader reads its parts with CarModels.BriefRoles.
+local function briefNamed(source: Instance): boolean
+	local body, wheel = false, false
+	for _, item in source:GetDescendants() do
+		if item:IsA("Seat") or item:IsA("VehicleSeat") then
+			return false -- a drivable store car (its "Body" and "Rim_" parts were never named for us)
+		elseif item:IsA("BasePart") then
+			local lower = string.lower(item.Name)
+			if lower == "body" then
+				body = true
+			elseif string.find(lower, "^tire_") or string.find(lower, "^tyre_") or string.find(lower, "^rim_") then
+				wheel = true
+			end
+		end
+	end
+	return body and wheel
 end
 
 -- Half the size of a turned box along the three axes of the frame `cf` is expressed in.
@@ -442,11 +463,19 @@ function Loader.start()
 				job = { entry = {} }
 				jobs[child.Name] = job
 			end
+			if job.source then
+				warn(string.format("[RoadRage] Two car models are named '%s' in ServerStorage.%s: one is used, remove the other", child.Name, CarModels.Sources))
+				continue
+			end
 			job.source = child -- a model saved in the place wins over an asset id
 			if job.entry.asset then
-				-- `pick` and `drop` were written for the asset's own part names, not for this model.
-				local own = table.clone(job.entry)
-				own.pick, own.drop = nil, nil
+				-- Everything in an asset's entry (pick, drop, paint and accent names...) was written for
+				-- that asset's parts, not for this model: it starts from the entry's `placed` corrections.
+				job.entry = table.clone(job.entry.placed or {})
+			end
+			if not job.entry.roles and not job.entry.keepColors and briefNamed(child) then
+				local own = table.clone(job.entry) -- never change the shared CarModels table
+				own.roles = CarModels.BriefRoles
 				job.entry = own
 			end
 		end

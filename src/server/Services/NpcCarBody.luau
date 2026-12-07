@@ -9,8 +9,9 @@
 	  (the same first four as TrafficService's box builder; `top` is the highest point over the root,
 	  for the driver label). Returns nil when the blueprint is missing, so the caller falls back.
 
-	Bodies with a real mesh model (shared/CarModels: sedan, SUV, coupe, pickup, van) wear the mesh
-	when Config.Traffic.Bodies.Meshes is on and the model loaded; the rest are part-built.
+	Bodies with a real mesh model ready (shared/CarModels: today the sedan, SUV, coupe, pickup and van,
+	and any body whose model is placed in ServerStorage) wear the mesh when
+	Config.Traffic.Bodies.Meshes is on; the rest are part-built.
 
 	The names the clients animate are kept: "BrakeLight", "BlinkerL" / "BlinkerR" (TrafficVisualsController)
 	and "Headlight" (WorldController's night lights), plus a hidden "Tailpipe" for the exhaust.
@@ -134,15 +135,18 @@ function NpcCarBody.build(personality, paint: Color3, rng: Random)
 		each = function(piece, row, flip)
 			if not row then
 				-- A part of the mesh model: its lamps are single Neon meshes across the nose and the tail.
+				-- A model named by role (the artist brief's BrakeLight_Bar, Headlight...) says so in its
+				-- Role; Roblox's vehicles only by name.
 				if piece.Material == Enum.Material.Neon then
 					local name = string.lower(piece.Name)
+					local role = piece:GetAttribute("Role")
 					local z = piece.Position.Z
-					if z > 0 and (string.find(name, "red") or string.find(name, "tail")) then
+					if z > 0 and (role == "tail" or string.find(name, "red") or string.find(name, "tail")) then
 						piece.Name = "BrakeLight"
 						piece.Color = RED_DIM
 						piece.Material = Enum.Material.SmoothPlastic
 						tailLamp = Vector3.new(0, piece.Position.Y, z + piece.Size.Z / 2 - MESH_CORNER * scale)
-					elseif z < 0 and (string.find(name, "white") or string.find(name, "head")) then
+					elseif z < 0 and (role == "light" or string.find(name, "white") or string.find(name, "head")) then
 						headlamp = Vector3.new(0, piece.Position.Y, z - piece.Size.Z / 2 + MESH_CORNER * scale)
 					end
 				end

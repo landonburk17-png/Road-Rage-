@@ -176,7 +176,9 @@ function CarMods.apply(model, spec, mods, root)
 		local role = part:GetAttribute("Role")
 		if role == nil then role = meshRole(part) end
 		if role == nil then continue end
-		if role == "glow" then hasGlow = true end
+		-- Only the car's own plate (an Epic or Legendary car's "Underglow") counts: a lit grille or a neon
+		-- strip is a glow part too and takes the colour, but a bought underglow still needs a plate.
+		if role == "glow" and part.Name == "Underglow" then hasGlow = true end
 		local option = if role == "paint" then (kinds.paint or kinds.finish)
 			elseif role == "accent" then kinds.accent
 			elseif role == "rim" then kinds.rim

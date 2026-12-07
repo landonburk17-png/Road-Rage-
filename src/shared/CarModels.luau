@@ -15,7 +15,13 @@
 	  (no asset)     a model placed by hand in ServerStorage.<Sources>, named like the key here (a body
 	                 style or a car id). That is how a Creator Store model by another creator gets in:
 	                 insert it in Studio, drag it into the folder, save the place. A model in that
-	                 folder with no entry here is used too, with the defaults.
+	                 folder with no entry here is used too, with the defaults. A model placed there
+	                 under a key whose entry has an asset replaces the asset and starts from the
+	                 defaults too (that entry was written for the asset's parts), or from the entry's
+	                 `placed` table when it has one.
+	                 A model whose parts follow the artist brief's names (a part "Body" and wheels
+	                 "Tire_..." / "Rim_...") gets `roles = BRIEF` by itself, so Claude's meshes and any
+	                 brief-made model need no entry here at all.
 
 	Either way the loader copies only the visible parts and their textures. Scripts, seats, sounds,
 	constraints and GUIs in the source are never copied and never run.
@@ -35,13 +41,18 @@
 	                    (pattern, lower case) of the one to use; default the first
 	  drop     { string }  names of parts or folders to leave out (a taxi sign, a spoiler)
 	  keepColors boolean   true keeps the model's own colours (for a model that is one textured mesh)
+	  placed   Entry    for an entry with an asset: the fields to use instead when a model placed by hand
+	                    in ServerStorage.<Sources> replaces that asset (`placed = { yaw = 180 }`)
 	  roles    { { pattern, role } }  part names (Lua patterns, lower case; a part's folder or model
 	                    name counts too) and the blueprint role each gives: "paint", "accent", "glass",
-	                    "rim", "tire", "dark", "chrome", "light", "tail", "amber". The first match wins.
+	                    "rim", "tire", "dark", "chrome", "white", "light", "tail", "amber", "glow". The
+	                    first match wins. "glow" is neon in the car's accent (or paint, when the accent is
+	                    dark), like a part-built body's, and takes the underglow colour in the paint shop.
 	                    Glass, tyres, trim and lamps then look like a part-built car's (CarBody.styleRole)
 	                    and CarMods can tint and recolour them. BRIEF below is the naming every model
 	                    made from our artist brief follows (Body..., Accent_..., Glass, Rim_..., Tire_...,
-	                    Headlight, BrakeLight, Trim_...), so such a model needs only `roles = BRIEF`. ]]
+	                    Headlight, BrakeLight, Trim_...). A hand-placed model named that way gets it by
+	                    itself; one loaded by asset id needs `roles = BRIEF` in its entry. ]]
 
 export type Entry = {
 	asset: number?,
@@ -54,6 +65,7 @@ export type Entry = {
 	drop: { string }?,
 	keepColors: boolean?,
 	roles: { { string } }?,
+	placed: Entry?,
 }
 
 -- The part names of the artist brief (the "Car model artist brief" doc, 2026-12-07), as roles.
@@ -70,6 +82,8 @@ local BRIEF: { { string } } = {
 	{ "^brakelight", "tail" },
 	{ "^taillight", "tail" },
 	{ "^blinker", "amber" },
+	{ "^glow", "glow" },
+	{ "^white", "white" },
 	{ "^chrome", "chrome" },
 	{ "^tailpipe", "chrome" },
 	{ "^trim", "dark" },
@@ -101,10 +115,9 @@ local CarModels = {
 		Pickup = { asset = 6418225759, pick = "white", drop = RIG, paint = { "_door$", "_door_mirror_frame$", "_fender$", "^body$", "^roof$" }, accent = { "^trim_red$" } }, -- Pickup Truck
 		Van = { asset = 6433316269, pick = "white", drop = RIG, paint = { "^l_door$", "^r_door$", "^roof_hood$", "^sides$" } }, -- Van
 		Buggy = { asset = 6433272094, drop = RIG, paint = { "^fender_front$", "^fender_rear$" } }, -- Dune Buggy
-		-- Claude's mesh pilot (2026-12-07, Hyper.fbx in the project files), and any later Hyper model made
-		-- from the brief: used once a model named "Hyper" is in ServerStorage.<Sources>; until then
-		-- this entry does nothing and the Hyper cars stay part-built.
-		Hyper = { roles = BRIEF },
+		-- Claude's own meshes (tools/car-mesh, FBX files in the project files' car-models folder) need no
+		-- line here: imported into ServerStorage.<Sources> under their body's name, they are found and
+		-- read with BRIEF by themselves. A model placed there under Super replaces the Supercar above.
 	} :: { [string]: Entry },
 	-- By car id: wins over the body's model (a one-off for a Legendary or a game-pass car).
 	Cars = {} :: { [string]: Entry },

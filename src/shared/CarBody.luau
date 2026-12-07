@@ -53,11 +53,20 @@ local FINISHES = {
 CarBody.FINISHES = FINISHES -- read by CarMods (customization) for the Finish slot
 local SMALL = 1.1 -- parts with no side longer than this cast no shadow (door handles, lamps)
 
+-- The colour of a car's "glow" parts (neon strips, a lit grille, the underglow). Neon is only as bright
+-- as its colour: a dark trim accent (Gold Rush's checkers) would make a black plate, so those cars glow
+-- in their paint colour instead.
+local function glowColor(spec): Color3
+	local accent = spec.accent
+	return if math.max(accent.R, accent.G, accent.B) < 0.5 then spec.color else accent
+end
+
 -- Gives one part of a mesh model the look a blueprint part of `role` has, so a model whose parts are
 -- named by role (CarModels `roles`, the artist brief's names) gets dark tyres, tinted glass and lit
--- lamps without anyone fixing it by hand in Studio. Paint and accent are only marked: `build` colours
--- them per car. A textured part keeps its texture and only learns its role (CarMods still tints glass
--- and recolours rims by it). CarModelLoader calls this once per template, at server start.
+-- lamps without anyone fixing it by hand in Studio. Paint and accent are only marked, and glow only
+-- made neon: `build` colours them per car. A textured part keeps its texture and only learns its role
+-- (CarMods still tints glass and recolours rims by it). CarModelLoader calls this once per template,
+-- at server start.
 function CarBody.styleRole(part: BasePart, role: string)
 	part:SetAttribute("Role", role)
 	if role == "paint" or role == "accent" then
@@ -131,6 +140,8 @@ function CarBody.build(model, spec, root, opts)
 					piece.Color, piece.Material, piece.Reflectance = spec.color, finish[1], finish[2]
 				elseif role == "accent" then
 					piece.Color = spec.accent
+				elseif role == "glow" then
+					piece.Color = glowColor(spec)
 				end
 				fasten(piece)
 				if opts and opts.each then
@@ -157,10 +168,7 @@ function CarBody.build(model, spec, root, opts)
 			piece.Color, piece.Material, piece.Reflectance = spec.color, finish[1], finish[2]
 		else
 			if role == "glow" then
-				-- Neon is only as bright as its colour: a dark trim accent (Gold Rush's checkers) would
-				-- make a black plate, so those cars glow in their paint colour instead.
-				local accent = spec.accent
-				piece.Color = if math.max(accent.R, accent.G, accent.B) < 0.5 then spec.color else accent
+				piece.Color = glowColor(spec)
 			else
 				piece.Color = if role == "accent" then spec.accent else ROLE_COLORS[role] or ROLE_COLORS.dark
 			end
@@ -201,11 +209,11 @@ function CarBody.build(model, spec, root, opts)
 		glow.CastShadow = false
 		if root and spec.rarity == "Legendary" then
 			local light = Instance.new("PointLight")
-			light.Color, light.Range, light.Brightness, light.Shadows = spec.accent, 14, 1.4, false
+			light.Color, light.Range, light.Brightness, light.Shadows = glowColor(spec), 14, 1.4, false
 			light.Parent = glow
 			local sparkles = Instance.new("ParticleEmitter")
 			sparkles.Texture = "rbxasset://textures/particles/sparkles_main.dds" -- ships with Roblox
-			sparkles.Color = ColorSequence.new(spec.accent, Color3.new(1, 1, 1))
+			sparkles.Color = ColorSequence.new(glowColor(spec), Color3.new(1, 1, 1))
 			sparkles.LightEmission = 0.8
 			sparkles.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.35), NumberSequenceKeypoint.new(1, 0) })
 			sparkles.Lifetime = NumberRange.new(0.6, 1.1)
