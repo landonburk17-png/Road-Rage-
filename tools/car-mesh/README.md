@@ -13,7 +13,7 @@ game-pass candidates.
 
 Setup once: `pip install bpy` (Blender 5.3 as a module; renders use Cycles on the CPU, about 15 s each).
 `out/` is not committed: rebuild it, or take the delivered files from the project files
-(`car-models/wave1/`, `wave2/`, ...).
+(`car-models/wave1/` to `wave4/`, all 44 in `car-models/car-models-all-44.zip`).
 
 ## Rules every body follows
 
@@ -37,6 +37,27 @@ Setup once: `pip install bpy` (Blender 5.3 as a module; renders use Cycles on th
 - **Export:** scene units None and "FBX Unit Scale" (Roblox's Blender guide), so 1 unit is 1 stud with
   the importer's default Scale Unit; the nose is +Y in Blender and -Z (Roblox's front) in the file.
 - No real brands or badges; words only when generic (the taxi sign's TAXI).
+
+## Pieces and tricks worth reusing
+
+- **Cheap rarities** (Common and Uncommon, 3k to 6k): `wheels(..., lite=True, segs=12 to 14)` drops the
+  hub and brake disc behind a disc, hubcap or steel wheel and plainer tyre walls; `shell(...,
+  arch_verts=24, cap_steps=(2, 1), stations=6 to 9, samples=[1, ...])` keeps the shell near 1k triangles.
+- **Shared body pieces:** `IceCream.van_profile` / `van_regions` (the van shell: Van, and Ambulance's cab with
+  `y_front`, for a cab ahead of a separate box), `Pickup.py`'s front, cab and rear (Tow, Monster),
+  `Plow.py`'s cab, dump body and chassis with switches (Dump), `Offroad.lugs` (tread blocks, Buggy),
+  `Bubble.bumper` (curved chrome bars, Trike), `Pod.blade` (curved light strips), `Taxi.prisms` (raised
+  letters and numbers).
+- **A spare wheel:** build it with `k.wheel(tag, wh, 0, ...)` at the origin, turn it and apply the
+  transform, then rename its parts (`Tire_Spare`, `Rim_Spare`); the kit reads only the blueprint's own
+  wheels, so a spare never counts as one.
+- **Decals on a curved side:** keep each outline convex (split a "7" or a "1" into convex pieces), or the
+  face fill crosses the outline; numbers read mirrored on one side unless the outline is flipped per side.
+- **Concave flat parts** (a hopper cheek with an arch cut out): extrude the outline, then a TRIANGULATE
+  modifier (`min_vertices=5`) before export, so the importer doesn't guess the fill.
+- **A centred wheel** (the Trike's) gets no arch from `cut_arches`: the body file cuts its own well.
+- Bubble's `Rim_FL` / `Rim_RL` warn about 3% of their area: faces hidden under the hubcap dome, checked
+  and harmless.
 
 ## Getting a body into the game
 
