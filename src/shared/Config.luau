@@ -1949,6 +1949,10 @@ Config.Sounds = {
 	Click = "rbxassetid://9119717529", -- any button
 	Buy = "rbxassetid://9113728049", -- cash register
 	Error = "rbxassetid://9113085665", -- a buy that didn't go through
+	-- The 📱 phone coming up (P, the button, a text notification) and going down: a real phone's side
+	-- button. These recordings are quiet, so Config.Audio.Volume plays them above 1.
+	PhoneOpen = "rbxassetid://9125434359", -- Cell Phone Volume Button Pressing Double Click
+	PhoneClose = "rbxassetid://9113749656", -- Cell Phone Pressing Buttons Double Clicks 19
 	-- Ambience around your car (SoundController)
 	TrafficBed = "rbxassetid://9114804192", -- highway pass-bys, a quiet loop while you're on the road
 	CityHorns = { "rbxassetid://9113211434", "rbxassetid://9117090951" }, -- impatient horns from NPC cars near you
@@ -1975,7 +1979,7 @@ Config.Audio = {
 		Horn = 0.8, ClownHorn = 0.9, Siren = 0.35, TrainHorn = 0.6, Thunder = 0.7, Rain = 0.5,
 		RevealRise = 0.5, RevealHit = 0.7, RevealBig = 0.7, Bell = 0.6, Moo = 0.7,
 		RageReady = 0.6, RageMode = 0.8, Sabotaged = 0.6, NukeWarning = 0.6, Standstill = 0.45,
-		StandstillOver = 0.7, Click = 0.35, Buy = 0.5, Error = 0.4, Notify = 0.35,
+		StandstillOver = 0.7, Click = 0.35, Buy = 0.5, Error = 0.4, Notify = 0.35, PhoneOpen = 1.8, PhoneClose = 1.6,
 		TrafficBed = 0.18, CityHorns = 0.35, Crash = 0.8, Bump = 0.5, CyclistHit = 1, BikeCrash = 0.6,
 	},
 	-- Which group each key plays in ("effects" if missing).
@@ -1983,6 +1987,7 @@ Config.Audio = {
 		Thunder = "ambience", Rain = "ambience", TrainHorn = "ambience", Moo = "ambience", Bell = "ambience",
 		TrafficBed = "ambience", CityHorns = "ambience",
 		Click = "interface", Buy = "interface", Error = "interface", Notify = "interface",
+		PhoneOpen = "interface", PhoneClose = "interface",
 	},
 	-- Ambience while you drive (not in the lobby).
 	TrafficBedOnRoadOnly = true,

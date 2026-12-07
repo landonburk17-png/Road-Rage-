@@ -53,7 +53,8 @@ local SLIDERS = {
 }
 -- Buttons that are held (driving pedals) and the round driving buttons ("Action": HONK, RAGE,
 -- CHAT, AWAY, which make their own sounds) get no click.
-local NO_CLICK = { GAS = true, BRAKE = true, LEFT = true, RIGHT = true, Backdrop = true, Action = true }
+-- PhoneButton plays its own PhoneOpen / PhoneClose (PhoneController), not the generic click on top.
+local NO_CLICK = { GAS = true, BRAKE = true, LEFT = true, RIGHT = true, Backdrop = true, Action = true, PhoneButton = true }
 
 local settings = table.clone(A.Defaults)
 local groups: { [string]: SoundGroup } = {}
