@@ -43,7 +43,7 @@ It is built in five stages, each its own pull request. This file is the design f
 - **Dealership cars** are the exact car for a fixed price, so nothing about them is random: always wear 25% (a Daily Driver), never a Signature. The best copies only come out of crates. The dealership still sells a car only while you hold no copy of it.
 - **Cars owned before copies** became one Garage Kept copy each (wear 10%).
 - **The copy you drive** is your best one: a Signature first, then the least wear. The plate over the car shows its condition.
-- **Scrap.** Any copy can be scrapped for cash: `Crates.DuplicateCash` for its rarity ($50 to $750), twice that for a Signature. The last copy of the car you are driving can't be scrapped. Scrapping your last copy takes the car out of your collection and your set (a set reward already paid stays paid, and isn't paid again).
+- **Scrap.** Any copy can be scrapped for cash: `Crates.DuplicateCash` for its rarity ($50 to $750), twice that for a Signature. The last copy of the car you are driving can't be scrapped. Scrapping your last copy takes the car out of your collection and your set (a set reward already paid stays paid, and isn't paid again). The cash is first written into the save as owed and only then paid into the wallet, so leaving at the wrong moment doesn't lose it: it arrives on the next visit.
 - **Rollback:** `Copies.Enabled = false`: a repeat pays its duplicate cash again and the book hides COPIES. Copies already in saves stay there.
 
 ## Stage 2: trade-up contract

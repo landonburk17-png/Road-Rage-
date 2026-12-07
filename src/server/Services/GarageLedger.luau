@@ -110,6 +110,8 @@ function Ledger.read(raw)
 		end
 	end
 	data.owned = ownedFrom(data.items)
+	-- Scrap cash the save still owes the player (see Ledger.scrapOnce).
+	data.owed = count(old.owed)
 	data.visits = if type(old.visits) == "table" then table.clone(old.visits) else {}
 	data.stats = counters(old.stats)
 	data.spotted = flags(old.spotted)
@@ -326,6 +328,8 @@ end
 
 --[[ One visit's totals folded into the record. `snap` is
 	{ seconds, stats, spotted, setsPaid, streakPaid, selected, selectionTime, now } plus, all optional:
+		claimed        scrap cash this visit has paid out so far (credited by difference, like stats):
+		               taken off `owed`
 		mints          new copies this visit hands over, { [uid] = copy } (a dealership car): see Ledger.mint
 		gained         crates this visit earned so far, by tier (credited by difference, like stats)
 		marks          reward crates tied to a mark, { [challenge flag or "streak"] = tier }: added only
@@ -359,6 +363,11 @@ function Ledger.checkpoint(old, visitId, snap, cars)
 	local visit = if previous then table.clone(previous) else {}
 	visit.seconds, visit.seen = math.max(credited, snap.seconds), snap.now
 	visit.stats, visit.gained = visitStats, visitGained
+	-- Scrap cash this visit has handed to the wallet comes off what the save owes, once.
+	local creditedClaim = if previous then count(previous.claimed) else 0
+	local claim = math.max(creditedClaim, count(snap.claimed))
+	result.owed = math.max(0, result.owed - (claim - creditedClaim))
+	visit.claimed = claim
 	result.visits[visitId] = visit
 	if type(snap.mints) == "table" then
 		for uid, item in snap.mints do
@@ -475,7 +484,11 @@ function Ledger.open(record, tierId, amount, rolls, pool, duplicateCash, cap)
 			local copy = copyOf({ c = car.id, w = drawn.w, s = drawn.s, p = drawn.p, o = drawn.o, t = drawn.t })
 			record.items[drawn.uid] = copy
 			record.owned[car.id] = true
-			result.uid, result.w, result.s = drawn.uid, copy.w, copy.s == true
+			result.uid = drawn.uid
+			-- With copies off the condition is never shown, so it isn't reported either.
+			if not duplicateCash then
+				result.w, result.s = copy.w, copy.s == true
+			end
 		end
 		table.insert(results, result)
 	end
@@ -521,9 +534,12 @@ function Ledger.scrap(record, uids, valueOf)
 	return out
 end
 
--- Ledger.scrap that can be asked twice, like openOnce: the visit keeps its last scrap under `seq`,
--- so a write that landed but reported a failure is paid once, by whichever write brings it back.
--- Call it after Ledger.checkpoint. Returns { seq, cash, count, cars }.
+--[[ Ledger.scrap that can be asked twice, like openOnce: the visit keeps its last scrap under `seq`.
+	The cash is not handed over here: it is added to `owed`, which stays in the save until a session
+	has paid it into the wallet and said so (`snap.claimed`). So a player who leaves while the write
+	is in flight, or whose write landed but reported a failure, is paid by the next write or the next
+	visit instead of losing the cash with the car.
+	Call it after Ledger.checkpoint. Returns { seq, cash, count, cars }. ]]
 function Ledger.scrapOnce(record, visitId, seq, uids, valueOf)
 	local visit = visitOf(record, visitId)
 	local last = visit.scrapped
@@ -534,6 +550,7 @@ function Ledger.scrapOnce(record, visitId, seq, uids, valueOf)
 	scrapped.seq = seq
 	if scrapped.count > 0 then
 		visit.scrapped = scrapped
+		record.owed = count(record.owed) + scrapped.cash
 	end
 	return scrapped
 end

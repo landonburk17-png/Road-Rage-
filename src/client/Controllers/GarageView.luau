@@ -509,7 +509,8 @@ local function newCratesPage(panel, top, request, showOdds)
 	nextLine.TextTruncate = Enum.TextTruncate.AtEnd
 	local hint = label(frame, 4, 320, textW, 16, 10, C.Muted, UI.BodyFont)
 	hint.TextTruncate = Enum.TextTruncate.AtEnd
-	hint.Text = "Free crates also come from daily and weekly challenges and the daily streak. A car you already own pays cash."
+	hint.Text = "Free crates also come from daily and weekly challenges and the daily streak. "
+		.. (if COPIES then "A car you already own is kept as another copy." else "A car you already own pays cash.")
 
 	local function send(card, amount)
 		if amount < 1 or os.clock() < busyUntil then return end

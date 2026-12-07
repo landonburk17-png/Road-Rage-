@@ -430,7 +430,7 @@ local function write(player, s, operation)
 	s.saving = true
 	local day = today()
 	local snap = {
-		seconds = elapsed(s), mints = table.clone(s.mints), selected = s.selected,
+		seconds = elapsed(s), mints = table.clone(s.mints), claimed = s.claimed, selected = s.selected,
 		selectionTime = s.selectionTime, now = os.time(),
 		stats = table.clone(s.visitStats), spotted = table.clone(s.spotted), setsPaid = table.clone(s.setsPaid),
 		streakPaid = s.streak.paid,
@@ -467,9 +467,17 @@ local function write(player, s, operation)
 		-- have left again); ones made while it was in flight wait for the next write.
 		for uid in snap.mints do s.mints[uid] = nil end
 		if not sameCopies(s.items, record.items) or next(snap.mints) ~= nil then
+			local driven = if COPIES and s.selected then bestCopy(s, s.selected) else nil
 			s.items = table.clone(record.items)
 			recount(s)
 			refresh = true
+			-- The plate shows the best copy of the car being driven: redraw it when that changed.
+			local now = if COPIES and s.selected then bestCopy(s, s.selected) else nil
+			if (driven and driven.uid) ~= (now and now.uid) and not s.leftAt then
+				task.defer(function()
+					if sessions[player] == s and not s.leftAt then Garage.refreshPlate(player) end
+				end)
+			end
 		end
 		for id in record.spotted do s.spotted[id] = true end
 		for id in record.setsPaid do s.setsPaid[id] = true end
@@ -501,13 +509,20 @@ local function write(player, s, operation)
 			deliver(player, s, last)
 			refresh = true
 		end
-		-- A scrap is paid the same way: once, by the write that brings it back.
+		-- Scrap cash. The save holds what it owes (`owed`) until a session has paid it and said so
+		-- (`claimed`, in the next checkpoint), so leaving mid-write loses nothing: the next write or
+		-- the next visit pays it. Writes are serialised, so nothing was claimed while this one flew.
+		-- Paying before the claim is stored favours the player, like the streak's cash (Garage.load).
 		local scrapped = type(visit) == "table" and visit.scrapped
-		if type(scrapped) == "table" and type(scrapped.seq) == "number" and scrapped.seq > s.scrapSeq and not s.leftAt then
-			s.scrapSeq = scrapped.seq
-			local cash = if type(scrapped.cash) == "number" then math.max(0, math.floor(scrapped.cash)) else 0
-			local car = type(scrapped.cars) == "table" and Catalog.byId[scrapped.cars[1]]
-			pay(player, cash, string.format("♻ Scrapped %s: +%s", if car then car.label else "a car", money(cash)))
+		local fresh = type(scrapped) == "table" and type(scrapped.seq) == "number" and scrapped.seq > s.scrapSeq
+		if fresh then s.scrapSeq = scrapped.seq end
+		local owed = if type(record.owed) == "number" then math.max(0, math.floor(record.owed)) else 0
+		if owed > 0 and not s.leftAt then
+			s.claimed += owed
+			s.dirty = true
+			local car = fresh and type(scrapped.cars) == "table" and Catalog.byId[scrapped.cars[1]]
+			pay(player, owed, if car then string.format("♻ Scrapped %s: +%s", car.label, money(owed))
+				else string.format("♻ Scrap cash you were owed: +%s", money(owed)))
 			refresh = true
 		end
 		if earned > 0 and CC.Enabled and not s.leftAt then
@@ -610,6 +625,7 @@ function Garage.load(player, joinedAt, walletOk)
 		-- Copies: `items` is what the last write stored, `mints` are new ones waiting for a write.
 		-- itemsRev counts changes, so the book is only sent the list when it has changed.
 		items = {}, mints = {}, itemsRev = 0, scrapSeq = 0,
+		claimed = 0, -- scrap cash this visit has paid out of the save's `owed`
 		-- Crates: `crates` is what the last write stored; `marks` are reward crates (a challenge flag
 		-- or "streak" -> tier) earned since, which the next write hands to the record.
 		crates = {}, marks = {}, playCrates = 0, crateDay = 0, crateDayCount = 0,
@@ -645,6 +661,8 @@ function Garage.load(player, joinedAt, walletOk)
 	local record = Ledger.read(data)
 	s.base, s.owned, s.selected = record.seconds, record.owned, record.selected
 	s.items, s.itemsRev = record.items, 1
+	-- Scrap cash an earlier visit left unpaid: the first write pays it, so ask for one soon.
+	if record.owed > 0 then s.dirty = true end
 	s.stats, s.spotted, s.setsPaid, s.streak = record.stats, record.spotted, record.setsPaid, record.streak
 	s.crates = record.crates
 	s.playCrates, s.crateDay, s.crateDayCount = record.playCrates, record.crateDay, record.crateDayCount
@@ -719,6 +737,8 @@ function Garage.equip(player, id)
 	local s = sessions[player]
 	if not s or not s.ready or s.leftAt then return false end
 	if Catalog.byId[id] and not has(s, id) then return false end
+	-- A scrap of this car is being written: it was allowed because the car wasn't being driven.
+	if s.scrapping == id then return false end
 	s.selected = id
 	s.selectionTime = DateTime.now().UnixTimestampMillis
 	s.dirty = true
@@ -733,6 +753,8 @@ function Garage.priceFor(player, id)
 	if not s or not s.ready or s.leftAt or not car or s.owned[id] or s.pass[id] == "owned" or not car.price then return nil end
 	-- A garage that didn't load can't keep the car, so it doesn't sell one (Studio may, for testing).
 	if not usable(s) and not studio then return nil end
+	-- A full garage takes no more copies (crates refuse too).
+	if COPIES and Ledger.copyCount({ items = eachCopy(s) }) >= CP.MaxCopies then return nil end
 	return dailyDeals()[id] or car.price
 end
 
@@ -1152,9 +1174,12 @@ local function scrapCopy(player, s, uid)
 		return string.format("You're driving your only %s. Switch cars first.", if car then car.label else "copy")
 	end
 	local seq = s.scrapSeq + 1
-	local saved, _, scrapped = write(player, s, function(record)
+	s.scrapping = item.c -- Garage.equip refuses this car until the write is back
+	local ran, saved, _, scrapped = pcall(write, player, s, function(record)
 		return Ledger.scrapOnce(record, s.visit, seq, { uid }, scrapValue)
 	end)
+	s.scrapping = nil
+	if not ran then error(saved, 0) end
 	if not saved or type(scrapped) ~= "table" then return "Couldn't scrap that car. Try again." end
 	if scrapped.count == 0 then
 		changed:Fire(player)

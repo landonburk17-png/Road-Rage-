@@ -262,4 +262,11 @@ assert(s1.count == 1 and s1.cash == 100 and driven.items.a and not driven.items.
 assert(Ledger.scrapOnce(driven, "A", 1, { "a" }, value) == s1 and driven.items.a) -- the same number: the first answer
 local s2 = Ledger.scrapOnce(driven, "A", 2, { "a" }, value)
 assert(s2.count == 0 and driven.items.a and driven.owned.C1 and driven.visits.A.scrapped.seq == 1)
+-- Scrap cash stays owed in the save until a visit says it paid it out, and comes off once.
+assert(driven.owed == 100)
+local paid = Ledger.checkpoint(driven, "A", { seconds = 2, now = 3600, rules = false, claimed = 100 }, {})
+assert(paid.owed == 0 and paid.visits.A.claimed == 100)
+assert(Ledger.checkpoint(paid, "A", { seconds = 3, now = 3600, rules = false, claimed = 100 }, {}).owed == 0)
+local unpaid = Ledger.checkpoint(driven, "B", { seconds = 1, now = 3600, rules = false }, {}) -- another visit, nothing claimed
+assert(unpaid.owed == 100)
 print("garage-ledger: all tests passed")
