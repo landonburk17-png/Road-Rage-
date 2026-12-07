@@ -6,8 +6,14 @@
 	  * playtime, stat counters and the crates a visit EARNED (challenges, the streak) are credited per
 	    VISIT. A checkpoint carries this visit's totals; retrying one, including after an ambiguous
 	    write failure, credits only the difference.
-	  * owned cars, spotted cars, paid set rewards and paid challenge rewards are sets that only ever
-	    grow (a union). Challenge flags carry their day or week, so an old one can't pay a new period.
+	  * spotted cars, paid set rewards and paid challenge rewards are sets that only ever grow (a
+	    union). Challenge flags carry their day or week, so an old one can't pay a new period.
+	  * cars are COPIES (`items`: uid -> { c = car id, w = wear, s = Signature, o = where it came
+	    from, p = paid for, t = when }). A copy can leave again (scrapped; later traded up, traded or
+	    sold), so copies are never a union: every change to them happens on the record itself, inside
+	    the write. A session hands over new copies as `mints`, each under a uid the visit remembers
+	    (`visits[id].minted`), so a late or repeated checkpoint can't bring back a copy that has
+	    since left. `owned` (car id -> true) is always worked out from the copies.
 	  * the daily streak only moves forward inside `daily`, which the load runs once per UTC day, and
 	    the challenge day / week only move forward inside `rollover`.
 	  * playtime crates are counted from the record's own total playtime (`playCrates` remembers how
@@ -34,6 +40,43 @@ local function flags(value)
 	return out
 end
 
+-- Legacy cars (owned before copies existed) and rule-unlocked cars get this wear: a Garage Kept copy.
+local PLAIN_WEAR = 0.1
+
+-- One copy, cleaned. nil when it isn't one. Fields this version doesn't know are kept.
+local function copyOf(value)
+	if type(value) ~= "table" or type(value.c) ~= "string" then
+		return nil
+	end
+	local item = table.clone(value)
+	local wear = value.w
+	item.w = if type(wear) == "number" and wear == wear then math.clamp(wear, 0, 1) else PLAIN_WEAR
+	item.s = if value.s == true then true else nil
+	item.p = if value.p == true then true else nil
+	return item
+end
+
+local function copies(value)
+	local out = {}
+	if type(value) == "table" then
+		for uid, item in value do
+			if type(uid) == "string" then
+				out[uid] = copyOf(item)
+			end
+		end
+	end
+	return out
+end
+
+-- Car id -> true for every car there is at least one copy of.
+local function ownedFrom(items)
+	local owned = {}
+	for _, item in items do
+		owned[item.c] = true
+	end
+	return owned
+end
+
 local function counters(value)
 	local out = {}
 	if type(value) == "table" then
@@ -52,7 +95,23 @@ function Ledger.read(raw)
 	local old = if type(raw) == "table" then raw else {}
 	local data = table.clone(old)
 	data.seconds = count(old.seconds)
-	data.owned = if type(old.owned) == "table" then table.clone(old.owned) else {}
+	-- Copies. A save from before copies existed has only `owned`: each of those cars becomes one
+	-- copy under a uid made from its id, so two servers doing this at once make the same copies.
+	if type(old.items) == "table" then
+		data.items = copies(old.items)
+	else
+		data.items = {}
+		if type(old.owned) == "table" then
+			for id, on in old.owned do
+				if type(id) == "string" and on == true then
+					data.items["L-" .. id] = { c = id, w = PLAIN_WEAR, o = "legacy" }
+				end
+			end
+		end
+	end
+	data.owned = ownedFrom(data.items)
+	-- Scrap cash the save still owes the player (see Ledger.scrapOnce).
+	data.owed = count(old.owed)
 	data.visits = if type(old.visits) == "table" then table.clone(old.visits) else {}
 	data.stats = counters(old.stats)
 	data.spotted = flags(old.spotted)
@@ -151,6 +210,49 @@ local function size(map)
 	return total
 end
 
+-- How many copies a record holds, and how many of one car.
+function Ledger.copyCount(record, carId)
+	if carId == nil then
+		return size(record.items)
+	end
+	local total = 0
+	for _, item in record.items do
+		if item.c == carId then
+			total += 1
+		end
+	end
+	return total
+end
+
+local function visitOf(record, visitId)
+	local visit = record.visits[visitId]
+	if type(visit) ~= "table" then
+		visit = { seconds = 0, seen = 0, stats = {}, gained = {} }
+		record.visits[visitId] = visit
+	end
+	return visit
+end
+
+-- Adds one new copy under `uid`, once: the visit remembers every uid it has minted, so the same
+-- mint arriving again (a retried write, a late autosave from a server the player has left) adds
+-- nothing, even when the copy has been scrapped or traded away in between. Returns whether it was added.
+function Ledger.mint(record, visitId, uid, item)
+	local copy = copyOf(item)
+	if type(uid) ~= "string" or not copy then
+		return false
+	end
+	local visit = visitOf(record, visitId)
+	local minted = if type(visit.minted) == "table" then table.clone(visit.minted) else {}
+	if minted[uid] or record.items[uid] then
+		return false
+	end
+	minted[uid] = true
+	visit.minted = minted
+	record.items[uid] = copy
+	record.owned[copy.c] = true
+	return true
+end
+
 -- Applies every rule that needs no purchase (playtime, streak, stats, spotting, sets, collection size)
 -- to `view = { seconds, owned, stats, spotted, streakBest }`. Marks the cars in view.owned and returns
 -- the ids that were newly unlocked. Loops because one unlock can finish a set that unlocks another.
@@ -225,7 +327,10 @@ local function currentFlag(challenges, key)
 end
 
 --[[ One visit's totals folded into the record. `snap` is
-	{ seconds, stats, owned, spotted, setsPaid, streakPaid, selected, selectionTime, now } plus, all optional:
+	{ seconds, stats, spotted, setsPaid, streakPaid, selected, selectionTime, now } plus, all optional:
+		claimed        scrap cash this visit has paid out so far (credited by difference, like stats):
+		               taken off `owed`
+		mints          new copies this visit hands over, { [uid] = copy } (a dealership car): see Ledger.mint
 		gained         crates this visit earned so far, by tier (credited by difference, like stats)
 		marks          reward crates tied to a mark, { [challenge flag or "streak"] = tier }: added only
 		               if the record doesn't hold that mark yet, so two servers can't both grant one
@@ -258,8 +363,17 @@ function Ledger.checkpoint(old, visitId, snap, cars)
 	local visit = if previous then table.clone(previous) else {}
 	visit.seconds, visit.seen = math.max(credited, snap.seconds), snap.now
 	visit.stats, visit.gained = visitStats, visitGained
+	-- Scrap cash this visit has handed to the wallet comes off what the save owes, once.
+	local creditedClaim = if previous then count(previous.claimed) else 0
+	local claim = math.max(creditedClaim, count(snap.claimed))
+	result.owed = math.max(0, result.owed - (claim - creditedClaim))
+	visit.claimed = claim
 	result.visits[visitId] = visit
-	for id in snap.owned do result.owned[id] = true end
+	if type(snap.mints) == "table" then
+		for uid, item in snap.mints do
+			Ledger.mint(result, visitId, uid, item)
+		end
+	end
 	for id in snap.spotted or {} do result.spotted[id] = true end
 	for id in snap.setsPaid or {} do result.setsPaid[id] = true end
 	local marks = if type(snap.marks) == "table" then snap.marks else {}
@@ -269,10 +383,16 @@ function Ledger.checkpoint(old, visitId, snap, cars)
 	end
 	result.streak.paid = math.max(result.streak.paid, count(snap.streakPaid)) -- only moves forward, like streak.day
 	if snap.rules ~= false then
-		Ledger.unlock({
+		-- Rule cars (collection switched off) become a copy under a uid made from the car's id.
+		local fresh = Ledger.unlock({
 			seconds = result.seconds, owned = result.owned, stats = result.stats,
 			spotted = result.spotted, streakBest = result.streak.best,
 		}, cars)
+		for _, id in fresh do
+			if not result.items["R-" .. id] then
+				result.items["R-" .. id] = { c = id, w = PLAIN_WEAR, o = "rule" }
+			end
+		end
 	end
 	-- Playtime crates come from the record's total, so they are right whichever server writes. The
 	-- day only moves forward, like the streak's. Crates past the daily cap are forfeited.
@@ -320,6 +440,7 @@ function Ledger.checkpoint(old, visitId, snap, cars)
 	for id, entry in result.visits do
 		if type(entry) ~= "table" or count(entry.seen) < snap.now - 7 * 86400 then result.visits[id] = nil end
 	end
+	result.owned = ownedFrom(result.items)
 	return result
 end
 
@@ -337,23 +458,39 @@ function Ledger.pick(pool, roll)
 	return last and last.car
 end
 
--- Opens up to `amount` crates of one tier on a record made by Ledger.read, one roll each. A car the
--- record already owns (or an earlier roll of this batch gave) is a duplicate and pays cash instead.
--- Returns { { id, rarity, duplicate, cash } }, empty when there was nothing to open.
-function Ledger.open(record, tierId, amount, rolls, pool, duplicateCash)
+--[[ Opens up to `amount` crates of one tier on a record made by Ledger.read. `rolls[i]` is what the
+	caller drew for crate i before the write: { roll = which car, in [0, 1), uid, w = wear,
+	s = Signature, p = paid for, o = origin, t = time }. Each crate adds one copy.
+	`cap` = the most copies a record may hold: no more crates are opened than there is room for.
+	`duplicateCash` (a table by rarity) switches copies off: a car the record already has pays that
+	cash instead of a second copy.
+	Returns { { id, rarity, duplicate, cash, uid, w, s } }, empty when there was nothing to open.
+	`duplicate` = the record already had this car (with copies on that is only "one more of these"). ]]
+function Ledger.open(record, tierId, amount, rolls, pool, duplicateCash, cap)
 	local have = record.crates[tierId] or 0
 	local opening = if #pool > 0 then math.max(0, math.min(count(amount), have, #rolls)) else 0
+	if cap then
+		opening = math.max(0, math.min(opening, count(cap) - size(record.items)))
+	end
 	local results = {}
 	for i = 1, opening do
-		local car = Ledger.pick(pool, rolls[i])
+		local drawn = rolls[i]
+		local car = Ledger.pick(pool, drawn.roll)
 		local duplicate = record.owned[car.id] == true
-		local cash = 0
-		if duplicate then
-			cash = duplicateCash[car.rarity] or 0
-		else
+		local result = { id = car.id, rarity = car.rarity, duplicate = duplicate, cash = 0 }
+		if duplicate and duplicateCash then
+			result.cash = duplicateCash[car.rarity] or 0
+		elseif type(drawn.uid) == "string" and not record.items[drawn.uid] then
+			local copy = copyOf({ c = car.id, w = drawn.w, s = drawn.s, p = drawn.p, o = drawn.o, t = drawn.t })
+			record.items[drawn.uid] = copy
 			record.owned[car.id] = true
+			result.uid = drawn.uid
+			-- With copies off the condition is never shown, so it isn't reported either.
+			if not duplicateCash then
+				result.w, result.s = copy.w, copy.s == true
+			end
 		end
-		table.insert(results, { id = car.id, rarity = car.rarity, duplicate = duplicate, cash = cash })
+		table.insert(results, result)
 	end
 	if opening > 0 then
 		record.crates[tierId] = have - opening
@@ -366,21 +503,56 @@ end
 -- visit's entry, so when a write landed but reported a failure, the retry (or the player's next
 -- try, which reuses the number) gets that open back instead of opening more crates.
 -- Call it after Ledger.checkpoint. Returns { seq, tier, results }.
-function Ledger.openOnce(record, visitId, seq, tierId, amount, rolls, pool, duplicateCash)
-	local visit = record.visits[visitId]
-	if type(visit) ~= "table" then
-		visit = { seconds = 0, seen = 0, stats = {}, gained = {} }
-		record.visits[visitId] = visit
-	end
+function Ledger.openOnce(record, visitId, seq, tierId, amount, rolls, pool, duplicateCash, cap)
+	local visit = visitOf(record, visitId)
 	local last = visit.opened
 	if type(last) == "table" and last.seq == seq and type(last.results) == "table" then
 		return last
 	end
-	local opened = { seq = seq, tier = tierId, results = Ledger.open(record, tierId, amount, rolls, pool, duplicateCash) }
+	local opened = { seq = seq, tier = tierId, results = Ledger.open(record, tierId, amount, rolls, pool, duplicateCash, cap) }
 	if #opened.results > 0 then
 		visit.opened = opened
 	end
 	return opened
+end
+
+--[[ Scraps copies for cash. `uids` are the copies asked for; `valueOf(copy)` is what one pays.
+	A uid the record doesn't hold is skipped, and so is the last copy of the equipped car (the
+	player would be driving a car they no longer have). Returns { cash, count, cars = { car id } }. ]]
+function Ledger.scrap(record, uids, valueOf)
+	local out = { cash = 0, count = 0, cars = {} }
+	for _, uid in uids do
+		local item = if type(uid) == "string" then record.items[uid] else nil
+		if item and not (record.selected == item.c and Ledger.copyCount(record, item.c) <= 1) then
+			record.items[uid] = nil
+			out.cash += count(valueOf(item))
+			out.count += 1
+			table.insert(out.cars, item.c)
+		end
+	end
+	record.owned = ownedFrom(record.items)
+	return out
+end
+
+--[[ Ledger.scrap that can be asked twice, like openOnce: the visit keeps its last scrap under `seq`.
+	The cash is not handed over here: it is added to `owed`, which stays in the save until a session
+	has paid it into the wallet and said so (`snap.claimed`). So a player who leaves while the write
+	is in flight, or whose write landed but reported a failure, is paid by the next write or the next
+	visit instead of losing the cash with the car.
+	Call it after Ledger.checkpoint. Returns { seq, cash, count, cars }. ]]
+function Ledger.scrapOnce(record, visitId, seq, uids, valueOf)
+	local visit = visitOf(record, visitId)
+	local last = visit.scrapped
+	if type(last) == "table" and last.seq == seq then
+		return last
+	end
+	local scrapped = Ledger.scrap(record, uids, valueOf)
+	scrapped.seq = seq
+	if scrapped.count > 0 then
+		visit.scrapped = scrapped
+		record.owed = count(record.owed) + scrapped.cash
+	end
+	return scrapped
 end
 
 -- One Robux crate purchase. Returns false when this purchase id was already granted. Only the

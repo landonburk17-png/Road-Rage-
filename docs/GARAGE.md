@@ -42,7 +42,7 @@ That is 10 Common, 11 Uncommon, 13 Rare, 13 Epic and 7 Legendary in crates and a
 
 - Every car of a rarity is equally likely, so with today's catalog a Commuter crate gives each Common 6%, each Uncommon about 2.545%, each Rare about 0.692%, each Epic about 0.185% and each Legendary about 0.086% (the book prints the exact four-decimal figures). `CarCatalog.cratePool` works these out; the book shows them and the server rolls on the same list.
 - **Playtime crates:** the first Commuter crate after 3 minutes of total playtime, then none from this rule: since 2026-12-04 the regular free crate is the fixed daily challenge "Play for 1 hour today" (`Challenges.Daily.Fixed`), so one Commuter crate per day of an hour of active play. Playtime is active time only: it runs while JamPayService's anti-AFK test says you are playing (driving, honking, quick chat, a lobby action in the last 150 s), so does "Play for N minutes".
-- **Duplicates** pay cash instead ($50 Common to $750 Legendary, kept well under every cash crate's price), so no crate is wasted and it feeds the dealership.
+- **Duplicates are kept** as another copy of the car, each with its own condition and maybe a ⭐ Signature edition ([the car economy](CAR_ECONOMY.md), `Config.Collection.Copies`). Any copy can be scrapped for cash ($50 Common to $750 Legendary, twice that for a Signature), kept well under every cash crate's price. With `Copies.Enabled = false` a duplicate pays that cash by itself, as it did before 2026-12-07.
 - **Opening** happens in the book, one crate or up to ten at once. The best pull shows over your car for the players around you, and an Epic or Legendary is announced to the server.
 
 ### Roblox's paid random items rules (they apply to Turbo and Gold)
@@ -51,7 +51,7 @@ Read on 2026-12-03 at create.roblox.com/docs/production/monetization/paid-random
 
 - **Odds before purchase.** A Robux crate can only be bought from its DETAILS sheet, which lists every car with its percent, the total per rarity and the duplicate cash table. The free tiers show the same sheet.
 - **Exact odds that add up to 100%.** `CarCatalog.cratePool` works the chances out in whole units of 0.0001% (a rarity's share is split between its cars, and the few units an uneven split leaves over go to the first cars by id). The sheet prints them with up to four decimals, so what a player reads is what is rolled and nothing is rounded. Keep a tier's rarity odds to four decimals at most.
-- **Each player's own odds.** A car can only be owned once: pulling it again pays its duplicate cash. The rules ask for the remaining odds to be shown per player, so the sheet marks the cars you own as "cash" and its top line gives your chance of a car you don't own and of cash right now.
+- **Each player's own odds.** With copies on nothing can be had only once (a car you own comes again as another copy), so every player's odds are the listed ones. The sheet also lists the condition odds and the Signature chance, because they are part of what the crate gives. (With copies off a car is owned once and pulling it again pays cash: the sheet then marks the cars you own as "cash" and gives your own two totals.)
 - **Restricted players.** `PolicyService:GetPolicyInfoForPlayerAsync(player).ArePaidRandomItemsRestricted` is checked on the server. Those players can neither buy nor open Robux crates (the book says so instead of showing a buy button). They keep free crates, challenges and the dealership, so every car stays reachable.
 - **Never sell a crate for cash.** Cash can be bought with Robux, and anything random bought with a currency that Robux can buy counts as a paid random item too.
 - **If you add a pity timer or a luck boost,** the rules ask for its numbers on screen and odds that update while it is active. Neither exists today.
@@ -74,7 +74,7 @@ Getting a car should feel like getting a real one, so every new car has a full-s
 3. **Reveal.** A flash, the car in full colour, its name. Epic and Legendary cars, and a car that completes a set, throw confetti.
 4. **Papers.** Registered to you, its number in your collection, its set progress, top speed and toughness, then DRIVE IT (and CUSTOMIZE when the customization module is in the build).
 
-A duplicate gets a quick version that ends on the cash it was traded in for. Opening several crates plays the delivery for the best new car, then turns the result cards over. A tap skips to the reveal, and DRIVE IT only appears after a moment so a skip tap can't press it.
+The condition of a crate copy (and ⭐ Signature) is on the line under its name. With copies off, a duplicate gets a quick version that ends on the cash it was traded in for. Opening several crates plays the delivery for the best new car, then turns the result cards over. A tap skips to the reveal, and DRIVE IT only appears after a moment so a skip tap can't press it.
 
 It is presentation only: the server has rolled the crate and granted the car before it plays, and the climb shows the rarity that was rolled. If it can't play, the old in-book reveal and the "NEW CAR" popup take over. Three sounds are optional (`Config.Sounds.RevealRise`, `RevealHit`, `RevealBig`; empty = silent): use Roblox-made audio only.
 
@@ -165,7 +165,7 @@ One record per player in DataStore `RoadRage_Garage_v1` (a separate store in Stu
 1. Press Play and open GARAGE: tabs CARS, CRATES and CHALLENGES. CARS shows eleven set sections plus Originals (no Showroom Exclusives until one of its cars has a pass id), with today's deals on top.
 2. On a new save, stay three minutes: "Commuter Crate earned" appears (after the first one, a crate comes every 15 minutes of playtime, so a save that already has its first crate waits longer; the CRATES tab shows the countdown). Open it on the CRATES tab and watch the delivery (silhouette, the light climbing to the car's rarity, the reveal, the papers; a tap skips); DRIVE IT respawns you in the car with a plate over it.
 3. On CRATES, tap DETAILS on each tier: every car is listed with its percent and each sheet adds up to 100%. Cars you own say "cash", and the top line gives your own odds.
-4. Tap GET on the Turbo crate, then TEST BUY (Studio only) and open it. Open several at once and check a duplicate pays cash.
+4. Tap GET on the Turbo crate, then TEST BUY (Studio only) and open it. Open several at once and check a car you already own arrives as a COPY with its own condition.
 5. On CHALLENGES, honk until a honk challenge finishes (if one is active today) and check the reward arrives.
 6. Give yourself cash and buy a car on CARS: two taps, cash goes down, the card turns owned.
 7. With two players (Test → Start, 2 players): one of them must drive a collection car (the five original cars are never spotted), so open a crate and DRIVE IT first. Park side by side for 4 seconds for the "Spotted" toast on the other player's screen, and open a crate so the other player sees the pull over your car.

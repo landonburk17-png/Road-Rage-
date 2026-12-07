@@ -1,9 +1,14 @@
 --[[ Run with 'luau tests/garage-ledger.luau' from the project root. ]]
 local Ledger = require("../src/server/Services/GarageLedger")
 local cars = { { id = "Buggy", minutes = 3 }, { id = "Van", minutes = 10 }, { id = "Pass" } }
+-- `owned` = cars this visit hands over as new copies (mints), under a uid made from the visit and car.
 local function visit(old, id, seconds, owned, selected, selectionTime)
+	local mints = {}
+	for car in owned or {} do
+		mints[id .. "-" .. car] = { c = car, w = 0.25 }
+	end
 	return Ledger.checkpoint(old, id, {
-		seconds = seconds, owned = owned or {}, selected = selected, selectionTime = selectionTime, now = 3600,
+		seconds = seconds, mints = mints, selected = selected, selectionTime = selectionTime, now = 3600,
 	}, cars)
 end
 
@@ -118,27 +123,34 @@ assert(Ledger.pick(pool, 0.996).id == "L1" and Ledger.pick(pool, 0.999999).id ==
 -- Opening: fewer crates than asked, an owned car and a repeat inside the batch both pay cash.
 local cash = { Common = 400, Rare = 2000, Legendary = 10000 }
 local box = Ledger.read({ crates = { Commuter = 3 }, owned = { R1 = true } })
-local pulls = Ledger.open(box, "Commuter", 5, { 0, 0.1, 0.9, 0.6, 0.6 }, pool, cash)
+local function drawn(list) -- plain rolls as the tables Ledger.open takes
+	local out = {}
+	for i, roll in list do
+		out[i] = { roll = roll, uid = "u" .. i .. "-" .. roll, w = 0.2, s = i == 1 }
+	end
+	return out
+end
+local pulls = Ledger.open(box, "Commuter", 5, drawn({ 0, 0.1, 0.9, 0.6, 0.6 }), pool, cash)
 assert(#pulls == 3 and box.crates.Commuter == 0 and box.stats.crates == 3)
 assert(pulls[1].id == "C1" and not pulls[1].duplicate and pulls[1].cash == 0)
 assert(pulls[2].id == "C1" and pulls[2].duplicate and pulls[2].cash == 400)
 assert(pulls[3].id == "R1" and pulls[3].duplicate and pulls[3].cash == 2000 and pulls[3].rarity == "Rare")
 assert(box.owned.C1 and not box.owned.C2)
-assert(#Ledger.open(box, "Commuter", 1, { 0.5 }, pool, cash) == 0 and box.stats.crates == 3)
+assert(#Ledger.open(box, "Commuter", 1, drawn({ 0.5 }), pool, cash) == 0 and box.stats.crates == 3)
 local box2 = Ledger.read({ crates = { Commuter = 3 } }) -- one roll opens one crate, whatever was asked
-assert(#Ledger.open(box2, "Commuter", 3, { 0.6 }, pool, cash) == 1 and box2.crates.Commuter == 2 and box2.owned.C2)
-assert(#Ledger.open(box2, "Gold", 1, { 0.6 }, pool, cash) == 0 and #Ledger.open(box2, "Commuter", 1, { 0.6 }, {}, cash) == 0)
+assert(#Ledger.open(box2, "Commuter", 3, drawn({ 0.6 }), pool, cash) == 1 and box2.crates.Commuter == 2 and box2.owned.C2)
+assert(#Ledger.open(box2, "Gold", 1, drawn({ 0.6 }), pool, cash) == 0 and #Ledger.open(box2, "Commuter", 1, drawn({ 0.6 }), {}, cash) == 0)
 
 -- openOnce: asking again with the same number returns the first open instead of opening more.
 local once = Ledger.checkpoint({ crates = { Commuter = 2 } }, "A", { seconds = 1, owned = {}, now = 3600, rules = false }, {})
-local o1 = Ledger.openOnce(once, "A", 1, "Commuter", 1, { 0 }, pool, cash)
-local o2 = Ledger.openOnce(once, "A", 1, "Commuter", 1, { 0.6 }, pool, cash)
+local o1 = Ledger.openOnce(once, "A", 1, "Commuter", 1, drawn({ 0 }), pool, cash)
+local o2 = Ledger.openOnce(once, "A", 1, "Commuter", 1, drawn({ 0.6 }), pool, cash)
 assert(#o1.results == 1 and o2 == o1 and once.crates.Commuter == 1 and not once.owned.C2)
 local kept = Ledger.checkpoint(once, "A", { seconds = 2, owned = {}, now = 3600, rules = false }, {})
 assert(kept.visits.A.opened.seq == 1 and kept.crates.Commuter == 1 and kept.owned.C1)
-local o3 = Ledger.openOnce(kept, "A", 2, "Commuter", 1, { 0.6 }, pool, cash)
+local o3 = Ledger.openOnce(kept, "A", 2, "Commuter", 1, drawn({ 0.6 }), pool, cash)
 assert(o3.seq == 2 and o3.tier == "Commuter" and o3.results[1].id == "C2" and kept.crates.Commuter == 0)
-local o4 = Ledger.openOnce(kept, "A", 3, "Commuter", 1, { 0.6 }, pool, cash) -- nothing left: nothing remembered
+local o4 = Ledger.openOnce(kept, "A", 3, "Commuter", 1, drawn({ 0.6 }), pool, cash) -- nothing left: nothing remembered
 assert(#o4.results == 0 and kept.visits.A.opened.seq == 2)
 
 -- A Robux crate is granted once per purchase id; only the newest ids are kept.
@@ -220,3 +232,41 @@ assert(ids(Ledger.challenges(letters, 3, 1000)) == "c,e,f" and ids(Ledger.challe
 assert(ids(Ledger.challenges(letters, 10, 5)) == "a,b,c,d,e,f,g")
 assert(#Ledger.challenges(letters, 0, 5) == 0 and #Ledger.challenges({}, 3, 5) == 0)
 print("Garage ledger passed thresholds, retries, overlapping sessions, ownership, selection, older saves, collection rules, streaks, stat counters, crates, receipts, challenges and reward marks")
+
+-- Copies. A save from before copies has one copy per owned car, under a uid made from the car id.
+local legacy = Ledger.read({ owned = { A = true, B = true } })
+assert(legacy.items["L-A"].c == "A" and legacy.items["L-B"].w == 0.1 and legacy.owned.A and Ledger.copyCount(legacy) == 2)
+assert(Ledger.copyCount(Ledger.read(legacy)) == 2) -- reading it again adds nothing
+-- With copies on (no duplicate cash) a repeat is one more copy, each with what was drawn for it.
+local garage = Ledger.read({ crates = { Commuter = 5 } })
+local got = Ledger.open(garage, "Commuter", 3, drawn({ 0, 0.1, 0.9 }), pool, nil, 250)
+assert(#got == 3 and Ledger.copyCount(garage) == 3 and Ledger.copyCount(garage, "C1") == 2 and garage.crates.Commuter == 2)
+assert(not got[1].duplicate and got[1].s == true and got[1].w == 0.2 and got[2].duplicate and got[2].cash == 0 and got[2].uid)
+-- The cap: no more crates are opened than there is room for, and the rest stay unopened.
+local full = Ledger.open(garage, "Commuter", 2, drawn({ 0.5, 0.6 }), pool, nil, 4)
+assert(#full == 1 and Ledger.copyCount(garage) == 4 and garage.crates.Commuter == 1)
+assert(#Ledger.open(garage, "Commuter", 1, drawn({ 0.5 }), pool, nil, 4) == 0 and garage.crates.Commuter == 1)
+-- A mint lands once per visit, even after the copy has left again.
+local lot = Ledger.checkpoint(nil, "A", { seconds = 1, now = 3600, rules = false, mints = { m1 = { c = "C1", w = 0.25, p = true } } }, {})
+assert(lot.items.m1.c == "C1" and lot.items.m1.p == true and lot.owned.C1 and lot.visits.A.minted.m1)
+local function value(item) return if item.s then 100 else 50 end
+local gone = Ledger.scrap(lot, { "m1", "m1", "nope" }, value)
+assert(gone.cash == 50 and gone.count == 1 and gone.cars[1] == "C1" and not lot.items.m1 and not lot.owned.C1)
+local late = Ledger.checkpoint(lot, "A", { seconds = 2, now = 3600, rules = false, mints = { m1 = { c = "C1", w = 0.25 } } }, {})
+assert(not late.items.m1 and not late.owned.C1)
+-- The last copy of the equipped car can't be scrapped; a spare one can.
+local driven = Ledger.checkpoint(nil, "A", { seconds = 1, now = 3600, rules = false, selected = "C1", selectionTime = 5,
+	mints = { a = { c = "C1", w = 0.3 }, b = { c = "C1", w = 0.1, s = true } } }, {})
+local s1 = Ledger.scrapOnce(driven, "A", 1, { "b" }, value)
+assert(s1.count == 1 and s1.cash == 100 and driven.items.a and not driven.items.b)
+assert(Ledger.scrapOnce(driven, "A", 1, { "a" }, value) == s1 and driven.items.a) -- the same number: the first answer
+local s2 = Ledger.scrapOnce(driven, "A", 2, { "a" }, value)
+assert(s2.count == 0 and driven.items.a and driven.owned.C1 and driven.visits.A.scrapped.seq == 1)
+-- Scrap cash stays owed in the save until a visit says it paid it out, and comes off once.
+assert(driven.owed == 100)
+local paid = Ledger.checkpoint(driven, "A", { seconds = 2, now = 3600, rules = false, claimed = 100 }, {})
+assert(paid.owed == 0 and paid.visits.A.claimed == 100)
+assert(Ledger.checkpoint(paid, "A", { seconds = 3, now = 3600, rules = false, claimed = 100 }, {}).owed == 0)
+local unpaid = Ledger.checkpoint(driven, "B", { seconds = 1, now = 3600, rules = false }, {}) -- another visit, nothing claimed
+assert(unpaid.owed == 100)
+print("garage-ledger: all tests passed")
