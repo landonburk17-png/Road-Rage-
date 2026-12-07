@@ -131,9 +131,11 @@ local CarModels = {
 		Buggy = { asset = 6433272094, drop = RIG, paint = { "^fender_front$", "^fender_rear$" } }, -- Dune Buggy
 		-- Claude's own meshes (tools/car-mesh, FBX files in the project files' car-models folder) need no
 		-- line here: imported into ServerStorage.<Sources> under their body's name, they are found and
-		-- read with BRIEF by themselves. A model placed there under Super or Taxi replaces the asset above.
-		-- The exception is a body with no wheels, which can't be recognised by its tyres:
+		-- read with BRIEF by themselves. A model placed there under a body that has an asset above (Super,
+		-- Taxi, Coupe, Pickup...) replaces that asset. The exceptions need a line: a body with no wheels,
+		-- which can't be recognised by its tyres, and one whose size the footprint rule would get wrong.
 		Hover = { roles = BRIEF, lift = 0.3 }, -- Claude's mesh: floats 0.3 studs over the road on its glowing pads
+		Monster = { roles = BRIEF, fit = 9.4 }, -- Claude's mesh: its tyres stand far outside the body, so it is sized by length (body 8.8 like the blueprint, tube bumpers past it)
 	} :: { [string]: Entry },
 	-- By car id: wins over the body's model (a one-off for a Legendary or a game-pass car).
 	Cars = {} :: { [string]: Entry },

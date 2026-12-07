@@ -531,20 +531,22 @@ class Kit:
 		bpy.ops.mesh.normals_make_consistent(inside=False); bpy.ops.object.mode_set(mode="OBJECT")
 		return ob
 
-	def decal(self, name, outlines, mat, off=0.008, sides=(-1, 1)):
+	def decal(self, name, outlines, mat, off=0.008, sides=(-1, 1), step=0.25, max_edge=0.4):
 		"""Flat shapes (flames, scallops, stripes) laid on the shell's side: each outline is a list of (u, z)
-		points, projected onto the side `off` out from the skin and filled. One part for all of them."""
+		points, projected onto the side `off` out from the skin and filled. One part for all of them.
+		step / max_edge: the longest outline edge and filled edge; larger ones save triangles where the
+		side is flat (a long chord cuts under a curved skin)."""
 		objs = []
 		for side in sides:
 			bm = bmesh.new()
 			for outline in outlines:
-				pts = densify(outline, lambda a, b: math.hypot((b[0] - a[0]) * self.L, b[1] - a[1]))
+				pts = densify(outline, lambda a, b: math.hypot((b[0] - a[0]) * self.L, b[1] - a[1]), step=step)
 				vs = [bm.verts.new((side * (self.side_x(u, z) + off), self.y_of(u), z)) for (u, z) in pts]
 				f = bm.faces.new(vs if side > 0 else vs[::-1])
 				bmesh.ops.triangulate(bm, faces=[f], quad_method="BEAUTY", ngon_method="BEAUTY")
 			# long chords cut through a curved side: split what is left and put every point back on the skin
 			for _ in range(2):
-				long = [e for e in bm.edges if e.calc_length() > 0.4]
+				long = [e for e in bm.edges if e.calc_length() > max_edge]
 				if not long:
 					break
 				bmesh.ops.subdivide_edges(bm, edges=long, cuts=1, use_grid_fill=True)

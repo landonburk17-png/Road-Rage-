@@ -21,7 +21,8 @@ Setup once: `pip install bpy` (Blender 5.3 as a module; renders use Cycles on th
   `Accent_...`, `Glass...`, `Rim_<wheel>`, `Tire_<wheel>`, `Headlight...`, `BrakeLight...`, `Blinker...`,
   `Chrome_...`, `Trim_...` (dark), `White_...` (fixed white), `Seat_...` (leather), `Red_...` and `Tan_...`
   (fixed red and wafer tan) and `Glow_...` (neon in the car's accent). A model with a part `Body` and parts `Tire_...` needs no `CarModels` entry; a body
-  with no wheels (Hover) has one, because it can't be recognised by its tyres.
+  with no wheels (Hover) has one, because it can't be recognised by its tyres, and so does one the
+  footprint rule would size wrong (Monster's tyres stand far outside its body: `fit` sizes it by length).
 - **`_Prop_` marks a part traffic cars leave off** (`Glow_Prop_TaxiSign`, `Accent_Prop_Stripes`): NPCs wear
   the traffic bodies' meshes (Hatch, Taxi, Wagon, Coupe, Muscle, Rig, Bus, Pickup, Van), and the sign
   or stripes are what make the collection's car special.
