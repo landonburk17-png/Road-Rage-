@@ -10,7 +10,7 @@ Switch: `Config.Collection.Enabled` (on by default). Off leaves the six playtime
 
 ## The cars
 
-60 cars in 12 sets, plus 4 game-pass candidates kept out of the game until a pass exists (`src/shared/CarCatalog.luau`). Rarity sets the crate odds, the dealership price, the plate colour, the collection score and the road effects: Epic cars have a neon underglow, Legendary cars add a light and sparkles.
+68 cars in 13 sets, plus 4 game-pass candidates kept out of the game until a pass exists (`src/shared/CarCatalog.luau`). Rarity sets the crate odds, the dealership price, the plate colour, the collection score and the road effects: Epic cars have a neon underglow, Legendary cars add a light and sparkles.
 
 | Set | Cars |
 |---|---|
@@ -26,9 +26,10 @@ Switch: `Config.Collection.Enabled` (on by default). Off leaves the six playtime
 | Heavy Hitters | Hay Fever (Common), Dumpster Fire (Uncommon), Piggy Bank (Rare), Snow Problem (Rare), Six Pack (Epic), Fort Knocks (Legendary) |
 | Future Shock | Smart Pill (Common), Static (Uncommon), Float Pool (Rare), Zero Hour (Epic), Voltage (Epic), Halo (Legendary) |
 | Green Light (limited, season 1) | Go Getter (Uncommon), Fresh Start (Uncommon), Right of Way (Rare), Jump Start (Rare), Launch Day (Epic), Green Wave (Legendary): only out of the Green Light Crate |
+| Day One | Nine to Five (Uncommon), Carpool (Uncommon), School Run (Rare), Scout (Rare), Workhorse (Rare), Dune Hopper (Epic), Red Mist (Legendary), Blue Streak (Legendary): the Roblox-made vehicle models the game wore before Claude's meshes, each set on its own car in `CarModels.Cars` |
 | Showroom Exclusives (candidates) | Phantom Lane, Overlord, Redline Zero, Umbra: all Legendary, `passOnly`, speed 108 to 112 (crate cars top out at 105) |
 
-That is 10 Common, 11 Uncommon, 13 Rare, 13 Epic and 7 Legendary in the regular crates and at the dealership, plus the 6 limited Green Light cars (2 Uncommon, 2 Rare, 1 Epic, 1 Legendary), which only their own crate gives and which leave the dealership when that crate retires ([the car economy](CAR_ECONOMY.md), stage 5). The Showroom set reaches the book only once one of its cars has a `passId`: a `passOnly` row without one is drawn by the preview tool and left out of the game, and a set with no car in the game is hidden. The host's five original cars (Rust Bucket, Toddler, Road Bully, Menace, Tank) stay in the book under **Originals** and are bought with cash as before.
+That is 10 Common, 13 Uncommon, 16 Rare, 14 Epic and 9 Legendary in the regular crates and at the dealership, plus the 6 limited Green Light cars (2 Uncommon, 2 Rare, 1 Epic, 1 Legendary), which only their own crate gives and which leave the dealership when that crate retires ([the car economy](CAR_ECONOMY.md), stage 5). The Showroom set reaches the book only once one of its cars has a `passId`: a `passOnly` row without one is drawn by the preview tool and left out of the game, and a set with no car in the game is hidden. The host's five original cars (Rust Bucket, Toddler, Road Bully, Menace, Tank) stay in the book under **Originals** and are bought with cash as before.
 
 ## Crates
 
@@ -120,7 +121,7 @@ The counters come from the add-on's services through `GarageService.addStat(play
 
 - **Daily streak.** The first join of each UTC day pays cash ($150, 200, 300, 300, 400, 400, then $950 on day 7: $2,700 a week, then repeating), plus a free 🛡️ Insurance on day 1. No crates since 2026-12-07 (days 3, 5 and 7 pay more cash instead). The CHALLENGES tab shows it as a 7-day DAILY REWARDS calendar. Missing one day keeps the streak (`Streak.GraceDays`).
 - **Car spotting.** Stay within 45 studs of another player's collection car for 4 seconds: the first time you see a car it pays cash once ($5 Common to $100 Legendary), and every sighting counts for the "park next to" challenges.
-- **Sets.** Finishing a set pays $2,500 once and adds 5% to driving pay (🔩 Bolts) for good (55% at most: all 11 regular sets count; raise `MaxDriveBonus` with each new set). Game-pass cars never count toward a set, so a pass never buys set rewards. A limited set (Green Light) has no set reward either: a late player couldn't finish it once its crate has retired.
+- **Sets.** Finishing a set pays $2,500 once and adds 5% to driving pay (🔩 Bolts) for good (60% at most: all 12 regular sets count; raise `MaxDriveBonus` with each new set). Game-pass cars never count toward a set, so a pass never buys set rewards. A limited set (Green Light) has no set reward either: a late player couldn't finish it once its crate has retired.
 
 ## Showing off
 
