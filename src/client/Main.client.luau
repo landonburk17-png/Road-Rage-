@@ -28,6 +28,7 @@ local ORDER = {
 	"CustomizeController",
 	"DriverAvatarController",
 	"CarFxController",
+	"TutorialController", -- new-player coach cards; last, so every HUD piece it points at already exists
 }
 
 local loaded = {}
