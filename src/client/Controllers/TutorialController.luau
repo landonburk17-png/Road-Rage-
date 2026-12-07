@@ -205,13 +205,13 @@ local function build()
 		})
 	end
 
-	-- The coach card: top centre on computers (where the kill feed sits; a new player's feed is
-	-- empty), top left on phones (the menu column, tucked away there by default).
-	local width = if isTouch then 270 else 470
+	-- The coach card: top centre, where the kill feed sits (a new player's feed is empty). Not the
+	-- left column on phones: the menu the shop card reveals opens there.
+	local width = if isTouch then 300 else 470
 	local card = UI.glass({
 		Name = "Coach",
-		AnchorPoint = if isTouch then Vector2.new(0, 0) else Vector2.new(0.5, 0),
-		Position = if isTouch then UDim2.fromOffset(L.margin, 48) else L.feed.position,
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = if isTouch then UDim2.new(0.5, 0, 0, 48) else L.feed.position,
 		Size = UDim2.fromOffset(width, 0),
 		AutomaticSize = Enum.AutomaticSize.Y,
 		Visible = false,
@@ -414,7 +414,10 @@ local function placePointer()
 	end
 	local gui = target:FindFirstAncestorWhichIsA("LayerCollector")
 	local size = target.AbsoluteSize
-	local centre = target.AbsolutePosition + size / 2
+	-- AbsolutePosition is measured below Roblox's top bar in every layer; a layer that ignores the
+	-- inset (the shop) starts above it, so measure from the layer's own origin.
+	local origin = if gui then gui.AbsolutePosition else Vector2.zero
+	local centre = target.AbsolutePosition + size / 2 - origin
 	local screen = if gui then gui.AbsoluteSize else Vector2.new(1e4, 1e4)
 	if centre.X < 0 or centre.Y < 0 or centre.X > screen.X or centre.Y > screen.Y then
 		pointer.Visible = false -- slid off screen (the menu tucked away)
@@ -502,10 +505,20 @@ local function shopTarget(): GuiObject?
 	return shopRefs.boost
 end
 
-local function hostShopTile(): GuiObject?
+-- The host menu bar's SHOP tile, or the menu's ◀ / ▶ tab while the bar is tucked away (phones
+-- start with it tucked away).
+local function hostShopTile(): (GuiObject?, string?)
 	local dock = findIn("RoadRageHUD", "Dock")
 	local tile = dock and dock:FindFirstChild("SHOP")
-	return if tile and tile:IsA("GuiObject") then tile else nil
+	if tile and tile:IsA("GuiObject") then
+		local gui = tile:FindFirstAncestorWhichIsA("LayerCollector")
+		local x = tile.AbsolutePosition.X + tile.AbsoluteSize.X / 2 - (if gui then gui.AbsolutePosition.X else 0)
+		if x > 0 then
+			return tile, nil
+		end
+	end
+	local toggle = findIn("RoadRageHUD", "MenuToggle")
+	return toggle, if toggle then "Menu" else nil
 end
 
 -- Waits until `check` is true, the player skips, or (with Next) the Next button is pressed.
@@ -539,16 +552,23 @@ function RUNNERS.honk(): boolean
 end
 
 function RUNNERS.rage(): boolean
-	local s = state()
-	if s and s.tutorial and not s.tutorial.rageGiven then
-		send("rage") -- the server fills the meter (once per save, after the honk it heard)
-	end
 	pointerTarget = function()
 		return refs.rageProxy, nil
 	end
+	-- The server fills the meter once per save, after a honk it heard. Asked again now and then:
+	-- someone who used Next on the honk card can still honk now, and the server refuses repeats.
+	local askedAt = -math.huge
 	return waitFor(function()
 		local now = state()
-		return now ~= nil and now.raging == true
+		if now ~= nil and now.raging == true then
+			return true
+		end
+		local t = now and now.tutorial
+		if t and not t.rageGiven and (t.honked or honked) and os.clock() - askedAt > 1 then
+			askedAt = os.clock()
+			send("rage")
+		end
+		return false
 	end)
 end
 
@@ -567,7 +587,7 @@ function RUNNERS.shop(): boolean
 		if shopOpen() then
 			return shopTarget(), if startTokens > 0 then "Your free Nitro: tap 🎟️" else nil
 		end
-		return hostShopTile(), nil
+		return hostShopTile()
 	end
 	local ok = waitFor(function()
 		local now = state()

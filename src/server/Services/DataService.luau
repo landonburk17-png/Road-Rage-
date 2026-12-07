@@ -311,6 +311,11 @@ local function load(player: Player)
 		return -- left while loading
 	end
 	local profile = reconcile(if ok then saved else nil)
+	if ok and saved == nil then
+		-- A brand-new save (not a failed load): TutorialService shows this player the new-player
+		-- tutorial once. Saves from before the tutorial have no record, so they never get it.
+		profile.tutorial = { pending = true }
+	end
 	if not ok then
 		unsaveable[player] = true
 		if storeOk then

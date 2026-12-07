@@ -32,6 +32,16 @@ local function lobbyState(player: Player)
 	return result
 end
 
+-- The tutorial is newer still: same guard.
+local function tutorialState(player: Player)
+	local ok, result = pcall(TutorialService.getState, player)
+	if not ok then
+		warn("[RoadRage] TutorialService.getState failed: " .. tostring(result))
+		return nil
+	end
+	return result
+end
+
 local StateService = {}
 
 function StateService.start()
@@ -59,7 +69,7 @@ function StateService.start()
 					match = MatchService.getState(player), -- looking to chat: queue, match, where they are
 					autoDrive = AutoDriveService.getState(player), -- 🚗 Auto Drive on / off, seconds left
 					lobby = lobbyState(player), -- party lobby: in the garage?, party, invites
-					tutorial = TutorialService.getState(player), -- 🎓 new-player tutorial: nil once done or not for them
+					tutorial = tutorialState(player), -- 🎓 new-player tutorial: nil once done or not for them
 				})
 			end
 		end

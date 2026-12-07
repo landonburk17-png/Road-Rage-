@@ -4,18 +4,25 @@
 
 	The client shows the coach cards and decides when a card's job is done. The server only does
 	what must not be left to a client:
-	  - decides who gets it: saves with no `tutorial` record and at most NewPlayerMinutes of jam pay
-	    (so players from before the tutorial existed never see it), told to the HUD through
-	    StateService's `tutorial` field;
+	  - decides who gets it: brand-new saves, which DataService marks `tutorial = { pending = true }`
+	    on their first load (saves from before the tutorial have no record and never see it, and a
+	    failed load's temporary data doesn't either), told to the HUD through StateService's
+	    `tutorial` field;
 	  - tells the client when it really heard the honk (RageService.Honked), so the honk step can't
 	    be faked into the free rage;
 	  - fills the rage meter once per save for the RAGE step (only after that honk, only while the
 	    tutorial is running);
-	  - saves the result (profile.tutorial = { done, skipped, step, at }) so it shows once per player;
+	  - saves the result (profile.tutorial = { done, skipped, step, at }) so it shows once per player
+	    (a new player who leaves before finishing or skipping gets it again next time);
 	  - logs Roblox's onboarding funnel (AnalyticsService), which only works in published games.
 
 	The record lives in the DataService profile under a key DataService doesn't list: its
 	`reconcile` keeps unknown keys, so no change to the save format was needed.
+
+	Testing in Studio (where DataStores are usually off, so every save is temporary and nobody gets
+	it): set Config.Tutorial.AlwaysInStudio = true, or in Play run this on the server (command bar
+	or the Studio MCP) before driving out of the lobby; it works from any script context:
+	  game.Players.<Name>:SetAttribute("RoadRageTutorialReset", true)
 ]]
 
 local AnalyticsService = game:GetService("AnalyticsService")
@@ -35,13 +42,15 @@ local TC = Config.Tutorial
 
 local TutorialService = {}
 
--- [Player] = { begun, honked, step, funnel } for this server session.
+-- [Player] = { begun, finished, honked, step, funnel } for this server session.
 --   begun   the client started showing the cards (stays eligible until finished)
+--   finished  finished or skipped this session (nothing more is logged or given)
 --   honked  the server heard a honk after the cards began
 --   step    the highest step index the client reported finished
 --   funnel  the highest onboarding funnel step logged
 local sessions = {}
-local forced = {} -- [Player] = true: TutorialService.reset() from the command bar (testing)
+local forced = {} -- [Player] = true: shown again by TutorialService.reset() (testing)
+local RESET_ATTRIBUTE = "RoadRageTutorialReset"
 
 local limit = RateLimiter.new(6, 2)
 
@@ -85,19 +94,15 @@ local function eligible(player: Player): boolean
 	if not profile then
 		return false
 	end
-	local saved = record(profile)
-	if saved and saved.done == true then
+	local session = sessions[player]
+	if session and session.finished then
 		return false
 	end
 	if forced[player] or (TC.AlwaysInStudio and RunService:IsStudio()) then
 		return true
 	end
-	local session = sessions[player]
-	if session and session.begun then
-		return true -- started this session: let them finish even if jam pay passed the limit
-	end
-	local minutes = profile.jamMinutes
-	return type(minutes) ~= "number" or minutes <= (TC.NewPlayerMinutes or 3)
+	local saved = record(profile)
+	return saved ~= nil and saved.pending == true and saved.done ~= true
 end
 
 local function finish(player: Player, skipped: boolean)
@@ -106,7 +111,9 @@ local function finish(player: Player, skipped: boolean)
 	if not profile or not session or not session.begun then
 		return
 	end
+	session.finished = true
 	local saved = record(profile) or {}
+	saved.pending = nil
 	saved.done = true
 	saved.skipped = skipped
 	saved.step = session.step
@@ -127,7 +134,7 @@ local function onAction(player: Player, action: any, arg: any)
 	end
 	local session = sessions[player]
 	if not session then
-		session = { begun = false, honked = false, step = 0, funnel = 0 }
+		session = { begun = false, finished = false, honked = false, step = 0, funnel = 0 }
 		sessions[player] = session
 	end
 
@@ -143,9 +150,13 @@ local function onAction(player: Player, action: any, arg: any)
 		if not TC.GiveRage or not session.honked or saved.rageGiven then
 			return
 		end
-		saved.rageGiven = true
-		profile.tutorial = saved
 		RageService.add(player, Config.Rage.Max, "tutorial")
+		-- Only spent once it really filled the meter (add does nothing during Rage Mode or while the
+		-- meter is already full), so the client may ask again.
+		if RageService.getState(player).ready then
+			saved.rageGiven = true
+			profile.tutorial = saved
+		end
 	elseif action == "step" then
 		if typeof(arg) ~= "number" or arg ~= arg or arg % 1 ~= 0 or arg < 1 or arg > #Steps then
 			return
@@ -173,16 +184,27 @@ function TutorialService.getState(player: Player)
 	}
 end
 
--- Testing from the Studio command bar (server): shows the tutorial to a player again this session.
---   require(game.ServerScriptService.RoadRageServer.Services.TutorialService).reset(game.Players.<Name>)
--- The client only starts it on its next reach of the road, so reset before driving out of the lobby.
+-- Shows the tutorial to a player again this session (testing). From outside this module's own
+-- require (the command bar has its own), set the Player attribute RoadRageTutorialReset instead.
+-- The cards start the next time the player is on the road for StartDelay seconds.
 function TutorialService.reset(player: Player)
 	local profile = DataService.get(player)
 	if profile then
-		profile.tutorial = nil
+		profile.tutorial = { pending = true }
 	end
 	sessions[player] = nil
 	forced[player] = true
+end
+
+local function watchReset(player: Player)
+	local function check()
+		if player:GetAttribute(RESET_ATTRIBUTE) == true then
+			TutorialService.reset(player)
+			player:SetAttribute(RESET_ATTRIBUTE, nil)
+		end
+	end
+	player:GetAttributeChangedSignal(RESET_ATTRIBUTE):Connect(check)
+	check()
 end
 
 function TutorialService.start()
@@ -190,12 +212,16 @@ function TutorialService.start()
 	remote.OnServerEvent:Connect(onAction)
 	RageService.Honked.Event:Connect(function(player: Player)
 		local session = sessions[player]
-		if session and session.begun and not session.honked then
+		if session and session.begun and not session.finished and not session.honked then
 			session.honked = true
 			remote:FireClient(player, "honked")
 			logFunnel(player, 2)
 		end
 	end)
+	Players.PlayerAdded:Connect(watchReset)
+	for _, player in Players:GetPlayers() do
+		watchReset(player)
+	end
 	Players.PlayerRemoving:Connect(function(player)
 		sessions[player] = nil
 		forced[player] = nil
