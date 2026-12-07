@@ -45,9 +45,10 @@
 	                    in ServerStorage.<Sources> replaces that asset (`placed = { yaw = 180 }`)
 	  roles    { { pattern, role } }  part names (Lua patterns, lower case; a part's folder or model
 	                    name counts too) and the blueprint role each gives: "paint", "accent", "glass",
-	                    "rim", "tire", "dark", "chrome", "white", "seat", "light", "tail", "amber", "glow". The
-	                    first match wins. "glow" is neon in the car's accent (or paint, when the accent is
-	                    dark), like a part-built body's, and takes the underglow colour in the paint shop.
+	                    "rim", "tire", "dark", "chrome", "white", "seat", "red", "cone", "light", "tail",
+	                    "amber", "glow". The first match wins. "glow" is neon in the car's accent (or
+	                    paint, when the accent is dark), like a part-built body's, and takes the underglow
+	                    colour in the paint shop.
 	                    Glass, tyres, trim and lamps then look like a part-built car's (CarBody.styleRole)
 	                    and CarMods can tint and recolour them. BRIEF below is the naming every model
 	                    made from our artist brief follows (Body..., Accent_..., Glass, Rim_..., Tire_...,
@@ -89,6 +90,8 @@ local BRIEF: { { string } } = {
 	{ "^glow", "glow" },
 	{ "^white", "white" },
 	{ "^seat", "seat" },
+	{ "^red", "red" }, -- fixed red (the ice cream's cherry, a stop sign)
+	{ "^tan", "cone" }, -- fixed tan (a wafer cone, wooden crates)
 	{ "^chrome", "chrome" },
 	{ "^tailpipe", "chrome" },
 	{ "^trim", "dark" },

@@ -239,6 +239,8 @@ class Mats:
 		self.add("amber", "Blinker", (0.9, 0.45, 0.02), rough=0.1, emit=(1.0, 0.5, 0.05))
 		self.add("white", "White", (0.85, 0.85, 0.82), rough=0.5)
 		self.add("seat", "Seat", srgb((58, 42, 34)), rough=0.6)  # leather; BRIEF "^seat" in game
+		self.add("red", "Red", srgb((226, 54, 47)), rough=0.35)  # BRIEF "^red": fixed red
+		self.add("tan", "Tan", srgb((217, 163, 94)), rough=0.6)  # BRIEF "^tan": the game's "cone" colour (wafer, wood)
 		# neon in the accent, or in the paint when the accent is dark (the game's CarBody.glowColor); BRIEF "^glow"
 		lit = accent if max(accent) >= 128 else paint
 		self.add("glow", "Glow", srgb(lit), rough=0.2, emit=srgb(lit))
@@ -263,7 +265,8 @@ class Mats:
 
 # Region material -> part name (one part per material on the shell, as the brief asks)
 PART_NAMES = {"paint": "Body", "glass": "Glass", "trim": "Trim_Body", "accent": "Accent_Body", "chrome": "Chrome_Body",
-	"head": "Headlight", "tail": "BrakeLight", "amber": "Blinker", "white": "White_Trim", "seat": "Seat_Body", "glow": "Glow_Body"}
+	"head": "Headlight", "tail": "BrakeLight", "amber": "Blinker", "white": "White_Trim", "seat": "Seat_Body", "glow": "Glow_Body",
+	"red": "Red_Body", "tan": "Tan_Body"}
 
 # ---------------------------------------------------------------------------------------------- objects
 def mesh_object(name, verts, faces, mats=None, fmat=None, smooth=None):
