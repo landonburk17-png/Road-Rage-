@@ -180,7 +180,7 @@ local wallPass = 0
 local liveBoxKeys = {} -- [box key] = true for every box built this pass (cars stay with their box)
 local idleSince = {} -- [Player] = os.clock() since they've sat still (an idle box frees the next lanes)
 local fillsThisPass = 0 -- wall-slot spawns this pass, server-wide (Config.Wall.FillPerPass)
-local recycleFailed = {} -- [group] = the wall pass in which recycleFarCar last found nothing of that budget to retire
+local recycleFailedPass = -1 -- the wall pass in which recycleFarCar last found nothing to retire
 local pocketFilters = {} -- (a, b) -> boolean: may these two share a pocket? (addPocketFilter)
 local nextId = 0
 local rootFolder: Instance = workspace
@@ -2200,14 +2200,7 @@ local function simStep(dt: number, now: number)
 				car.exitPlan, car.exitRolled = CityFlow.pickExit(car.lane, car.s, car.exitRolled, rng:NextNumber())
 				local district = car.exitPlan and groupOf(car.exitPlan.rampLane.road)
 				if district and (groupCount[district] or 0) >= (GROUP_CAP[district] or 0) then
-					-- That city is full. A car kept there only because a driver can see it (CityFlow.keep)
-					-- makes way, so the exits keep flowing; if there's none, it stays in the jam this time.
-					local victim = CityFlow.takeKept(district)
-					if victim then
-						despawn(victim)
-					else
-						car.exitPlan = nil
-					end
+					car.exitPlan = nil -- that city is full: it stays in the jam this time
 				end
 				if car.exitPlan and not p.ghostBlinker then
 					setBlinker(car, car.exitPlan.side)
@@ -2608,7 +2601,7 @@ end
 -- the same budget (groupCount) makes room: retiring a downtown car never frees a place in the jam.
 local function recycleFarCar(now: number, group: string): boolean
 	if not retireFarCar(now, group) then
-		recycleFailed[group] = wallPass
+		recycleFailedPass = wallPass
 		return false
 	end
 	compact()
@@ -2623,13 +2616,13 @@ local function fillSlot(lane, s: number, now: number)
 	if not WC.FillEmptySlots or fillsThisPass >= WC.FillPerPass then
 		return
 	end
-	-- The slot's own budget (the jam, or the city it's in: groupCount). At the cap, a fill needs a far
-	-- car of that budget to retire, and once a pass has found none it won't find one later in that
-	-- pass (nothing moves during it): every other fill from that budget then costs nothing. (Per
-	-- budget, since walls stand in the cities too: a full city never stops the jam's fills.)
+	-- The jam's own budget (downtown has a separate one: groupCount). At the cap, a fill needs a far
+	-- car to retire, and once a pass has found none it won't find one later in that pass (nothing moves
+	-- during it; walls only stand on the main road, so it's always the same budget): every other fill
+	-- then costs nothing.
 	local group = groupOf(lane.road)
 	local cap = GROUP_CAP[group]
-	if groupCount[group] >= cap and (groupCount[group] > cap or recycleFailed[group] == wallPass) then
+	if groupCount[group] >= cap and (groupCount[group] > cap or recycleFailedPass == wallPass) then
 		return
 	end
 	if not lane.path.loop and (s < 10 or s > lane.path.length - 40 or CityFlow.nearEnd(lane, s, WC.CityFillMargin or 40)) then
@@ -3235,7 +3228,6 @@ local function manage(now: number)
 
 	-- 1) Despawn cars that left every bubble. Well past its edge (Traffic.DespawnMargin on the loop,
 	-- City.DespawnMargin in a city), so the line where cars go is far enough off not to be seen.
-	CityFlow.clearKept()
 	for _, car in cars do
 		if not car.dead and not car.flung and not car.pinned and now >= car.holdUntil then
 			local inside = false
@@ -3249,8 +3241,7 @@ local function manage(now: number)
 					end
 				end
 			end
-			-- (A city car a driver can see stays, but only on spare budget: CityFlow.keep.)
-			if not inside and not CityFlow.keep(car, tracks) then
+			if not inside then
 				despawn(car)
 			end
 		end
@@ -3351,22 +3342,10 @@ local function manage(now: number)
 			if group.name == DOWNTOWN and downtownReserve > 0 and groupCount[DOWNTOWN] >= group.budget then
 				break -- the rest of downtown's budget is the garages'
 			end
-			-- A district at its cap: the stretches round drivers come first, so a car kept only because
-			-- someone can see it (CityFlow.keep, the farthest first) makes way. None left: stop asking.
-			local full = group.name ~= nil and groupCount[group.name] >= (GROUP_CAP[group.name] or 0)
-			if full and not CityFlow.hasKept(group.name) then
-				break
-			end
 			if countIn(request.lane, request.countFrom, request.countTo) < math.floor(request.wanted * scale) then
 				local s = pickSpawn(request, now)
-				if s then
-					local victim = if full then CityFlow.takeKept(group.name) else nil
-					if victim then
-						despawn(victim)
-					end
-					if spawnCar(request.lane, s) then
-						spawned += 1
-					end
+				if s and spawnCar(request.lane, s) then
+					spawned += 1
 				end
 			end
 		end

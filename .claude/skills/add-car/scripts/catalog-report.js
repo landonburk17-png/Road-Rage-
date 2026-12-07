@@ -42,6 +42,7 @@ for (const chunk of rowsText.split(/\{\s*id\s*=/).slice(1)) {
 		rarity: str('rarity'), finish: str('finish') || 'Gloss', speed: num('speed'), hp: num('hp'),
 		color: rgb('color'), accent: rgb('accent'), price: num('price'), passId: num('passId'),
 		passOnly: /\bpassOnly\s*=\s*true/.test(chunk),
+		crate: str('crate'), // a limited car: only this exclusive crate tier gives it
 	})
 }
 
@@ -57,8 +58,9 @@ const priceText = (config.match(/Dealership = \{\s*Price = \{([^}]*)\}/) || [])[
 const dealer = Object.fromEntries([...priceText.matchAll(/(\w+)\s*=\s*(\d+)/g)].map((m) => [m[1], Number(m[2])]))
 const tiers = []
 const tiersText = (config.match(/Tiers = \{([\s\S]*?)\n\t\t\} ::/) || [])[1] || ''
-for (const m of tiersText.matchAll(/(\w+) = \{ label = "([^"]+)"[\s\S]*?odds = \{([^}]*)\}/g)) {
-	tiers.push({ id: m[1], label: m[2], odds: Object.fromEntries([...m[3].matchAll(/(\w+)\s*=\s*([\d.]+)/g)].map((o) => [o[1], Number(o[2])])) })
+for (const m of tiersText.matchAll(/(\w+) = \{ label = "([^"]+)"([\s\S]*?)odds = \{([^}]*)\}/g)) {
+	tiers.push({ id: m[1], label: m[2], exclusive: /\bexclusive\s*=\s*true/.test(m[3]), retires: (m[3].match(/\bretires\s*=\s*"([^"]*)"/) || [])[1],
+		odds: Object.fromEntries([...m[4].matchAll(/(\w+)\s*=\s*([\d.]+)/g)].map((o) => [o[1], Number(o[2])])) })
 }
 
 // ── What CarCatalog would assert at startup ──
@@ -87,7 +89,11 @@ for (const name of Object.keys(built)) {
 const inGame = cars.filter((c) => !c.passOnly || (c.passId && c.passId > 0))
 const crateCars = inGame.filter((c) => !c.passOnly)
 const liveSets = sets.filter((s) => inGame.some((c) => c.set === s.id))
-const crateSets = sets.filter((s) => crateCars.some((c) => c.set === s.id))
+// Limited cars (`crate`) never count toward a set reward (GarageLedger.completedSets), so a set made
+// of them adds no driving bonus.
+const crateSets = sets.filter((s) => crateCars.some((c) => c.set === s.id && !c.crate))
+// What a tier gives: an exclusive tier its own limited cars, every other tier the cars that aren't limited.
+const poolOf = (tier) => crateCars.filter((c) => (tier.exclusive ? c.crate === tier.id : !c.crate))
 
 // ── Balance rules from docs/GARAGE.md and Config ──
 for (const car of cars) {
@@ -110,8 +116,22 @@ if (maxBonus !== undefined && setBonus !== undefined && crateSets.length * setBo
 }
 for (const tier of tiers) {
 	for (const rarity of Object.keys(tier.odds)) {
-		if (!crateCars.some((c) => c.rarity === rarity)) error(`Crate ${tier.id} lists ${rarity} but no crate car has that rarity (CarCatalog asserts on it).`)
+		if (!poolOf(tier).some((c) => c.rarity === rarity)) error(`Crate ${tier.id} lists ${rarity} but none of its cars has that rarity (CarCatalog asserts on it).`)
 	}
+	const total = Object.values(tier.odds).reduce((a, b) => a + b, 0)
+	if (Math.abs(total - 100) > 1e-9) error(`Crate ${tier.id}: odds add up to ${total}, not 100 (CarCatalog asserts on it).`)
+	if (tier.retires !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(tier.retires)) warn(`Crate ${tier.id}: retires = "${tier.retires}" is not a YYYY-MM-DD date, so it would never retire.`)
+	if (tier.exclusive) {
+		for (const car of poolOf(tier)) {
+			if (tier.odds[car.rarity] === undefined) warn(`${car.id} is a ${car.rarity} limited car, but ${tier.id} gives no ${car.rarity}: nothing can give it.`)
+		}
+	}
+}
+for (const car of crateCars) {
+	if (car.crate && !tiers.some((t) => t.id === car.crate && t.exclusive)) error(`${car.id}: crate = "${car.crate}" is not an exclusive tier in Config.Collection.Crates.Tiers (CarCatalog asserts on it).`)
+}
+for (const car of cars) {
+	if (car.crate && car.passOnly) error(`${car.id}: a game-pass car can't be a limited crate car (CarCatalog asserts on it).`)
 }
 for (const name of Object.keys(designs)) {
 	if (!cars.some((c) => c.body === name)) console.log(`note  Body ${name} has no catalog car yet (the preview draws it as "(no catalog car)").`)
@@ -144,10 +164,10 @@ for (const r of RARITIES) {
 console.log('\nPer-car crate odds (each car of a rarity is equally likely):')
 for (const tier of tiers) {
 	const parts = Object.entries(tier.odds).map(([r, share]) => {
-		const n = count(crateCars, r)
+		const n = count(poolOf(tier), r)
 		return n ? `${r} ${(share / n).toFixed(4)}% x${n}` : `${r} (no cars!)`
 	})
-	console.log(`  ${tier.label}: ${parts.join(', ')}`)
+	console.log(`  ${tier.label}${tier.exclusive ? ' (limited' + (tier.retires ? ', retires ' + tier.retires : '') + ')' : ''}: ${parts.join(', ')}`)
 }
 
 // Detail for the cars or bodies named on the command line.

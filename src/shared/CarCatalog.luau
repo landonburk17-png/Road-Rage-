@@ -7,6 +7,10 @@
 		passId = N      a game pass of this experience that also unlocks this one named car
 		passOnly = true an exclusive: only its game pass unlocks it. It is in no crate and has no price.
 		                Without a passId it is a candidate: drawn by the preview tool, left out of the game.
+		crate = "Tier"  a limited car: only that crate tier gives it (the tier says `exclusive = true`
+		                in Config.Collection.Crates). It is sold at the dealership until the tier
+		                retires (shared CrateSeasons), and it never counts toward a set reward, so
+		                nothing a late player can't get changes how the game plays.
 	`cratePool(tier)` lists every car a crate can give with its exact odds; the book shows that list
 	before a crate is bought or opened, and the server rolls on the same list.
 
@@ -22,6 +26,7 @@ export type Spec = {
 	id: string, label: string, body: string, set: string, rarity: string, finish: string?,
 	speed: number, hp: number, width: number, length: number, height: number, color: Color3, accent: Color3,
 	price: number?, passId: number?, passOnly: boolean?, minutes: number?, launch: boolean?,
+	crate: string?,
 }
 export type CrateEntry = { car: Spec, chance: number } -- chance in percent
 export type Set = { id: string, label: string }
@@ -50,6 +55,8 @@ local sets: { Set } = {
 	{ id = "Neon", label = "Neon Nights" },
 	{ id = "Heavy", label = "Heavy Hitters" },
 	{ id = "Future", label = "Future Shock" },
+	-- Season 1's limited set (2026-12-07): only out of the Green Light Crate.
+	{ id = "GreenLight", label = "Green Light" },
 	{ id = "Showroom", label = "Showroom Exclusives" },
 }
 
@@ -184,6 +191,21 @@ local rows: { any } = {
 	{ id = "Halo", label = "Halo", body = "Hyper", set = "Future", rarity = "Legendary", finish = "Pearl", speed = 105, hp = 90,
 		color = rgb(250, 250, 255), accent = rgb(255, 200, 60) },
 
+	-- Green Light: season 1's limited cars, signal-green liveries on bodies the book already has
+	-- (like a skin: the paint is what is rare). Only the Green Light Crate gives them.
+	{ id = "GoGetter", label = "Go Getter", body = "Buggy", set = "GreenLight", rarity = "Uncommon", speed = 83, hp = 80,
+		color = rgb(40, 210, 90), accent = rgb(24, 26, 30), crate = "GreenLight" },
+	{ id = "FreshStart", label = "Fresh Start", body = "Wagon", set = "GreenLight", rarity = "Uncommon", finish = "Pearl", speed = 79, hp = 130,
+		color = rgb(150, 235, 180), accent = rgb(250, 252, 248), crate = "GreenLight" },
+	{ id = "RightOfWay", label = "Right of Way", body = "Pickup", set = "GreenLight", rarity = "Rare", finish = "Metallic", speed = 76, hp = 190,
+		color = rgb(18, 110, 60), accent = rgb(170, 255, 80), crate = "GreenLight" },
+	{ id = "JumpStart", label = "Jump Start", body = "Muscle", set = "GreenLight", rarity = "Rare", finish = "Matte", speed = 99, hp = 110,
+		color = rgb(22, 24, 28), accent = rgb(70, 255, 120), crate = "GreenLight" },
+	{ id = "LaunchDay", label = "Launch Day", body = "Roadster", set = "GreenLight", rarity = "Epic", finish = "Pearl", speed = 101, hp = 95,
+		color = rgb(0, 168, 107), accent = rgb(255, 210, 90), crate = "GreenLight" },
+	{ id = "GreenWave", label = "Green Wave", body = "Hyper", set = "GreenLight", rarity = "Legendary", finish = "Pearl", speed = 105, hp = 90,
+		color = rgb(0, 230, 140), accent = rgb(245, 255, 250), crate = "GreenLight" },
+
 	-- Showroom Exclusives: game-pass candidates, faster than any crate car (Landon's call). They stay
 	-- out of the game until Landon picks them and a pass id is filled in (see the loop below).
 	{ id = "PhantomLane", label = "Phantom Lane", body = "Grand", set = "Showroom", rarity = "Legendary", finish = "Pearl", speed = 110, hp = 120,
@@ -204,6 +226,15 @@ for _, row in rows do
 	assert(blueprint, "No blueprint for garage car body: " .. tostring(row.body))
 	assert(not byId[row.id], "Duplicate garage car ID: " .. row.id)
 	assert(rarities[row.rarity], "Unknown rarity on garage car: " .. row.id)
+	if row.crate ~= nil then
+		-- A limited car whose crate is misspelt is left out with a warning, not asserted on: the
+		-- host script requires this module, so an assert here would stop every car from spawning.
+		local tier: any = Config.Collection.Crates.Tiers[row.crate]
+		if not (tier and tier.exclusive == true) or row.passOnly then
+			warn(string.format("[RoadRage] Garage car %s is left out: crate = %s must name an exclusive tier, and it can't be a game-pass car.", row.id, tostring(row.crate)))
+			continue
+		end
+	end
 	row.width, row.length, row.height = blueprint.width, blueprint.length, blueprint.height
 	if row.passOnly and not (row.passId and row.passId > 0) then
 		-- A pass exclusive whose game pass doesn't exist yet: the preview tool draws it, the game
@@ -246,7 +277,10 @@ local function score(owned: { [string]: boolean }): number
 	return total
 end
 
--- Every car a crate tier can give, with its chance in percent, best rarity last.
+-- Every car a crate tier can give, with its chance in percent, best rarity last. An exclusive tier
+-- gives its own limited cars (`crate = "<tier>"`) and nothing else; every other tier gives every
+-- car that isn't limited. A tier's list never changes while the game runs: retiring a tier stops it
+-- being sold and handed out (CrateSeasons), not what is inside the ones players still hold.
 --
 -- Roblox wants the odds a player reads to be the odds that are rolled, adding up to exactly 100. So
 -- the chances are worked out in whole units of 0.0001%: a rarity's share is split evenly between its
@@ -263,9 +297,10 @@ local function cratePool(tierId: string): { CrateEntry }
 	local pool: { CrateEntry } = {}
 	local tier = Config.Collection.Crates.Tiers[tierId]
 	if tier and enabled then
+		local only: string? = if tier.exclusive == true then tierId else nil
 		local byRarity: { [string]: { Spec } } = {}
 		for _, car in cars do
-			if not car.passOnly and tier.odds[car.rarity] then
+			if not car.passOnly and car.crate == only and tier.odds[car.rarity] then
 				byRarity[car.rarity] = byRarity[car.rarity] or {}
 				table.insert(byRarity[car.rarity], car)
 			end

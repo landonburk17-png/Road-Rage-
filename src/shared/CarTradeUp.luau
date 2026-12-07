@@ -6,6 +6,10 @@
 	                ITS OWN set (evenly between them). An input whose set has no such car gives its
 	                share to every car of the next rarity. Three Retro Rides cars in five is a 60%
 	                chance of a Retro Rides car.
+	                A limited car (CarCatalog `crate`) only comes out of a contract through an input
+	                of its own set, never through that "every car" share: once its crate has
+	                retired, five of the set must go in for one to come out, so there are fewer
+	                with every contract.
 	  * condition   the average wear of the inputs. No roll.
 	  * Signature   only when every input is one.
 
@@ -46,8 +50,10 @@ local poolBySet: { [string]: { [string]: { Catalog.Spec } } } = {}
 for _, car in Catalog.order do
 	-- Game-pass exclusives are never a trade-up result (they are sold, not won).
 	if not car.passOnly then
-		pool[car.rarity] = pool[car.rarity] or {}
-		table.insert(pool[car.rarity], car)
+		if not car.crate then
+			pool[car.rarity] = pool[car.rarity] or {}
+			table.insert(pool[car.rarity], car)
+		end
 		poolBySet[car.rarity] = poolBySet[car.rarity] or {}
 		local set = car.set or "" -- (the plain six-car garage has no sets)
 		poolBySet[car.rarity][set] = poolBySet[car.rarity][set] or {}

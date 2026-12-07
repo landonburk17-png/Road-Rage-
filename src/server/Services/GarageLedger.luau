@@ -153,6 +153,9 @@ function Ledger.read(raw)
 	-- paid = the last day whose streak cash was handed over (it can trail `day` if the player left mid-load).
 	data.streak = { day = count(streak.day), count = count(streak.count), best = count(streak.best), paid = count(streak.paid) }
 	data.crates = counters(old.crates) -- unopened crates by tier
+	-- How many of those were bought (cash or Robux) and not earned: an account PolicyService
+	-- restricts may still open what it earned by playing, never what was paid for.
+	data.bought = counters(old.bought)
 	data.playCrates = count(old.playCrates) -- playtime crates the total playtime has paid for so far
 	data.crateDay, data.crateDayCount = count(old.crateDay), count(old.crateDayCount)
 	data.receipts = counters(old.receipts) -- crate purchase id -> when it was granted
@@ -218,7 +221,9 @@ function Ledger.completedSets(owned, cars)
 	for _, car in cars do
 		-- Game-pass cars never count toward a set: a set made of them would be a set reward sold for
 		-- Robux, and a pass car inside a crate set would put that set behind a purchase.
-		if car.set and not car.passOnly then
+		-- Limited cars (`crate`) don't either: once their crate retires a late player couldn't
+		-- finish the set, and a set reward must stay earnable by everyone.
+		if car.set and not car.passOnly and not car.crate then
 			seen[car.set] = true
 			if not owned[car.id] then
 				missing[car.set] = true
@@ -507,11 +512,16 @@ end
 	`cap` = the most copies a record may hold: no more crates are opened than there is room for.
 	`duplicateCash` (a table by rarity) switches copies off: a car the record already has pays that
 	cash instead of a second copy.
+	`earnedOnly` = open only crates that were earned by playing (an account restricted from paid
+	random items): the bought ones of the tier stay shut. Otherwise bought crates are opened first,
+	so what is left for an account that is restricted later is what it earned.
 	Returns { { id, rarity, duplicate, cash, uid, w, s } }, empty when there was nothing to open.
 	`duplicate` = the record already had this car (with copies on that is only "one more of these"). ]]
-function Ledger.open(record, tierId, amount, rolls, pool, duplicateCash, cap)
+function Ledger.open(record, tierId, amount, rolls, pool, duplicateCash, cap, earnedOnly)
 	local have = record.crates[tierId] or 0
-	local opening = if #pool > 0 then math.max(0, math.min(count(amount), have, #rolls)) else 0
+	local bought = math.min(have, record.bought[tierId] or 0)
+	local openable = if earnedOnly then have - bought else have
+	local opening = if #pool > 0 then math.max(0, math.min(count(amount), openable, #rolls)) else 0
 	if cap then
 		opening = math.max(0, math.min(opening, count(cap) - size(record.items)))
 	end
@@ -538,6 +548,10 @@ function Ledger.open(record, tierId, amount, rolls, pool, duplicateCash, cap)
 	if opening > 0 then
 		record.crates[tierId] = have - opening
 		record.stats.crates = (record.stats.crates or 0) + opening
+		if not earnedOnly then
+			local left = bought - opening
+			record.bought[tierId] = if left > 0 then left else nil
+		end
 	end
 	return results
 end
@@ -546,13 +560,13 @@ end
 -- visit's entry, so when a write landed but reported a failure, the retry (or the player's next
 -- try, which reuses the number) gets that open back instead of opening more crates.
 -- Call it after Ledger.checkpoint. Returns { seq, tier, results }.
-function Ledger.openOnce(record, visitId, seq, tierId, amount, rolls, pool, duplicateCash, cap)
+function Ledger.openOnce(record, visitId, seq, tierId, amount, rolls, pool, duplicateCash, cap, earnedOnly)
 	local visit = visitOf(record, visitId)
 	local last = visit.opened
 	if type(last) == "table" and last.seq == seq and type(last.results) == "table" then
 		return last
 	end
-	local opened = { seq = seq, tier = tierId, results = Ledger.open(record, tierId, amount, rolls, pool, duplicateCash, cap) }
+	local opened = { seq = seq, tier = tierId, results = Ledger.open(record, tierId, amount, rolls, pool, duplicateCash, cap, earnedOnly) }
 	if #opened.results > 0 then
 		visit.opened = opened
 	end
@@ -896,14 +910,18 @@ function Ledger.tradeSweep(record, now, stale)
 	return #old
 end
 
--- One Robux crate purchase. Returns false when this purchase id was already granted. Only the
+-- One crate purchase (Robux or cash). Returns false when this purchase id was already granted. Only the
 -- newest `maxReceipts` ids are kept: Roblox stops resending a receipt once it has been acknowledged.
-function Ledger.purchase(record, purchaseId, tierId, now, maxReceipts)
+-- `free` = a gift written under an id so it lands once (a pass's daily crate): it isn't counted as bought.
+function Ledger.purchase(record, purchaseId, tierId, now, maxReceipts, free)
 	if record.receipts[purchaseId] then
 		return false
 	end
 	record.receipts[purchaseId] = now
 	record.crates[tierId] = (record.crates[tierId] or 0) + 1
+	if not free then
+		record.bought[tierId] = (record.bought[tierId] or 0) + 1
+	end
 	local others = {}
 	for id in record.receipts do
 		if id ~= purchaseId then

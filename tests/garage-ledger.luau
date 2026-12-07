@@ -44,6 +44,9 @@ Ledger.unlock(view, book)
 assert(view.owned.Streak and view.owned.Many and not view.owned.Spot)
 local done, doneCount = Ledger.completedSets(view.owned, book)
 assert(done.A and done.C and not done.B and doneCount == 2)
+-- A limited car (`crate`) never counts toward a set: a set made only of them is no set reward.
+local limitedDone, limitedCount = Ledger.completedSets({ A1 = true }, { { id = "A1", set = "A" }, { id = "A2", set = "A", crate = "X" }, { id = "L1", set = "L", crate = "X" } })
+assert(limitedDone.A and not limitedDone.L and limitedCount == 1)
 
 -- Daily check-in: once per day, one day of grace, then a reset that keeps the best streak.
 local d1, c1 = Ledger.daily(nil, 100, 1)
@@ -162,6 +165,32 @@ assert(shop.crates.Turbo == 2 and shop.crates.Gold == 1)
 assert(not shop.receipts.p1 and shop.receipts.p2 == 200 and shop.receipts.p3 == 300)
 local reread = Ledger.read(shop) -- the ids survive a save
 assert(not Ledger.purchase(reread, "p3", "Gold", 400, 2) and reread.crates.Gold == 1 and shop.receipts.p3 == 300)
+
+-- Bought crates are counted apart from earned ones: an account restricted from paid random items
+-- (earnedOnly) opens only what it earned, and everyone else opens the bought ones first.
+do
+	local mixed = Ledger.read(nil)
+	mixed.crates.Commuter = 2 -- earned by playing
+	assert(Ledger.purchase(mixed, "b1", "Commuter", 100, 9) and Ledger.purchase(mixed, "b2", "Commuter", 100, 9))
+	assert(Ledger.purchase(mixed, "gift", "Commuter", 100, 9, true)) -- a pass's daily gift isn't bought
+	assert(mixed.crates.Commuter == 5 and mixed.bought.Commuter == 2)
+	mixed = Ledger.read(mixed) -- the count survives a save
+	assert(mixed.crates.Commuter == 5 and mixed.bought.Commuter == 2)
+	assert(#Ledger.open(mixed, "Commuter", 5, drawn({ 0, 0.1, 0.9, 0.6, 0.6 }), pool, cash, nil, true) == 3) -- the three earned ones
+	assert(mixed.crates.Commuter == 2 and mixed.bought.Commuter == 2)
+	assert(#Ledger.open(mixed, "Commuter", 1, drawn({ 0.5 }), pool, cash, nil, true) == 0 and mixed.crates.Commuter == 2) -- only bought ones are left
+	assert(#Ledger.open(mixed, "Commuter", 1, drawn({ 0.5 }), pool, cash) == 1 and mixed.crates.Commuter == 1 and mixed.bought.Commuter == 1)
+	assert(#Ledger.open(mixed, "Commuter", 1, drawn({ 0.5 }), pool, cash) == 1 and mixed.crates.Commuter == 0 and mixed.bought.Commuter == nil)
+	-- Bought ones go first, so what is left after an unrestricted open is what was earned.
+	local first = Ledger.read(nil)
+	first.crates.Commuter = 1
+	assert(Ledger.purchase(first, "b3", "Commuter", 100, 9) and first.bought.Commuter == 1)
+	assert(#Ledger.open(first, "Commuter", 1, drawn({ 0.5 }), pool, cash) == 1 and first.bought.Commuter == nil and first.crates.Commuter == 1)
+	assert(#Ledger.open(first, "Commuter", 1, drawn({ 0.5 }), pool, cash, nil, true) == 1 and first.crates.Commuter == 0)
+	-- A save from before the count has none: its crates are treated as earned.
+	local legacy = Ledger.read({ crates = { Commuter = 1 } })
+	assert(legacy.bought.Commuter == nil and #Ledger.open(legacy, "Commuter", 1, drawn({ 0.5 }), pool, cash, nil, true) == 1)
+end
 
 -- Challenges: the day and week start with a base, move forward only, and take their paid flags along.
 local r1 = Ledger.checkpoint(nil, "A", { seconds = 120, owned = {}, now = 3600, stats = { honks = 5 }, day = 1000, rules = false,

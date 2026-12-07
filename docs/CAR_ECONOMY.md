@@ -12,7 +12,7 @@ It is built in five stages, each its own pull request. This file is the design f
 | 2 | Trade-up contract: 5 copies of one rarity for 1 car of the next | Built (`Config.Collection.TradeUp`) |
 | 3 | Player trading: car for car, between two players in a server | Built (`Config.Collection.Trading`) |
 | 4 | Cash market | Designed below |
-| 5 | Retired crates | Designed below |
+| 5 | Limited crates that retire | Built (shared `CrateSeasons`, the Green Light Crate) |
 
 ## Rules that hold for every stage
 
@@ -114,10 +114,44 @@ A swap that has started runs to the end even if a player leaves: it only needs t
 - **Fee:** 10% of the sale leaves the economy.
 - Buying is a fixed price for an exact copy (car, condition, edition shown), so nothing about it is random.
 
-## Stage 5: retired crates
+## Stage 5: limited crates that retire (built)
 
-- Crate tiers get seasons. A retired tier is no longer earned or sold; unopened ones can still be opened, and its cars stay tradeable and at the market, so they get rarer over time.
-- A retired crate's cars leave the dealership too, or the dealership would cap their price.
+Shared `CrateSeasons`, tier fields in `Config.Collection.Crates.Tiers`, CarCatalog rows with `crate = "<tier>"`.
+
+In CSGO a case holds its own collection, and when the case stops dropping its skins only get rarer. Here:
+
+- **A limited crate has its own cars** (`exclusive = true` on the tier, `crate = "<tier>"` on each car). It gives those cars and nothing else, and no other crate gives them. Like a skin, a limited car is a special paint job on a body the book already has: the paint is what is rare.
+- **It retires on a date** (`retires = "YYYY-MM-DD"`, 00:00 UTC). From then on it is never sold and never handed out: a streak day or challenge that names it gives its `retiredGives` tier instead. Crates players still hold can be opened as before, with the same odds sheet.
+- **Its cars leave the dealership the same moment**, or the dealership would put a ceiling on their value. After that the only ways to get one are a trade, and a trade-up inside the set (five in, one out, so every contract leaves fewer of them). A limited car never comes out of a trade-up's "every car of that rarity" share.
+- **Until it retires everything about it has a free path**, like every crate car: the crate is free on day 7 of the daily rewards, and each car is sold at the dealership.
+- **Limited cars never count toward a set reward.** A late player can't finish a retired set, so nothing that changes how the game plays (the set cash, the driving bonus) depends on one. They count for the collection score and the plate, and that is all.
+- **Nothing is saved about retirement.** A crate or a copy is "retired" because of its tier and the clock (`CrateSeasons.retired(tier, now)`), so every server changes over by itself at the same second, and the book counts down on the server's clock. Once a date is set and players can see it, never move it or take it away: they buy and trade on that promise.
+- **Still a paid random item.** The limited crate costs cash, so its odds sheet, the PolicyService gate and the condition and Signature odds are the same as for every cash crate. The sheet says it is limited, and how long it has left. Roblox's paid random items policy and Community Standards (read 2026-12-07) say nothing about time limits or countdowns on such items; what applies is that nothing shown may mislead, so the date on screen is the date.
+- **Restricted accounts** (`ArePaidRandomItemsRestricted`) can't buy the crate. They can open the ones they earned by playing, never ones that were bought: the save counts the bought crates of each tier (`bought`), bought ones are opened first, and a restricted account opens only the rest. This also covers the Rush Hour Crate, which is earned and sold too.
+- **A limited crate sold for Robux** (none today) must also be taken off sale in Creator Hub on its end date: a receipt is always granted, because that player has paid. GarageService warns at startup.
+
+**Season 1: the Green Light Crate** ($750, or free on day 7 of the daily rewards; `retiredGives = "RushHour"`). Six cars in signal-green liveries:
+
+| Car | Body | Rarity | Chance |
+|---|---|---|---|
+| Go Getter | Buggy | Uncommon | 25% |
+| Fresh Start | Wagon | Uncommon | 25% |
+| Right of Way | Pickup | Rare | 17% |
+| Jump Start | Muscle | Rare | 17% |
+| Launch Day | Roadster | Epic | 12% |
+| Green Wave | Hyper | Legendary | 4% |
+
+It has **no end date yet**: the game hasn't launched. Put `retires = "YYYY-MM-DD"` on the tier when the season's end is decided; the card then counts down. The next season is a new tier, a new set and its rows (Amber and Red are the obvious next two).
+
+**The clip** (*Clip-able in 10 seconds*, *Every rival is a frenemy*): the last day of the season, a Green Light Crate climbs to Legendary and the Green Wave rolls out; a month later it is the car everyone in the jam asks to trade for.
+
+**To check in Studio:**
+- CRATES shows a fifth card, GREEN LIGHT CRATE, tagged LIMITED with its price; DETAILS lists exactly six cars adding up to 100% and says the crate is limited. The other four crates' odds are unchanged (no Green Light car in them).
+- CARS shows a Green Light set whose header says "LIMITED · only from the Green Light Crate"; each car's detail says "Only in the Green Light Crate" with its chance and a dealership price.
+- CHALLENGES: day 7 of DAILY REWARDS shows 📦 GREEN LIGHT.
+- Buy and open one: the delivery plays, and the copy is in COPIES.
+- Then set `retires = "2020-01-01"` on the tier in Config and press Play again: the card says RETIRED and has no GET, OPEN still works on a crate you hold, DETAILS says retired and has no BUY, the Green Light cars say RETIRED where the price was and can't be bought, the set header says RETIRED, and day 7 shows 📦 RUSH HOUR. Take the date out again afterwards.
+- TRADE UP: five Green Light Uncommons list only the two Green Light Rares; five regular Uncommons never list a Green Light car.
 
 ## What to check in Studio (stage 2)
 

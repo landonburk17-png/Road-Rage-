@@ -13,13 +13,10 @@
 	2. City traffic round drivers (cityWindows). A district used to fill every one of its roads at once
 	   while anyone was near it, so its budget was spread over every street and all four long Uptown
 	   ramps, and the ramps you could see held two cars a lane. Now a ramp or street gets traffic on the
-	   stretch within City.StreetRadius of a driver (City.RampRadius on a ramp; the chord of that
+	   stretch within City.StreetRadius of a driver (City.TrafficRadius on a ramp; the chord of that
 	   circle), so the whole budget is where someone can see it.
 
-	4. Cars in view (keep). A city car out of every window stays while a driver is within
-	   City.KeepRadius, on spare budget only (takeKept gives it back), so nothing vanishes at a spot.
-
-	5. Wall release (nearEnd). The traffic wall boxes players on city lanes too (Config.Wall.MainRoadOnly
+	4. Wall release (nearEnd). The traffic wall boxes players on city lanes too (Config.Wall.MainRoadOnly
 	   off); its cars let go Config.Wall.CityEndRelease before a lane's end, so lights and turns come first.
 
 	3. Traffic at the junctions (junctionWindows). An NPC merging off an on-ramp, or heading for an exit,
@@ -51,7 +48,7 @@ local CityFlow = {}
 local diverges = {} -- { { jamRoad, jamLane, fromS, rampLane, toS, side, point } }
 local divergesByLane = {} -- [jamLane] = { diverge }
 local junctions = {} -- [highway road] = { { s, point, merge: boolean } }
-local roadBoxes = {} -- [road] = { minX, maxX, minZ, maxZ } grown by the widest window radius
+local roadBoxes = {} -- [road] = { minX, maxX, minZ, maxZ } grown by City.TrafficRadius
 
 local function addJunction(road, s: number, point: Vector3, merge: boolean)
 	junctions[road] = junctions[road] or {}
@@ -61,8 +58,7 @@ end
 -- Works everything out from the loaded roads. isJam(road) -> true for a jam road (the loop).
 function CityFlow.build(roads, isJam: (any) -> boolean)
 	diverges, divergesByLane, junctions, roadBoxes = {}, {}, {}, {}
-	-- (As wide as any window reaches, or a driver beside a ramp but outside its box gets none.)
-	local radius = math.max(CITY.TrafficRadius, CITY.StreetRadius or 0, CITY.RampRadius or 0)
+	local radius = CITY.TrafficRadius
 	for _, road in roads do
 		if road.kind == "highway" then
 			continue
@@ -165,7 +161,7 @@ end
 -- tracks: TrafficService's [player] = track; sOf(track) is where a driver on this road is now.
 function CityFlow.cityWindows(road, tracks, sOf: (any) -> number): { { number } }
 	local windows = {}
-	local radius = if road.kind == "street" then CITY.StreetRadius or CITY.TrafficRadius else CITY.RampRadius or CITY.TrafficRadius
+	local radius = if road.kind == "street" then CITY.StreetRadius or CITY.TrafficRadius else CITY.TrafficRadius
 	local box = roadBoxes[road]
 	for _, track in tracks do
 		local s, distance
@@ -193,74 +189,6 @@ function CityFlow.cityWindows(road, tracks, sOf: (any) -> number): { { number } 
 	return windows
 end
 
--- Cars kept this manage pass only because a driver can see them (keep), per budget (district).
-local kept = {} -- [group] = { { car = car, distance = nearest driver } }
-local keptSorted = {} -- [group] = true once sorted, farthest last
-
--- Is this city car (ramp or street), out of every window, where a driver would see it go? Within
--- City.KeepRadius of any driver it stays: the windows are measured along each road, and a ramp leading
--- away from a driver in the jam ran out of window ~500 studs up, so every car going up it vanished at
--- the same spot (Landon 2026-12-07). It goes once it's that far from all of them. Kept cars only use
--- spare budget: a district at its cap takes them back, farthest first (takeKept), for the stretches
--- round drivers and for cars turning off the loop. Loop cars keep their own rule
--- (Traffic.DespawnMargin): the jam's budget is the players'. Call clearKept() before each pass.
-function CityFlow.keep(car, tracks): boolean
-	local radius = CITY.KeepRadius or 0
-	if radius <= 0 or car.lane.road.kind == "highway" then
-		return false
-	end
-	local position = car.root.Position
-	local nearest = math.huge
-	for _, track in tracks do
-		if track.position then
-			nearest = math.min(nearest, (track.position - position).Magnitude)
-		end
-	end
-	if nearest >= radius then
-		return false
-	end
-	local list = kept[car.group]
-	if not list then
-		list = {}
-		kept[car.group] = list
-	end
-	table.insert(list, { car = car, distance = nearest })
-	keptSorted[car.group] = nil
-	return true
-end
-
-function CityFlow.clearKept()
-	table.clear(kept)
-	table.clear(keptSorted)
-end
-
-function CityFlow.hasKept(group: string): boolean
-	local list = kept[group]
-	return list ~= nil and #list > 0
-end
-
--- The kept car of this budget farthest from every driver, taken off the list (nil if none). Never a
--- car that has since become a wall car, been pinned, crashed or changed budget.
-function CityFlow.takeKept(group: string)
-	local list = kept[group]
-	if not list then
-		return nil
-	end
-	if not keptSorted[group] then
-		table.sort(list, function(a, b)
-			return a.distance < b.distance
-		end)
-		keptSorted[group] = true
-	end
-	while #list > 0 do
-		local car = table.remove(list).car
-		if not car.dead and not car.flung and not car.escort and not car.pinned and car.group == group then
-			return car
-		end
-	end
-	return nil
-end
-
 -- A highway's extra windows round its junctions with ramps near a driver (see the header): `ahead`
 -- studs of loop on the side the cars come from or go to, and `behind` on the other.
 function CityFlow.junctionWindows(road, tracks, ahead: number, behind: number): { { number } }
@@ -269,9 +197,7 @@ function CityFlow.junctionWindows(road, tracks, ahead: number, behind: number): 
 		return {}
 	end
 	local windows = {}
-	-- (As far out as ramp cars are kept: a driver who can see them can see where they merge, and a
-	-- car merging there with no loop window round it would vanish on the spot.)
-	local radius = math.max(CITY.TrafficRadius, CITY.RampRadius or 0, CITY.KeepRadius or 0)
+	local radius = CITY.TrafficRadius
 	for _, junction in list do
 		for _, track in tracks do
 			local position = track.position

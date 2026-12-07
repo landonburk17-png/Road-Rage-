@@ -12,9 +12,10 @@
 	    before it is called. What comes out is paid or shown only after the write succeeded.
 	  * The server decides everything. Clients send `Garage.request(player, what, a, b)` with a tier or
 	    car id and a count; odds, prices, rewards and what a crate gives never come from a client.
-	  * Robux crates are paid random items: the book shows every car's odds before a purchase, and
-	    players PolicyService reports as restricted can neither buy nor open them. A crate is never
-	    sold for cash, because cash can be bought with Robux.
+	  * Crates sold for Robux or for cash (cash can be bought with Robux) are paid random items: the
+	    book shows every car's odds before a purchase, and players PolicyService reports as
+	    restricted can't buy them, and can open only crates they earned by playing (the save counts
+	    the bought ones of each tier, `bought`).
 	  * Cars are copies (Config.Collection.Copies, shared CarCopies): several of one car, each with a
 	    condition and maybe a Signature edition. The save holds them (`items`), and they only ever
 	    change inside a write: a crate adds one, the dealership hands one over as a `mint`, SCRAP
@@ -32,7 +33,11 @@
 
 	The host script requires this module before the add-on boots, so it must not require services
 	that need the road or traffic (Config, CarCatalog, CarBody, GarageLedger, GarageTrades and the
-	RateLimiter helper only). ]]
+	RateLimiter helper only).
+
+	Limited crates (shared CrateSeasons): a retired tier is refused by "buy" and never handed out (a
+	reward that names it gives its `retiredGives`), and its cars are refused by the dealership.
+	Opening crates a player still holds, trading and trade-ups don't ask whether a tier has retired. ]]
 local DataStoreService = game:GetService("DataStoreService")
 local Debris = game:GetService("Debris")
 local HttpService = game:GetService("HttpService")
@@ -46,6 +51,7 @@ local Catalog = require(RS.RoadRage.CarCatalog)
 local Config = require(RS.RoadRage.Config)
 local Copies = require(RS.RoadRage.CarCopies) -- condition and the Signature edition of each copy
 local TradeUp = require(RS.RoadRage.CarTradeUp) -- the trade-up contract's rules and exact odds
+local Seasons = require(RS.RoadRage.CrateSeasons) -- limited crates and when they retire
 local Ledger = require(script.Parent.GarageLedger)
 local Trades = require(script.Parent.GarageTrades) -- player trading, run on this module's sessions
 local CarModelLoader = require(script.Parent.CarModelLoader) -- real car models, prepared once at start
@@ -271,9 +277,11 @@ local function dailyDeals()
 	local day = today()
 	if day ~= dealDay then
 		dealDay, deals = day, {}
+		-- A retired car is no longer sold, so it is no deal either. Asked for the start of the UTC
+		-- day (a crate retires at 00:00 UTC), so every server picks from the same list all day.
 		local priced = {}
 		for _, car in Catalog.order do
-			if car.price then table.insert(priced, car) end
+			if car.price and not Seasons.carRetired(car.id, day * DAY) then table.insert(priced, car) end
 		end
 		for _, car in Ledger.challenges(priced, CC.Dealership.DailyDeals, day * 7919 + 17) do
 			deals[car.id] = math.floor(car.price * (1 - CC.Dealership.Discount) / 50 + 0.5) * 50
@@ -333,9 +341,11 @@ local function settle(player, s, list, title, prefix, now, base)
 				-- see the note in Garage.load.
 				s.challengePaid[key] = true
 				paid = true
-				local tier = challenge.crate and CR.Tiers[challenge.crate]
+				-- A challenge that names a retired crate gives its stand-in (CrateSeasons.grants).
+				local tierId = Seasons.grants(challenge.crate, os.time())
+				local tier = tierId and CR.Tiers[tierId]
 				if tier then
-					s.marks[key] = challenge.crate
+					s.marks[key] = tierId
 					pay(player, 0, string.format("✅ %s challenge: %s. +1 %s", title, challenge.text, tier.label))
 				else
 					local cash = challenge.cash or 0
@@ -761,7 +771,7 @@ function Garage.load(player, joinedAt, walletOk)
 		local cycleDay = (s.streak.count - 1) % #CC.Streak.Cash + 1
 		local cash = CC.Streak.Cash[cycleDay]
 		local message = string.format("🔥 Day %d streak! +%s", s.streak.count, money(cash))
-		local tierId = CC.Streak.Crates[cycleDay]
+		local tierId = Seasons.grants(CC.Streak.Crates[cycleDay], os.time())
 		local tier = tierId and CR.Tiers[tierId]
 		if tier then
 			s.marks.streak = tierId
@@ -823,6 +833,8 @@ end
 function Garage.priceFor(player, id)
 	local s, car = sessions[player], Catalog.byId[id]
 	if not s or not s.ready or s.leftAt or not car or s.owned[id] or s.pass[id] == "owned" or not car.price then return nil end
+	-- A limited car whose crate has retired is no longer sold: a trade or a trade-up is the way now.
+	if Seasons.carRetired(id, os.time()) then return nil end
 	-- A garage that didn't load can't keep the car, so it doesn't sell one (Studio may, for testing).
 	if not usable(s) and not studio then return nil end
 	-- A full garage takes no more copies (crates refuse too).
@@ -856,14 +868,15 @@ end
 
 -- One list of challenges for the book: { { id, text, goal, progress, done, cash, crate } }.
 -- live = false while the save is still on an earlier day or week (the next write starts the new one).
+-- `crate` is the tier it gives today (the stand-in of a retired one).
 local function challengeRows(s, list, prefix, now, base, live)
-	local rows = {}
+	local rows, clock = {}, os.time()
 	for _, challenge in list do
 		local done = s.challengePaid[prefix .. challenge.id] == true
 		table.insert(rows, {
 			id = challenge.id, text = challenge.text, goal = challenge.goal,
 			progress = if done then challenge.goal elseif live then Ledger.progress(challenge, now, base) else 0,
-			done = done, cash = challenge.cash, crate = challenge.crate,
+			done = done, cash = challenge.cash, crate = Seasons.grants(challenge.crate, clock),
 		})
 	end
 	return rows
@@ -1160,6 +1173,32 @@ for _, period in CC.Challenges do
 		end
 	end
 end
+-- Limited crates (CrateSeasons), checked once at startup. A reward that names a tier with an end
+-- date needs a stand-in for afterwards, and that stand-in must already be a tier players earn
+-- (it is NOT made one here: that would open a paid-only tier to restricted accounts).
+for tierId, tier in CR.Tiers do
+	if tier.retires ~= nil and EARNED_TIERS[tierId] then
+		local last = Seasons.grants(tierId, math.huge) -- what it gives once everything with a date has retired
+		if not last then
+			warn(string.format("[RoadRage] Crate %s retires and is a streak or challenge reward, but its retiredGives doesn't end at a tier that never retires: that reward would give nothing.", tierId))
+		elseif not EARNED_TIERS[last] then
+			warn(string.format("[RoadRage] Crate %s: retiredGives ends at %s, which isn't a tier players earn. Name an earned tier.", tierId, last))
+		end
+	end
+	if tier.retires ~= nil and type(tier.productId) == "number" and tier.productId > 0 then
+		-- A receipt is always granted (that player has paid), and a client can open Roblox's
+		-- prompt for a product id by itself.
+		warn(string.format("[RoadRage] Crate %s has a Robux product and an end date: take the product off sale in Creator Hub on %s.", tierId, tostring(tier.retires)))
+	end
+end
+-- Playtime crates are counted inside the save from total playtime, so their tier can't change over
+-- by date: keep it a plain tier.
+do
+	local playTier = CR.Tiers[CR.Playtime.Tier]
+	if playTier and (playTier.retires ~= nil or playTier.exclusive) then
+		warn("[RoadRage] Config.Collection.Crates.Playtime.Tier must be a tier that never retires and isn't exclusive.")
+	end
+end
 
 -- A crate bought for cash must never pay back its price in duplicates, or a collector who owns
 -- everything could buy and open it in a loop for free cash. Checked once at startup.
@@ -1196,9 +1235,15 @@ end
 local function openCrates(player, s, tierId, tier, amount)
 	-- Robux tiers, and cash tiers that are never handed out free (Turbo, Gold), stay shut for an
 	-- account PolicyService restricts, even ones bought before the restriction.
-	local paidOnly = tier.productId ~= nil or (type(tier.cashPrice) == "number" and not EARNED_TIERS[tierId])
-	if paidOnly and not paidAllowed(player, s) then
-		return "Robux crates aren't available for your account."
+	-- A tier that is both sold and earned (Rush Hour, the season's limited crate): a restricted
+	-- account opens the ones it earned by playing; the save knows how many were bought.
+	local sold = tier.productId ~= nil or type(tier.cashPrice) == "number"
+	local earnedOnly = false
+	if sold and not paidAllowed(player, s) then
+		if tier.productId ~= nil or not EARNED_TIERS[tierId] then
+			return "Robux crates aren't available for your account."
+		end
+		earnedOnly = true
 	end
 	if sessions[player] ~= s or s.leftAt then return nil end
 	local have = crateCount(s, tierId)
@@ -1231,11 +1276,14 @@ local function openCrates(player, s, tierId, tier, amount)
 	local saved, _, opened = write(player, s, function(record)
 		-- Copies on: every crate adds a copy, up to the cap. Off: a car already owned pays cash.
 		return Ledger.openOnce(record, s.visit, seq, tierId, amount, rolls, pool,
-			if COPIES then nil else CR.DuplicateCash, if COPIES then CP.MaxCopies else nil)
+			if COPIES then nil else CR.DuplicateCash, if COPIES then CP.MaxCopies else nil, earnedOnly)
 	end)
 	if not saved or type(opened) ~= "table" then return "Couldn't open that crate. Try again." end
 	if #opened.results == 0 then
 		changed:Fire(player) -- the save had none left (opened on another server): show the real count
+		if earnedOnly and crateCount(s, tierId) > 0 then
+			return "Those crates were bought, and bought crates can't be opened on your account."
+		end
 		return "You don't have a " .. tier.label .. " to open."
 	end
 	return nil -- `write` has already delivered it
@@ -1486,6 +1534,9 @@ function Garage.request(player, what, a, b)
 		amount = math.clamp(math.floor(b), 1, CR.OpenMax)
 	elseif type(tier.productId) ~= "number" and type(tier.cashPrice) ~= "number" then
 		return nil -- an earned-only tier is never for sale
+	elseif Seasons.retired(a, os.time()) then
+		-- (A Robux receipt that arrives after the day is still granted: that player has paid.)
+		return string.format("The %s has retired. It can't be bought any more.", tier.label)
 	end
 	if not usable(s) then return "Your garage didn't load this visit, so crates are switched off. Rejoin to try again." end
 	-- One open or purchase at a time per player, with a pause between opens.
@@ -1510,9 +1561,12 @@ end
 
 -- A free crate a game pass gives once per UTC day (PassService: VIP's daily crate). Written like a
 -- purchase under the id "<key>-<day>", so it lands once per day however many servers ask. Only an
--- earned tier may be given this way. Returns true when this call added it.
+-- earned tier may be given this way. Returns true when this call added it, and the tier it gave
+-- (the stand-in, when the one asked for has retired).
 function Garage.grantDaily(player, key, tierId)
 	if not CC.Enabled or type(key) ~= "string" or not EARNED_TIERS[tierId] or not CR.Tiers[tierId] then return false end
+	tierId = Seasons.grants(tierId, os.time()) -- a retired tier's stand-in
+	if not tierId then return false end
 	local waited = 0
 	while waited < 20 and player.Parent == Players and not (sessions[player] and sessions[player].ready) do
 		waited += task.wait(0.25)
@@ -1521,11 +1575,11 @@ function Garage.grantDaily(player, key, tierId)
 	if not s or not s.ready or s.leftAt or not usable(s) then return false end
 	local purchaseId, now = key .. "-" .. today(), os.time()
 	local saved, _, granted = write(player, s, function(record)
-		return Ledger.purchase(record, purchaseId, tierId, now, CR.MaxStoredReceipts)
+		return Ledger.purchase(record, purchaseId, tierId, now, CR.MaxStoredReceipts, true) -- a gift, not bought
 	end)
 	if saved and granted then
 		changed:Fire(player)
-		return true
+		return true, tierId
 	end
 	return false
 end
