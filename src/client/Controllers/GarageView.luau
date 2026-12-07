@@ -69,6 +69,11 @@ local MYSTERY_BACK = Color3.fromRGB(70, 100, 170) -- backdrop behind a silhouett
 local LOCKED = Color3.fromRGB(170, 176, 190)
 local ORIGINAL_COLOR = Color3.fromRGB(204, 220, 255)
 local MAX_DEAL_BUTTONS = 3 -- what fits in the deals bar
+-- The book grows with the screen up to this: on a desktop it fills about three quarters of the
+-- window instead of sitting small in the middle (it was 1.1, which left everything tiny).
+local MAX_SCALE = 1.5
+-- What each tab says. The icons are Emoji 5.0 or older, which Roblox draws.
+local TAB_LABELS = { cars = "🚗 CARS", crates = "📦 CRATES", challenges = "🎯 CHALLENGES", tradeup = "🔁 TRADE UP", trade = "🤝 TRADE" }
 local MAX_REVEAL_CARDS = 10 -- two rows of five result cards
 
 -- Rarity names, lowest rank first: the order the odds are listed in.
@@ -160,6 +165,10 @@ local function crateLine(car)
 	return if any then "In crates: " .. table.concat(parts, ", ") else "Not in any crate"
 end
 
+local CollectionService = game:GetService("CollectionService")
+local FIT_TAG = "RoadRageBookFit" -- on every size limit `fit` makes
+local textScale = 1 -- the book's scale that those limits were last set for, never under 1
+
 local function label(parent, x, y, w, h, fontSize, color, font)
 	return UI.label({ Size = UDim2.fromOffset(w, h), Position = UDim2.fromOffset(x, y),
 		TextXAlignment = Enum.TextXAlignment.Left, TextScaled = false, TextSize = fontSize,
@@ -172,10 +181,29 @@ local function centered(object)
 end
 
 -- For a line that may not fit its box (a long car name, a big price): it shrinks instead of spilling.
+-- A TextScaled label ignores the book's UIScale: its size limit counts screen pixels, so on a big
+-- screen it stayed small while everything round it grew. Every
+-- limit is therefore tagged with its size at scale 1, and setTextScale multiplies them all when
+-- the book's scale changes. (Below 1 the box itself is what limits the text, as before.)
 local function fit(object, maxSize)
 	object.TextScaled = true
-	UI.new("UITextSizeConstraint", { MinTextSize = 7, MaxTextSize = maxSize, Parent = object })
+	local limit = UI.new("UITextSizeConstraint", { MinTextSize = 7, MaxTextSize = math.max(7, math.floor(maxSize * textScale + 0.5)) })
+	limit:SetAttribute("Base", maxSize)
+	limit:AddTag(FIT_TAG)
+	limit.Parent = object
 	return object
+end
+
+local function setTextScale(scale)
+	scale = math.max(1, scale)
+	if math.abs(scale - textScale) < 0.01 then return end
+	textScale = scale
+	for _, limit in CollectionService:GetTagged(FIT_TAG) do
+		local base = limit:GetAttribute("Base")
+		if type(base) == "number" then
+			limit.MaxTextSize = math.max(7, math.floor(base * scale + 0.5))
+		end
+	end
 end
 
 local function button(parent, name, caption, x, y, w, h, color, callback)
@@ -203,7 +231,38 @@ local function layoutRow(buttons, x, y, width, height, gap, maxWidth)
 	end
 end
 
-local function viewportIn(parent, x, y, w, h)
+local viewportIn
+
+-- A crate in a tier's colour, for the CRATES tab: a box, a lid, corner posts and a bright badge.
+-- A handful of parts in a ViewportFrame, built once and never animated.
+local function crateArt(parent, x, y, w, h, color)
+	local viewport, camera = viewportIn(parent, x, y, w, h)
+	viewport.BackgroundTransparency = 1
+	local model = Instance.new("Model")
+	local function part(size, position, tint, material)
+		local p = Instance.new("Part")
+		p.Anchored, p.CanCollide, p.CastShadow = true, false, false
+		p.Size, p.Position, p.Color = size, position, tint
+		p.Material = material or Enum.Material.SmoothPlastic
+		p.TopSurface, p.BottomSurface = Enum.SurfaceType.Smooth, Enum.SurfaceType.Smooth
+		p.Parent = model
+	end
+	part(Vector3.new(4, 3.2, 4), Vector3.new(0, 0, 0), UI.darken(color, 0.35))
+	part(Vector3.new(4.4, 0.7, 4.4), Vector3.new(0, 1.8, 0), color)
+	part(Vector3.new(4.3, 0.5, 4.3), Vector3.new(0, -1.65, 0), UI.darken(color, 0.55))
+	for _, sx in { -1, 1 } do
+		for _, sz in { -1, 1 } do
+			part(Vector3.new(0.55, 3.2, 0.55), Vector3.new(sx * 1.9, 0, sz * 1.9), UI.darken(color, 0.6))
+		end
+	end
+	part(Vector3.new(1.2, 1.2, 0.3), Vector3.new(0, 0.1, -2.05), UI.lighten(color, 0.55), Enum.Material.Neon)
+	part(Vector3.new(0.3, 1.2, 1.2), Vector3.new(-2.05, 0.1, 0), UI.lighten(color, 0.55), Enum.Material.Neon)
+	model.Parent = viewport
+	camera.CFrame = CFrame.lookAt(Vector3.new(-8.2, 5.4, -10.3), Vector3.new(0, -0.2, 0))
+	return viewport
+end
+
+function viewportIn(parent, x, y, w, h)
 	local viewport = UI.new("ViewportFrame", { Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(w, h),
 		BackgroundColor3 = C.Panel, BorderSizePixel = 0, Ambient = Color3.fromRGB(183, 194, 218),
 		LightColor = Color3.fromRGB(255, 245, 224), LightDirection = Vector3.new(-1, -1, -0.6), Parent = parent },
@@ -575,15 +634,20 @@ local function newCratesPage(panel, top, request, showOdds)
 	for order, tierId in CRATES.Order do
 		local tier = TIERS[tierId]
 		local card = { id = tierId, tier = tier, count = 0, many = 0, buttons = {} }
-		local box = UI.new("Frame", { Name = tierId, BackgroundColor3 = C.Panel, BorderSizePixel = 0, LayoutOrder = order, Parent = list },
+		-- A wash of the tier's colour, and the crate itself on the right.
+		local box = UI.new("Frame", { Name = tierId, BackgroundColor3 = UI.darken(tier.color, 0.86), BorderSizePixel = 0, LayoutOrder = order, Parent = list },
 			{ UI.corner(10) })
 		UI.stroke(tier.color, 2).Parent = box
-		fit(label(box, 10, 8, 216, 20, 15, tier.color), 15).Text = string.upper(tier.label)
-		card.have = label(box, 230, 8, 76, 20, 15, C.Text)
-		card.have.TextXAlignment = Enum.TextXAlignment.Right
+		crateArt(box, 230, 40, 80, 56, tier.color)
+		fit(label(box, 10, 8, 216, 20, 16, tier.color), 16).Text = string.upper(tier.label)
+		-- How many are waiting, as a badge: amber when there is one to open.
+		card.have = label(box, 262, 7, 44, 20, 13, C.Text)
+		card.have.TextXAlignment = Enum.TextXAlignment.Center
+		card.have.BackgroundColor3 = C.Accent
+		UI.round().Parent = card.have
 		card.tag = label(box, 10, 30, 296, 14, 10, C.Muted, UI.BodyFont)
 		card.tag.TextTruncate = Enum.TextTruncate.AtEnd
-		local odds = label(box, 10, 48, 296, 30, 11, C.Text, UI.BodyFont)
+		local odds = label(box, 10, 48, 222, 42, 11, C.Text, UI.BodyFont)
 		odds.TextWrapped = true
 		odds.TextYAlignment = Enum.TextYAlignment.Top
 		odds.Text = oddsSummary(tier)
@@ -617,7 +681,8 @@ local function newCratesPage(panel, top, request, showOdds)
 			total += count
 			card.count, card.many = count, math.min(count, math.max(1, math.floor(num(CRATES.OpenMax, 10))))
 			card.have.Text = "x" .. count
-			card.have.TextColor3 = if count > 0 then C.Text else C.Muted
+			card.have.TextColor3 = if count > 0 then C.Ink else C.Muted
+			card.have.BackgroundTransparency = if count > 0 then 0 else 1
 			card.tag.TextColor3 = C.Muted
 			-- A limited crate says so first: "RETIRED", or how long it has left.
 			local now = serverNow()
@@ -1651,9 +1716,16 @@ function GarageView.new(gui, legacy, request, onClose)
 	local carsPage = UI.new("Frame", { Name = "CarsPage", Size = UDim2.fromOffset(W, H), BackgroundTransparency = 1, Parent = panel })
 
 	-- Header
-	label(panel, 18, 9, 210, 27, 18, C.Text).Text = if enabled then "CAR COLLECTION" else "GARAGE"
-	local summary = label(panel, 232, 9, 390, 27, 13, C.Muted, UI.BodyFont)
+	local title = fit(label(panel, 18, 7, 214, 30, 23, C.Accent, UI.DisplayFont), 23)
+	title.Text = if enabled then "CAR COLLECTION" else "GARAGE"
+	UI.textStroke(title, 2, 0.3)
+	local summary = label(panel, 240, 9, 382, 24, 13, C.Muted, UI.BodyFont)
 	summary.TextTruncate = Enum.TextTruncate.AtEnd
+	-- How much of the collection is yours, as a thin bar under the header.
+	local collectedTrack = UI.new("Frame", { Name = "Collected", Position = UDim2.fromOffset(18, 38), Size = UDim2.fromOffset(W - 82, 3),
+		BackgroundColor3 = C.PanelLight, BorderSizePixel = 0, Visible = enabled, Parent = panel }, { UI.corner(2) })
+	local collectedFill = UI.new("Frame", { Size = UDim2.fromScale(0, 1), BackgroundColor3 = C.Accent, BorderSizePixel = 0,
+		Parent = collectedTrack }, { UI.corner(2) })
 	button(panel, "Close", "X", W - 46, 8, 32, 30, C.PanelLight, onClose)
 
 	-- Today's dealership deals: a slim bar over the grid (collection only).
@@ -1669,11 +1741,39 @@ function GarageView.new(gui, legacy, request, onClose)
 	UI.new("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder, Parent = scroll })
 
 	-- Detail side
+	-- The showroom: a backdrop in the car's rarity colour with a pool of light on the floor, and the
+	-- car turning on top of it. (A UIGradient on the viewport itself would tint the car too.)
+	local stage = UI.new("Frame", { Name = "Stage", Position = UDim2.fromOffset(RIGHT_X, TOP), Size = UDim2.fromOffset(RIGHT_W, Y.viewH),
+		BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0, ClipsDescendants = true, Parent = carsPage }, { UI.corner(10) })
+	local stageGlow = UI.gradient(C.Panel, C.Ink)
+	stageGlow.Parent = stage
+	local stageEdge = UI.stroke(C.PanelLight, 2, 0.35)
+	stageEdge.Parent = stage
+	local stageFloor = UI.new("Frame", { Name = "Floor", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.8),
+		Size = UDim2.new(0.9, 0, 0, 20), BackgroundColor3 = C.Text, BackgroundTransparency = 0.5, BorderSizePixel = 0, Parent = stage },
+		{ UI.round(), UI.new("UIGradient", { Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1),
+			NumberSequenceKeypoint.new(0.5, 0), NumberSequenceKeypoint.new(1, 1) }) }) })
 	local viewport, camera = viewportIn(carsPage, RIGHT_X, TOP, RIGHT_W, Y.viewH)
+	viewport.BackgroundTransparency = 1
 	local name = fit(label(carsPage, RIGHT_X, Y.name, RIGHT_W, Y.nameH, 20, C.Text), 20)
 	local rarityLine = label(carsPage, RIGHT_X, Y.rarity, RIGHT_W, 16, 12, C.Muted)
 	rarityLine.TextTruncate = Enum.TextTruncate.AtEnd
 	local stats = label(carsPage, RIGHT_X, Y.stats, RIGHT_W, 16, 11, C.Muted, UI.BodyFont)
+	-- Speed and toughness as two small bars, measured against the best car in the book.
+	local statBars = {}
+	for position, key in { "speed", "hp" } do
+		local x = RIGHT_X + (position - 1) * 124
+		local caption = fit(label(carsPage, x, Y.stats, 64, 16, 11, C.Text), 11)
+		local track = UI.new("Frame", { Position = UDim2.fromOffset(x + 66, Y.stats + 5), Size = UDim2.fromOffset(50, 6),
+			BackgroundColor3 = C.PanelLight, BorderSizePixel = 0, Parent = carsPage }, { UI.corner(3) })
+		local bar = UI.new("Frame", { Size = UDim2.fromScale(0, 1), BackgroundColor3 = if key == "speed" then C.Good else C.Cash,
+			BorderSizePixel = 0, Parent = track }, { UI.corner(3) })
+		local best = 1
+		for _, entry in entries do
+			best = math.max(best, num(entry.spec[key], 0))
+		end
+		statBars[key] = { caption = caption, track = track, bar = bar, best = best }
+	end
 	local how = label(carsPage, RIGHT_X, Y.how, RIGHT_W, Y.howH, 12, C.Text, UI.BodyFont)
 	how.TextWrapped = true
 	how.TextYAlignment = Enum.TextYAlignment.Top
@@ -1699,7 +1799,7 @@ function GarageView.new(gui, legacy, request, onClose)
 		return if COPIES and entry.collection then copiesByCar[entry.id] or {} else {}
 	end
 	-- Tabs and overlays exist only with the collection on.
-	local tab, tabs = "cars", {}
+	local tab, tabs, tabCounts = "cars", {}, {}
 	local noticeNow = function(_text) end -- the book's own notice bar, made further down (view.notice)
 	local cratesPage, challengesPage, tradePage, sheet, reveal
 	local swapPage -- the TRADE tab (player trading); `tradePage` is the TRADE UP tab
@@ -1854,8 +1954,16 @@ function GarageView.new(gui, legacy, request, onClose)
 		card.name.Text = if shown then entry.spec.label else "???"
 		card.name.TextColor3 = if has then rarityColor(entry) else C.Muted
 		card.status.Text, card.status.TextColor3 = cardStatus(entry)
-		card.stroke.Color = if has then rarityColor(entry) elseif entries[index] == entry then C.Good else C.PanelLight
-		card.stroke.Thickness = if entries[index] == entry then 3 else 2
+		local picked = entries[index] == entry
+		card.stroke.Color = if picked then C.Text elseif has then rarityColor(entry) else C.PanelLight
+		card.stroke.Thickness = if picked then 3 else 2
+		-- An owned car's card carries a wash of its rarity colour; the rest stay dark.
+		card.button.BackgroundColor3 = if has then UI.darken(rarityColor(entry), 0.82) else C.Panel
+		card.strip.BackgroundColor3 = if shown then rarityColor(entry) else C.PanelLight
+		card.strip.BackgroundTransparency = if has then 0 elseif shown then 0.55 else 0
+		local held = #copiesOf(entry)
+		card.count.Visible = held > 1
+		card.count.Text = "x" .. held
 		card.thumb.ImageColor3 = if not shown then MYSTERY elseif has then Color3.new(1, 1, 1) else LOCKED
 		card.thumb.BackgroundTransparency = if shown then 1 else 0
 	end
@@ -1869,7 +1977,10 @@ function GarageView.new(gui, legacy, request, onClose)
 		name.Text = if shown then car.label else "???"
 		name.TextColor3 = if shown then rarityColor(e) else C.Muted
 		viewport.ImageColor3 = if shown then Color3.new(1, 1, 1) else MYSTERY
-		viewport.BackgroundColor3 = if shown then C.Panel else MYSTERY_BACK
+		local tint = if not shown then MYSTERY_BACK elseif e.collection then rarityColor(e) else ORIGINAL_COLOR
+		stageGlow.Color = if shown then ColorSequence.new(UI.darken(tint, 0.45), UI.darken(tint, 0.9)) else ColorSequence.new(MYSTERY_BACK, MYSTERY_BACK)
+		stageEdge.Color = if shown then tint else C.PanelLight
+		stageFloor.BackgroundColor3 = if shown then UI.lighten(tint, 0.4) else C.Ink
 		if e.collection then
 			local set = Catalog.setById[car.set]
 			rarityLine.Text = string.upper(car.rarity) .. (if set and enabled then "   ·   " .. set.label else "")
@@ -1877,7 +1988,13 @@ function GarageView.new(gui, legacy, request, onClose)
 		else
 			rarityLine.Text, rarityLine.TextColor3 = "ORIGINAL", ORIGINAL_COLOR
 		end
-		stats.Text = if shown then string.format("%d SPEED   /   %d HP", car.speed, car.hp) else "Spot it on the road to reveal it"
+		stats.Text = if shown then "" else "Spot it on the road to reveal it"
+		for key, row in statBars do
+			local value = num(car[key], 0)
+			row.caption.Visible, row.track.Visible = shown, shown
+			row.caption.Text = string.format("%s %d", if key == "speed" then "SPEED" else "HP", value)
+			row.bar.Size = UDim2.fromScale(math.clamp(value / row.best, 0.04, 1), 1)
+		end
 		track.Visible = progress ~= nil and not has and state ~= nil
 		fill.Size = UDim2.fromScale(math.clamp(progress or 0, 0, 1), 1)
 		if not state then
@@ -2020,9 +2137,20 @@ function GarageView.new(gui, legacy, request, onClose)
 		thumb.BackgroundColor3 = MYSTERY_BACK
 		local nameLabel = label(b, 6, 60, 110, 18, 11, C.Text)
 		nameLabel.TextTruncate = Enum.TextTruncate.AtEnd
-		local status = label(b, 6, 77, 110, 15, 10, C.Muted, UI.BodyFont)
+		local status = label(b, 6, 76, 110, 15, 10, C.Muted, UI.BodyFont)
 		status.TextTruncate = Enum.TextTruncate.AtEnd
-		entry.card = { button = b, stroke = stroke, thumb = thumb, camera = thumbCamera, name = nameLabel, status = status }
+		-- The rarity, as a strip of its colour along the bottom edge (dim until the car is yours).
+		local strip = UI.new("Frame", { Name = "Rarity", AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -3),
+			Size = UDim2.new(1, -16, 0, 3), BackgroundColor3 = C.PanelLight, BorderSizePixel = 0, Parent = b }, { UI.corner(2) })
+		-- "x3" in the corner when there are several copies of it.
+		local count = label(b, 122 - 34, 4, 30, 14, 10, C.Ink)
+		count.TextXAlignment = Enum.TextXAlignment.Center
+		count.BackgroundTransparency = 0
+		count.BackgroundColor3 = C.Accent
+		count.Visible = false
+		UI.round().Parent = count
+		entry.card = { button = b, stroke = stroke, thumb = thumb, camera = thumbCamera, name = nameLabel, status = status,
+			strip = strip, count = count }
 		table.insert(s.entries, entry)
 		b.Activated:Connect(function() choose(position) end)
 	end
@@ -2061,10 +2189,14 @@ function GarageView.new(gui, legacy, request, onClose)
 			b.BackgroundColor3 = if id == tab then C.Blue else C.Panel
 			b.TextColor3 = if id == tab then C.Text else C.Muted
 		end
-		tabs.crates.Text = if crateTotal > 0 then string.format("CRATES (%d)", crateTotal) else "CRATES"
-		-- Unopened crates are the one thing worth pulling the eye to another tab for.
+		-- Counts ride on the tab's corner as a badge, so the name keeps its size. Unopened crates are
+		-- the one thing worth pulling the eye to another tab for: theirs is amber.
+		for id, badge in tabCounts do
+			local count = if id == "crates" then crateTotal else challengesOpen
+			badge.Visible = count > 0
+			badge.Text = tostring(count)
+		end
 		if crateTotal > 0 and tab ~= "crates" then tabs.crates.TextColor3 = C.Warning end
-		tabs.challenges.Text = if challengesOpen > 0 then string.format("CHALLENGES (%d)", challengesOpen) else "CHALLENGES"
 		-- So is an invite that is waiting, or a trade that is open.
 		if swapPage and tab ~= "trade" and swapPage.calling() then tabs.trade.TextColor3 = C.Warning end
 	end
@@ -2136,13 +2268,23 @@ function GarageView.new(gui, legacy, request, onClose)
 			tabW, tabStep = 126, 131
 		end
 		for position, id in tabIds do
-			local b = button(panel, "Tab" .. id, if id == "tradeup" then "TRADE UP" else string.upper(id),
+			local b = button(panel, "Tab" .. id, TAB_LABELS[id] or string.upper(id),
 				14 + (position - 1) * tabStep, 44, tabW, 28, C.Panel, function()
 					showTab(id)
 				end)
 			b.TextSize = 13
-			fit(b, 13) -- "CHALLENGES (3)" in the narrower tab
+			fit(b, 13) -- "CHALLENGES" with its icon in the narrower tab
 			tabs[id] = b
+			if id == "crates" or id == "challenges" then
+				local badge = centered(label(b, tabW - 20, -6, 24, 15, 10, if id == "crates" then C.Ink else C.Text))
+				badge.Name = "Count"
+				badge.BackgroundTransparency = 0
+				badge.BackgroundColor3 = if id == "crates" then C.Accent else C.PanelLight
+				badge.Visible = false
+				badge.ZIndex = b.ZIndex + 1
+				UI.round().Parent = badge
+				tabCounts[id] = badge
+			end
 		end
 		-- Made last so they are also later siblings of everything they cover.
 		sheet = newOddsSheet(panel, request)
@@ -2248,6 +2390,7 @@ function GarageView.new(gui, legacy, request, onClose)
 			if bonus > 0 then text ..= string.format("   ·   +%d%% cash", math.floor(bonus * 100 + 0.5)) end
 		end
 		summary.Text = text
+		collectedFill.Size = UDim2.fromScale(if total > 0 then math.clamp(ownedCount() / total, 0, 1) else 0, 1)
 		if enabled then
 			refreshDeals()
 			crateTotal = cratesPage.refresh(state)
@@ -2303,8 +2446,10 @@ function GarageView.new(gui, legacy, request, onClose)
 			local cam = workspace.CurrentCamera
 			if cam then
 				local size = cam.ViewportSize
-				scale.Scale = math.clamp(math.min((size.X - 24) / W, (size.Y - 58) / H), 0.35, 1.1)
-				popupScale.Scale = math.clamp(math.min((size.X - 24) / 360, (size.Y - 58) / 300), 0.4, 1.1)
+				scale.Scale = math.clamp(math.min((size.X - 24) / W, (size.Y - 74) / H), 0.35, MAX_SCALE)
+				setTextScale(scale.Scale)
+				-- The popup sits a little above centre, so it may only take nine tenths of the height.
+				popupScale.Scale = math.clamp(math.min((size.X - 24) / 360, (size.Y - 58) * 0.9 / 300), 0.4, MAX_SCALE)
 			end
 			if panel.Visible then
 				if tab == "cars" then
