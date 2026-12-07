@@ -138,7 +138,18 @@ local CarModels = {
 		Monster = { roles = BRIEF, fit = 9.4 }, -- Claude's mesh: its tyres stand far outside the body, so it is sized by length (body 8.8 like the blueprint, tube bumpers past it)
 	} :: { [string]: Entry },
 	-- By car id: wins over the body's model (a one-off for a Legendary or a game-pass car).
-	Cars = {} :: { [string]: Entry },
+	-- Day One set: the Roblox-made vehicles the game wore before Claude's meshes, each on its own car so
+	-- it stays in the game after the body's mesh replaces it. Same settings as the Bodies lines above.
+	Cars = {
+		DailyDriver = { asset = 6418239833, pick = "orange", drop = RIG, paint = { "_door$", "_fender$", "_bumper$", "^hood$", "^roof$" } }, -- Sedan
+		Carpool = { asset = 6433316269, pick = "white", drop = RIG, paint = { "^l_door$", "^r_door$", "^roof_hood$", "^sides$" } }, -- Van
+		SchoolRun = { asset = 6418234850, pick = "blue", drop = RIG, paint = { "_door$", "^bumper$", "^fenders$", "^hood$", "^roof$", "^trunk$" } }, -- SUV
+		Scout = { asset = 6418221666, pick = "pink", drop = RIG, paint = { "_door$", "_fender$", "^rear_fender$", "^hood$" } }, -- Light Utility Vehicle
+		Workhorse = { asset = 6418225759, pick = "white", drop = RIG, paint = { "_door$", "_door_mirror_frame$", "_fender$", "^body$", "^roof$" }, accent = { "^trim_red$" } }, -- Pickup Truck
+		DuneHopper = { asset = 6433272094, drop = RIG, paint = { "^fender_front$", "^fender_rear$" } }, -- Dune Buggy
+		RedMist = { asset = 6433323089, pick = "red", drop = RIG, paint = { "^body$", "^bumper$", "^left_door$", "^right_door$" } }, -- Sports Car
+		BlueStreak = { asset = 6433330180, pick = "blue", drop = RIG, paint = { "^l_door$", "^r_door$", "^bumper$", "^fenders$", "^hood_scoop$", "^roof$", "^trunk$" }, accent = { "_wheel_trim$" } }, -- Supercar
+	} :: { [string]: Entry },
 	-- The artist brief's part names as `roles` (see above), for entries written elsewhere.
 	BriefRoles = BRIEF,
 	isProp = isProp,

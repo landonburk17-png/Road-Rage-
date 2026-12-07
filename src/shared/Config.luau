@@ -953,7 +953,7 @@ Config.Collection = {
 	-- Sets: finishing one pays cash once and raises the cash you earn for driving, for good.
 	SetCashReward = 2500, -- 💵 cash (the car currency since the two-currency split): a Rare's worth
 	SetDriveBonus = 0.05, -- +5% driving cash per completed set
-	MaxDriveBonus = 0.55, -- every crate set counts: 11 x 5% since the 2026-12-03 car expansion. Raise it with each new set,
+	MaxDriveBonus = 0.60, -- every crate set counts: 12 x 5% since the Day One set (2026-12-07). Raise it with each new set,
 	-- or the book and the set notice promise a bonus the cap swallows.
 	--[[ Copies (docs/CAR_ECONOMY.md): the base of the car economy. You can hold several copies of a car,
 		and every copy has its own condition (`wear`, 0 = perfect, 1 = wrecked) and may be a Signature
