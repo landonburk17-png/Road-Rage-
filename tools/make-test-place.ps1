@@ -104,13 +104,17 @@ $writerSettings.NewLineHandling = [System.Xml.NewLineHandling]::None # keep Stud
 $writer = [System.Xml.XmlWriter]::Create($outPath, $writerSettings)
 try { $root.WriteTo($writer) } finally { $writer.Close() }
 
-# 5. Double-click launcher: opens the copy in Roblox Studio (uses the .rbxlx file association).
+# 5. Double-click launcher. It used to open this copy as built, so it went out of date with every
+#    merged pull request. Now it runs tools\open-latest.ps1: pull main, rebuild this copy, open it.
 $launcherPath = Join-Path $buildDir ("Launch " + ($baseName -replace '_', ' ') + " Test.bat")
+$fullPlace = (Resolve-Path -LiteralPath $Place).Path
 $launcher = "@echo off`r`n" +
-    "rem Opens the Road Rage test copy in Roblox Studio. When it loads, press Play (F5).`r`n" +
-    "if not exist `"%~dp0$baseName.rbxlx`" (echo Put this file in the same folder as $baseName.rbxlx & pause & exit /b 1)`r`n" +
-    "start `"`" `"%~dp0$baseName.rbxlx`"`r`n"
-[IO.File]::WriteAllText($launcherPath, $launcher, [Text.Encoding]::ASCII)
+    "chcp 65001 >nul`r`n" +
+    "rem Pulls the latest main, rebuilds the Road Rage test copy and opens it in Roblox Studio.`r`n" +
+    "rem When it loads, press Play (F5).`r`n" +
+    "powershell -NoProfile -ExecutionPolicy Bypass -File `"%~dp0..\tools\open-latest.ps1`" -Place `"$fullPlace`"`r`n" +
+    "if errorlevel 1 pause`r`n"
+[IO.File]::WriteAllText($launcherPath, $launcher, (New-Object System.Text.UTF8Encoding $false)) # no BOM: cmd would read it as text
 
 # 6. Report.
 $check = Read-Xml $outPath

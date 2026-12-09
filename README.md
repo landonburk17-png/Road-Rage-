@@ -31,9 +31,12 @@ Open your place in Studio, then ask Claude in this folder to *"install the game 
    - `RoadRage_StarterPlayerScripts.rbxmx` → **StarterPlayer › StarterPlayerScripts**
 3. To update later, delete the three add-on folders (`ReplicatedStorage.RoadRage`, `ServerScriptService.RoadRageServer`, `StarterPlayerScripts.RoadRage`) and insert the new build. Leave your own `RoadRage` Script, `RoadRageConfig` and `RoadRageClient` alone.
 
+### Open the latest build (one double-click)
+Double-click **`Open Latest Build.bat`** in this folder. It pulls the latest `main` from GitHub, rebuilds the test copy of your place with it (Option D) and opens that copy in Studio, so you never test an old build. The first time it looks for `Road_Rage_V2.rbxlx` in Downloads, Documents, Desktop and RobloxProject; if yours is elsewhere, drag the place file onto the .bat once and it's remembered. Close the old test copy in Studio first (it asks). Don't save work into the test copy: it's rebuilt from your original place every time (the previous copy is kept in `build\previous\`).
+
 ### Option D: a ready-to-play test copy of your place
 `powershell -ExecutionPolicy Bypass -File tools\make-test-place.ps1 -Place "C:\path\to\Road_Rage_V2.rbxlx"`
-writes `build\Road_Rage_V2_Traffic.rbxlx` (your place plus the add-on; the original is never modified) and a `Launch ... Test.bat` next to it. Double-click either one, then press Play (F5). Rerun it after every change to `src/`.
+writes `build\Road_Rage_V2_Traffic.rbxlx` (your place plus the add-on; the original is never modified) and a `Launch ... Test.bat` next to it. The launcher pulls `main` and rebuilds the copy before opening it (the same as `Open Latest Build.bat`); opening the `.rbxlx` directly opens it as last built.
 
 ## Player car collection
 
