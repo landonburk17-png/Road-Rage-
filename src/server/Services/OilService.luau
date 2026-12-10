@@ -16,11 +16,14 @@
 	A car on the oil WIPES OUT (Landon 2026-12-10: "lose control and like crash around and
 	potentially blow up if they hit the oil spill spot on ... crash around before blowing up, just
 	make it funny"):
-	  * an NPC car spins two or three times while it zigzags across its lane, bounces and rocks
-	    (TrafficService.spinOut, scripted along its lane and non-solid, so it never shoves a
-	    player; never another player's front or rear wall car, your own are fair game), then sits
-	    wrecked with its hazards on. The nearest cars get knocked into smaller wipeouts of their
-	    own, one after the other (the pile-up, OC.Npc.Chain*).
+	  * an NPC car is FLUNG (flingNpc, OC.Npc.Fling; Landon: "fling them across the road
+	    uncontrollably as well as spinning them ... crash into something else and then blow up"):
+	    TrafficService.skid lets it go as a loose, feather-light wreck that leaves at an angle with
+	    a hop and a wild spin, bounces off cars and walls (too light to shove a player's car) and
+	    blows up just after its first crash (TrafficService.detonate), or after Fling.MaxTime.
+	    Never any car of another player's wall; your own are fair game. Each NPC car the wreck
+	    lands on is knocked into a scripted wipeout along its lane (TrafficService.spinOut: spins,
+	    a zigzag, hops, then wrecked with its hazards on): the pile-up.
 	  * a player's car loses all grip and its engine for OC.Player.Time seconds, gets shoved
 	    sideways with a hop and spins the whole way, so it pinballs off the traffic round it
 	    (VehicleService "wipeout" -> CarRig.wipeout; EffectsController "Spinout" for the shake and
@@ -28,8 +31,8 @@
 	    player, just spawned, the per-target caps) or oil spun them within PlayerTargetGrace. A slide
 	    gives them rage but is NOT a recorded sabotage hit (that would shield them from Laser and
 	    Bomb hits) and earns no revenge shot.
-	  * SPOT ON (the car's path runs within DirectHit studs of the middle): after crashing around
-	    like the others, the car blows up. NPCs through TrafficService.blowUp. Players through the
+	  * SPOT ON, players only (the car's path runs within DirectHit studs of the middle): after
+	    crashing around, the car blows up, through the
 	    host's destroyCar, only if every PowerGuard rule still says yes at that moment (BlowUpGrace
 	    is the shared just-blasted grace; a Force Field raised mid-slide saves you), and that one
 	    is a real hit: PowerGuard.hit, rage, the free 😈 shot back.
@@ -300,38 +303,109 @@ local function wipeNpc(puddle, car: Model, scale: number, blow: boolean): (boole
 	return spun, why
 end
 
--- The pile-up: the cars nearest a wipeout get knocked into a smaller one of their own, one after
--- the other. They never blow up and never knock on further.
-local function knockOn(puddle, first: Model, npcs: { Instance })
-	local count = NPC.ChainCars or 0
-	if count <= 0 then
-		return
+-- 🚀 An NPC car on the oil is FLUNG (Landon 2026-12-10: "drive uncontrollably in a certain direction
+-- and crash into something else and then blow up ... fling them across the road uncontrollably as
+-- well as spinning them"). TrafficService.skid lets it go as a loose, feather-light wreck: it leaves
+-- at an angle off its heading with a hop and a wild spin, bounces off whatever it meets, and Fuse
+-- seconds after its first crash (a car, or a wall that stops it) it blows up. Every NPC car it
+-- lands on is knocked into a scripted wipeout of its own (up to MaxKnock): the pile-up.
+local function flingNpc(puddle, car: Model): (boolean, string?)
+	local F = NPC.Fling
+	local owner = puddle.owner
+	local root = car.PrimaryPart
+	if not root then
+		return false, nil
 	end
-	local from = centreOf(first)
-	local near = {}
-	for _, other in npcs do
-		if other ~= first and other:IsA("Model") and not puddle.hit[other] then
-			local offset = centreOf(other) - from
-			if math.abs(offset.Y) <= OC.Height and offset.Magnitude <= NPC.ChainRadius then
-				table.insert(near, { car = other, distance = offset.Magnitude })
+	local look = root.CFrame.LookVector
+	local forward = Vector3.new(look.X, 0, look.Z)
+	forward = if forward.Magnitude > 0.01 then forward.Unit else Vector3.new(0, 0, -1)
+	local side = if math.random() < 0.5 then -1 else 1
+	local angle = math.rad(F.Angle[1] + math.random() * (F.Angle[2] - F.Angle[1])) * side
+	local dir = CFrame.Angles(0, angle, 0):VectorToWorldSpace(forward)
+	local speed = F.Speed[1] + math.random() * (F.Speed[2] - F.Speed[1])
+	local hop = F.Hop[1] + math.random() * (F.Hop[2] - F.Hop[1])
+	local spin = Vector3.new((math.random() - 0.5) * F.Tumble, side * F.Spin, (math.random() - 0.5) * F.Tumble)
+	local flung, why = TrafficService.skid(car, if owner.Parent then owner else nil, dir * speed + Vector3.yAxis * hop, spin, F.MaxTime + 2)
+	if not flung then
+		return false, why
+	end
+	puddle.hit[car] = true
+	-- It pops up over the roofs first: in a jam the cars beside it are a stud or two away, and it
+	-- would stop dead against them before it had gone anywhere.
+	local origin = root.Position
+	root.CFrame += Vector3.new(0, F.Lift, 0)
+	local started = os.clock()
+	local crashedAt: number? = nil
+	local knocked = 0
+	local done = false
+	local touches: { RBXScriptConnection } = {}
+	local function boom()
+		if done then
+			return
+		end
+		done = true
+		for _, connection in touches do
+			connection:Disconnect()
+		end
+		if car.Parent then
+			TrafficService.detonate(car)
+			remote:FireAllClients("slip", { id = puddle.id, at = centreOf(car) })
+		end
+	end
+	local function crash()
+		if not crashedAt then
+			crashedAt = os.clock()
+			task.delay(F.Fuse, boom)
+		end
+	end
+	local traffic = car.Parent
+	local rageCars = workspace:FindFirstChild("RageCars")
+	local function onTouch(hit: BasePart)
+		if done or os.clock() - started < F.MinAir then
+			return -- still leaving its own lane: the cars it started between don't count
+		end
+		if rageCars and hit:IsDescendantOf(rageCars) then
+			crash() -- bounced off a player's car: a wreck this light can't move or hurt it
+			return
+		end
+		local other = if traffic then hit:FindFirstAncestorOfClass("Model") else nil
+		while other and other.Parent ~= traffic do
+			other = other:FindFirstAncestorOfClass("Model")
+		end
+		if other and other ~= car then
+			crash()
+			if knocked < F.MaxKnock and not puddle.hit[other] then
+				puddle.hit[other] = true
+				local ok, spun = pcall(wipeNpc, puddle, other, F.KnockScale, false)
+				if not ok then
+					warn("[RoadRage] Oil pile-up failed: " .. tostring(spun))
+				elseif spun then
+					knocked += 1 -- (a car that can't be taken, such as another player's wall car, costs nothing)
+				end
 			end
 		end
 	end
-	table.sort(near, function(a, b)
-		return a.distance < b.distance
-	end)
-	for i = 1, math.min(count, #near) do
-		local other = near[i].car
-		puddle.hit[other] = true -- claimed: the puddle itself leaves it alone
-		task.delay(i * (NPC.ChainDelay or 0.35), function()
-			if other.Parent then
-				local ok, err = pcall(wipeNpc, puddle, other, NPC.ChainScale or 0.55, false)
-				if not ok then
-					warn("[RoadRage] Oil pile-up failed: " .. tostring(err))
-				end
-			end
-		end)
+	-- The wreck tumbles, so either of its solid boxes may be the one that hits.
+	table.insert(touches, root.Touched:Connect(onTouch))
+	local cabin = car:FindFirstChild("Cabin")
+	if cabin and cabin:IsA("BasePart") then
+		table.insert(touches, cabin.Touched:Connect(onTouch))
 	end
+	-- A wall, a rail or a building stops it dead: that is a crash too. And nothing flies for ever.
+	task.spawn(function()
+		while not done and car.Parent and os.clock() - started < F.MaxTime do
+			task.wait(0.1)
+			local v = root.AssemblyLinearVelocity
+			-- Stopped, and it did get somewhere first: something solid was in the way.
+			if os.clock() - started >= F.MinAir and Vector3.new(v.X, 0, v.Z).Magnitude < speed * 0.3
+				and (root.Position - origin).Magnitude > 10 then
+				crash()
+			end
+		end
+		boom()
+	end)
+	remote:FireAllClients("slip", { id = puddle.id, at = centreOf(car), car = car, time = F.MaxTime, blow = true })
+	return true, nil
 end
 
 -- Puddles are filed in a grid of CELL-stud squares (every square a puddle's circle touches), so each
@@ -381,22 +455,16 @@ local function check()
 	local root = workspace:FindFirstChild(Config.Map.RootFolderName)
 	local npcs = root and root:FindFirstChild("TrafficCars")
 	if npcs then
-		local all = npcs:GetChildren()
-		for _, car in all do
+		for _, car in npcs:GetChildren() do
 			if car:IsA("Model") then
 				local position = centreOf(car)
 				local list = cells[cellKey(position.X, position.Z)]
 				if list then
 					for _, puddle in list do
 						if not puddle.hit[car] and onPuddle(puddle, position) then
-							-- NPCs drive the lane's middle, where the puddle is: BlowChance keeps some of
-							-- them as wrecks, so not every car in your lane goes up.
-							local velocity, heading = motionOf(car)
-							local blow = spotOn(puddle, position, velocity, heading) and math.random() < (NPC.BlowChance or 1)
-							local spun, why = wipeNpc(puddle, car, 1, blow)
+							local spun, why = flingNpc(puddle, car)
 							if spun then
-								knockOn(puddle, car, all)
-								break -- one wipeout at a time
+								break -- one puddle is enough
 							elseif why ~= "spinning" then
 								puddle.hit[car] = true -- another player's wall car (or gone): leave it be
 							end

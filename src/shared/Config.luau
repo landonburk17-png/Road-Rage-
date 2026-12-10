@@ -1104,7 +1104,8 @@ Config.Powers = {
 		-- A car whose path runs within DirectHit studs of the puddle's centre hit it spot on: it
 		-- crashes around like the others, then blows up. 0 = nobody blows up.
 		DirectHit = 4,
-		-- NPC cars (TrafficService.spinOut): a scripted wipeout along their lane.
+		-- NPC cars: one that drives onto the oil is flung (Fling, below). One that a flung wreck lands
+		-- on does this scripted wipeout along its lane instead (TrafficService.spinOut).
 		Npc = {
 			Time = 3.2, -- seconds out of control
 			Turns = { 2, 3 }, -- whole spins, picked at random between these
@@ -1112,22 +1113,32 @@ Config.Powers = {
 			Hop = 2.2, -- studs it bounces off the road
 			Roll = 26, -- degrees it rocks from side to side
 			Wreck = 4, -- seconds it then sits stopped with its hazards on (traffic piles up behind)
-			BlowChance = 0.6, -- of the NPC cars that hit it spot on, this share blows up (players: always)
-			-- The pile-up: the nearest cars within ChainRadius get knocked into a smaller wipeout
-			-- of their own, ChainDelay seconds apart. They never blow up and never knock on further.
-			ChainCars = 2,
-			ChainRadius = 18,
-			ChainDelay = 0.35,
-			ChainScale = 0.55, -- how big a knocked car's wipeout is next to the first one's
+			-- 🚀 The fling (Landon 2026-12-10: "fling them across the road uncontrollably as well as
+			-- spinning them ... crash into something else and then blow up"): every NPC car that
+			-- drives onto the oil is thrown off its lane as a loose, tumbling wreck.
+			Fling = {
+				Speed = { 70, 105 }, -- studs/s it leaves at
+				Angle = { 40, 75 }, -- degrees off the way it was heading, left or right
+				Hop = { 45, 65 }, -- studs/s upward: 5 to 11 studs up, over the cars beside it
+				Lift = 5, -- studs it pops straight up as it lets go, so it starts above the roofs beside it
+				Spin = 14, -- rad/s round its own axis
+				Tumble = 9, -- rad/s end over end and side over side (at random, up to half this each)
+				MinAir = 0.35, -- seconds before a touch counts as a crash (it starts between other cars)
+				Fuse = 0.6, -- seconds between its first crash and the bang: it bounces once more
+				MaxTime = 3.2, -- it blows up by now even if it never hit a thing
+				MaxKnock = 3, -- NPC cars it lands on that get knocked into a wipeout of their own
+				KnockScale = 0.8, -- how big those wipeouts are (1 = Npc.Time, Turns, Slide in full)
+			},
 		},
 		-- Player cars (CarRig.wipeout): no grip and no engine for Time seconds, a shove sideways and
 		-- a hop to start, spinning all the way, so they pinball off whatever is around them.
 		Player = {
 			Time = 2.8,
-			-- Kick + Forward stay under 22 studs/s together: the host game takes HP off BOTH cars when
-			-- two player cars meet faster than that, and the bystander never chose to be part of this.
-			Kick = 16, -- studs/s sideways (left or right at random)
-			Forward = 5, -- studs/s on top of the speed they had
+			-- Landon 2026-12-10: "fling them across the road". (The host game takes HP off BOTH cars
+			-- when two player cars meet faster than 22 studs/s, so a flung car can dent a bystander:
+			-- bring Kick + Forward under 22 if that turns out to be a problem.)
+			Kick = 38, -- studs/s sideways (left or right at random)
+			Forward = 22, -- studs/s on top of the speed they had
 			Hop = 9, -- studs/s upward
 			Drag = 0.5, -- how fast the slide bleeds off its speed (per second)
 			YawWobble = 5, -- how fast the spin surges and eases (rad/s of the pulse)

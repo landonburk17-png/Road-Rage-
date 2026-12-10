@@ -3996,7 +3996,84 @@ function TrafficService.blowUp(model: Instance, from: Vector3, clearAfter: numbe
 	return false
 end
 
--- 🛢️ An NPC car hit an oil slick (OilService): it wipes out for `duration` seconds and slows to a
+-- 🛢️ An NPC car hit an oil slick dead on (OilService): it is let go of its lane and FLUNG across the
+-- road as a loose, tumbling wreck (Landon 2026-12-10: "fling them across the road uncontrollably as
+-- well as spinning them"). `velocity` and `spin` are what it leaves with; it never comes back to the
+-- traffic: the caller ends it with TrafficService.detonate, and it is cleared after `life` seconds
+-- whatever happens. The wreck is made feather-light and moved to the WreckGroup collision group:
+-- it bounces off the road, the walls, NPC cars and player cars, but is far too light to shove a
+-- player's car anywhere. Same wall rule as spinOut. Returns (flung, why).
+function TrafficService.skid(model: Instance, shooter: Player?, velocity: Vector3, spin: Vector3, life: number): (boolean, string?)
+	local now = os.clock()
+	local ownBox = if shooter then walled[shooter] else nil
+	for _, car in cars do
+		if car.model == model and not car.dead and not car.flung then
+			local escort = car.escort
+			if otherWall(car, ownBox, now) or (escort ~= nil and escort.box ~= ownBox and now < escort.box.aliveUntil) then
+				return false, "wall"
+			end
+			if escort then
+				releaseEscort(car)
+			end
+			car.flung = true
+			car.pinned = false
+			car.spinSolid = nil
+			car.alignPos.Enabled = false
+			car.alignOri.Enabled = false
+			local light = PhysicalProperties.new(0.05, 0.25, 0.55, 1, 1)
+			for _, part in car.model:GetDescendants() do
+				if part:IsA("BasePart") then
+					part.CollisionGroup = TrafficService.WreckGroup
+					part.CustomPhysicalProperties = light
+					if part == car.root or part.Name == "Cabin" then
+						part.CanCollide = true
+					end
+				end
+			end
+			if velocity ~= velocity or spin ~= spin then
+				velocity, spin = Vector3.zero, Vector3.zero
+			end
+			car.root.AssemblyLinearVelocity = if velocity.Magnitude > 200 then velocity.Unit * 200 else velocity
+			car.root.AssemblyAngularVelocity = spin
+			pcall(function()
+				car.root:SetNetworkOwner(nil) -- the server throws it: nobody's device gets to steer the wreck
+			end)
+			setHazard(car, true)
+			task.delay(math.clamp(life, 1, 15), despawn, car)
+			return true
+		end
+	end
+	return false
+end
+
+-- 💥 The end of a wreck TrafficService.skid threw: a bang that hurts nothing, a last hop, gone.
+function TrafficService.detonate(model: Instance): boolean
+	for _, car in cars do
+		if car.model == model and car.flung and not car.dead and not car.detonated then
+			car.detonated = true
+			for _, part in car.model:GetDescendants() do
+				if part:IsA("BasePart") then
+					part.CanCollide = false
+					part.CanTouch = false
+				end
+			end
+			local mass = car.root.AssemblyMass
+			car.root:ApplyImpulse(Vector3.new(0, 70, 0) * mass)
+			car.root:ApplyAngularImpulse(Vector3.new(rng:NextNumber(-1, 1), rng:NextNumber(-1, 1), rng:NextNumber(-1, 1)) * mass * 120)
+			local blast = Instance.new("Explosion")
+			blast.Position = car.root.Position
+			blast.BlastPressure = 0 -- looks only: never pushes or breaks anything
+			blast.DestroyJointRadiusPercent = 0
+			blast.ExplosionType = Enum.ExplosionType.NoCraters
+			blast.Parent = workspace
+			task.delay(Config.Powers.Laser.NpcRespawnDelay or 0.95, despawn, car)
+			return true
+		end
+	end
+	return false
+end
+
+-- 🛢️ An NPC car is knocked by such a wreck (OilService): it wipes out for `duration` seconds and slows to a
 -- stop. `wild` (optional) = { turns, slide (studs), hop (studs), roll (degrees), wreck (seconds
 -- stopped with hazards afterwards) }; without it, one flat spin. It is scripted along the car's
 -- own lane (targetCFrame), not loose physics, and the car is non-solid meanwhile, so a wipeout
@@ -4812,6 +4889,8 @@ function TrafficService.stats()
 	}
 end
 
+TrafficService.WreckGroup = "RoadRageWreck"
+
 function TrafficService.init()
 	-- (Kept on the module table, not in a local: this file is near Luau's 200-local limit.)
 	TrafficService.jamBudget = require(script.Parent:WaitForChild("JamBudget"))
@@ -4819,6 +4898,10 @@ function TrafficService.init()
 		PhysicsService:RegisterCollisionGroup(NPC_GROUP)
 	end
 	PhysicsService:CollisionGroupSetCollidable(NPC_GROUP, NPC_GROUP, false) -- NPCs never tangle with each other
+	-- A wreck thrown off an oil slick (TrafficService.skid) hits everything, other NPC cars included.
+	if not PhysicsService:IsCollisionGroupRegistered(TrafficService.WreckGroup) then
+		PhysicsService:RegisterCollisionGroup(TrafficService.WreckGroup)
+	end
 	loadRoads()
 	loadTemplates()
 	rootFolder = workspace:FindFirstChild(Config.Map.RootFolderName) or workspace
