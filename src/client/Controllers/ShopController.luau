@@ -1,6 +1,10 @@
 --[[
 	ShopController: the Sabotage Shop. Pick a target, pick a weapon, then pay with cash (earned
 	in game), a token (free), revenge (free) or Robux. The server re-checks everything.
+
+	While Config.Sabotage.ItemsEnabled is off (2026-12-10, until powers replace the items) the shop
+	isn't built at all: open / toggle do nothing, the B key does nothing, and the host menu bar's
+	SHOP tile is taken away so there is no dead button.
 ]]
 
 local MarketplaceService = game:GetService("MarketplaceService")
@@ -500,6 +504,9 @@ end
 -- `startCategory` ("Boost", "Sabotage"...) opens on that tab; the tutorial opens on Boost so the
 -- free Nitro is in view.
 function Shop.open(newMode: string?, startCategory: string?)
+	if not panel then
+		return -- items off: no shop
+	end
 	mode = newMode or "normal"
 	local state = hud().state
 	if mode == "revenge" and not (state and state.revenge) then
@@ -513,6 +520,9 @@ function Shop.open(newMode: string?, startCategory: string?)
 end
 
 function Shop.close()
+	if not panel then
+		return
+	end
 	UI.closeModal(panel, backdrop)
 	mode = "normal"
 end
@@ -522,6 +532,9 @@ function Shop.isOpen(): boolean
 end
 
 function Shop.toggle()
+	if not panel then
+		return
+	end
 	if panel.Visible then
 		Shop.close()
 	else
@@ -529,8 +542,40 @@ function Shop.toggle()
 	end
 end
 
+-- Items off: the host HUD's menu bar still makes a SHOP tile (host/RoadRageClient), which would only
+-- say "Shop is still loading...". Its ScreenGui survives respawns, but watch for it being rebuilt.
+local function removeHostShopTile()
+	local playerGui = player:WaitForChild("PlayerGui")
+	local function fromHud(hud: Instance)
+		if hud.Name ~= "RoadRageHUD" then
+			return
+		end
+		local dock = hud:WaitForChild("Dock", 30)
+		if not dock then
+			return
+		end
+		local function drop(child: Instance)
+			if child.Name == "SHOP" and child:IsA("GuiObject") then
+				child:Destroy()
+			end
+		end
+		for _, child in dock:GetChildren() do
+			drop(child)
+		end
+		dock.ChildAdded:Connect(drop)
+	end
+	playerGui.ChildAdded:Connect(fromHud)
+	for _, child in playerGui:GetChildren() do
+		task.spawn(fromHud, child)
+	end
+end
+
 function Shop.start(ctx)
 	controllers = ctx
+	if not Config.Sabotage.ItemsEnabled then
+		removeHostShopTile()
+		return
+	end
 	build()
 	-- The host game's dock button (SHOP, formerly CHAOS) opens this shop by firing this event:
 	--   Players.LocalPlayer:WaitForChild("RoadRageOpenShop"):Fire()

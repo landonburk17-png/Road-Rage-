@@ -982,6 +982,13 @@ Config.Miles = {
 }
 
 Config.Sabotage = {
+	-- 🧪 The sabotage items are OFF (Landon 2026-12-10: "remove every current sabotage item" before the
+	-- first playtest; they come back as owned, infinite-use powers that hit NPC and player cars alike).
+	-- With false: the SHOP is gone (its B key, the host menu's SHOP tile, the 🛡️/🎟️ line), BuyItem
+	-- refuses every item, nobody is given tokens or Insurance (starting, daily, the calendar's day 1),
+	-- the tutorial has no shop card, and the guardrails below (protection, revenge) stay in place for
+	-- whatever replaces them. Saved tokens and shields stay in saves, untouched. true = the old shop back.
+	ItemsEnabled = false,
 	TargetGraceSeconds = 10, -- after a sabotage lands, that player is immune for this long
 	TargetMaxPerMinute = 4, -- anti-bullying cap per target
 	NewPlayerProtection = 45, -- seconds after joining before anyone can target you
@@ -993,9 +1000,9 @@ Config.Sabotage = {
 	-- learns how it works. After that it costs 1,000 🔩 Bolts (its SabotageCatalog cashPrice) or comes
 	-- in the Robux bundle below. No other free source: keep these two at 0.
 	StartingShields = 0,
-	StartingTokens = { MudSplat = 1, Nitro = 1 } :: { [string]: number },
+	StartingTokens = {} :: { [string]: number }, -- filled in below while ItemsEnabled is on
 	DailyShields = 0,
-	DailyTokens = { GrandmaConvoy = 1 } :: { [string]: number },
+	DailyTokens = {} :: { [string]: number }, -- filled in below while ItemsEnabled is on
 	-- Robux bundles: one Developer Product that gives several of an item at once, keyed by catalog id.
 	-- productId 0 = not created yet, and the shop hides the button. Create it in Creator Hub
 	-- (Monetization > Developer Products), set its price there and paste the id here. RobuxPrice is
@@ -1005,6 +1012,11 @@ Config.Sabotage = {
 		Insurance = { productId = 0, Count = 5, RobuxPrice = 79 },
 	} :: { [string]: { productId: number, Count: number, RobuxPrice: number } },
 }
+if Config.Sabotage.ItemsEnabled then
+	-- The free item tokens, only while the old shop is on.
+	Config.Sabotage.StartingTokens = { MudSplat = 1, Nitro = 1 }
+	Config.Sabotage.DailyTokens = { GrandmaConvoy = 1 }
+end
 
 Config.Monetization = {
 	-- MarketplaceService.ProcessReceipt can only have ONE handler per game.
@@ -1281,7 +1293,8 @@ Config.Collection = {
 		-- Shop items on these days of the cycle, given with that day's cash (GarageService hands
 		-- them to SabotageService, which grants them). Day 1's Insurance is the only free one in
 		-- the game (Config.Sabotage), so new players learn it; it comes back each time the week starts over.
-		Items = { [1] = { id = "Insurance", count = 1, label = "🛡️ Insurance" } } :: { [number]: { id: string, count: number, label: string } },
+		-- Empty while Config.Sabotage.ItemsEnabled is off: day 1 then pays its cash only.
+		Items = (if Config.Sabotage.ItemsEnabled then { [1] = { id = "Insurance", count = 1, label = "🛡️ Insurance" } } else {}) :: { [number]: { id: string, count: number, label: string } },
 	},
 	-- The five original Road_Rage_V2 cars, priced on the dealership's rarity curve (💵 cash). Their host prices
 	-- ($650 to $2,500) undercut the whole book: Menace has the top speed of our Legendaries (105) for
@@ -1405,9 +1418,11 @@ Config.Collection = {
 				{ id = "d_minutes", stat = "minutes", goal = 20, text = "Play for 20 minutes", cash = 40 },
 			},
 			Bonus = { id = "d_all", text = "Finish all %d daily challenges", crate = "Commuter" },
+			-- "Land 2 sabotages" (d_sabotage) and the weekly "Land 15 sabotages" (w_sabotage) left the pools
+			-- with the sabotage items (Config.Sabotage.ItemsEnabled, 2026-12-10). The `sabotages` stat
+			-- still counts, for when powers bring challenges like them back.
 			Pool = {
 				{ id = "d_chat", stat = "chats", goal = 2, text = "Meet 2 chat partners", cash = 60 },
-				{ id = "d_sabotage", stat = "sabotages", goal = 2, text = "Land 2 sabotages", cash = 60 },
 				{ id = "d_spot", stat = "spots", goal = 2, text = "Park next to 2 players' cars", cash = 60 },
 			},
 		},
@@ -1422,7 +1437,6 @@ Config.Collection = {
 				{ id = "w_honk", stat = "honks", goal = 300, text = "Honk 300 times", cash = 200 },
 				{ id = "w_chat", stat = "chats", goal = 10, text = "Meet 10 chat partners", cash = 300 },
 				{ id = "w_rage", stat = "rages", goal = 8, text = "Go into Rage Mode 8 times", cash = 250 },
-				{ id = "w_sabotage", stat = "sabotages", goal = 15, text = "Land 15 sabotages", cash = 250 },
 				{ id = "w_spot", stat = "spots", goal = 10, text = "Park next to 10 players' cars", cash = 250 },
 			},
 		},

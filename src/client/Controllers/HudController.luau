@@ -190,7 +190,8 @@ local function build()
 	refs.cash = walletLabel(2, UI.lighten(C.Rage, 0.2), wallet)
 	refs.inventory = walletLabel(3, C.Text, wallet)
 	refs.inventory.Font = UI.BodyFont
-	refs.inventory.Visible = true
+	-- 🛡️ Insurance and 🎟️ tokens are shop items, so the line goes while the items are off.
+	refs.inventory.Visible = Config.Sabotage.ItemsEnabled == true
 
 	-- Kill feed (top centre, under the banner slot).
 	refs.feed = UI.new("Frame", {

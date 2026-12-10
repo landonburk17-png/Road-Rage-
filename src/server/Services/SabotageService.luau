@@ -612,6 +612,11 @@ local function onBuy(player: Player, itemId: any, rawTarget: any, payWith: any)
 	if not buyLimit:allow(player) then
 		return { ok = false, message = "Slow down!" }
 	end
+	-- The items are off until powers replace them (Config.Sabotage.ItemsEnabled): no shop to buy from,
+	-- and an old client or an exploit can't use a token or Bolts on one either.
+	if not SC.ItemsEnabled then
+		return { ok = false, message = "The shop is closed" }
+	end
 	local item = Catalog.ById[itemId]
 	if not item then
 		return { ok = false, message = "Unknown item" }

@@ -67,6 +67,8 @@ How the add-on fits in:
 - Our HUD stays out of their layout: our wallet sits under theirs, and our buttons are on the right edge.
 - Details of the merge (RoadRageV1 migration, cash packs, ported CHAOS items) are in `docs/ECONOMY_MERGE_HOST_EDITS.md`. Ask the user before changing their scripts.
 
+**The sabotage items are off** (`Config.Sabotage.ItemsEnabled = false`, Landon 2026-12-10): no SHOP, no tokens or free Insurance, no shop tutorial card, no sabotage challenges. They will be replaced by owned, infinite-use powers that affect NPC and player cars alike (cooldowns, not uses). Keep the SabotageService guardrails (protection, shelter, revenge) for those.
+
 ## Architecture rules
 - **Server authoritative.** Clients send intents only (Honk, BuyItem, JamAction...). For every client→server remote: type-check every argument (`typeof`, NaN), rate-limit with `RateLimiter`, and re-validate on the server.
 - **All remotes are declared in `src/shared/Remotes.luau`.** Add new ones there.
