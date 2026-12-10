@@ -91,8 +91,21 @@ local function watchRemotes()
 	end)
 end
 
-local function tick(now: number)
-	for _, player in Players:GetPlayers() do
+-- Warns each different error once per server: a tick that fails for one player every second
+-- would otherwise flood the log. The playtest monitor records [RoadRage] warnings.
+local warnedErrors: { [string]: boolean } = {}
+local function warnOnce(prefix: string, err: any)
+	local message = prefix .. tostring(err)
+	if not warnedErrors[message] then
+		warnedErrors[message] = true
+		warn(message)
+	end
+end
+
+-- One player's minute. Run per player in a pcall by `tick`, so one player's error can't stop
+-- pay for everyone after them.
+local function tickPlayer(player: Player, now: number)
+	do
 		local e = entry(player)
 		local hasCar = VehicleService.getVehicle(player) ~= nil
 		local track = TrafficService.getTrack(player)
@@ -117,8 +130,13 @@ local function tick(now: number)
 
 		if now - e.earnedAt >= PC.Interval then
 			local active = hasCar and now - e.lastActive <= PC.ActiveWindow
+			local hadNeighbour = e.hadNeighbour
+			-- Marked paid BEFORE paying: if anything below errors, this minute is not paid again
+			-- on the next tick.
+			e.earnedAt = now
+			e.hadNeighbour = false
 			if active then
-				local amount = PC.Cash + (if e.hadNeighbour then PC.NeighbourBonus else 0)
+				local amount = PC.Cash + (if hadNeighbour then PC.NeighbourBonus else 0)
 				amount = DataService.earnBolts(player, amount) -- what was paid, after VIP's x2
 				-- Real cash per active minute (two currencies). HardCash is 0 since 2026-12-04: cash is the
 				-- hard, mostly paid currency, so the toasts below only mention it when it's on.
@@ -148,8 +166,15 @@ local function tick(now: number)
 					e.sinceToast = 0
 				end
 			end
-			e.earnedAt = now
-			e.hadNeighbour = false
+		end
+	end
+end
+
+local function tick(now: number)
+	for _, player in Players:GetPlayers() do
+		local ok, err = pcall(tickPlayer, player, now)
+		if not ok then
+			warnOnce("[RoadRage] JamPayService: pay tick failed for a player: ", err)
 		end
 	end
 end
@@ -191,15 +216,9 @@ function JamPayService.start()
 		players[player] = nil
 		lobbyActive[player] = nil
 	end)
-	-- An error in one tick must not end jam pay for the whole server (it would stop silently).
-	local lastError = nil
 	while true do
 		task.wait(1)
-		local ok, err = pcall(tick, os.clock())
-		if not ok and tostring(err) ~= lastError then
-			lastError = tostring(err)
-			warn("[RoadRage] JamPayService tick failed: " .. lastError)
-		end
+		tick(os.clock())
 	end
 end
 

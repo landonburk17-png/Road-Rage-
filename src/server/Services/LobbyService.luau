@@ -852,6 +852,17 @@ function LobbyService.setRideHandler(handler: (Player, { Player }) -> boolean)
 end
 
 -- For StateService's State packet (the lobby screen and the party card).
+-- Warns each different error once per server: a tick that fails for one player every second
+-- would otherwise flood the log. The playtest monitor records [RoadRage] warnings.
+local warnedErrors: { [string]: boolean } = {}
+local function warnOnce(prefix: string, err: any)
+	local message = prefix .. tostring(err)
+	if not warnedErrors[message] then
+		warnedErrors[message] = true
+		warn(message)
+	end
+end
+
 function LobbyService.getState(player: Player)
 	if not LC.Enabled then
 		return nil
@@ -942,9 +953,7 @@ function LobbyService.start()
 		end
 	end
 
-	-- One pass: park everyone in the lobby, expire invites. Run in a pcall below, so one error
-	-- (a player half gone, a car mid-respawn) can't stop the lobby for the whole server.
-	local function lobbyTick()
+	while true do
 		local now = os.clock()
 		for player in inLobby do
 			if player.Parent ~= Players then
@@ -952,7 +961,11 @@ function LobbyService.start()
 			end
 			-- Only a drive leaves the lobby. A car that turns up anywhere else (a fresh spawn or a
 			-- respawn on the host's spawn slots, even one on a lane) is put back on its spot.
-			park(player, now)
+			-- In a pcall: one car mid-respawn mustn't stop parking and invites for everyone.
+			local ok, err = pcall(park, player, now)
+			if not ok then
+				warnOnce("[RoadRage] LobbyService: parking failed for a player: ", err)
+			end
 		end
 		-- Expired invites
 		for target, pending in invites do
@@ -968,15 +981,6 @@ function LobbyService.start()
 			if next(pending) == nil then
 				invites[target] = nil
 			end
-		end
-	end
-
-	local lastError = nil
-	while true do
-		local ok, err = pcall(lobbyTick)
-		if not ok and tostring(err) ~= lastError then
-			lastError = tostring(err)
-			warn("[RoadRage] LobbyService tick failed: " .. lastError)
 		end
 		task.wait(0.1)
 	end

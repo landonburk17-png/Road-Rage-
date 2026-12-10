@@ -25,6 +25,8 @@ local RC = Config.Rage
 
 local RageService = {}
 
+local warnedErrors: { [string]: boolean } = {} -- each different stuck-rage error is warned once
+
 -- Fires with (player) after every accepted honk. JamService uses it: honking at the player next
 -- to you annoys them (a little rage for them).
 RageService.Honked = Instance.new("BindableEvent")
@@ -294,7 +296,6 @@ function RageService.start()
 	-- all the time, so it fills slower there (Config.Jam.StuckRageMultiplier).
 	local stuckRate = RC.FromStuckPerSecond * (if TrafficService.isJam() then Config.Jam.StuckRageMultiplier else 1)
 	task.spawn(function()
-		local lastError = nil
 		while true do
 			local dt = task.wait(0.5)
 			for _, player in Players:GetPlayers() do
@@ -307,9 +308,12 @@ function RageService.start()
 						rage[player] = math.max(0, rage[player] - RC.DecayPerSecond * dt)
 					end
 				end)
-				if not ok and tostring(err) ~= lastError then
-					lastError = tostring(err)
-					warn("[RoadRage] RageService: stuck rage failed: " .. lastError)
+				if not ok then
+					local message = "[RoadRage] RageService: stuck rage failed: " .. tostring(err)
+					if not warnedErrors[message] then
+						warnedErrors[message] = true
+						warn(message)
+					end
 				end
 			end
 		end
