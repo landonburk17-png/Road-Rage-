@@ -81,7 +81,10 @@ Each is off until its id is filled in from Creator Hub; an id of 0 is never offe
 | 👑 **VIP** (pass) | x2 🔩 Bolts earned by playing (`DataService.earnBolts`, never refunds), a free Commuter crate every UTC day (`GarageService.grantDaily`, once per day across servers), a gold 👑 plate | Speeds up the item currency only; the crate is a free tier, so not a paid random item |
 | 🎨 **Pro Paint** (pass) | Unlocks buying the Customize options marked `pass = "ProPaint"`: Mirror Chrome and Solid Gold finishes, Rainbow underglow (still priced in Bolts) | Cosmetic only |
 | 🏎️ **Showroom cars** (one pass each) | The four `passOnly` cars in `CarCatalog` (Phantom Lane, Overlord, Redline Zero, Umbra): fill each row's `passId` | Faster than crate cars (Landon's call); speed matters little in the jam |
+| 🔓 **City Pass** (pass, 100 R$, 2026-12-10, the playtest's only pass) | Opens Downtown and Uptown. Without it every way from the loop into a city is closed by a pile of stopped traffic (`Config.CityPass`, `CityPassService`, client `CityPassController`) | A supporter pass: the jam, the core game, stays free; nothing random |
 | 🎁 **Starter Pack** (developer product, offered once) | $2,500 cash + 5,000 Bolts, granted by the one ProcessReceipt (idempotent, saved before PurchaseGranted) | Nothing random in it |
+
+`Config.Passes.Only = "CityPass"` (set for the playtest) turns every other pass and the Starter Pack off even once they have ids; set it to nil to offer them again. The Showroom cars' `passId` rows are not covered by it: leave them empty while it is set.
 
 Offers show on the GARAGE's CRATES page (VIP, STARTER) and in the paint shop (Pro Paint options say GET THE PRO PAINT PASS).
 

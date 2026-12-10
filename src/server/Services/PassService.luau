@@ -11,6 +11,9 @@
 	             the game's one ProcessReceipt, through PassService.processReceipt).
 	The Showroom exclusive cars are passes too, handled by GarageService (CarCatalog passId).
 
+	  CityPass   unlocks the cities (CityPassService closes them to everyone else).
+	While Config.Passes.Only names one pass, every other pass and the Starter Pack count as id 0.
+
 	A pass with id 0 isn't created yet: it is never offered and has() is false. Ownership is asked
 	with GetPassOwnershipAsync (Owned = bought, Active = a free trial; both give access) on join and
 	after a purchase prompt finishes; the answer sits in a Player attribute `Pass_<key>` so client
@@ -34,8 +37,13 @@ local PS = Config.Passes
 local PassService = {}
 
 local owned = {} -- [Player] = { [key] = true }
+local known = {} -- [Player] = { [key] = true }: Roblox has answered for this pass at least once
 
 local function passId(key: string): number
+	-- Config.Passes.Only: while set, that is the one pass on offer (the playtest's City Pass).
+	if type(PS.Only) == "string" and key ~= PS.Only then
+		return 0
+	end
 	local pass = PS[key]
 	return if type(pass) == "table" and type(pass.id) == "number" then pass.id else 0
 end
@@ -84,15 +92,28 @@ local function giveVipCrate(player: Player)
 	end
 end
 
-local function check(player: Player, key: string)
+local check
+function check(player: Player, key: string)
 	local id = passId(key)
 	if id <= 0 or not player.Parent then
 		return
 	end
 	local checked, has = ask(player, id)
-	if not checked or not player.Parent then
+	if not player.Parent then
 		return
 	end
+	if not checked then
+		-- Roblox didn't answer: ask again later (the City Pass decides where a player may drive, so a
+		-- buyer must not stay locked out for the session over one failed call).
+		task.delay(30, function()
+			if player.Parent and not PassService.has(player, key) then
+				check(player, key)
+			end
+		end)
+		return
+	end
+	known[player] = known[player] or {}
+	known[player][key] = true
 	setOwned(player, key, has)
 	if key == "VIP" and has then
 		task.spawn(giveVipCrate, player)
@@ -102,6 +123,12 @@ end
 -- True when the player has this pass (bought or on a free trial). False for a pass not created yet.
 function PassService.has(player: Player, key: string): boolean
 	return passId(key) > 0 and owned[player] ~= nil and owned[player][key] == true
+end
+
+-- Whether Roblox has answered for this player and pass yet (false while unknown: callers that
+-- punish a missing pass, like the City Pass patrol, wait for an answer).
+function PassService.isKnown(player: Player, key: string): boolean
+	return known[player] ~= nil and known[player][key] == true or PassService.has(player, key)
 end
 
 -- Whether a pass is live (has an id), so Customize knows to gate its options.
@@ -116,6 +143,9 @@ end
 -- The Starter Pack's developer product id, or 0.
 function PassService.starterProductId(): number
 	local sp = PS.StarterPack
+	if type(PS.Only) == "string" and PS.Only ~= "StarterPack" then
+		return 0 -- (Config.Passes.Only: one offer at a time)
+	end
 	return if type(sp) == "table" and type(sp.productId) == "number" then sp.productId else 0
 end
 
@@ -145,6 +175,7 @@ function PassService.start()
 	end
 	Players.PlayerRemoving:Connect(function(player)
 		owned[player] = nil
+		known[player] = nil
 	end)
 	MarketplaceService.PromptGamePassPurchaseFinished:Connect(function(player, id, purchased)
 		if not purchased then
@@ -152,6 +183,11 @@ function PassService.start()
 		end
 		for key in PS do
 			if key ~= "StarterPack" and passId(key) == id then
+				-- This signal comes from Roblox on the server, not from the client: give access now (a
+				-- paying player shouldn't wait on another web call), then ask what they really have.
+				if setOwned(player, key, true) and key == "VIP" then
+					task.spawn(giveVipCrate, player)
+				end
 				task.spawn(check, player, key) -- also fires for a trial: ask what they really have
 			end
 		end
