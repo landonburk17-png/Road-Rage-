@@ -10,6 +10,10 @@
 local RateLimiter = {}
 RateLimiter.__index = RateLimiter
 
+-- Calls refused by every limiter together, for the playtest monitor (PlaytestService): a jump means
+-- a client spamming a remote, by bug or on purpose.
+RateLimiter.rejected = 0
+
 function RateLimiter.new(maxCalls: number, perSeconds: number)
 	return setmetatable({
 		capacity = maxCalls,
@@ -31,6 +35,7 @@ function RateLimiter:allow(key: any): boolean
 		bucket.tokens -= 1
 		return true
 	end
+	RateLimiter.rejected += 1
 	return false
 end
 

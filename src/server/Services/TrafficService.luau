@@ -89,7 +89,7 @@ local AHEAD_WINDOW = if JAM then JC.AheadWindow else TC.AheadWindow
 local BEHIND_WINDOW = if JAM then JC.BehindWindow else TC.BehindWindow
 local MIN_SPAWN_GAP = if JAM then JC.MinSpawnGapToPlayer else TC.MinSpawnGapToPlayer
 local SPAWN_RADIUS = if JAM then JC.SpawnClearRadius else 30
-local MAX_CARS = if JAM then JC.MaxCars else TC.MaxCars
+local MAX_CARS = if JAM then JC.MaxCars else TC.MaxCars -- the jam's budget: grows with its drivers each pass (JamBudget, manage)
 local MAX_CARS_HARD = math.max(TC.MaxCarsHard, MAX_CARS + 10)
 local LINK_LOOKAHEAD = 60 -- studs before a road end where a car picks its way on and starts checking it
 local QUEUE_SPEED = 5 -- studs/s: slower than this, a car past a junction counts as the start of a queue
@@ -3226,6 +3226,22 @@ end
 
 local function manage(now: number)
 	cleanup(now)
+	-- The jam's budget follows its drivers and the server's physics rate (JamBudget): every traffic
+	-- wall borrows about a dozen cars, so a full server needs more than a quiet one. Forced spawns
+	-- (paid convoys) keep the same headroom over it.
+	do
+		local drivers = 0
+		for _, track in tracks do
+			if track.road and jamRoads[track.road] then
+				drivers += 1
+			end
+		end
+		local budget = TrafficService.jamBudget.cap(drivers, if JAM then JC.MaxCars else TC.MaxCars)
+		if budget ~= MAX_CARS then
+			hardCap += budget - MAX_CARS
+			MAX_CARS = budget
+		end
+	end
 	local multiplier = if now < densityUntil then densityMultiplier else 1
 
 	local bubbles = {}
@@ -4539,7 +4555,36 @@ end
 -- Lifecycle
 --------------------------------------------------------------------------------------------------
 
+-- Counts for the playtest monitor (PlaytestService): NPC cars by budget against their caps, how many
+-- are holding a traffic wall, and the jam budget's own numbers. Cheap enough for every 30 s.
+function TrafficService.stats()
+	local groups = {}
+	for group, count in groupCount do
+		groups[group] = { count, GROUP_CAP[group] or 0 }
+	end
+	local walls, drivers = 0, 0
+	for _, car in cars do
+		if car.escort and not car.dead then
+			walls += 1
+		end
+	end
+	for _ in tracks do
+		drivers += 1
+	end
+	return {
+		total = totalCars(),
+		hardCap = hardCap,
+		jamCap = MAX_CARS,
+		walls = walls,
+		drivers = drivers,
+		groups = groups,
+		budget = if TrafficService.jamBudget then TrafficService.jamBudget.state() else nil,
+	}
+end
+
 function TrafficService.init()
+	-- (Kept on the module table, not in a local: this file is near Luau's 200-local limit.)
+	TrafficService.jamBudget = require(script.Parent:WaitForChild("JamBudget"))
 	if not PhysicsService:IsCollisionGroupRegistered(NPC_GROUP) then
 		PhysicsService:RegisterCollisionGroup(NPC_GROUP)
 	end

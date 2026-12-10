@@ -41,6 +41,7 @@ local ORDER = {
 	"CustomizeService", -- paint, rims, underglow, horn, tuning per car (dresses cars through GarageService)
 	"PassService", -- game passes (VIP, Pro Paint) and the Starter Pack (Config.Passes)
 	"SettingsService", -- 🔊 each player's sound volumes (saved in their profile) and the SoundGroups
+	"PlaytestService", -- playtest monitor: server health, traffic and economy in the log, /bug reports (Config.Playtest)
 }
 
 local services = {}
