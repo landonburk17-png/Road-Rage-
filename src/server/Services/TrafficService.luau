@@ -898,7 +898,8 @@ local function deadEndLane(lane): boolean
 end
 
 local function considerLaneChange(car, occupancy, now: number, lap: number)
-	if car.escort or car.toLane or now < car.noLaneChangeUntil or now < car.crashedUntil or now < car.stallUntil or now < car.partedUntil or now < car.squeezeUntil then
+	if car.escort or car.toLane or now < car.noLaneChangeUntil or now < car.crashedUntil or now < car.stallUntil or now < car.partedUntil or now < car.squeezeUntil
+		or (car.spinUntil and now < car.spinUntil) or car.spinSolid ~= nil then
 		return
 	end
 	-- Near a road end the car has picked (or is about to pick) its way on: changing lane there
@@ -2147,7 +2148,9 @@ local function simStep(dt: number, now: number)
 			accel = math.clamp(accel, -TC.HardBrakeDecel, p.accel)
 		end
 		if car.spinUntil and now < car.spinUntil then
-			accel = -TC.HardBrakeDecel -- sliding on oil: it scrubs off its speed, even as a wall car
+			if not car.spinCoast then
+				accel = -TC.HardBrakeDecel -- sliding on oil: it scrubs off its speed, even as a wall car
+			end
 		elseif car.spinSolid then
 			-- The spin is over: solid again (spinOut), but never while a player's car stands in it
 			-- (a sliding player may have stopped inside the ghost): turning solid there would throw
@@ -2614,6 +2617,8 @@ local function wallCandidate(car, now: number, used, key: number): boolean
 		or car.partSide ~= 0
 		or now < car.partedUntil
 		or now < car.crashedUntil
+		or (car.spinUntil ~= nil and now < car.spinUntil) -- wiping out on oil (spinOut): non-solid
+		or car.spinSolid ~= nil -- still non-solid after it (a player's car is inside it)
 		or now < car.sirenSlowUntil
 		or (now < car.squeezeUntil and car.escortKey ~= key) -- leaning for an opening, not for this box
 		or CityFlow.wallLetsGo(car) -- about to turn or merge onto the next road, or near a city lane's end
@@ -4107,11 +4112,15 @@ function TrafficService.spinOut(model: Instance, duration: number, shooter: Play
 				hop = math.clamp(tonumber(wild.hop) or 0, 0, 6),
 				roll = math.rad(math.clamp(tonumber(wild.roll) or 0, 0, 60)),
 			}
-			-- Crashed for the whole spin and then `wreck` seconds more (hazards on, traffic piles up
-			-- behind it). Crashed cars are never picked for a wall and never change lanes, so a
-			-- ghost can't become part of someone's box.
-			local wreck = math.max(0, tonumber(wild.wreck) or 0)
-			car.crashedUntil = math.max(car.crashedUntil, car.spinUntil + wreck)
+			-- `coast` (the slick edge of a puddle): it keeps driving through the spin and carries on
+			-- afterwards. Otherwise it is crashed for the whole spin and then `wreck` seconds more
+			-- (hazards on, traffic piles up behind it). Either way a spinning car is never picked for
+			-- a wall (wallCandidate) and never changes lanes, so a ghost can't join someone's box.
+			car.spinCoast = wild.coast == true
+			if not car.spinCoast then
+				local wreck = math.max(0, tonumber(wild.wreck) or 0)
+				car.crashedUntil = math.max(car.crashedUntil, car.spinUntil + wreck)
+			end
 			-- While it turns, its corners swing out past its lane (a semi's reach the next lane's
 			-- centre): it goes non-solid so it never shoves a player's car (shielded or not) around.
 			-- AlignPosition holds its height meanwhile; the step loop makes it solid again after.

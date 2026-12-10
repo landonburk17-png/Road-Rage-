@@ -11,7 +11,9 @@
 	Remote `Oil` (client -> server): ("drop"). No aiming: the server puts the puddle DropBehind studs
 	behind YOUR car on the server, on the ground there (PowerGuard.groundUnder), after checking
 	ownership, a car of your own (not in the lobby, no passengers aboard), the cooldown and MaxLive.
-	Everyone gets ("dropped", { id, at, radius, untilTime, owner }) and draws it; it stays Lifetime
+	Everyone gets ("dropped", { id, at, radius, slick, untilTime, owner }) and draws it: the black
+	middle (Radius) and a thin film round it out to SlickRadius, where a car only slides and drives
+	on (slideNpc, slickPlayer; Landon: "the extended parts the non-lethal"). It stays Lifetime
 	seconds. Ten times a second the server looks for cars on each puddle (within Radius, Height).
 	A car on the oil WIPES OUT (Landon 2026-12-10: "lose control and like crash around and
 	potentially blow up if they hit the oil spill spot on ... crash around before blowing up, just
@@ -75,6 +77,7 @@ local remote: RemoteEvent
 local dropLimit = RateLimiter.new(math.max(1, OC.DropsPerSecond or 2), 1)
 local buyLimit = RateLimiter.new(1, 2)
 local readyAt = {} -- [Player] = os.clock() when they may drop again
+local slickAt = {} -- [Player] = os.clock() when an edge slid them (OC.Slick.PlayerGrace)
 local spunAt = {} -- [Player] = os.clock() when oil last spun their car (PlayerTargetGrace)
 local puddles = {} -- [id] = { id, owner, at, untilTime (os.clock), hit = { [Model] = true } }
 local nextId = 0
@@ -102,9 +105,20 @@ local function centreOf(model: Model): Vector3
 	return if root then root.Position else model:GetPivot().Position
 end
 
-local function onPuddle(puddle, position: Vector3): boolean
+-- Where on the puddle a car is: "core" (the deadly middle, Radius), "slick" (the slide-only edge,
+-- out to SlickRadius) or nil (not on it).
+local function onPuddle(puddle, position: Vector3): string?
 	local offset = position - puddle.at
-	return math.abs(offset.Y) <= OC.Height and Vector3.new(offset.X, 0, offset.Z).Magnitude <= OC.Radius
+	if math.abs(offset.Y) > OC.Height then
+		return nil
+	end
+	local flat = Vector3.new(offset.X, 0, offset.Z).Magnitude
+	if flat <= OC.Radius then
+		return "core"
+	elseif flat <= (OC.SlickRadius or OC.Radius) then
+		return "slick"
+	end
+	return nil
 end
 
 local function liveCount(player: Player): number
@@ -148,12 +162,13 @@ local function onDrop(player: Player)
 	readyAt[player] = now + OC.Cooldown
 	PowerGuard.usingPower(player) -- 🛡️ their own Force Field goes
 	nextId += 1
-	local puddle = { id = nextId, owner = player, at = spot, untilTime = now + OC.Lifetime, hit = {} }
+	local puddle = { id = nextId, owner = player, at = spot, untilTime = now + OC.Lifetime, hit = {}, slid = {} }
 	puddles[puddle.id] = puddle
 	remote:FireAllClients("dropped", {
 		id = puddle.id,
 		at = spot,
 		radius = OC.Radius,
+		slick = OC.SlickRadius,
 		untilTime = workspace:GetServerTimeNow() + OC.Lifetime,
 		owner = player.UserId,
 	})
@@ -303,6 +318,55 @@ local function wipeNpc(puddle, car: Model, scale: number, blow: boolean): (boole
 	return spun, why
 end
 
+-- The slick edge (OC.SlickRadius, Landon 2026-12-10: "the extended parts the non-lethal, you just
+-- slide around then continue without blowing up"): an NPC car spins round once and fishtails while
+-- it keeps driving, then carries on. It can still reach the middle afterwards.
+local function slideNpc(puddle, car: Model): (boolean, string?)
+	local S = OC.Slick
+	local owner = puddle.owner
+	local spun, why = TrafficService.spinOut(car, S.NpcTime, if owner.Parent then owner else nil, {
+		turns = 1,
+		slide = S.NpcSlide,
+		hop = 0.4,
+		roll = S.NpcRoll,
+		coast = true,
+	})
+	if spun then
+		remote:FireAllClients("slip", { id = puddle.id, at = centreOf(car), car = car, time = S.NpcTime, blow = false })
+	end
+	return spun, why
+end
+
+-- The same for a player's car: a short slide with no grip, never a blow-up, and its own grace
+-- (PlayerGrace), so an edge slide never uses up the middle's 25 s grace. Every PowerGuard rule
+-- still applies. Returns true if it slid.
+local function slickPlayer(puddle, victim: Player, car: Model): boolean
+	local S = OC.Slick
+	if os.clock() - (slickAt[victim] or -math.huge) < S.PlayerGrace then
+		return false
+	end
+	if os.clock() - (spunAt[victim] or -math.huge) < math.max(S.PlayerTime, PLAYER.Time) then
+		return false -- wiping out from the middle right now: leave that alone
+	end
+	if PowerGuard.blockReason(victim, 0) then
+		return false
+	end
+	slickAt[victim] = os.clock()
+	local serverPhysics = VehicleService.applyServerPhysics(victim, "wipeout", {
+		duration = S.PlayerTime,
+		kick = S.PlayerKick,
+		forward = 0,
+		hop = S.PlayerHop,
+		drag = 0.8,
+		wobble = 4,
+	})
+	local owner = puddle.owner
+	local name = if owner.Parent then owner.DisplayName else "someone"
+	Remotes.event("Effect"):FireClient(victim, "Spinout", { from = name, serverPhysics = serverPhysics, duration = S.PlayerTime })
+	remote:FireAllClients("slip", { id = puddle.id, at = centreOf(car), car = car, time = S.PlayerTime, blow = false })
+	return true
+end
+
 -- 🚀 An NPC car on the oil is FLUNG (Landon 2026-12-10: "drive uncontrollably in a certain direction
 -- and crash into something else and then blow up ... fling them across the road uncontrollably as
 -- well as spinning them"). TrafficService.skid lets it go as a loose, feather-light wreck: it leaves
@@ -376,7 +440,10 @@ local function flingNpc(puddle, car: Model): (boolean, string?)
 			crash()
 			if knocked < F.MaxKnock and not puddle.hit[other] then
 				puddle.hit[other] = true
-				local ok, spun = pcall(wipeNpc, puddle, other, F.KnockScale, false)
+				local ok, spun, why = pcall(wipeNpc, puddle, other, F.KnockScale, false)
+				if ok and not spun and why == "spinning" then
+					puddle.hit[other] = nil -- sliding on the edge already: the middle may still get it
+				end
 				if not ok then
 					warn("[RoadRage] Oil pile-up failed: " .. tostring(spun))
 				elseif spun then
@@ -419,7 +486,7 @@ end
 local function fileByCell(live): { [number]: { any } }
 	local cells = {}
 	for _, puddle in live do
-		local at, r = puddle.at, OC.Radius
+		local at, r = puddle.at, math.max(OC.Radius, OC.SlickRadius or 0)
 		for cx = math.floor((at.X - r) / CELL), math.floor((at.X + r) / CELL) do
 			for cz = math.floor((at.Z - r) / CELL), math.floor((at.Z + r) / CELL) do
 				local key = cx * 65536 + cz
@@ -461,12 +528,21 @@ local function check()
 				local list = cells[cellKey(position.X, position.Z)]
 				if list then
 					for _, puddle in list do
-						if not puddle.hit[car] and onPuddle(puddle, position) then
+						local zone = if puddle.hit[car] then nil else onPuddle(puddle, position)
+						if zone == "core" then
 							local spun, why = flingNpc(puddle, car)
 							if spun then
 								break -- one puddle is enough
 							elseif why ~= "spinning" then
 								puddle.hit[car] = true -- another player's wall car (or gone): leave it be
+							end
+						elseif zone == "slick" and not puddle.slid[car] then
+							local spun, why = slideNpc(puddle, car)
+							if spun or why ~= "spinning" then
+								puddle.slid[car] = true
+							end
+							if spun then
+								break
 							end
 						end
 					end
@@ -483,7 +559,25 @@ local function check()
 				if list then
 					for _, puddle in list do
 						local owner = puddle.owner
-						if puddle.armed and car ~= puddle.ownCar and not puddle.hit[car] and onPuddle(puddle, position) then
+						local zone = if puddle.armed and car ~= puddle.ownCar and not puddle.hit[car] then onPuddle(puddle, position) else nil
+						if zone == "slick" then
+							if not puddle.slid[car] then
+								local driverId = car:GetAttribute("DriverId")
+								local victim = if typeof(driverId) == "number" then Players:GetPlayerByUserId(driverId) else nil
+								if not victim or victim == owner or VehicleService.getVehicle(victim) ~= car then
+									puddle.slid[car] = true
+								else
+									local ok, slid = pcall(slickPlayer, puddle, victim, car)
+									if not ok then
+										puddle.slid[car] = true
+										warn("[RoadRage] Oil edge slide failed: " .. tostring(slid))
+									elseif slid then
+										puddle.slid[car] = true
+										break
+									end
+								end
+							end
+						elseif zone == "core" then
 							local driverId = car:GetAttribute("DriverId")
 							local victim = if typeof(driverId) == "number" then Players:GetPlayerByUserId(driverId) else nil
 							if not victim or victim == owner or VehicleService.getVehicle(victim) ~= car then
@@ -560,7 +654,7 @@ function OilService.start()
 	end
 	GarageService.Changed:Connect(refreshOwned)
 	Players.PlayerRemoving:Connect(function(player)
-		readyAt[player], spunAt[player] = nil, nil
+		readyAt[player], spunAt[player], slickAt[player] = nil, nil, nil
 		-- Their puddles stay until they run out (Lifetime), as every device still draws them.
 	end)
 	task.spawn(function()

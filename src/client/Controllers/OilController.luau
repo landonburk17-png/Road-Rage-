@@ -113,6 +113,19 @@ local function onDropped(data)
 	-- A dark pool, a few lobes so it isn't a perfect circle, and a faint rainbow sheen on top.
 	local rng = Random.new(data.id)
 	local parts = { disc(model, "Pool", radius, Color3.fromRGB(12, 12, 16), 0.06, 0.05, Enum.Material.Glass) }
+	-- The slick edge (OC.SlickRadius): a thin, see-through film round the pool with a few
+	-- splatters in it, so drivers can tell the slide-only part from the deadly black middle.
+	local slick = if type(data.slick) == "number" then math.clamp(data.slick, radius, 40) else radius
+	if slick > radius + 1 then
+		table.insert(parts, disc(model, "Film", slick, Color3.fromRGB(30, 30, 38), 0.04, 0.55, Enum.Material.Glass))
+		for i = 1, 6 do
+			local angle = (i / 6) * math.pi * 2 + rng:NextNumber(-0.5, 0.5)
+			local at = rng:NextNumber(radius + 1, slick - 2)
+			local splat = disc(model, "Splat", rng:NextNumber(1.2, 2.6), Color3.fromRGB(14, 14, 18), 0.05, 0.15, Enum.Material.Glass)
+			splat:SetAttribute("Offset", Vector3.new(math.cos(angle), 0, math.sin(angle)) * at)
+			table.insert(parts, splat)
+		end
+	end
 	for i = 1, 3 do
 		local lobe = disc(model, "Lobe", radius * rng:NextNumber(0.35, 0.55), Color3.fromRGB(14, 14, 18), 0.065, 0.05, Enum.Material.Glass)
 		local angle = (i / 3) * math.pi * 2 + rng:NextNumber(-0.4, 0.4)
