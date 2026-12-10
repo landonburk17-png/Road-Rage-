@@ -1018,6 +1018,31 @@ if Config.Sabotage.ItemsEnabled then
 	Config.Sabotage.DailyTokens = { GrandmaConvoy = 1 }
 end
 
+-- ⚡ POWERS (Landon 2026-12-10): owned for good, used over and over on a cooldown instead of bought
+-- per use, and they hit NPC cars and player cars alike. They replace the sabotage items
+-- (Sabotage.ItemsEnabled). The first is the Laser Blaster (LaserService, client LaserController).
+Config.Powers = {
+	Laser = {
+		Enabled = true,
+		-- How to own it: it is a Legendary item in the collection (CarCatalog "LaserBlaster", power =
+		-- "Laser"): crates, the dealership's Legendary cash price, trades, the market, trade-ups.
+		EveryoneInStudio = true, -- Studio play tests: everyone has it, so it can be tried before buying
+		Key = Enum.KeyCode.L, -- arms / disarms the blaster on keyboards
+		Range = 260, -- studs from your car to the target's centre
+		Cooldown = 8, -- seconds between shots, per shooter (infinite uses, no ammo)
+		-- Player cars only (anti-grief): someone just blasted can't be blasted again for this long, by
+		-- anyone, and every new player and freshly spawned car is safe (SabotageService.isProtected).
+		PlayerTargetGrace = 45,
+		NpcRespawnDelay = 0.95, -- seconds a blasted NPC wreck flies before it is cleared, about when it comes back down (it no longer collides)
+		RageForVictim = 20, -- 🤬 a player whose car is blasted gets this much rage (Rage is a resource)
+		-- 😈 A blasted player may shoot back once at whoever blasted them within this many seconds,
+		-- even without owning the blaster (the sabotage revenge rule, for powers).
+		RevengeWindow = 60,
+		HighlightColor = Color3.fromRGB(255, 60, 60), -- the outline on the car under the cursor
+		ShotsPerSecond = 2, -- remote rate limit (the cooldown is the real limit)
+	},
+}
+
 Config.Monetization = {
 	-- MarketplaceService.ProcessReceipt can only have ONE handler per game.
 	-- Road_Rage_V2 already sets it (ServerScriptService.RoadRage), so this is false. When you add

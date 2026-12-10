@@ -7,6 +7,10 @@
 		passId = N      a game pass of this experience that also unlocks this one named car
 		passOnly = true an exclusive: only its game pass unlocks it. It is in no crate and has no price.
 		                Without a passId it is a candidate: drawn by the preview tool, left out of the game.
+		power = "Laser" not a car: a ⚡ power (Config.Powers) held as copies like a car, so crates,
+		                the dealership, trading, the market and trade-ups all handle it. It is never
+		                driven (Garage.equip refuses it), never counts toward a set reward, and the
+		                book draws it with CarBody.build's power model (`body` only sizes the view).
 		crate = "Tier"  a limited car: only that crate tier gives it (the tier says `exclusive = true`
 		                in Config.Collection.Crates). It is sold at the dealership until the tier
 		                retires (shared CrateSeasons), and it never counts toward a set reward, so
@@ -26,7 +30,7 @@ export type Spec = {
 	id: string, label: string, body: string, set: string, rarity: string, finish: string?,
 	speed: number, hp: number, width: number, length: number, height: number, color: Color3, accent: Color3,
 	price: number?, passId: number?, passOnly: boolean?, minutes: number?, launch: boolean?,
-	crate: string?,
+	crate: string?, power: string?,
 }
 export type CrateEntry = { car: Spec, chance: number } -- chance in percent
 export type Set = { id: string, label: string }
@@ -61,6 +65,8 @@ local sets: { Set } = {
 	-- after Claude's meshes took over their body styles (Landon's ask). Regular crate cars.
 	{ id = "DayOne", label = "Day One" },
 	{ id = "Showroom", label = "Showroom Exclusives" },
+	-- ⚡ Powers (Landon 2026-12-10): items, not cars, held and traded like cars. No set reward.
+	{ id = "Powers", label = "Powers" },
 }
 
 -- width, length and height are filled in from the blueprint below.
@@ -193,6 +199,11 @@ local rows: { any } = {
 		color = rgb(250, 230, 40), accent = rgb(20, 20, 26) },
 	{ id = "Halo", label = "Halo", body = "Hyper", set = "Future", rarity = "Legendary", finish = "Pearl", speed = 105, hp = 90,
 		color = rgb(250, 250, 255), accent = rgb(255, 200, 60) },
+
+	-- ⚡ Powers: the Laser Blaster (LaserService). A Legendary crate item and a dealership buy for cash,
+	-- tradeable like a car (Landon 2026-12-10). speed / hp 0: it is never driven.
+	{ id = "LaserBlaster", label = "Laser Blaster", body = "Kei", set = "Powers", rarity = "Legendary", power = "Laser",
+		speed = 0, hp = 0, color = rgb(232, 44, 60), accent = rgb(90, 240, 255) },
 
 	-- Green Light: season 1's limited cars, signal-green liveries on bodies the book already has
 	-- (like a skin: the paint is what is rare). Only the Green Light Crate gives them.

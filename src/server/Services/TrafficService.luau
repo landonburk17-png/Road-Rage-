@@ -3912,6 +3912,49 @@ function TrafficService.flingNear(player: Player, radius: number): number
 	return count
 end
 
+-- 🔫 The Laser Blaster (LaserService): blows up one NPC car. It is thrown up and tumbles like a
+-- Rage Mode fling (a cartoon blast that pushes nothing around it), then is cleared after
+-- `clearAfter` seconds and the traffic refills as for any car that leaves. The wreck stops colliding
+-- at once, so it can never land on a player's car (the host's impact damage would skip every laser
+-- rule). Never another player's wall right in front of or behind them (otherWall): the shooter's own
+-- box and side columns are fair game. Returns (true) or (false, "wall" | nil).
+function TrafficService.blowUp(model: Instance, from: Vector3, clearAfter: number, shooter: Player?): (boolean, string?)
+	local now = os.clock()
+	local ownBox = if shooter then walled[shooter] else nil
+	for _, car in cars do
+		if car.model == model and not car.dead and not car.flung then
+			if otherWall(car, ownBox, now) then
+				return false, "wall"
+			end
+			car.flung = true
+			car.pinned = false
+			car.alignPos.Enabled = false
+			car.alignOri.Enabled = false
+			for _, part in car.model:GetDescendants() do
+				if part:IsA("BasePart") then
+					part.CanCollide = false
+					part.CanTouch = false
+				end
+			end
+			local mass = car.root.AssemblyMass
+			local away = car.root.Position - from
+			away = Vector3.new(away.X, 0, away.Z)
+			away = if away.Magnitude > 0.1 then away.Unit else Vector3.zero
+			car.root:ApplyImpulse((away * 30 + Vector3.new(0, 95, 0)) * mass)
+			car.root:ApplyAngularImpulse(Vector3.new(rng:NextNumber(-1, 1), rng:NextNumber(-1, 1), rng:NextNumber(-1, 1)) * mass * 160)
+			local blast = Instance.new("Explosion")
+			blast.Position = car.root.Position
+			blast.BlastPressure = 0 -- looks only: never pushes or breaks anything
+			blast.DestroyJointRadiusPercent = 0
+			blast.ExplosionType = Enum.ExplosionType.NoCraters
+			blast.Parent = workspace
+			task.delay(math.max(0.2, clearAfter), despawn, car)
+			return true
+		end
+	end
+	return false
+end
+
 -- NPCs react to being honked at, depending on their personality.
 function TrafficService.onHonk(player: Player)
 	local track = tracks[player]

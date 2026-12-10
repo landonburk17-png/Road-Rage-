@@ -49,6 +49,10 @@ table.insert(EVENTS, "Settings")
 -- boolean); server -> client ("honked") when the server saw the honk step's honk.
 table.insert(EVENTS, "Tutorial")
 
+-- ⚡ Powers: the Laser Blaster (LaserService). Client -> server ("fire", carModel) / ("buy", "cash" |
+-- "robux"); server -> client ("shot", { from, to, shooter }) / ("owned", bool).
+table.insert(EVENTS, "Laser")
+
 local folder: Instance
 if RunService:IsServer() then
 	folder = ReplicatedStorage:FindFirstChild(FOLDER_NAME) or Instance.new("Folder")

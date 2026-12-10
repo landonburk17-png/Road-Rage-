@@ -199,6 +199,17 @@ It has **no end date yet**: the game hasn't launched. Put `retires = "YYYY-MM-DD
 - Then set `retires = "2020-01-01"` on the tier in Config and press Play again: the card says RETIRED and has no GET, OPEN still works on a crate you hold, DETAILS says retired and has no BUY, the Green Light cars say RETIRED where the price was and can't be bought, and the set header says RETIRED. Take the date out again afterwards.
 - TRADE UP: five Green Light Uncommons list only the two Green Light Rares; five regular Uncommons never list a Green Light car.
 
+## ⚡ Powers are copies too (built 2026-12-10)
+
+Landon (2026-12-10): the 🔫 Laser Blaster is a Legendary item with the same tradeable properties as
+the cars. It is a `CarCatalog` row with `power = "Laser"` in its own "Powers" set, so every stage
+above handles it without new code paths: crates roll it with the Legendaries (so it is on every odds
+sheet that has a Legendary share), the dealership sells it at the Legendary price, and copies,
+trading, the market and trade-ups treat it like any car. Only three things differ: `Garage.equip`
+refuses it (it is never driven), it never counts toward a set reward (`Ledger.completedSets`, the
+book's set counter), and it is never a daily deal. `CarBody.build` draws it as a ray gun. Owning
+a copy lets you use it (`LaserService`, `GarageService.owns`).
+
 ## The owner's bound copies (built 2026-12-10)
 
 `Config.Collection.OwnerGrant` gives the game's owner one free copy of every car (on live servers, not

@@ -101,7 +101,62 @@ end
 --   mesh    false: always the part-built body, even when a mesh model is ready
 --   props   false: leaves out a mesh model's props (parts named "_Prop_": the taxi's roof sign, racing
 --           stripes; CarModels.isProp), as `keep` does for blueprint parts
+-- ⚡ A power (CarCatalog `power`) is drawn as its item, not a car: the Laser Blaster is a chunky
+-- toy ray gun about as long as a small car, nose (the emitter) toward -Z, in the row's colours.
+-- Only the book, the crate reveal and other views build it: a power is never driven.
+local function buildPower(model, spec, root, opts)
+	local scale = (opts and opts.scale) or 1
+	local origin = if root then root.CFrame else CFrame.identity
+	if opts and opts.offset then
+		origin *= opts.offset
+	end
+	local paint = spec.color or Color3.fromRGB(232, 44, 60)
+	local glow = spec.accent or Color3.fromRGB(90, 240, 255)
+	local dark = ROLE_COLORS.dark
+	local function piece(name, shape, size, cframe, color, material)
+		local part = Instance.new("Part")
+		part.Name = name
+		part.Shape = shape
+		part.Size = size * scale
+		part.CFrame = origin * CFrame.new(cframe.Position * scale) * cframe.Rotation
+		part.Color = color
+		part.Material = material or Enum.Material.SmoothPlastic
+		part.CanCollide = false
+		part.CanQuery = false
+		part.CanTouch = false
+		part.CastShadow = false
+		part.Massless = true
+		part.Anchored = root == nil
+		if root then
+			local weld = Instance.new("WeldConstraint")
+			weld.Part0, weld.Part1, weld.Parent = root, part, part
+		end
+		part.Parent = model
+		return part
+	end
+	local BLOCK, BALL, CYL = Enum.PartType.Block, Enum.PartType.Ball, Enum.PartType.Cylinder
+	local along = CFrame.Angles(0, math.rad(90), 0) -- a cylinder's axis is X: turn it to Z
+	-- Body, a bulb at the back, and the barrel with glowing rings out to the emitter.
+	piece("Body", CYL, Vector3.new(3.6, 1.7, 1.7), CFrame.new(0, 0.9, 0.4) * along, paint, Enum.Material.Metal)
+	piece("Bulb", BALL, Vector3.new(2.3, 2.3, 2.3), CFrame.new(0, 0.9, 2.3), paint, Enum.Material.Metal)
+	piece("Barrel", CYL, Vector3.new(2.6, 0.8, 0.8), CFrame.new(0, 0.9, -2.4) * along, ROLE_COLORS.chrome, Enum.Material.Metal)
+	for i = 0, 2 do
+		piece("Ring", CYL, Vector3.new(0.25, 1.15, 1.15), CFrame.new(0, 0.9, -1.5 - i * 0.75) * along, glow, Enum.Material.Neon)
+	end
+	piece("Emitter", BALL, Vector3.new(1, 1, 1), CFrame.new(0, 0.9, -3.8), glow, Enum.Material.Neon)
+	-- Fins on the bulb, a scope on top, and the grip with its trigger under the body.
+	piece("FinTop", BLOCK, Vector3.new(0.2, 1.1, 1.3), CFrame.new(0, 2.1, 2.4) * CFrame.Angles(math.rad(-20), 0, 0), glow, Enum.Material.Neon)
+	piece("FinL", BLOCK, Vector3.new(1.1, 0.2, 1.3), CFrame.new(-1.15, 0.9, 2.4), dark)
+	piece("FinR", BLOCK, Vector3.new(1.1, 0.2, 1.3), CFrame.new(1.15, 0.9, 2.4), dark)
+	piece("Scope", CYL, Vector3.new(1.6, 0.5, 0.5), CFrame.new(0, 2, -0.2) * along, dark, Enum.Material.Metal)
+	piece("Grip", BLOCK, Vector3.new(0.7, 1.9, 0.9), CFrame.new(0, -0.5, 1.1) * CFrame.Angles(math.rad(-15), 0, 0), dark)
+	piece("Trigger", BLOCK, Vector3.new(0.25, 0.6, 0.25), CFrame.new(0, 0, 0.2), ROLE_COLORS.chrome, Enum.Material.Metal)
+end
+
 function CarBody.build(model, spec, root, opts)
+	if spec.power then
+		return buildPower(model, spec, root, opts)
+	end
 	local blueprint = Blueprints[spec.body]
 	if not blueprint then
 		warn("[RoadRage] No blueprint for car body " .. tostring(spec.body))
