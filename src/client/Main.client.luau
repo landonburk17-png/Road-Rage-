@@ -18,6 +18,7 @@ local ORDER = {
 	"ParkadeController",
 	"LotLifeController",
 	"StreetTrafficController",
+	"CityPassController", -- 🔓 stopped traffic at the city entries for players without the City Pass, and its UNLOCK button
 	"RoadsideEventController",
 	"RideController",
 	"JamController",

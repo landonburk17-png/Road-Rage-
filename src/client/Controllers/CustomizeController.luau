@@ -58,6 +58,7 @@ local function needsPass(option): number?
 	local key = option and option.pass
 	local pass = type(key) == "string" and Config.Passes and Config.Passes[key]
 	if type(pass) ~= "table" or type(pass.id) ~= "number" or pass.id <= 0 then return nil end
+	if type(Config.Passes.Only) == "string" and Config.Passes.Only ~= key then return nil end -- (one pass on offer)
 	if Players.LocalPlayer:GetAttribute("Pass_" .. key) == true then return nil end
 	return pass.id
 end

@@ -1064,6 +1064,37 @@ Config.Passes = {
 	-- Starter Pack: a one-time Developer Product. Cash and Bolts only (nothing random, so it is not a
 	-- paid random item). Shown on the CRATES page until the account has bought it.
 	StarterPack = { productId = 0, Cash = 2500, Bolts = 5000 },
+	-- 🔓 City Pass (Landon 2026-12-10, for the playtest): 100 R$, a supporter pass that unlocks the
+	-- cities. Without it every way from the loop into Downtown and Uptown is closed by a pile of
+	-- stopped traffic (CityPassService, Config.CityPass). With id 0 the cities stay open to everyone.
+	-- Create it in Creator Hub: Monetization > Passes > Create a Pass, price 100, then paste its id here.
+	CityPass = { id = 0, PriceRobux = 100 },
+	-- Only this pass is offered while it is set (the playtest's one pass): VIP, Pro Paint and the
+	-- Starter Pack act as if their id were 0, even once they have one. nil = every pass with an id.
+	-- (The Showroom cars' passId rows in CarCatalog aren't covered: leave them empty while this is set.)
+	Only = "CityPass",
+}
+
+Config.CityPass = {
+	-- The City Pass lock (CityPassService + client CityPassController). Live only while
+	-- Config.Passes.CityPass.id is set. Every road that leaves the main loop for a city (an exit) gets
+	-- a pile of stopped cars just past where it leaves the loop's shoulder, with an invisible wall in
+	-- front; every road that joins the loop from a city (an on-ramp) gets the wall only. The walls stop
+	-- player cars without the pass and nothing else: NPCs and pass owners' cars go through them
+	-- (collision groups). The pile is drawn on each device, and only for players without the pass, so
+	-- owners see an open road.
+	Enabled = true, -- false: no lock even with a pass id (the pass would only be a donation)
+	PileLength = 70, -- studs of stopped cars along each exit, past its wall
+	RowGap = 15, -- studs between rows of the pile (one car per lane in each row)
+	WallHeight = 50, -- studs: tall enough that a Launch can't hop it
+	WallThickness = 4,
+	-- With the lock on, NPCs on the loop never turn off into a city (they would drive through the
+	-- pile), and NPCs on an exit only appear past the pile. City streets keep their own traffic.
+	StopNpcExits = true,
+	PatrolSeconds = 1, -- how often the server looks for a player in a city without the pass
+	SendBackEvery = 3, -- seconds: at most one send-back per player this often
+	ReturnMemorySeconds = 120, -- send-backs go to their last loop spot from this long ago at most (else the nearest)
+	PromptReach = 80, -- studs along an entry from its wall where the 🔓 UNLOCK button shows for players without it
 }
 
 Config.Collection = {

@@ -23,6 +23,7 @@ local ORDER = {
 	"DataService",
 	"TrafficService",
 	"CityService",
+	"CityPassService", -- 🔓 the City Pass: walls and stopped traffic close the cities to players without it (Config.CityPass)
 	"WorldService",
 	"ParkadeService", -- needs TrafficService (the garage doors) and waits for WorldService's scenery
 	"RageService",
