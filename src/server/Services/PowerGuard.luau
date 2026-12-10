@@ -166,7 +166,7 @@ function PowerGuard.usingPower(player: Player)
 		local was = PowerGuard.shielded(player)
 		player:SetAttribute("RoadRageShieldUntil", nil)
 		if was then
-			Remotes.event("Effect"):FireClient(player, "Toast", { text = "🛡️ Force Field off: you used a power" })
+			Remotes.event("Effect"):FireClient(player, "Toast", { text = "🛡️ Force Field off: you used an item" })
 		end
 	end
 end

@@ -333,7 +333,7 @@ function Effects.DriveAway(data)
 	end
 	fovKick(84, duration)
 	shake(1.5, 0.3)
-	local text = if data.skipped then "⏭ SKIP! On to the next one" elseif data.paidWithRage then "💨 DRIVE AWAY! (paid with rage)" else "💨 DRIVE AWAY!"
+	local text = if data.skipped then "⏭ SKIP! On to the next one" elseif data.paidWithRage then "🚨 SIREN! Traffic's pulling over (paid with rage)" else "🚨 SIREN! Traffic's pulling over"
 	toast(text, Color3.fromRGB(255, 190, 80))
 end
 

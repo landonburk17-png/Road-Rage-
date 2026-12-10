@@ -66,7 +66,7 @@ local sets: { Set } = {
 	{ id = "DayOne", label = "Day One" },
 	{ id = "Showroom", label = "Showroom Exclusives" },
 	-- ⚡ Powers (Landon 2026-12-10): items, not cars, held and traded like cars. No set reward.
-	{ id = "Powers", label = "Powers" },
+	{ id = "Powers", label = "Items" }, -- players see "Items" (Landon 2026-12-10); the id stays
 }
 
 -- width, length and height are filled in from the blueprint below.

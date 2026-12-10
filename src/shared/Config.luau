@@ -1309,6 +1309,29 @@ Config.Powers = {
 -- having to turn around"): LookController. The 👀 LOOK button (or Key) swings the chase camera round
 -- to look back over your car; drag (right mouse button, or a finger on phones) to look anywhere, press
 -- again to go back. Only the camera on this device moves: the car and its controls never change.
+-- 🚨 BOOSTS: the F slot (Landon 2026-12-10: "make the 'F' button boost different items. Like we
+-- could rework the current boost to be a used police siren and lights, that's why people move out of
+-- the way and you can boost past them but then it has a cooldown"). Players see "items" and "boosts";
+-- the code still says Powers for items. One BOOST is equipped beside your one item (PowerLoadout,
+-- Player attribute RoadRageBoost, saved as profile.boostSlot), changed only in the ITEMS menu's
+-- BOOSTS tab. What a press does is still JamService's Drive Away (Config.Jam.Escape*: the lane ahead
+-- pulls aside, a shove, EscapeCooldown or EscapeRageCost rage; SKIP for a match; 🚪 LEAVE in a
+-- traffic room, which never opens). A new boost is an entry here plus what it does in driveAway.
+Config.Boosts = {
+	Order = { "Siren" }, -- the default when nothing is saved: the first one you may use
+	Siren = {
+		-- Landon picked "Free for everyone" on a card (2026-12-10): every driver has it equipped from
+		-- the start, since F is also how you leave people. Better boosts later replace it in the slot.
+		Free = true,
+		Label = "Used Police Siren",
+		Icon = "🚨",
+		Button = "SIREN", -- the HUD button's caption
+		Rarity = "Common",
+		LightsTime = 4, -- seconds the light bar flashes and the siren wails on your car (every device)
+		HearRadius = 180, -- studs; the siren's 3D sound fades out by here
+	},
+}
+
 Config.FreeLook = {
 	Enabled = true,
 	Key = Enum.KeyCode.Z,

@@ -1,24 +1,33 @@
 --[[
-	PowersShopView: the ⚡ POWERS shop, drawn like the car collection book (GarageView) so the two
-	read as one game (Landon 2026-12-10: "make the shop look more like the car collection UI").
+	PowersShopView: the 🎒 ITEMS menu ("powers" in the code), drawn like the car collection book
+	(GarageView) so the two read as one game (Landon 2026-12-10: "make the shop look more like the car
+	collection UI", then "change powers to items, and make the UI menu look more organized like the car
+	collection").
 
 	Same 680 x 430 book, same pieces: the display-font title with a summary line and a thin gold bar
-	(how many powers you own), the amber and blue showroom lights, cards with a rarity glow behind a
-	turning model, the name in its rarity colour and a rarity strip along the bottom, and on the
-	right a showroom stage in the selected power's rarity colour with the item turning on it, its
-	name, rarity line, numbers, what it does, how else to get it, and one big BUY button.
+	(how many items you own), the book's tabs (🎒 ITEMS and 🚨 BOOSTS: blue, with an amber bar under the
+	open one) and, beside them, your two equipped slots: ITEM (the one item on your HUD) and BOOST (your
+	F key). Each tab is a grid of cards with a rarity glow behind a turning model, the name in its
+	rarity colour and a rarity strip along the bottom; on the right, a showroom stage in the selected
+	card's rarity colour with the thing turning on it, its name, rarity line, numbers, what it does, how
+	else to get it, and one big button. Switching tabs only flips which grid is visible.
 
-	One card per CarCatalog `power` row, so a new power shows up by itself. A power is bought with
+	ITEMS: one card per CarCatalog `power` row, so a new item shows up by itself. An item is bought with
 	🔩 Bolts when Config.Powers.<power>.BoltsPrice is set (its service's ("buy") remote, POWERS below),
-	otherwise with cash through the host's "buyCar" (the dealership's own purchase). Two taps either
-	way. OWNED comes from the Player attribute each power's service keeps (POWERS[power].owned).
-	Nothing here decides a purchase: the server re-checks price, wallet and garage.
+	otherwise with cash through the host's "buyCar" (the dealership's own purchase). Two taps either way.
+	OWNED comes from the Player attribute each item's service keeps (POWERS[power].owned). Only one item
+	is on your HUD at a time, and EQUIP here is the only place to change it (PowerLoadout on the server,
+	PowerSlot.equip here). An item you may use (its service's `RoadRage<Power>` attribute) gets EQUIP
+	instead of BUY, or beside BUY in Studio, where everyone may use every item without owning it. On the
+	road a swap waits Config.Powers.Slot.SwapCooldown; the button counts it down.
 
-	⚡ EQUIP: only one power is on your HUD at a time, and this is the only place to change it
-	(Landon 2026-12-10; PowerLoadout on the server, PowerSlot.equip here). A power you may use
-	(its service's `RoadRage<Power>` attribute) gets EQUIP instead of BUY, or beside BUY in Studio,
-	where everyone may use every power without owning it. On the road a swap waits
-	Config.Powers.Slot.SwapCooldown; the button counts it down.
+	BOOSTS (Landon 2026-12-10: "make the F button boost different items"): one card per
+	Config.Boosts.Order entry. A boost is what F does (JamService's Drive Away: the lane ahead parts and
+	you get a shove, then a recharge). The first is the 🚨 Used Police Siren, free for every driver
+	(Landon picked that on a card). EQUIP sends ("boost", name) on PowerEquip; the server (PowerLoadout)
+	checks it and sets the Player attribute RoadRageBoost. No swap wait for boosts yet.
+
+	Nothing here decides a purchase or an equip: the server re-checks everything.
 
 	ShopController makes it (PowersShopView.new) and opens / closes `panel` with its backdrop.
 ]]
@@ -40,13 +49,18 @@ local C = UI.Colors
 local BOLTS_ICON = (Config.Economy.Bolts and Config.Economy.Bolts.Icon) or "🔩"
 
 local W, H = 680, 430
-local TOP = 54
+local TOP = 82 -- below the tabs (y 44..72), as in the book
 local LEFT_X, LEFT_W = 14, 396
 local RIGHT_X, RIGHT_W = 422, 244
 local CARD_W, CARD_H = 192, 138
 local MAX_SCALE = 1.5
+local TAB_W, TAB_STEP = 120, 124
+local BOOSTS = Config.Boosts or { Order = {} }
+local JAM = Config.Jam
+local BOOST_KEY = (Config.Controls and Config.Controls.DriveAway and Config.Controls.DriveAway.Name) or "F"
+local SIREN_RED, SIREN_BLUE = Color3.fromRGB(255, 50, 50), Color3.fromRGB(50, 110, 255)
 
--- What the shop knows about each power: its icon, the HUD button it is used with, the Player
+-- What the menu knows about each item (code name: power): its icon, the HUD button it is used with, the Player
 -- attribute that says you own one, the remote that sells it for Bolts, its numbers and its blurb.
 local POWERS = {
 	Laser = {
@@ -85,7 +99,7 @@ local POWERS = {
 		owned = "RoadRageShieldOwned",
 		remote = "Shield",
 		blurb = string.format(
-			"Passive mode: while it's on, no power can touch you. A tap of FIELD covers you for %g minutes and can't be topped up: once it runs out you're open until you tap it again. Equipping another power switches it off.",
+			"While it's on, no item can touch you. A tap covers you for %g minutes and can't be topped up: tap again once it runs out. Equipping another item turns it off.",
 			(Config.Powers.Shield and Config.Powers.Shield.Duration or 300) / 60
 		),
 		stats = function(s)
@@ -93,6 +107,44 @@ local POWERS = {
 		end,
 	},
 }
+
+-- What the menu knows about each boost beyond Config.Boosts (its label, icon, button, rarity, Free):
+-- its numbers and its blurb. A boost without an entry here still gets a card, with no numbers.
+local BOOST_INFO = {
+	Siren = {
+		blurb = "Somebody's old police lights. Hit it and the cars ahead pull over so you can boost past, then it recharges. Everyone nearby sees and hears it.",
+		stats = function()
+			return string.format("PARTS %d studs  ·  %d s  ·  OR %d RAGE", JAM.EscapeRange or 0, JAM.EscapeCooldown or 0, JAM.EscapeRageCost or 0)
+		end,
+	},
+}
+
+-- The model a boost turns on its card and on the stage. The Siren: a second-hand light bar (red and
+-- blue lenses, a strip of tape over a crack) on a square of car roof.
+local function buildBoostModel(model: Model, name: string)
+	local function part(partName, size, pos, color, material)
+		local p = Instance.new("Part")
+		p.Name = partName
+		p.Anchored = true
+		p.CanCollide = false
+		p.Size = size
+		p.CFrame = CFrame.new(pos)
+		p.Color = color
+		p.Material = material or Enum.Material.SmoothPlastic
+		p.Parent = model
+		return p
+	end
+	if name == "Siren" then
+		part("Roof", Vector3.new(6.6, 0.3, 3.6), Vector3.new(0, 0.6, 0), Color3.fromRGB(32, 34, 40), Enum.Material.Metal)
+		part("Base", Vector3.new(5.8, 0.45, 1.3), Vector3.new(0, 0.97, 0), Color3.fromRGB(18, 18, 22))
+		part("Red", Vector3.new(2.4, 0.75, 1.1), Vector3.new(-1.5, 1.55, 0), SIREN_RED, Enum.Material.Neon)
+		part("Blue", Vector3.new(2.4, 0.75, 1.1), Vector3.new(1.5, 1.55, 0), SIREN_BLUE, Enum.Material.Neon)
+		part("Middle", Vector3.new(0.5, 0.6, 1.0), Vector3.new(0, 1.5, 0), Color3.fromRGB(190, 192, 200), Enum.Material.Metal)
+		part("Tape", Vector3.new(0.35, 0.8, 1.16), Vector3.new(-1.1, 1.55, 0), Color3.fromRGB(165, 165, 170), Enum.Material.Fabric)
+	else
+		part("Box", Vector3.new(3, 1.5, 3), Vector3.new(0, 1.4, 0), C.Accent)
+	end
+end
 
 local PowersShopView = {}
 
@@ -111,8 +163,8 @@ local function commas(n: number): string
 	return text
 end
 
-local function rarityColor(car): Color3
-	local row = CarCatalog.rarities[car.rarity]
+local function rarityColor(rarity: string?): Color3
+	local row = rarity and CarCatalog.rarities[rarity]
 	return if row then row.color else C.Text
 end
 
@@ -136,23 +188,39 @@ end
 -- opts: { parent = PlayerGui, state = () -> HUD state packet?, close = () -> () }
 function PowersShopView.new(opts)
 	local view = {}
-	local powers = {}
+
+	-- Each tab's cards, as entries: { kind = "item", car } or { kind = "boost", name, look }.
+	local items = {}
 	for _, car in CarCatalog.order do
 		if car.power and POWERS[car.power] then
-			table.insert(powers, car)
+			table.insert(items, { kind = "item", id = car.id, car = car, rarity = car.rarity })
 		end
 	end
-	-- Cheapest first: a new player opens the shop on the Common 🛡️ Force Field.
-	table.sort(powers, function(a, b)
+	-- Cheapest first: a new player opens the menu on the Common 🛡️ Force Field.
+	table.sort(items, function(a, b)
 		local ra, rb = CarCatalog.rarities[a.rarity].rank, CarCatalog.rarities[b.rarity].rank
 		if ra ~= rb then
 			return ra < rb
 		end
 		return a.id < b.id
 	end)
-	-- Up to two powers get tall cards; more get shorter ones, so two rows and "how powers work" fit.
-	local cardH = if #powers > 2 then 112 else CARD_H
-	local thumbH = cardH - 46
+	local boosts = {}
+	for _, name in BOOSTS.Order or {} do
+		local look = BOOSTS[name]
+		if type(look) == "table" then
+			table.insert(boosts, { kind = "boost", id = "Boost" .. name, name = name, look = look, rarity = look.Rarity or "Common" })
+		end
+	end
+	local TAB_ORDER = { "items", "boosts" }
+	local TAB_TEXT = { items = "🎒 ITEMS", boosts = "🚨 BOOSTS" }
+	local lists = { items = items, boosts = boosts }
+	local tab = if #items > 0 then "items" else "boosts"
+	local selected = { items = 1, boosts = 1 }
+
+	local function cardHeight(list): number
+		-- Up to two cards are tall; more get shorter ones, so two rows and "how it works" fit.
+		return if #list > 2 then 112 else CARD_H
+	end
 
 	local gui = UI.new("ScreenGui", { Name = "RoadRageShop", ResetOnSpawn = false, IgnoreGuiInset = true,
 		ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 25, Parent = opts.parent })
@@ -162,7 +230,7 @@ function PowersShopView.new(opts)
 	local holder = UI.new("Frame", { Name = "Fit", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
 		Size = UDim2.fromOffset(W, H), BackgroundTransparency = 1, Parent = gui })
 	local fitScale = UI.new("UIScale", { Parent = holder })
-	local panel = UI.new("Frame", { Name = "PowersBook", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+	local panel = UI.new("Frame", { Name = "ItemsBook", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
 		Size = UDim2.fromScale(1, 1), BackgroundColor3 = C.Ink,
 		Visible = false, Active = true, Parent = holder }, { UI.corner(16) })
 	UI.panel(panel, C.Good)
@@ -176,7 +244,7 @@ function PowersShopView.new(opts)
 
 	-- Header
 	local title = label(panel, 18, 7, 170, 30, 23, C.Accent, UI.DisplayFont)
-	title.Text = "⚡ POWERS"
+	title.Text = "🎒 ITEMS"
 	UI.textStroke(title, 2, 0.3)
 	local summary = label(panel, 196, 9, 420, 24, 13, C.Muted, UI.BodyFont)
 	local track = UI.new("Frame", { Name = "Owned", Position = UDim2.fromOffset(18, 38), Size = UDim2.fromOffset(W - 82, 3),
@@ -186,28 +254,67 @@ function PowersShopView.new(opts)
 		Size = UDim2.fromOffset(32, 30), BackgroundColor3 = C.PanelLight, Parent = panel })
 	close.Activated:Connect(opts.close)
 
-	-- Left: a section header and the cards, then how powers work.
+	-- Tabs (y 44..72, like the book's), then your two equipped slots to their right.
+	local tabButtons = {}
+	local showTab -- set below
+	for position, id in TAB_ORDER do
+		local b = UI.button({ Name = "Tab" .. id, Text = TAB_TEXT[id], TextScaled = false, TextSize = 13,
+			Position = UDim2.fromOffset(14 + (position - 1) * TAB_STEP, 44), Size = UDim2.fromOffset(TAB_W, 28),
+			BackgroundColor3 = C.Panel, Parent = panel })
+		UI.new("Frame", { Name = "Under", AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, 3),
+			Size = UDim2.new(0.62, 0, 0, 3), BackgroundColor3 = C.Accent, BorderSizePixel = 0, Visible = false, Parent = b }, { UI.round() })
+		b.Activated:Connect(function()
+			showTab(id)
+		end)
+		tabButtons[id] = b
+	end
+	local slotX = 14 + #TAB_ORDER * TAB_STEP + 10
+	local slotW = math.floor((W - 14 - slotX - 8) / 2)
+	local slots = {}
+	for i, id in TAB_ORDER do
+		local chip = UI.new("TextButton", { Name = "Equipped" .. id, Text = "", AutoButtonColor = true, BackgroundColor3 = C.Panel,
+			BorderSizePixel = 0, Position = UDim2.fromOffset(slotX + (i - 1) * (slotW + 8), 44), Size = UDim2.fromOffset(slotW, 28),
+			Parent = panel }, { UI.corner(8) })
+		local edge = UI.stroke(C.PanelLight, 1.5, 0.2)
+		edge.Parent = chip
+		local tagW = if id == "items" then 40 else 58
+		local tag = label(chip, 8, 0, tagW, 28, 10, C.Muted)
+		tag.Text = if id == "items" then "ITEM" else "BOOST " .. BOOST_KEY
+		local value = label(chip, 8 + tagW, 0, slotW - tagW - 14, 28, 12, C.Text)
+		slots[id] = { chip = chip, edge = edge, value = value }
+		chip.Activated:Connect(function()
+			showTab(id)
+		end)
+	end
+
+	-- Left: a section header and the open tab's cards, then how that tab works.
 	local section = label(panel, LEFT_X + 2, TOP, LEFT_W, 18, 12, C.Text)
-	local grid = UI.new("Frame", { Name = "Powers", Position = UDim2.fromOffset(LEFT_X, TOP + 22), Size = UDim2.fromOffset(LEFT_W, cardH * 2 + 8),
-		BackgroundTransparency = 1, Parent = panel })
-	UI.new("UIGridLayout", { CellSize = UDim2.fromOffset(CARD_W, cardH), CellPadding = UDim2.fromOffset(8, 8),
-		SortOrder = Enum.SortOrder.LayoutOrder, Parent = grid })
-	local rows = math.max(1, math.ceil(#powers / 2))
-	local infoY = TOP + 22 + math.min(rows, 2) * (cardH + 8) + 2
-	local info = UI.new("Frame", { Name = "HowItWorks", Position = UDim2.fromOffset(LEFT_X, infoY), Size = UDim2.fromOffset(LEFT_W, H - 14 - infoY),
-		BackgroundColor3 = C.Panel, BorderSizePixel = 0, Parent = panel }, { UI.corner(10) })
-	label(info, 12, 8, LEFT_W - 24, 16, 12, C.Accent).Text = "HOW POWERS WORK"
+	local grids = {}
+	for _, id in TAB_ORDER do
+		local cardH = cardHeight(lists[id])
+		local grid = UI.new("Frame", { Name = "Grid" .. id, Position = UDim2.fromOffset(LEFT_X, TOP + 22),
+			Size = UDim2.fromOffset(LEFT_W, cardH * 2 + 8), BackgroundTransparency = 1, Visible = false, Parent = panel })
+		UI.new("UIGridLayout", { CellSize = UDim2.fromOffset(CARD_W, cardH), CellPadding = UDim2.fromOffset(8, 8),
+			SortOrder = Enum.SortOrder.LayoutOrder, Parent = grid })
+		grids[id] = grid
+	end
+	local info = UI.new("Frame", { Name = "HowItWorks", Position = UDim2.fromOffset(LEFT_X, TOP), Size = UDim2.fromOffset(LEFT_W, 70),
+		BackgroundColor3 = C.Panel, BorderSizePixel = 0, ClipsDescendants = true, Parent = panel }, { UI.corner(10) })
+	local infoTitle = label(info, 12, 8, LEFT_W - 24, 16, 12, C.Accent)
 	local infoText = label(info, 12, 26, LEFT_W - 24, 60, 12, C.Muted, UI.BodyFont)
 	infoText.TextWrapped = true
 	infoText.TextTruncate = Enum.TextTruncate.None
 	infoText.TextYAlignment = Enum.TextYAlignment.Top
-	infoText.Text = "Yours for good: no ammo, no uses, just a cooldown. They hit NPC cars and player cars alike. "
-		.. "New players, cars with passengers, anyone just blasted and anyone in a 🛡️ Force Field are safe. "
-		.. string.format("One power on your HUD at a time: EQUIP it here (on the road, once every %d s).", (Config.Powers.Slot and Config.Powers.Slot.SwapCooldown) or 0)
-	info.Visible = info.Size.Y.Offset >= 60
+	local INFO = {
+		items = { "HOW ITEMS WORK", "Yours for good: no ammo, just a cooldown. They hit NPC and player cars alike; new players, passengers and 🛡️ Force Fields are safe. "
+			.. string.format("One item on your HUD at a time: EQUIP it here (on the road, every %d s).", (Config.Powers.Slot and Config.Powers.Slot.SwapCooldown) or 0) },
+		boosts = { "HOW BOOSTS WORK", string.format(
+			"Your boost is your %s key, on top of your item, so you always carry one of each. Boosts get you through traffic and never hurt anyone. "
+				.. "Each recharges on its own, or spend rage to fire it early. EQUIP another boost here any time.", BOOST_KEY) },
+	}
 
 	-- Right: the showroom stage and the detail side.
-	local stageH = 132
+	local stageH = 110
 	local stage = UI.new("Frame", { Name = "Stage", Position = UDim2.fromOffset(RIGHT_X, TOP), Size = UDim2.fromOffset(RIGHT_W, stageH),
 		BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0, ClipsDescendants = true, Parent = panel }, { UI.corner(10) })
 	local stageGlow = UI.gradient(C.Panel, C.Ink)
@@ -239,10 +346,10 @@ function PowersShopView.new(opts)
 		Position = UDim2.fromOffset(RIGHT_X, H - 14 - 40), Size = UDim2.fromOffset(RIGHT_W, 40), BackgroundColor3 = C.Good,
 		Visible = false, Parent = panel })
 
-	local cards = {}
-	local index = 1
+	local cards = { items = {}, boosts = {} }
 	local confirming, confirmAt = nil, 0
 	local angle = 0.6
+	local stageLights: { BasePart } = {}
 
 	local function state()
 		return opts.state()
@@ -255,8 +362,12 @@ function PowersShopView.new(opts)
 		local cash = player:GetAttribute("RoadRageHostCash")
 		return if typeof(cash) == "number" then cash else 0
 	end
-	-- (price or nil, "bolts" | "cash")
-	local function priceOf(car): (number?, string)
+	-- (price or nil, "bolts" | "cash"); boosts are never sold here.
+	local function priceOf(entry): (number?, string)
+		if entry.kind ~= "item" then
+			return nil, "cash"
+		end
+		local car = entry.car
 		local settings = Config.Powers[car.power]
 		local bolts = settings and settings.BoltsPrice
 		if typeof(bolts) == "number" and bolts > 0 and POWERS[car.power].remote then
@@ -267,39 +378,128 @@ function PowersShopView.new(opts)
 	local function show(n: number, currency: string): string
 		return if currency == "bolts" then BOLTS_ICON .. " " .. commas(n) else "$" .. commas(n)
 	end
-	local function ownsPower(car): boolean
-		return player:GetAttribute(POWERS[car.power].owned) == true
+	local function iconOf(entry): string
+		return if entry.kind == "item" then POWERS[entry.car.power].icon else (entry.look.Icon or "🚨")
 	end
-	-- May use it (owns a copy, or Studio's everyone-has-it): it can be equipped.
-	local function usable(car): boolean
-		return player:GetAttribute("RoadRage" .. car.power) == true
+	local function labelOf(entry): string
+		return if entry.kind == "item" then entry.car.label else (entry.look.Label or entry.name)
 	end
-	local function isEquipped(car): boolean
-		return PowerSlot.equipped() == car.power and usable(car)
+	local function buttonOf(entry): string
+		return if entry.kind == "item" then POWERS[entry.car.power].button else (entry.look.Button or string.upper(entry.name))
+	end
+	local function owns(entry): boolean
+		if entry.kind == "item" then
+			return player:GetAttribute(POWERS[entry.car.power].owned) == true
+		end
+		return entry.look.Free == true or player:GetAttribute("RoadRageBoost" .. entry.name .. "Owned") == true
+	end
+	-- May use it (owns a copy, or Studio's everyone-has-it for items): it can be equipped.
+	local function usable(entry): boolean
+		if entry.kind == "item" then
+			return player:GetAttribute("RoadRage" .. entry.car.power) == true
+		end
+		return owns(entry)
+	end
+	local function equippedBoost(): string?
+		local current = player:GetAttribute("RoadRageBoost")
+		if type(current) == "string" then
+			return current
+		end
+		return (BOOSTS.Order or {})[1] -- what the server picks for everyone until it says otherwise
+	end
+	local function isEquipped(entry): boolean
+		if entry.kind == "item" then
+			return PowerSlot.equipped() == entry.car.power and usable(entry)
+		end
+		return equippedBoost() == entry.name and usable(entry)
+	end
+	local function current()
+		return lists[tab][selected[tab]]
+	end
+	local function buildModel(model: Model, entry)
+		if entry.kind == "item" then
+			CarBody.build(model, entry.car)
+		else
+			buildBoostModel(model, entry.name)
+		end
+	end
+
+	local function paintSlots()
+		local itemName, itemTint = "none yet", C.Muted
+		for _, entry in items do
+			if isEquipped(entry) then
+				itemName, itemTint = iconOf(entry) .. " " .. labelOf(entry), rarityColor(entry.rarity)
+			end
+		end
+		slots.items.value.Text = itemName
+		slots.items.value.TextColor3 = itemTint
+		local boostName, boostTint = "none", C.Muted
+		for _, entry in boosts do
+			if isEquipped(entry) then
+				boostName, boostTint = iconOf(entry) .. " " .. labelOf(entry), rarityColor(entry.rarity)
+			end
+		end
+		slots.boosts.value.Text = boostName
+		slots.boosts.value.TextColor3 = boostTint
+		for id, slot in slots do
+			slot.edge.Color = if id == tab then C.Accent else C.PanelLight
+		end
 	end
 
 	local function refresh()
 		local have = 0
-		for _, car in powers do
-			if ownsPower(car) then
+		for _, entry in items do
+			if owns(entry) then
 				have += 1
 			end
 		end
-		summary.Text = string.format("%d / %d owned  ·  %s %s Bolts  ·  $%s", have, #powers, BOLTS_ICON, commas(boltsBalance()), commas(cashBalance()))
-		trackFill.Size = UDim2.fromScale(if #powers > 0 then have / #powers else 0, 1)
-		section.Text = string.format("POWERS   %d/%d", have, #powers)
+		summary.Text = string.format("%d / %d items owned  ·  %s %s Bolts  ·  $%s", have, #items, BOLTS_ICON, commas(boltsBalance()), commas(cashBalance()))
+		trackFill.Size = UDim2.fromScale(if #items > 0 then have / #items else 0, 1)
+		local list = lists[tab]
+		local listHave = 0
+		for _, entry in list do
+			if owns(entry) then
+				listHave += 1
+			end
+		end
+		section.Text = string.format("%s   %d/%d", if tab == "items" then "ITEMS" else "BOOSTS", listHave, #list)
+		for id, b in tabButtons do
+			b.BackgroundColor3 = if id == tab then C.Blue else C.Panel
+			b.TextColor3 = if id == tab then C.Text else C.Muted
+			local under = b:FindFirstChild("Under")
+			if under then
+				under.Visible = id == tab
+			end
+		end
+		for id, grid in grids do
+			grid.Visible = id == tab
+		end
+		paintSlots()
 
-		for i, card in cards do
-			local car = card.car
-			local has = ownsPower(car)
-			local tint = rarityColor(car)
-			local price, currency = priceOf(car)
+		-- "How it works" sits under this tab's cards (at most two rows), never taller than it needs.
+		local rows = math.max(1, math.ceil(#list / 2))
+		local infoY = TOP + 22 + math.min(rows, 2) * (cardHeight(list) + 8) + 2
+		info.Position = UDim2.fromOffset(LEFT_X, infoY)
+		info.Size = UDim2.fromOffset(LEFT_W, math.min(H - 14 - infoY, 104))
+		info.Visible = info.Size.Y.Offset >= 60
+		infoText.Size = UDim2.fromOffset(LEFT_W - 24, math.max(0, info.Size.Y.Offset - 30))
+		infoTitle.Text, infoText.Text = INFO[tab][1], INFO[tab][2]
+
+		for i, card in cards[tab] do
+			local entry = card.entry
+			local has = owns(entry)
+			local tint = rarityColor(entry.rarity)
+			local price, currency = priceOf(entry)
+			local on = isEquipped(entry)
 			card.name.TextColor3 = if has then tint else C.Text
-			local on = isEquipped(car)
-			card.status.Text = if on then "⚡ Equipped" elseif has then "Owned" elseif price then show(price, currency) else "Crates only"
+			if entry.kind == "item" then
+				card.status.Text = if on then "🎒 Equipped" elseif has then "Owned" elseif price then show(price, currency) else "Crates only"
+			else
+				card.status.Text = if on then "🚨 On " .. BOOST_KEY elseif entry.look.Free then "Free" elseif has then "Owned" else "Locked"
+			end
 			card.status.TextColor3 = if on then C.Accent elseif has then C.Good else C.Muted
-			card.stroke.Color = if i == index then C.Text elseif has then tint else C.PanelLight
-			card.stroke.Thickness = if i == index then 3 else 2
+			card.stroke.Color = if i == selected[tab] then C.Text elseif has then tint else C.PanelLight
+			card.stroke.Thickness = if i == selected[tab] then 3 else 2
 			card.button.BackgroundColor3 = if has then UI.darken(tint, 0.82) else C.Panel
 			card.glow.BackgroundColor3 = tint
 			card.glow.BackgroundTransparency = if has then 0.35 else 0.7
@@ -307,20 +507,62 @@ function PowersShopView.new(opts)
 			card.strip.BackgroundTransparency = if has then 0 else 0.45
 		end
 
-		local car = powers[index]
-		if not car then
+		local entry = current()
+		for _, piece in { stage, stageView, name, rarityLine, statsLine, blurb, also, status } do
+			piece.Visible = entry ~= nil
+		end
+		if not entry then
+			buy.Visible, equip.Visible = false, false
 			return
 		end
-		local info, settings = POWERS[car.power], Config.Powers[car.power] or {}
-		local tint = rarityColor(car)
+		local tint = rarityColor(entry.rarity)
 		stageGlow.Color = ColorSequence.new(UI.darken(tint, 0.45), UI.darken(tint, 0.9))
 		stageEdge.Color = tint
-		name.Text = info.icon .. " " .. car.label
+		name.Text = iconOf(entry) .. " " .. labelOf(entry)
 		name.TextColor3 = tint
-		rarityLine.Text = string.upper(car.rarity) .. "  ·  POWER"
 		rarityLine.TextColor3 = tint
-		statsLine.Text = info.stats(settings)
-		blurb.Text = info.blurb
+		local has = owns(entry)
+		local canEquip = usable(entry)
+		local on = isEquipped(entry)
+
+		if entry.kind == "boost" then
+			local more = BOOST_INFO[entry.name]
+			rarityLine.Text = string.upper(entry.rarity) .. "  ·  BOOST  ·  " .. BOOST_KEY .. " KEY"
+			statsLine.Text = if more then more.stats() else ""
+			blurb.Text = if more then more.blurb else ""
+			also.Text = if entry.look.Free then "Free for every driver. It stays on " .. BOOST_KEY .. " until you equip another boost." else ""
+			buy.Visible = not canEquip
+			buy.Size = UDim2.fromOffset(RIGHT_W, 40)
+			buy.TextSize = 17
+			buy.Text = "LOCKED"
+			buy.BackgroundColor3 = C.PanelLight
+			buy.AutoButtonColor = false
+			equip.Visible = canEquip
+			equip.Position = UDim2.fromOffset(RIGHT_X, H - 14 - 40)
+			equip.Size = UDim2.fromOffset(RIGHT_W, 40)
+			equip.TextSize = 17
+			equip.Text = if on then "✅ EQUIPPED" else "EQUIP"
+			equip.BackgroundColor3 = if on then C.PanelLight else C.Good
+			equip.AutoButtonColor = not on
+			if on then
+				local button = buttonOf(entry)
+				status.Text = if UI.isTouch then "Tap " .. button .. " on the road" else "Press " .. BOOST_KEY .. " or " .. button .. " on the road"
+				status.TextColor3 = C.Good
+			elseif canEquip then
+				status.Text = "EQUIP puts it on " .. BOOST_KEY .. " in place of your current boost"
+				status.TextColor3 = C.Muted
+			else
+				status.Text = "Not yours yet"
+				status.TextColor3 = C.Muted
+			end
+			return
+		end
+
+		local car = entry.car
+		local more, settings = POWERS[car.power], Config.Powers[car.power] or {}
+		rarityLine.Text = string.upper(car.rarity) .. "  ·  ITEM"
+		statsLine.Text = more.stats(settings)
+		blurb.Text = more.blurb
 		local article = if string.find(car.rarity, "^[AEIOU]") then "an " else "a "
 		local ways = { "Drops from crates as " .. article .. car.rarity }
 		if car.price then
@@ -329,13 +571,10 @@ function PowersShopView.new(opts)
 		table.insert(ways, "trade it like a car")
 		also.Text = "Also: " .. table.concat(ways, ", ") .. "."
 
-		local has = ownsPower(car)
-		local price, currency = priceOf(car)
+		local price, currency = priceOf(entry)
 		local wallet = if currency == "bolts" then boltsBalance() else cashBalance()
-		-- EQUIP takes the whole button for a power you own, half of it beside BUY in Studio (may use
+		-- EQUIP takes the whole button for an item you own, half of it beside BUY in Studio (may use
 		-- it without owning it), and is hidden when you can't use it.
-		local canEquip = usable(car)
-		local on = isEquipped(car)
 		equip.Visible = canEquip
 		buy.Visible = not (canEquip and (has or not price))
 		local half = (RIGHT_W - 8) / 2
@@ -353,10 +592,10 @@ function PowersShopView.new(opts)
 		if canEquip and (has or not price) then
 			local key = settings.Key
 			if on then
-				status.Text = if UI.isTouch or not key then "Tap " .. info.button .. " on the road to use it" else "Press " .. key.Name .. " or " .. info.button .. " on the road"
+				status.Text = if UI.isTouch or not key then "Tap " .. more.button .. " on the road to use it" else "Press " .. key.Name .. " or " .. more.button .. " on the road"
 				status.TextColor3 = C.Good
 			else
-				status.Text = "EQUIP puts it on your HUD in place of your current power"
+				status.Text = "EQUIP puts it on your HUD in place of your current item"
 				status.TextColor3 = C.Muted
 			end
 		elseif has then
@@ -380,62 +619,102 @@ function PowersShopView.new(opts)
 		end
 	end
 
+	-- "Also:" sits right under the blurb, however many lines it wrapped to.
+	local function placeAlso()
+		local lines = math.max(blurb.TextBounds.Y, 14)
+		also.Position = UDim2.fromOffset(RIGHT_X, math.min(y + 60 + lines + 4, H - 14 - 40 - 20 - 28))
+	end
+	blurb:GetPropertyChangedSignal("TextBounds"):Connect(placeAlso)
+
 	local function rebuildStage()
 		stageModel:ClearAllChildren()
-		local car = powers[index]
-		if car then
-			CarBody.build(stageModel, car)
+		table.clear(stageLights)
+		local entry = current()
+		if entry then
+			buildModel(stageModel, entry)
+			for _, lightName in { "Red", "Blue" } do
+				local lens = stageModel:FindFirstChild(lightName)
+				if lens and lens:IsA("BasePart") then
+					table.insert(stageLights, lens)
+				end
+			end
 		end
 	end
 
-	for i, car in powers do
-		local b = UI.new("TextButton", { Name = car.id, Text = "", AutoButtonColor = true, BackgroundColor3 = C.Panel,
-			BorderSizePixel = 0, LayoutOrder = i, Parent = grid }, { UI.corner(8) })
-		local stroke = UI.stroke(C.PanelLight, 2)
-		stroke.Parent = b
-		local glow = UI.new("Frame", { Name = "Glow", Size = UDim2.fromOffset(CARD_W, thumbH), BackgroundColor3 = C.Panel,
-			BackgroundTransparency = 1, BorderSizePixel = 0, Parent = b }, { UI.corner(8), UI.new("UIGradient", {
-				Rotation = 90, Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(1, 0) }) }) })
-		local thumb, camera, model = viewport(b, 0, 0, CARD_W, thumbH)
-		CarBody.build(model, car)
-		model.Parent = thumb
-		aim(camera, 0.6, 15)
-		local cardName = label(b, 10, thumbH + 2, CARD_W - 20, 20, 15, C.Text)
-		cardName.Text = POWERS[car.power].icon .. " " .. car.label
-		local cardStatus = label(b, 10, thumbH + 22, CARD_W - 20, 15, 11, C.Muted, UI.BodyFont)
-		local strip = UI.new("Frame", { Name = "Rarity", AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -3),
-			Size = UDim2.new(1, -16, 0, 3), BackgroundColor3 = C.PanelLight, BorderSizePixel = 0, Parent = b }, { UI.corner(2) })
-		local rarityChip = label(b, CARD_W - 78, 6, 70, 16, 10, rarityColor(car))
-		rarityChip.TextXAlignment = Enum.TextXAlignment.Right
-		rarityChip.Text = string.upper(car.rarity)
-		UI.textStroke(rarityChip, 1.5, 0.3)
-		cards[i] = { car = car, button = b, stroke = stroke, glow = glow, name = cardName, status = cardStatus, strip = strip }
-		b.Activated:Connect(function()
-			if index ~= i then
-				index, confirming = i, nil
-				rebuildStage()
+	function showTab(id: string)
+		if not lists[id] or tab == id then
+			return
+		end
+		tab, confirming = id, nil
+		rebuildStage()
+		refresh()
+	end
+
+	for _, id in TAB_ORDER do
+		local list = lists[id]
+		local cardH = cardHeight(list)
+		local thumbH = cardH - 46
+		for i, entry in list do
+			local b = UI.new("TextButton", { Name = entry.id, Text = "", AutoButtonColor = true, BackgroundColor3 = C.Panel,
+				BorderSizePixel = 0, LayoutOrder = i, Parent = grids[id] }, { UI.corner(8) })
+			local stroke = UI.stroke(C.PanelLight, 2)
+			stroke.Parent = b
+			local glow = UI.new("Frame", { Name = "Glow", Size = UDim2.fromOffset(CARD_W, thumbH), BackgroundColor3 = C.Panel,
+				BackgroundTransparency = 1, BorderSizePixel = 0, Parent = b }, { UI.corner(8), UI.new("UIGradient", {
+					Rotation = 90, Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(1, 0) }) }) })
+			local thumb, camera, model = viewport(b, 0, 0, CARD_W, thumbH)
+			buildModel(model, entry)
+			model.Parent = thumb
+			aim(camera, 0.6, 15)
+			local cardName = label(b, 10, thumbH + 2, CARD_W - 20, 20, 15, C.Text)
+			cardName.Text = iconOf(entry) .. " " .. labelOf(entry)
+			local cardStatus = label(b, 10, thumbH + 22, CARD_W - 20, 15, 11, C.Muted, UI.BodyFont)
+			local strip = UI.new("Frame", { Name = "Rarity", AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -3),
+				Size = UDim2.new(1, -16, 0, 3), BackgroundColor3 = C.PanelLight, BorderSizePixel = 0, Parent = b }, { UI.corner(2) })
+			local rarityChip = label(b, CARD_W - 78, 6, 70, 16, 10, rarityColor(entry.rarity))
+			rarityChip.TextXAlignment = Enum.TextXAlignment.Right
+			rarityChip.Text = string.upper(entry.rarity)
+			UI.textStroke(rarityChip, 1.5, 0.3)
+			cards[id][i] = { entry = entry, button = b, stroke = stroke, glow = glow, name = cardName, status = cardStatus, strip = strip }
+			b.Activated:Connect(function()
+				if selected[id] ~= i then
+					selected[id], confirming = i, nil
+					rebuildStage()
+				end
+				refresh()
+			end)
+			if entry.kind == "item" then
+				player:GetAttributeChangedSignal(POWERS[entry.car.power].owned):Connect(refresh)
+				player:GetAttributeChangedSignal("RoadRage" .. entry.car.power):Connect(refresh)
+			else
+				player:GetAttributeChangedSignal("RoadRageBoost" .. entry.name .. "Owned"):Connect(refresh)
 			end
-			refresh()
-		end)
-		player:GetAttributeChangedSignal(POWERS[car.power].owned):Connect(refresh)
-		player:GetAttributeChangedSignal("RoadRage" .. car.power):Connect(refresh)
+		end
 	end
 
 	equip.Activated:Connect(function()
-		local car = powers[index]
-		if car and usable(car) and not isEquipped(car) then
-			PowerSlot.equip(car.power) -- the server checks ownership and the swap wait, and says why not
+		local entry = current()
+		if not entry or not usable(entry) or isEquipped(entry) then
+			return
+		end
+		-- The server checks ownership (and an item's swap wait) and says why not.
+		if entry.kind == "item" then
+			PowerSlot.equip(entry.car.power)
+		else
+			Remotes.event("PowerEquip"):FireServer("boost", entry.name)
 		end
 	end)
 	player:GetAttributeChangedSignal("RoadRagePower"):Connect(refresh)
 	player:GetAttributeChangedSignal("RoadRagePowerSwapAt"):Connect(refresh)
+	player:GetAttributeChangedSignal("RoadRageBoost"):Connect(refresh)
 
 	buy.Activated:Connect(function()
-		local car = powers[index]
-		if not car or ownsPower(car) then
+		local entry = current()
+		if not entry or entry.kind ~= "item" or owns(entry) then
 			return
 		end
-		local price, currency = priceOf(car)
+		local car = entry.car
+		local price, currency = priceOf(entry)
 		local wallet = if currency == "bolts" then boltsBalance() else cashBalance()
 		if not price or wallet < price then
 			return
@@ -464,7 +743,8 @@ function PowersShopView.new(opts)
 		end
 	end)
 
-	-- One loop while the shop is open: fit to the screen, turn the item, let "tap again" run out.
+	-- One loop while the menu is open: fit to the screen, turn the model, flash the Siren's lenses,
+	-- let "tap again" run out.
 	local render: RBXScriptConnection? = nil
 	local lastTick = 0
 	local function step(dt: number)
@@ -482,6 +762,13 @@ function PowersShopView.new(opts)
 		end
 		angle += dt * 0.5
 		aim(stageCamera, angle, 15)
+		if #stageLights > 0 then
+			local phase = math.floor(os.clock() / 0.22) % 2
+			for i, lens in stageLights do
+				local base = if lens.Name == "Red" then SIREN_RED else SIREN_BLUE
+				lens.Color = if (i - 1) == phase then base else UI.darken(base, 0.7)
+			end
+		end
 		if os.clock() - lastTick > 0.5 then
 			lastTick = os.clock()
 			if confirming and os.clock() >= confirmAt then
@@ -493,16 +780,21 @@ function PowersShopView.new(opts)
 		end
 	end
 
-	-- powerName: open on that power's card ("Bomb"), else on the one last looked at.
+	-- powerName: open on that item's card ("Bomb") or that boost's ("Siren"), else where it was left.
 	function view.opened(powerName: string?)
 		confirming = nil
-		for i, car in powers do
-			if powerName and car.power == powerName and i ~= index then
-				index = i
-				stageModel:ClearAllChildren()
+		local rebuild = #stageModel:GetChildren() == 0
+		if powerName then
+			for _, id in TAB_ORDER do
+				for i, entry in lists[id] do
+					local match = if entry.kind == "item" then entry.car.power == powerName else entry.name == powerName
+					if match and (tab ~= id or selected[id] ~= i) then
+						tab, selected[id], rebuild = id, i, true
+					end
+				end
 			end
 		end
-		if #stageModel:GetChildren() == 0 then
+		if rebuild then
 			rebuildStage()
 		end
 		refresh()
@@ -512,7 +804,11 @@ function PowersShopView.new(opts)
 		end
 	end
 
-	view.panel, view.backdrop, view.refresh, view.count = panel, backdrop, refresh, #powers
+	-- Draw the first tab once so nothing is blank before the first open.
+	rebuildStage()
+	refresh()
+
+	view.panel, view.backdrop, view.refresh, view.count = panel, backdrop, refresh, #items
 	return view
 end
 

@@ -63,7 +63,8 @@ table.insert(EVENTS, "Oil")
 table.insert(EVENTS, "Shield")
 -- ⚡ The one equipped power (PowerLoadout). Client -> server ("equip", powerName) from the POWERS
 -- shop. The equipped power is the Player attribute RoadRagePower, the next allowed swap on the road
--- RoadRagePowerSwapAt (server time), both set by the server.
+-- RoadRagePowerSwapAt (server time), both set by the server. ("boost", boostName) equips the F slot's
+-- boost (Config.Boosts), the Player attribute RoadRageBoost.
 table.insert(EVENTS, "PowerEquip")
 -- 🕹️ The phone's Arcade (ArcadeService). Client -> server ("state"), ("start", gameId, nonce) and
 -- ("finish", roundId, endTick, taps, claimedScore); server -> client ("state", data), ("round",

@@ -345,7 +345,7 @@ local function list(player, s, uid, wanted)
 	local hold = Trading.holdLeft(item.h, now)
 	if hold > 0 then
 		if item.o == "bolts" then
-			return string.format("That %s is on hold for %s more. Powers bought with Bolts can be sold a week after you buy them.", label, Trading.spanText(hold))
+			return string.format("That %s is on hold for %s more. Items bought with Bolts can be sold a week after you buy them.", label, Trading.spanText(hold))
 		end
 		return string.format("That %s is on hold for %s more. It arrived in a trade or from the market.", label, Trading.spanText(hold))
 	end
@@ -367,7 +367,7 @@ local function list(player, s, uid, wanted)
 		local dealer = car and (car.price or Config.Collection.Dealership.Price[car.rarity])
 		local cap = dealer and math.floor(dealer * share)
 		if cap and price > cap then
-			return string.format("Powers bought with Bolts sell for at most %s.", ctx.money(cap))
+			return string.format("Items bought with Bolts sell for at most %s.", ctx.money(cap))
 		end
 	end
 	if #t.mine >= Rules.maxListings then

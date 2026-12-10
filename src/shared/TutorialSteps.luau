@@ -60,8 +60,8 @@ local Steps: { Step } = {
 	{
 		id = "chat",
 		title = "💬 THE JAM IS A CHAT ROOM",
-		body = "Pull up beside other drivers to talk, or press {seek} to Find someone and the traffic brings you together. 💨 AWAY drives off any time.",
-		touch = "Pull up beside other drivers to talk, or tap 🔍 Find someone and the traffic brings you together. 💨 AWAY drives off any time.",
+		body = "Pull up beside other drivers to talk, or press {seek} to Find someone and the traffic brings you together. 🚨 SIREN gets you away any time.",
+		touch = "Pull up beside other drivers to talk, or tap 🔍 Find someone and the traffic brings you together. 🚨 SIREN gets you away any time.",
 		done = "You're ready. Good luck out there!",
 		reveals = { "chat", "away", "people" },
 	},

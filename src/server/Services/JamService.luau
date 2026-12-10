@@ -638,7 +638,7 @@ local function driveAway(player: Player)
 	end
 	if not free and not freeSkip and not RageService.spend(player, JC.EscapeRageCost) then
 		toast(player, string.format(
-			"💨 Drive Away recharging (%ds), or build %d rage to force it",
+			"🚨 Siren recharging (%ds), or build %d rage to force it",
 			math.ceil(escapeReadyAt[player] - now),
 			JC.EscapeRageCost
 		))
@@ -667,6 +667,17 @@ local function driveAway(player: Player)
 		paidWithRage = paidWithRage,
 		skipped = skipping,
 	})
+	-- 🚨 The equipped BOOST's look (Config.Boosts; PowerLoadout keeps RoadRageBoost). The Used Police
+	-- Siren, free for everyone: a flashing light bar and a wailing siren on your car that every device
+	-- draws from this attribute (SirenController), so it's clear why the traffic pulled over.
+	local boostName = player:GetAttribute("RoadRageBoost")
+	local look = Config.Boosts and Config.Boosts[if type(boostName) == "string" then boostName else "Siren"]
+	if (boost > 0 or (parted or 0) > 0) and type(look) == "table" and (look.LightsTime or 0) > 0 then
+		local car = VehicleService.getVehicle(player)
+		if car then
+			car:SetAttribute("RoadRageSirenUntil", workspace:GetServerTimeNow() + look.LightsTime)
+		end
+	end
 	if skipping then
 		skipHook(player, true)
 	end
@@ -694,7 +705,7 @@ local function offerEscape(player: Player, other: Player)
 	end
 	given[other.UserId] = now
 	escapeReadyAt[player] = now
-	toast(player, "💨 Your Drive Away is ready, if you'd rather not be stuck beside them")
+	toast(player, "🚨 Your Siren is ready, if you'd rather not be stuck beside them")
 end
 
 --------------------------------------------------------------------------------------------------
@@ -1631,9 +1642,9 @@ local function scan()
 		elseif wall == "box" and not toldBoxed[player] then
 			toldBoxed[player] = true
 			if Config.Match.Enabled and JamService.canSocialise(player) ~= false then
-				toast(player, "🚧 The traffic has you boxed in! Flip 🔍 to find someone to chat with, or 💨 Drive Away")
+				toast(player, "🚧 The traffic has you boxed in! Flip 🔍 to find someone to chat with, or hit 🚨 SIREN")
 			else
-				toast(player, "🚧 The traffic has you boxed in! 💨 Drive Away, or build rage for 🤬 RAGE MODE")
+				toast(player, "🚧 The traffic has you boxed in! Hit 🚨 SIREN, or build rage for 🤬 RAGE MODE")
 			end
 		elseif wall == "pocket" and not toldPocket[player] then
 			toldPocket[player] = true
