@@ -9,6 +9,8 @@
 	before ReplicatedStorage has arrived.)
 ]]
 
+local Config = require(script.Parent:WaitForChild("Config"))
+
 local LoadingTips = {}
 
 LoadingTips.Tips = {
@@ -19,7 +21,6 @@ LoadingTips.Tips = {
 	"Roll your window down to toss 🍩 snacks to a neighbour. Or 💦 water balloons.",
 	"Fender-bender blocking everyone? Honk together and the road clears.",
 	"No mic? Quick chat says it for you.",
-	"Join a friend's party in the lobby and ride in their car.",
 	"Driving pays 🔩 Bolts. Spend them on paint and mods for your cars.",
 	"Every exit is open. Take a ramp downtown and go find your friends.",
 	"Crates, trade-ups and the dealership fill your GARAGE book. Collect every set.",
@@ -28,5 +29,10 @@ LoadingTips.Tips = {
 	"Brake Checkers can sense fear.",
 	"The Merge Monster thinks your lane is a suggestion.",
 }
+
+-- Only while riding along is on (Config.Ride.Enabled, off for the 20-player playtest).
+if Config.Ride.Enabled then
+	table.insert(LoadingTips.Tips, 8, "Join a friend's party in the lobby and ride in their car.")
+end
 
 return LoadingTips

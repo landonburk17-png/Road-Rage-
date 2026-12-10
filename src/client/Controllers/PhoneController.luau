@@ -332,6 +332,9 @@ local function buildHome(area: Frame, width: number)
 		}),
 	})
 	for order, entry in PhoneCatalog.Apps do
+		if entry.id == "Ride" and not Config.Ride.Enabled then
+			continue -- riding along is switched off (Config.Ride.Enabled): no tile for it
+		end
 		local slot = UI.new("Frame", { Name = entry.id, BackgroundTransparency = 1, LayoutOrder = order, Parent = grid })
 		local icon = UI.button({
 			Name = "Icon",
