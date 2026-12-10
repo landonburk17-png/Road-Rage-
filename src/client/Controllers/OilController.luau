@@ -9,8 +9,10 @@
 	    The button counts the cooldown down. 👀 LOOK (LookController) swings the camera round to see
 	    who slides into it.
 	Everyone sees every puddle ("dropped"): a glossy black pool with a rainbow sheen that spreads out,
-	sits on the road for its lifetime and fades. A car sliding on it ("slip") throws up a splash.
-	Nothing here decides a spin: the server places the puddle and spins the cars.
+	sits on the road for its lifetime and fades. A car wiping out on it ("slip") throws up a splash,
+	screeches and trails tyre smoke for as long as it is out of control; one that hit the oil spot
+	on (blow) catches fire halfway through, so everyone sees the bang coming.
+	Nothing here decides a wipeout: the server places the puddle and throws the cars about.
 ]]
 
 local Debris = game:GetService("Debris")
@@ -163,6 +165,49 @@ local function splash(at: Vector3)
 	end
 end
 
+-- 🌀 A car out of control: tyre smoke for `time` seconds, a screech, and flames for the second half
+-- if it is going to blow up. Looks only, on this device. `car` is nil when it isn't streamed in here.
+local function wipeoutFx(car: Instance?, time: number, blow: boolean)
+	if typeof(car) ~= "Instance" or not car:IsA("Model") then
+		return
+	end
+	local root = car.PrimaryPart or car:FindFirstChildWhichIsA("BasePart", true)
+	if not root then
+		return
+	end
+	time = math.clamp(time, 0.3, 8)
+	local smoke = Instance.new("Smoke")
+	smoke.Name = "OilSmoke"
+	smoke.Color = Color3.fromRGB(215, 215, 220)
+	smoke.Opacity = 0.35
+	smoke.Size = 4
+	smoke.RiseVelocity = 3
+	smoke.Parent = root
+	task.delay(time, function()
+		smoke.Enabled = false -- what is in the air drifts off
+	end)
+	Debris:AddItem(smoke, time + 3)
+	if blow then
+		task.delay(time * 0.5, function()
+			if not root.Parent then
+				return
+			end
+			local fire = Instance.new("Fire")
+			fire.Name = "OilFire"
+			fire.Heat = 12
+			fire.Size = 7
+			fire.Parent = root
+			smoke.Color = Color3.fromRGB(40, 40, 44)
+			smoke.Opacity = 0.6
+			Debris:AddItem(fire, time * 0.5 + 0.2)
+		end)
+	end
+	-- Your own wipeout already screeches (SoundController plays the "Spinout" effect).
+	if car:GetAttribute("DriverId") ~= player.UserId then
+		Sfx.play("Spinout", root, { range = 140, pitch = 0.9 + math.random() * 0.25 })
+	end
+end
+
 local function fade(id: number)
 	local puddle = live[id]
 	if not puddle then
@@ -220,6 +265,7 @@ function Oil.start(ctx)
 			onDropped(data)
 		elseif kind == "slip" and typeof(data.at) == "Vector3" then
 			splash(data.at)
+			wipeoutFx(data.car, if typeof(data.time) == "number" then data.time else 1.5, data.blow == true)
 		end
 	end)
 

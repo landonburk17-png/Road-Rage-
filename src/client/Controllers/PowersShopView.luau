@@ -67,7 +67,7 @@ local POWERS = {
 		button = "OIL",
 		owned = "RoadRageOilOwned",
 		remote = "Oil",
-		blurb = "Drops a slick behind your car. Anything that drives over it spins out, NPC or player. Tap 👀 LOOK to watch who slides.",
+		blurb = "Drops a slick behind your car. Any car that hits it loses control and crashes around. Dead centre, it blows up. Tap 👀 LOOK to watch.",
 		stats = function(s)
 			return string.format("PUDDLE %g studs  ·  LASTS %g s  ·  COOLDOWN %g s", s.Radius, s.Lifetime, s.Cooldown)
 		end,

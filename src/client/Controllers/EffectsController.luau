@@ -200,8 +200,11 @@ function Effects.FlipCam(data)
 end
 
 function Effects.Spinout(data)
-	shake(6, 0.6)
-	toast("🛢️ OIL SLICK from " .. (data.from or "someone") .. "!")
+	-- 🛢️ A wipeout: the shake lasts as long as the slide (data.duration; the old one-off spin: 0.6 s).
+	local duration = if typeof(data.duration) == "number" then math.clamp(data.duration, 0.6, 6) else 0.6
+	shake(if duration > 1 then 4 else 6, duration)
+	local from = data.from or "someone"
+	toast(if data.blow then "🛢️ DEAD CENTRE on " .. from .. "'s oil! She's gonna blow..." else "🛢️ OIL SLICK from " .. from .. "! No grip!")
 	local _, root = myCar()
 	if root and not data.serverPhysics then
 		root.AssemblyLinearVelocity *= 0.6

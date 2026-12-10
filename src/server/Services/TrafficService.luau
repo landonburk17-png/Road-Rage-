@@ -1436,10 +1436,15 @@ local function targetCFrame(car, now: number): CFrame
 	if wobble then
 		cframe *= CFrame.new(math.sin(now * 0.9 + car.wobblePhase) * wobble * car.wobbleScale, 0, 0)
 	end
-	-- 🛢️ Spinning out on oil (TrafficService.spinOut): one full turn, fast at first, ending straight.
+	-- 🛢️ Wiping out on oil (TrafficService.spinOut): whole spins, fast at first and ending straight,
+	-- while it zigzags across its lane, bounces and rocks from side to side, all dying away.
 	if car.spinUntil and now < car.spinUntil then
 		local t = math.clamp((now - car.spinFrom) / math.max(0.1, car.spinUntil - car.spinFrom), 0, 1)
-		cframe *= CFrame.Angles(0, car.spinDir * (1 - (1 - t) * (1 - t)) * math.pi * 2, 0)
+		local w = car.spinWild
+		local fade = 1 - t
+		cframe *= CFrame.new(math.sin(t * math.pi * 3) * fade * w.slide * car.spinDir, math.abs(math.sin(t * math.pi * 4)) * fade * w.hop, 0)
+			* CFrame.Angles(0, car.spinDir * (1 - fade * fade) * math.pi * 2 * w.turns, 0)
+			* CFrame.Angles(0, 0, math.sin(t * math.pi * 5) * fade * w.roll)
 	end
 	return cframe
 end
@@ -2144,10 +2149,27 @@ local function simStep(dt: number, now: number)
 		if car.spinUntil and now < car.spinUntil then
 			accel = -TC.HardBrakeDecel -- sliding on oil: it scrubs off its speed, even as a wall car
 		elseif car.spinSolid then
-			for _, part in car.spinSolid do -- the spin is over: solid again (spinOut)
-				part.CanCollide = true
+			-- The spin is over: solid again (spinOut), but never while a player's car stands in it
+			-- (a sliding player may have stopped inside the ghost): turning solid there would throw
+			-- them. It waits, and a car still blocked after 3 s is taken away instead.
+			local rageCars = workspace:FindFirstChild("RageCars")
+			local blocked = false
+			if rageCars then
+				local overlap = OverlapParams.new()
+				overlap.FilterType = Enum.RaycastFilterType.Include
+				overlap.FilterDescendantsInstances = { rageCars }
+				overlap.MaxParts = 1
+				blocked = #workspace:GetPartsInPart(car.root, overlap) > 0
 			end
-			car.spinSolid = nil
+			if not blocked then
+				for _, part in car.spinSolid do
+					part.CanCollide = true
+				end
+				car.spinSolid = nil
+			elseif now > car.spinUntil + 3 then
+				despawn(car)
+				continue
+			end
 		end
 		car.v = math.max(0, car.v + accel * dt)
 		local moved = car.s + car.v * dt
@@ -3896,6 +3918,12 @@ local function fling(car, from: Vector3)
 	car.pinned = false
 	car.alignPos.Enabled = false
 	car.alignOri.Enabled = false
+	if car.spinSolid then -- mid-wipeout (spinOut): solid again, so it tumbles instead of sinking
+		for _, part in car.spinSolid do
+			part.CanCollide = true
+		end
+		car.spinSolid = nil
+	end
 	local away = car.root.Position - from
 	away = Vector3.new(away.X, 0, away.Z)
 	away = if away.Magnitude > 0.1 then away.Unit else car.root.CFrame.RightVector
@@ -3968,10 +3996,14 @@ function TrafficService.blowUp(model: Instance, from: Vector3, clearAfter: numbe
 	return false
 end
 
--- 🛢️ An NPC car hit an oil slick (OilService): it spins round once and slows to a stop. Like blowUp,
--- never a car boxing in another player (otherWall); the shooter's own wall cars are fair game.
+-- 🛢️ An NPC car hit an oil slick (OilService): it wipes out for `duration` seconds and slows to a
+-- stop. `wild` (optional) = { turns, slide (studs), hop (studs), roll (degrees), wreck (seconds
+-- stopped with hazards afterwards) }; without it, one flat spin. It is scripted along the car's
+-- own lane (targetCFrame), not loose physics, and the car is non-solid meanwhile, so a wipeout
+-- never shoves a player's car. Like blowUp, never a car boxing in another player (otherWall); the
+-- shooter's own wall cars are fair game.
 -- Returns (spun, why): why "wall" when it is another player's wall car.
-function TrafficService.spinOut(model: Instance, duration: number, shooter: Player?): (boolean, string?)
+function TrafficService.spinOut(model: Instance, duration: number, shooter: Player?, wild): (boolean, string?)
 	local now = os.clock()
 	local ownBox = if shooter then walled[shooter] else nil
 	for _, car in cars do
@@ -3979,11 +4011,30 @@ function TrafficService.spinOut(model: Instance, duration: number, shooter: Play
 			if car.spinUntil and now < car.spinUntil then
 				return false, "spinning"
 			end
-			if otherWall(car, ownBox, now) then
+			-- Stricter than blowUp: no car of another player's live wall at all, side columns
+			-- included. A wipeout leaves the car in its slot as a ghost for seconds, which would
+			-- let that player drive out through it.
+			local escort = car.escort
+			if otherWall(car, ownBox, now) or (escort ~= nil and escort.box ~= ownBox and now < escort.box.aliveUntil) then
 				return false, "wall"
+			end
+			if escort then
+				releaseEscort(car) -- the shooter's own wall car: the next wall pass replaces it
 			end
 			car.spinFrom, car.spinUntil = now, now + math.max(0.3, duration)
 			car.spinDir = if rng:NextNumber() < 0.5 then -1 else 1
+			wild = if type(wild) == "table" then wild else {}
+			car.spinWild = {
+				turns = math.clamp(math.floor(tonumber(wild.turns) or 1), 1, 6), -- whole turns: it ends straight
+				slide = math.clamp(tonumber(wild.slide) or 0, 0, 12),
+				hop = math.clamp(tonumber(wild.hop) or 0, 0, 6),
+				roll = math.rad(math.clamp(tonumber(wild.roll) or 0, 0, 60)),
+			}
+			-- Crashed for the whole spin and then `wreck` seconds more (hazards on, traffic piles up
+			-- behind it). Crashed cars are never picked for a wall and never change lanes, so a
+			-- ghost can't become part of someone's box.
+			local wreck = math.max(0, tonumber(wild.wreck) or 0)
+			car.crashedUntil = math.max(car.crashedUntil, car.spinUntil + wreck)
 			-- While it turns, its corners swing out past its lane (a semi's reach the next lane's
 			-- centre): it goes non-solid so it never shoves a player's car (shielded or not) around.
 			-- AlignPosition holds its height meanwhile; the step loop makes it solid again after.
