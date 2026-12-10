@@ -13,7 +13,9 @@
 	attribute: SabotageService.protectionFor (so every power's player hits and every sabotage refuse
 	a shielded car), and every device's ShieldController draws the bubble from it.
 
-	Remote `Shield` (client -> server): ("press"): on, or on for another Duration if it already is.
+	Remote `Shield` (client -> server): ("press"): on for Duration. A press while it is still on is
+	refused (Landon 2026-12-10: "You shouldn't be able to reset the force field timer until after it
+	has gone away"), so it runs out every Duration and you turn it back on after that.
 	Refused for AttackLockout seconds after the player used a power, and while anyone they hit still
 	holds a free 😈 shot back at them (PowerGuard.shieldWait), so nobody blasts someone and hides.
 	A loop once a second toasts WarnBefore seconds ahead and clears it when it runs out.
@@ -78,13 +80,17 @@ local function onPress(player: Player)
 		toast(player, string.format(text, math.ceil(left)))
 		return
 	end
-	local was = PowerGuard.shielded(player)
+	local untilTime = player:GetAttribute("RoadRageShieldUntil")
+	if PowerGuard.shielded(player) and typeof(untilTime) == "number" then
+		-- No topping up: it has to run out before it can go on again.
+		local left = math.ceil(untilTime - workspace:GetServerTimeNow())
+		toast(player, string.format("🛡️ Force Field already on: %d:%02d left. Turn it on again once it runs out.", left // 60, left % 60))
+		return
+	end
 	player:SetAttribute("RoadRageShieldUntil", workspace:GetServerTimeNow() + SC.Duration)
 	PowerLoadout.used(player) -- a tap is a use: the swap wait starts again
 	warned[player] = nil
-	if not was then
-		toast(player, string.format("🛡️ Force Field on. Tap it again within %d minutes to keep it.", math.floor(SC.Duration / 60 + 0.5)))
-	end
+	toast(player, string.format("🛡️ Force Field on for %d minutes.", math.floor(SC.Duration / 60 + 0.5)))
 end
 
 -- 🔩 The POWERS shop's purchase, as for the other powers.
@@ -154,7 +160,7 @@ function ShieldService.start()
 						toast(player, "🛡️ Your Force Field ran out. Tap FIELD to turn it back on.")
 					elseif untilTime - now <= SC.WarnBefore and warned[player] ~= untilTime then
 						warned[player] = untilTime
-						toast(player, string.format("🛡️ Force Field ends in %ds: tap FIELD to keep it", math.ceil(untilTime - now)))
+						toast(player, string.format("🛡️ Force Field ends in %ds", math.ceil(untilTime - now)))
 					end
 				end
 			end

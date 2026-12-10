@@ -7,7 +7,7 @@
 	sees a locked FIELD, the cheap one, and pressing it opens the shop on its card.
 	  * Off: "FIELD". A press turns it on (unless you just used a power: the server says how long).
 	  * On: the minutes and seconds left ("4:32"), turning amber and pulsing for the last
-	    WarnBefore seconds. A press starts the full Duration again.
+	    WarnBefore seconds. A press does nothing until it has run out (the server says how long left).
 	Every device draws a shimmering bubble round every shielded car (the Player attribute
 	RoadRageShieldUntil, server time), so attackers can see who is off limits.
 ]]
@@ -63,7 +63,7 @@ local function refreshButton()
 		local warn = left <= SC.WarnBefore
 		local shown = math.ceil(left)
 		local text = string.format("%d:%02d", shown // 60, shown % 60)
-		-- The last seconds blink amber: tap now or lose it.
+		-- The last seconds blink amber: it is about to go.
 		local blink = warn and (os.clock() % 0.8) < 0.4
 		action.set("🛡️", text, if blink then C.Warning elseif warn then UI.darken(C.Warning, 0.3) else ON)
 	else
