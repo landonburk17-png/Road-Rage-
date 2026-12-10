@@ -958,9 +958,13 @@ local function buildLandmarks(samples: { Sample }, length: number, half: number,
 end
 
 local function buildRoadside(road, samples: { Sample }, half: number)
-	local folder = Instance.new("Folder")
-	folder.Name = "Roadside"
-	folder.Parent = worldFolder
+	-- (One folder for every road's: a city's ring adds to the loop's.)
+	local folder = worldFolder:FindFirstChild("Roadside")
+	if not folder then
+		folder = Instance.new("Folder")
+		folder.Name = "Roadside"
+		folder.Parent = worldFolder
+	end
 	local step = samples[2].s - samples[1].s
 	-- Streetlights: on the ground-level stretches, alternating sides, just outside the barrier.
 	local lampSide = 1
@@ -1511,12 +1515,54 @@ function WorldBuilder.describe(data: Instance): (Vector3?, Vector3?, Vector3?, V
 				end
 			end
 		end
+		if other.kind == "highway" and other.district and not other.main then
+			-- A city's own ring (Maps.CityFreeway's Uptown Loop): part of that city's box.
+			for _, lane in other.lanes do
+				for _, point in lane.path.points do
+					if other.district == "Downtown" then
+						downtownMin = if downtownMin then downtownMin:Min(point) else point
+						downtownMax = if downtownMax then downtownMax:Max(point) else point
+					elseif other.district == "Uptown" then
+						uptownMin = if uptownMin then uptownMin:Min(point) else point
+						uptownMax = if uptownMax then uptownMax:Max(point) else point
+					end
+				end
+			end
+		end
 		if other.kind == "street" and #other.lanes == 1 and other.length > 50 then
 			-- The sidewalk on the right of this one-lane street twin (DemoMapBuilder's sidewalk centre).
 			local lane = other.lanes[1]
 			local a = RoadNetwork.cframeAt(lane, 16, walkOffset, 0.4).Position
 			local b = RoadNetwork.cframeAt(lane, other.length - 16, walkOffset, 0.4).Position
 			table.insert(sidewalks, string.format("%.1f,%.1f,%.1f,%.1f,%.1f,%.1f", a.X, a.Y, a.Z, b.X, b.Y, b.Z))
+		end
+	end
+	-- The cities' towers (DemoMapBuilder tags each with its District) are part of their city's box:
+	-- on Maps.CityFreeway a city has no streets (downtown) or towers outside its ring (Uptown), and
+	-- props must keep out from between them. On a map with street grids the towers stand inside the
+	-- grid, so its boxes come out as before. The scenery streets between those towers have their
+	-- walks in DemoScenery's CityWalks attribute, the same format as Sidewalks.
+	local root = workspace:FindFirstChild(Config.Map.RootFolderName)
+	local demo = root and root:FindFirstChild("DemoScenery")
+	if demo then
+		for _, p in demo:GetChildren() do
+			if p.Name == "Building" and p:IsA("BasePart") then
+				local district = p:GetAttribute("District")
+				local reach = math.max(p.Size.X, p.Size.Z) / 2
+				local low = p.Position - Vector3.new(reach, p.Size.Y / 2, reach)
+				local high = p.Position + Vector3.new(reach, -p.Size.Y / 2, reach)
+				if district == "Downtown" then
+					downtownMin = if downtownMin then downtownMin:Min(low) else low
+					downtownMax = if downtownMax then downtownMax:Max(high) else high
+				elseif district == "Uptown" then
+					uptownMin = if uptownMin then uptownMin:Min(low) else low
+					uptownMax = if uptownMax then uptownMax:Max(high) else high
+				end
+			end
+		end
+		local walks = demo:GetAttribute("CityWalks")
+		if typeof(walks) == "string" and walks ~= "" then
+			table.insert(sidewalks, walks)
 		end
 	end
 	if mapMin and mapMax then
@@ -1746,6 +1792,15 @@ function WorldBuilder.build(data: Instance)
 	step("plan", WorldParcels.reserve, ctx)
 	step("landmarks", buildLandmarks, samples, length, half, downtownCentre, zones)
 	step("streetlights and billboards", buildRoadside, road, samples, half)
+	-- A city's own ring (Maps.CityFreeway's Uptown Loop) is lit like the loop it is part of.
+	for _, other in RoadNetwork.getRoads() do
+		if other ~= road and other.kind == "highway" and other.district then
+			local ringSamples = sampleRoad(other, 8)
+			if #ringSamples >= 3 then
+				step("streetlights on " .. other.name, buildRoadside, other, ringSamples, roadHalf(other))
+			end
+		end
+	end
 	step("rail line", buildTrain, samples, half)
 	step("river", extendRiver)
 	step("parcels", WorldParcels.fill, ctx)

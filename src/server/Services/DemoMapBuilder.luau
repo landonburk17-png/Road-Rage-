@@ -1402,6 +1402,143 @@ local function buildDowntown(parent: Instance, cells, blocks, place: (Vector3) -
 	end
 end
 
+--[[
+	Scenery streets between city blocks (RoadLayout's sceneryGrids, Maps.CityFreeway): every inner line
+	of each grid, as asphalt with a double yellow line and a sidewalk on each block side. Nothing here
+	is a RoadNetwork road: no NPC, lane or player ever uses it (the freeway's barriers keep players
+	off), so it is all decor except the asphalt and sidewalks, which are flat pads under 150 studs
+	wide (WorldBuilder never takes them for open ground). A line stops 26 studs short of any road
+	(its sidewalk 4 studs clear of that road's edge), so it never touches the freeway or a connector.
+	Writes two attributes on `parent` for the clients' ambient life, read by WorldBuilder.describe
+	and WorldParcels: CityWalks (the sidewalks, Sidewalks' "x,y,z,x,y,z;..." format) and
+	CitySideStreets (whole lines, SideStreets' "width,end0,end1,x,y,z,..." format, both ends turns).
+]]
+local SCENERY_HALF = LANE_WIDTH -- two lanes, like a city street
+local SCENERY_CLEAR = SCENERY_HALF + CITY.SidewalkWidth + 4 -- studs from a road's outer edge
+local SCENERY_STEP = 4
+
+-- Is every road at least `extra` studs (past its sidewalks or shoulder) from this ground point? Looks
+-- in the neighbouring index cells too: `extra` here is more than the index's 10-stud padding.
+local function clearOfRoads(cells, point: Vector3, extra: number): boolean
+	local cx, cz = math.floor(point.X / CELL), math.floor(point.Z / CELL)
+	for dx = -1, 1 do
+		for dz = -1, 1 do
+			for _, entry in cells[(cx + dx) .. ":" .. (cz + dz)] or {} do
+				local other = entry.built
+				local d = flatDistance(point, other.samples[entry.i].position, other.samples[entry.i + 1].position)
+				if d < other.outerHalf + extra then
+					return false
+				end
+			end
+		end
+	end
+	return true
+end
+
+local function sceneryStreets(parent: Instance, cells, grids, place: (Vector3) -> Vector3, groundY: number)
+	local walks, pieces = {}, {}
+	local parts = 0
+	local function slab(name: string, a: Vector3, b: Vector3, width: number, top: number, thickness: number, color: Color3, material: Enum.Material?, isDecor: boolean)
+		local length = (b - a).Magnitude
+		if length < 1 then
+			return
+		end
+		local centre = (a + b) / 2
+		local cframe = CFrame.lookAt(centre, b) * CFrame.new(0, top - thickness / 2, 0)
+		local p = part(parent, name, Vector3.new(width, thickness, length), cframe, color, material)
+		if isDecor then
+			decor(p)
+		end
+		parts += 1
+	end
+	-- One grid line from layout point a to b (crossings: distances along it where another line
+	-- crosses, for the sidewalks' breaks). Built only where it's clear of every road.
+	local function line(a2: Vector3, b2: Vector3, crossings: { number })
+		local a, b = place(a2), place(b2)
+		a, b = Vector3.new(a.X, groundY, a.Z), Vector3.new(b.X, groundY, b.Z)
+		local length = (b - a).Magnitude
+		local dir = (b - a).Unit
+		local right = dir:Cross(Vector3.yAxis).Unit
+		-- The clear stretches.
+		local runList, from = {}, nil
+		local t = 0
+		while true do
+			local clear = clearOfRoads(cells, a + dir * t, SCENERY_CLEAR)
+			if clear and not from then
+				from = t
+			elseif not clear and from then
+				table.insert(runList, { from, t - SCENERY_STEP })
+				from = nil
+			end
+			if t >= length then
+				break
+			end
+			t = math.min(length, t + SCENERY_STEP)
+		end
+		if from then
+			table.insert(runList, { from, length })
+		end
+		for _, run in runList do
+			local t0, t1 = run[1], run[2]
+			if t1 - t0 >= 40 then
+				local p0, p1 = a + dir * t0, a + dir * t1
+				slab("Asphalt", p0, p1, SCENERY_HALF * 2, 0, 1, ASPHALT, Enum.Material.Asphalt, false)
+				for _, offset in { -0.4, 0.4 } do
+					slab("CentreLine", p0 + right * offset, p1 + right * offset, 0.3, 0.05, 0.1, YELLOW_PAINT, nil, true)
+				end
+				-- Sidewalks block side by block side, broken where another line crosses.
+				local stops = { t0 }
+				for _, c in crossings do
+					if c > t0 + 1 and c < t1 - 1 then
+						table.insert(stops, c)
+					end
+				end
+				table.insert(stops, t1)
+				table.sort(stops)
+				local gap = SCENERY_HALF + CITY.SidewalkWidth
+				for k = 1, #stops - 1 do
+					local s0 = stops[k] + (if k > 1 then gap else 0)
+					local s1 = stops[k + 1] - (if k + 1 < #stops then gap else 0)
+					if s1 - s0 > 10 then
+						for _, side in { -1, 1 } do
+							local lateral = side * (SCENERY_HALF + CITY.SidewalkWidth / 2)
+							local w0, w1 = a + dir * s0 + right * lateral, a + dir * s1 + right * lateral
+							slab("Sidewalk", w0, w1, CITY.SidewalkWidth, 0.6, 1.6, SIDEWALK, Enum.Material.Concrete, false)
+							local y = groundY + 0.4
+							table.insert(walks, string.format("%.1f,%.1f,%.1f,%.1f,%.1f,%.1f", w0.X, y, w0.Z, w1.X, y, w1.Z))
+						end
+					end
+				end
+				table.insert(pieces, string.format("%.1f,0,0,%.1f,%.2f,%.1f,%.1f,%.2f,%.1f", SCENERY_HALF * 2, p0.X, groundY, p0.Z, p1.X, groundY, p1.Z))
+			end
+		end
+	end
+	for _, grid in grids do
+		local avenues, streets = grid.avenues, grid.streets
+		local x1, x2 = avenues[1], avenues[#avenues]
+		local zSouth, zNorth = streets[1], streets[#streets]
+		for i = 2, #avenues - 1 do
+			local crossings = {}
+			for j = 2, #streets - 1 do
+				table.insert(crossings, math.abs(streets[j] - zSouth))
+			end
+			line(Vector3.new(avenues[i], 0, zSouth), Vector3.new(avenues[i], 0, zNorth), crossings)
+		end
+		for j = 2, #streets - 1 do
+			local crossings = {}
+			for i = 2, #avenues - 1 do
+				table.insert(crossings, avenues[i] - x1)
+			end
+			line(Vector3.new(x1, 0, streets[j]), Vector3.new(x2, 0, streets[j]), crossings)
+		end
+	end
+	parent:SetAttribute("CityWalks", table.concat(walks, ";"))
+	parent:SetAttribute("CitySideStreets", table.concat(pieces, ";"))
+	if parts > 0 then
+		print(string.format("[RoadRage] City scenery streets: %d lines (%d parts)", #pieces, parts))
+	end
+end
+
 local function buildGround(parent: Instance, builts, groundY: number)
 	local minX, maxX, minZ, maxZ = math.huge, -math.huge, math.huge, -math.huge
 	for _, built in builts do
@@ -1728,16 +1865,44 @@ function DemoMapBuilder.buildIfMissing(): boolean
 		local nextSpec = specsByName[nextName]
 		return nextSpec ~= nil and nextSpec.kind == "ramp" and leadsToStreet(nextSpec.next, depth + 1)
 	end
-	-- Does this ramp start on the main road's shoulder (sharing its asphalt, at the same level)?
-	local function startsBesideMain(built): boolean
+	-- Does this ramp start on that highway's shoulder (sharing its asphalt, at the same level)?
+	local function startsBeside(built, highway): boolean
 		local first = built.samples[1].position
-		for _, sample in mainBuilt.samples do
+		for _, sample in highway.samples do
 			local offset = sample.position - first
-			if math.abs(offset.Y) < SAME_LEVEL and Vector3.new(offset.X, 0, offset.Z).Magnitude < mainBuilt.asphaltHalf + built.asphaltHalf + 4 then
+			if math.abs(offset.Y) < SAME_LEVEL and Vector3.new(offset.X, 0, offset.Z).Magnitude < highway.asphaltHalf + built.asphaltHalf + 4 then
 				return true
 			end
 		end
 		return false
+	end
+	local function startsBesideMain(built): boolean
+		return startsBeside(built, mainBuilt)
+	end
+	-- The highway a ramp starts beside: the main road first (so every map without a second highway
+	-- reads exactly as before), then any other (a city's own ring, Maps.CityFreeway).
+	local function leavesFrom(built)
+		if startsBesideMain(built) then
+			return mainBuilt
+		end
+		for _, other in builts do
+			if other.kind == "highway" and other ~= mainBuilt and startsBeside(built, other) then
+				return other
+			end
+		end
+		return nil
+	end
+	-- The highway a ramp ends on, straight away or through more ramps (nil: it ends in the streets).
+	local function leadsToHighway(nextName: string?, depth: number): string?
+		local nextSpec = if nextName and depth <= 4 then specsByName[nextName] else nil
+		if not nextSpec then
+			return nil
+		elseif nextSpec.kind == "highway" then
+			return nextSpec.name
+		elseif nextSpec.kind == "ramp" then
+			return leadsToHighway(nextSpec.next, depth + 1)
+		end
+		return nil
 	end
 
 	-- 4) Road models with lanes and attributes.
@@ -1770,20 +1935,26 @@ function DemoMapBuilder.buildIfMissing(): boolean
 				-- roads before the grid). Only that first ramp is gated and signed: the roads after it are
 				-- behind the gate already.
 				local isExit = startsBesideMain(built) and leadsToStreet(spec.next, 0)
+				-- Any ramp leaving one highway for the streets or for another highway (Maps.CityFreeway:
+				-- off the loop onto a city's ring, or off the ring back onto the loop) is an exit too:
+				-- it gets SpawnFrom and an EXIT sign on the highway it leaves. Only isExit is ever gated.
+				local from = leavesFrom(built)
+				local toHighway = leadsToHighway(spec.next, 0)
+				local anyExit = from ~= nil and (leadsToStreet(spec.next, 0) or (toHighway ~= nil and toHighway ~= from.name))
 				if isExit and CITY.ExitsGated then
 					local gateS = gateAt[built]
 					road:SetAttribute("Gate", gateS)
 					buildGate(gatesFolder, built, gateS, -(touchSideOf[built] or -1))
-				elseif isExit and gateAt[built] then
+				elseif anyExit and gateAt[built] then
 					-- An open exit: no gate, but NPCs still only appear past where it leaves the jam's
 					-- shoulder (TrafficService), so none queue on the asphalt the jam's wall cars use.
 					road:SetAttribute("SpawnFrom", gateAt[built])
 				end
-				if isExit then
-					-- Where the exit leaves the main road: an EXIT sign 140 studs before it.
+				if anyExit and from then
+					-- Where the exit leaves its highway: an EXIT sign 140 studs before it.
 					local first = built.samples[1].position
 					local bestS, bestD, best = 0, math.huge, nil
-					for _, sample in mainBuilt.samples do
+					for _, sample in from.samples do
 						local d = (sample.position - first).Magnitude
 						if d < bestD then
 							bestS, bestD, best = sample.s, d, sample
@@ -1793,12 +1964,20 @@ function DemoMapBuilder.buildIfMissing(): boolean
 					local side = if best and (first - best.position):Dot(best.right) < 0 then -1 else 1
 					local district = districtConfig(spec.district)
 					local signText = if district then district.Sign else string.upper(spec.district or DEFAULT_DISTRICT)
-					exitSign(scenery, cells, mainBuilt, bestS - 140, side, string.upper(built.name) .. " • " .. signText, groundY)
+					if toHighway and toHighway == mainBuilt.name then
+						signText = "LOOP" -- back onto the main road, out of a city's ring
+					end
+					exitSign(scenery, cells, from, bestS - 140, side, string.upper(built.name) .. " • " .. signText, groundY)
 				end
 			else
 				road:SetAttribute("Features", featureString(built.samples))
 				if spec.main then
 					road:SetAttribute("Main", true)
+				end
+				if spec.district then
+					-- A city's own ring (Maps.CityFreeway): which city it is in, for its box and scenery.
+					-- Its traffic is still the jam's (TrafficService budgets every highway as the jam).
+					road:SetAttribute("District", spec.district)
 				end
 			end
 			if built.loop then
@@ -1837,6 +2016,9 @@ function DemoMapBuilder.buildIfMissing(): boolean
 	-- 5) Downtown and ground.
 	if map.blocks then
 		buildDowntown(scenery, cells, map.blocks, place, rotation, groundY)
+	end
+	if map.sceneryGrids then
+		sceneryStreets(scenery, cells, map.sceneryGrids, place, groundY)
 	end
 	if DEMO.BuildGround then
 		buildGround(scenery, builts, groundY)

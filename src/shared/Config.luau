@@ -71,6 +71,12 @@ Config.Demo = {
 	--              and 2 on-ramps, flies back over its own start, crosses a river bridge, then comes
 	--              back round through a tunnel and over a second bridge onto its own start. A closed
 	--              loop of about 7,320 studs: the jam never ends. See Config.City.
+	--   "CityFreeway" the City loop with its cities built like the loop (Landon 2026-12-10, "like being
+	--              stuck in LA traffic"): downtown's streets and ramps are gone and towers fill the
+	--              square the loop wraps round, so the loop is the downtown freeway; Uptown is the
+	--              Uptown Loop, a second 4-lane ring among towers (a jam road like the loop: same
+	--              traffic, wall and matching), reached by the Uptown Fork and Uptown Exit E and left
+	--              by Uptown On-ramp W. City blocks get scenery streets with local cars and walkers.
 	--   "CityDeadEnd" the City map before the loop: the road ends through the tunnel (about 6,350
 	--              studs). The way back if the loop misbehaves.
 	--   "Winding"  curves, a river bridge, a loop that crosses over itself, a tunnel (about 5,900 studs)

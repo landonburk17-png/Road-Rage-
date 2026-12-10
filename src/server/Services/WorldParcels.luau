@@ -1965,6 +1965,14 @@ local function publishSideStreets()
 		end
 		table.insert(list, table.concat(fields, ","))
 	end
+	-- The scenery streets between city blocks (DemoMapBuilder, Maps.CityFreeway), already in this
+	-- format, so the same local cars drive them.
+	local root = workspace:FindFirstChild(Config.Map.RootFolderName)
+	local demo = root and root:FindFirstChild("DemoScenery")
+	local city = demo and demo:GetAttribute("CitySideStreets")
+	if typeof(city) == "string" and city ~= "" then
+		table.insert(list, city)
+	end
 	data:SetAttribute("SideStreets", table.concat(list, ";"))
 end
 
