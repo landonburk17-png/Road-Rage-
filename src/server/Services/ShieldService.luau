@@ -80,6 +80,7 @@ local function onPress(player: Player)
 	end
 	local was = PowerGuard.shielded(player)
 	player:SetAttribute("RoadRageShieldUntil", workspace:GetServerTimeNow() + SC.Duration)
+	PowerLoadout.used(player) -- a tap is a use: the swap wait starts again
 	warned[player] = nil
 	if not was then
 		toast(player, string.format("🛡️ Force Field on. Tap it again within %d minutes to keep it.", math.floor(SC.Duration / 60 + 0.5)))
