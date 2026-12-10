@@ -181,6 +181,7 @@ and never covers the road ahead. One button or key (for example P / up on the d-
 | 🚗 Ride invite | From a contact: "ride with me" (calls into RideService, same rules as the lobby's invite). A game notice, not a chat message. | 2 |
 | 💬 Texts / contacts | Private chats with people you've met (jam neighbours, your party, your ride, a comment's writer), as real chat on TextChatService. **Built 2026-12-04**: see "Texts" below. | 2, 5 |
 | 📞 Calls | Voice call a contact anywhere on the map: you hear each other as if you were in the next lane. **Build last, after Texts.** | 2 |
+| 🕹️ Arcade | Skill games (Car Stacker, Fast Lane) whose score pays 🔩 Bolts up to a daily cap. **Built 2026-12-10**: see "Arcade" below. Never a bet. | 5, 4 |
 
 Texts and Calls come last because they are the only apps that are chat under Roblox's rules, so
 they carry age checks and per-pair permission checks. Everything above them works for every player.
@@ -206,6 +207,46 @@ Files: `Config.PhoneCamera`, `src/shared/PhoneSnap.luau`, `src/server/Services/P
   the filtered copy each viewer was sent.
 - **Captions** are the game narrating (`PhoneSnap.Moment`) and never use `{them}`: other players in
   the shot are actors, so they're tagged, notified and can untag, like every post.
+
+### 🕹️ Arcade (built 2026-12-10)
+
+Files: `Config.Arcade`, `src/shared/ArcadeGames.luau` (the rules, run by phone AND server),
+`src/server/Services/ArcadeService.luau`, `src/client/Controllers/Phone/Arcade.luau`, remote `Arcade`.
+
+- **Why skill games and not gambling.** Landon first asked for a phone app to gamble Bolts. Roblox's
+  rules forbid it whatever the currency: the creator docs' content maturity page says the Community
+  Standards "prohibit playable gambling content, including simulated gambling" (examples: "betting,
+  wagering, or casino-style mechanics", "interactive slot machines"), and the Community Standards
+  "prohibit both simulated and actual gambling activities" (both read 2026-12-10). So he chose skill
+  games. Every play is free: no entry fee, nothing staked, no random prize, no slot or casino look.
+  The Bolts come from the score alone. Keep it that way, and don't add a "pay to play" or "double
+  or nothing" button, even with play money.
+- **The games.** 🏗️ Car Stacker: a car slides over the stack, tap to drop it; overhang is chopped off,
+  a miss ends the run, a drop within `Perfect` units lands square, three perfects in a row start
+  widening the car again, and it speeds up every level. 🏎️ Fast Lane: three lanes of oncoming traffic,
+  tap the left or right half to change lane, grab 🔩 for 3 points, one hit ends it, faster every 4 s.
+  Both cap a round at 90 s. The layout is random per round but never impossible: Fast Lane never
+  blocks all three lanes, and a row that blocks two lanes always leaves its gap next to a lane the
+  row before left open (checked over 3,000 seeds in a JavaScript copy of the rules).
+- **The server decides the score.** "start" gets a seed from the server; the phone plays the round
+  with `ArcadeGames` at 30 ticks a second and records each tap with its tick; "finish" sends the
+  taps, and the server replays the round from the seed and pays from its own score. That's why the
+  rules are whole numbers and use their own xorshift random numbers (never `Random` or `math.sin`):
+  every device must get exactly the same result. A round can't arrive sooner than its length in
+  real time (minus `LateSlack`), can't be scored twice, and expires after `ExpireAfter`. If the phone's
+  score and the replay ever differ, the server logs `[RoadRage] Arcade: ... phone scored ...` once per
+  player: that is a desync bug in the rules, not a cheat.
+- **Pay.** `BoltsPerPoint` per game (Stacker 3, Fast Lane 1.5), at most `MaxBolts` (150) a round and
+  `DailyBolts` (2,000) a day per player (`profile.arcade`, resets 00:00 UTC), paid through
+  `DataService.earnBolts` (VIP doubles it, like jam pay). A bot that plays perfectly from the seed
+  still gets only that. With Bolts off it keeps scores and pays nothing (never cash).
+- **On screen.** The menu shows today's Bolts against the cap, each game's card with your best and the
+  server's best (👑, display names only, in memory), and PLAY. A countdown, then the game; the whole
+  area under the top bar is the tap button. Back, another app, the home bar or closing the phone ends
+  the run and sends it as it stands (the result comes back as a toast). A tap counts when the mouse
+  button or finger goes down (not on release), Car Stacker draws the sliding car exactly where a drop
+  lands, and in first person the game is drawn flat over the handset (`FlatScreens.Arcade`) so a tap
+  never crosses a re-mount. No driving penalty: no keys, no mouse capture, no handling change.
 
 ### The Feed (the most important app)
 

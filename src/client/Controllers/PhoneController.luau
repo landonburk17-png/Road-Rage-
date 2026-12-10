@@ -23,8 +23,9 @@
 	    "📸 Post this?" pops up beside the closed phone, LB posts it (the popup says so).
 	  - The phone: a status bar with the game clock (WorldClock), the home screen of app icons
 	    (PhoneCatalog.Apps), each app's screen and the home bar. The Feed (Controllers/Phone/Feed), the
-	    Camera (Phone/Camera) and Texts (Controllers/Phone/Texts: private chats that Roblox's TextChannelWindow draws, so an open
-	    chat also holds the driving keys through Composer) work; the other apps show "coming soon".
+	    Camera (Phone/Camera), Texts (Controllers/Phone/Texts: private chats that Roblox's TextChannelWindow draws, so an open
+	    chat also holds the driving keys through Composer) and the 🕹️ Arcade (Phone/Arcade: skill games
+	    that pay Bolts, Config.Arcade) work; the other apps show "coming soon".
 	  - While the phone is closed: the "📸 Post this?" draft pops up where the phone would be (one tap
 	    posts it), notifications show as small banners there, and the button shakes and shows an
 	    unread badge. On a phone screen a banner never stacks under the draft (it would reach the
@@ -56,6 +57,7 @@ local Sfx = require(Shared:WaitForChild("Sfx"))
 local Feed = require(script.Parent:WaitForChild("Phone"):WaitForChild("Feed"))
 local Camera = require(script.Parent:WaitForChild("Phone"):WaitForChild("Camera"))
 local Texts = require(script.Parent:WaitForChild("Phone"):WaitForChild("Texts"))
+local Arcade = require(script.Parent:WaitForChild("Phone"):WaitForChild("Arcade"))
 
 local Phone = {}
 
@@ -67,6 +69,7 @@ local COMPACT = SLOT.compact
 local BEZEL = if COMPACT then 5 else 7
 local STATUS_HEIGHT = if COMPACT then 14 else 18
 local HOME_BAR = if COMPACT then 12 else 16
+local ARCADE_ON = Config.Arcade.Enabled == true
 
 local controllers = nil
 local refs = {}
@@ -260,7 +263,9 @@ local function showScreen(which: string)
 	refs.feed.Visible = which == "Feed"
 	refs.texts.Visible = which == "Texts"
 	refs.camera.Visible = which == "Camera"
-	refs.soon.Visible = which ~= "Home" and which ~= "Feed" and which ~= "Texts" and which ~= "Camera"
+	local arcade = which == "Arcade" and ARCADE_ON -- switched off, its icon opens "coming soon"
+	refs.arcade.Visible = arcade
+	refs.soon.Visible = which ~= "Home" and which ~= "Feed" and which ~= "Texts" and which ~= "Camera" and not arcade
 	if which == "Feed" and isOpen then
 		Feed.show()
 	else
@@ -275,6 +280,11 @@ local function showScreen(which: string)
 		Texts.show()
 	else
 		Texts.hide() -- an open chat gives the driving keys back
+	end
+	if arcade and isOpen then
+		Arcade.show()
+	else
+		Arcade.hide() -- a run in progress ends and is scored as it stands
 	end
 	if refs.soon.Visible then
 		for _, entry in PhoneCatalog.Apps do
@@ -313,8 +323,9 @@ local function buildHome(area: Frame, width: number)
 		})
 		gridTop = 80
 	end
-	local columns = if COMPACT then 5 else 3
-	local gap = if COMPACT then 4 else 10
+	-- Three columns on computers until a fourth row wouldn't fit under the clock, then four.
+	local columns = if COMPACT then 5 elseif #PhoneCatalog.Apps > 9 then 4 else 3
+	local gap = if COMPACT then 4 elseif columns == 4 then 8 else 10
 	local cell = math.floor((width - gap * (columns - 1)) / columns)
 	local nameHeight = if COMPACT then 11 else 15
 	local grid = UI.new("Frame", {
@@ -352,12 +363,13 @@ local function buildHome(area: Frame, width: number)
 		UI.label({
 			Text = entry.name,
 			TextScaled = false,
-			TextSize = if COMPACT then 9 else 12,
+			TextSize = if COMPACT then 9 elseif columns == 4 then 11 else 12,
 			Font = UI.BodyFont,
 			TextColor3 = if entry.ready then C.Text else C.Muted,
 			TextTruncate = Enum.TextTruncate.AtEnd,
-			Position = UDim2.fromOffset(0, cell),
-			Size = UDim2.new(1, 0, 0, nameHeight),
+			-- As wide as the icon plus the gaps beside it, so "HonkGram" fits under a small icon.
+			Position = UDim2.fromOffset(-math.floor(gap / 2), cell),
+			Size = UDim2.new(1, gap, 0, nameHeight),
 			Parent = slot,
 		})
 		if entry.id == "Feed" or entry.id == "Texts" then
@@ -580,6 +592,7 @@ function Phone.close()
 		Feed.hide()
 		Camera.hide()
 		Texts.hide()
+		Arcade.hide()
 		refreshPopup()
 	end
 end
@@ -746,6 +759,8 @@ local function build()
 	-- 📷 The Camera app (Phone/Camera): snap the jam, then the draft opens on the Feed to add text.
 	refs.camera = UI.new("Frame", { Name = "Camera", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Visible = false, Parent = area })
 	Camera.build(refs.camera, areaWidth, p.size.Y - 2 * BEZEL - (STATUS_HEIGHT + 2 + HOME_BAR), { compact = COMPACT })
+	-- 🕹️ The Arcade (Phone/Arcade): built below, once the in-phone toast exists.
+	refs.arcade = UI.new("Frame", { Name = "Arcade", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Visible = false, Parent = area })
 
 	-- Home bar: back to the home screen.
 	local homeBar = UI.new("TextButton", {
@@ -831,6 +846,9 @@ local function build()
 		banner = banner,
 		toast = toast,
 	})
+	if ARCADE_ON then
+		Arcade.build(refs.arcade, areaWidth, p.size.Y - 2 * BEZEL - (STATUS_HEIGHT + 2 + HOME_BAR), { compact = COMPACT, toast = toast })
+	end
 end
 
 -- Every few tenths of a second: hide in the party lobby, keep clear of the ride card, tick the clock.

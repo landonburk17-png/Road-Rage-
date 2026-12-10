@@ -2042,6 +2042,72 @@ Config.PhoneCamera = {
 	TextBandY = 0.42,
 }
 
+-- 🕹️ The phone's Arcade (Landon 2026-12-10; shared/ArcadeGames, Services/ArcadeService, client
+-- Phone/Arcade; docs/PHONE_AND_FIRST_PERSON.md "Arcade"): short skill games on the in-car phone
+-- that pay 🔩 Bolts from your score, like an arcade cabinet. Never a bet: Roblox's Community
+-- Standards ban playable AND simulated gambling (read 2026-12-10), so every play is free, there is
+-- no entry fee and no random prize, and only the score pays. The server replays each round from its
+-- seed and the player's taps (ArcadeGames) and pays from ITS score, never the phone's. The game rules
+-- below are whole numbers ("units" and ticks) because the phone and the server must get exactly the
+-- same result; change them only between releases (a round started on old rules is replayed on new).
+Config.Arcade = {
+	Enabled = true,
+	TickRate = 30, -- game ticks per second (a tap belongs to one tick)
+	DailyBolts = 2000, -- the most the arcade pays one player per day (resets 00:00 UTC), before VIP's x2
+	StartGap = 1.5, -- seconds between one player's rounds (start requests)
+	MaxInputs = 900, -- taps one round may carry
+	LateSlack = 3, -- seconds a round's ticks may run ahead of the server's clock (network, a slow phone)
+	ExpireAfter = 60, -- a round finished later than its longest possible length plus this isn't paid
+	Countdown = 3, -- "3, 2, 1" on the phone before a round starts (the server's clock check allows it)
+	Order = { "Stack", "Dash" }, -- the games' cards in the app, top first
+	Games = {
+		-- 🏗️ Car Stacker: a car slides over the stack, tap to drop it; overhang is chopped off.
+		Stack = {
+			Name = "Car Stacker",
+			Emoji = "🏗️",
+			Blurb = "Drop each car on the one below. Overhang gets chopped!",
+			Hint = "TAP TO DROP",
+			Width = 1000, -- units across
+			BaseWidth = 420, -- the first car (and the widest a car grows back to)
+			StartSpeed = 12, -- units per tick
+			SpeedPerLevel = 1,
+			MaxSpeed = 36,
+			Perfect = 12, -- units: a drop this close to the car below lands square (no chop)
+			GrowAfter = 3, -- perfect drops in a row before each further perfect widens the car...
+			Grow = 30, -- ...by this many units
+			PerfectPoints = 1, -- extra points for a perfect drop (every car stacked is 1)
+			MaxTicks = 2700, -- the longest round (90 s)
+			BoltsPerPoint = 3, -- 150 at 50 points (about 30 cars with a few perfects)
+			MaxBolts = 150, -- the most one round pays
+		},
+		-- 🏎️ Fast Lane: three lanes of oncoming traffic, tap left or right to dodge, grab 🔩.
+		Dash = {
+			Name = "Fast Lane",
+			Emoji = "🏎️",
+			Blurb = "The only lane that moves. Dodge left and right, grab the 🔩.",
+			Hint = "TAP LEFT / RIGHT",
+			Lanes = 3,
+			Field = 1000, -- units from the top of the screen to the bottom
+			CarLength = 110,
+			PlayerFront = 830, -- y of the front of your car
+			StartSpeed = 11, -- units per tick
+			MaxSpeed = 30, -- under CarLength, so nothing passes through you between two ticks
+			SpeedUpTicks = 120, -- +1 speed this often
+			RowGap = 340, -- units between rows of traffic
+			-- Chance (per mille) a row blocks two lanes instead of one: DoubleBase, plus DoublePerLevel
+			-- for every point of speed gained, at most DoubleMax.
+			DoubleBase = 250,
+			DoublePerLevel = 30,
+			DoubleMax = 800,
+			BoltChance = 350, -- per mille: a 🔩 in one of the row's free lanes
+			BoltPoints = 3, -- points for a 🔩 (every row passed is 1)
+			MaxTicks = 2700, -- the longest round (90 s)
+			BoltsPerPoint = 1.5, -- 150 at 100 points (about a minute without a hit)
+			MaxBolts = 150,
+		},
+	},
+}
+
 -- First person (FirstPersonController, brief: docs/PHONE_AND_FIRST_PERSON.md section 1). A view and
 -- nothing else: handling, speed and input never change. The phone asks for it while it's open, like
 -- GTA's phone-while-driving. Distances are studs in the car's frame (-Z is the nose, +X the right).
@@ -2171,7 +2237,7 @@ Config.FirstPerson = {
 		-- Screens drawn flat over the handset instead (by PhoneController screen id). Texts: Roblox's
 		-- TextChannelWindow is said to work in a SurfaceGui (2026-10-21), but moving one there at run
 		-- time is unchecked: set Texts = false once a chat works on the handset in Studio.
-		FlatScreens = { Texts = true },
+		FlatScreens = { Texts = true, Arcade = true }, -- Arcade: a timing game wants taps that never cross a re-mount
 		MinScreenPixels = 170, -- the phone narrower than this on screen stays flat (a SurfaceGui is softer)
 		FlatHoldSeconds = 1, -- after going flat for a passing reason (gamepad, effect, blocked), stay flat this long
 
