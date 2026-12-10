@@ -18,8 +18,8 @@
 	the add-on returns early on `gameProcessed`. The box drops focus when the book closes. ]]
 local Filter = {}
 
--- Sort choices, in the order the list shows them. `set` is the book's own order and keeps the set
--- sections; every other sort shows one flat grid.
+-- The CARS tab's sort choices, in the order the list shows them. `set` is the book's own order and
+-- keeps the set sections; every other sort shows one flat grid. The INVENTORY tab passes its own.
 Filter.SORTS = {
 	{ id = "set", label = "SET" },
 	{ id = "rarity", label = "RARITY" },
@@ -32,28 +32,67 @@ Filter.SORTS = {
 	{ id = "condition", label = "CONDITION" },
 	{ id = "copies", label = "MOST COPIES" },
 }
+-- What the INVENTORY tab sorts its copies by.
+Filter.ITEM_SORTS = {
+	{ id = "rarity", label = "RARITY" },
+	{ id = "condition", label = "BEST CONDITION" },
+	{ id = "worst", label = "WORST CONDITION" },
+	{ id = "name", label = "NAME A-Z" },
+	{ id = "book", label = "SET" },
+	{ id = "tradable", label = "TRADABLE FIRST" },
+	{ id = "speed", label = "FASTEST" },
+	{ id = "hp", label = "TOUGHEST" },
+}
 local SORT_LABEL = {}
-for _, sort in Filter.SORTS do
-	SORT_LABEL[sort.id] = sort.label
+for _, list in { Filter.SORTS, Filter.ITEM_SORTS } do
+	for _, sort in list do
+		SORT_LABEL[sort.id] = SORT_LABEL[sort.id] or sort.label
+	end
 end
 
 function Filter.sortLabel(id: string): string
 	return SORT_LABEL[id] or "SET"
 end
 
-local SHOW = {
+-- "Show" chips: one at a time; `all` or a tag the info must have. "More" chips: any of their tags.
+Filter.SHOW = {
 	{ id = "all", label = "ALL" },
 	{ id = "owned", label = "OWNED" },
 	{ id = "missing", label = "NOT OWNED" },
 	{ id = "buy", label = "CAN BUY NOW" },
 }
-local MORE = {
+Filter.MORE = {
 	{ id = "deal", label = "TODAY'S DEALS" },
 	{ id = "limited", label = "LIMITED" },
 	{ id = "pass", label = "GAME PASS" },
 	{ id = "dupes", label = "2+ COPIES" },
 }
+Filter.ITEM_SHOW = {
+	{ id = "all", label = "ALL" },
+	{ id = "tradable", label = "TRADABLE" },
+	{ id = "hold", label = "ON HOLD" },
+	{ id = "driving", label = "DRIVING" },
+}
+Filter.ITEM_MORE = {
+	{ id = "dupes", label = "DUPLICATES" },
+	{ id = "limited", label = "LIMITED" },
+	{ id = "offered", label = "IN A TRADE" },
+}
 local MAX_SEARCH = 30 -- characters
+
+-- A driving key held down as the box takes focus could stay "held" in the host's input table while
+-- you type (no End reaches it). The phone's text box already guards against that by sinking the
+-- driving keys while it types (Phone/Composer.holdDriving): borrow the same guard. Looked up, never
+-- required up front, so the book works in a build without the phone.
+local function holdDriving(on: boolean)
+	local phone = script.Parent:FindFirstChild("Phone")
+	local module = phone and phone:FindFirstChild("Composer")
+	if not (module and module:IsA("ModuleScript")) then return end
+	local ok, composer = pcall(require, module)
+	if ok and type(composer) == "table" and type(composer.holdDriving) == "function" then
+		pcall(composer.holdDriving, "GarageSearch", on)
+	end
+end
 
 --[[ info = {
 	position: number   book order (a stable tie-break)
@@ -67,12 +106,14 @@ local MAX_SEARCH = 30 -- characters
 	canBuy: boolean    not owned, has a cash price and the player has the cash
 	price: number?     cash price now, nil when cash can't buy it
 	deal, limited, pass: boolean
-	newest: number     higher = added to the game later
+	newest: number     higher = later in the book (CarCatalog lists sets in the order they came out)
 	speed, hp: number
 	copies: number
 	bestWear: number?  the best copy's wear (0 = perfect), nil without copies
 	conditions: { [string]: true }  condition ids it has a copy in
 	signature: boolean has a Signature copy
+	tags: { [string]: boolean? }  what the "show" and "more" chips test (owned, missing, buy, deal,
+	                   limited, pass, dupes for a car; tradable, hold, driving, offered... for a copy)
 } ]]
 
 local function lower(text: string): string
@@ -87,9 +128,7 @@ function Filter.matches(state, info): boolean
 		local hay = if info.shown then lower(info.name) .. " " .. lower(info.setLabel) .. " " .. lower(info.rarity or "original") else "???"
 		if not string.find(hay, search, 1, true) then return false end
 	end
-	if state.show == "owned" and not info.owned then return false end
-	if state.show == "missing" and info.owned then return false end
-	if state.show == "buy" and not info.canBuy then return false end
+	if state.show ~= "all" and not info.tags[state.show] then return false end
 	if next(state.rarity) and not (info.rarity and state.rarity[info.rarity]) then return false end
 	if next(state.set) and not state.set[info.setId] then return false end
 	if next(state.cond) then
@@ -100,8 +139,10 @@ function Filter.matches(state, info): boolean
 		if not any then return false end
 	end
 	if next(state.more) then
-		local any = (state.more.deal and info.deal) or (state.more.limited and info.limited)
-			or (state.more.pass and info.pass) or (state.more.dupes and info.copies > 1)
+		local any = false
+		for id in state.more do
+			if info.tags[id] then any = true end
+		end
 		if not any then return false end
 	end
 	return true
@@ -111,7 +152,7 @@ end
 function Filter.less(sortId: string, a, b): boolean
 	local function byName(): boolean
 		if a.shown ~= b.shown then return a.shown end
-		if a.shown and a.name ~= b.name then return lower(a.name) < lower(b.name) end
+		if a.shown and lower(a.name) ~= lower(b.name) then return lower(a.name) < lower(b.name) end
 		return a.position < b.position
 	end
 	local function higher(x: number, y: number): boolean?
@@ -128,6 +169,7 @@ function Filter.less(sortId: string, a, b): boolean
 	elseif sortId == "speed" or sortId == "hp" then
 		-- A silhouette's numbers stay hidden: those go last.
 		if a.shown ~= b.shown then return a.shown end
+		if not a.shown then return byName() end
 		result = higher(a[sortId], b[sortId])
 	elseif sortId == "price" then
 		if (a.price ~= nil) ~= (b.price ~= nil) then return a.price ~= nil end
@@ -139,8 +181,17 @@ function Filter.less(sortId: string, a, b): boolean
 		if (a.bestWear ~= nil) ~= (b.bestWear ~= nil) then return a.bestWear ~= nil end
 		if a.bestWear and b.bestWear and a.bestWear ~= b.bestWear then return a.bestWear < b.bestWear end
 		result = higher(a.rank, b.rank)
+	elseif sortId == "worst" then
+		if (a.bestWear ~= nil) ~= (b.bestWear ~= nil) then return a.bestWear ~= nil end
+		if a.bestWear and b.bestWear and a.bestWear ~= b.bestWear then return a.bestWear > b.bestWear end
 	elseif sortId == "copies" then
 		result = higher(a.copies, b.copies)
+	elseif sortId == "tradable" then
+		local x, y = a.tags.tradable == true, b.tags.tradable == true
+		if x ~= y then return x end
+		result = higher(a.rank, b.rank)
+	elseif sortId == "book" then
+		return a.position < b.position
 	end
 	if result ~= nil then return result end
 	return byName()
@@ -164,13 +215,24 @@ end
 		conditions     { { id, label, color } } or nil when copies are off
 		kit            { UI, label, button, fit }
 		onChange       called after any change, with the state
+		sorts, show, more   optional lists (default: the CARS tab's), sort = the first sort,
+		placeholder    the search box's grey text
 	}
 	Returns { state, setCount(n), close() }. ]]
 function Filter.new(page: GuiObject, opts)
 	local kit = opts.kit
 	local UI, label, button, fit = kit.UI, kit.label, kit.button, kit.fit
 	local C = UI.Colors
-	local state = { search = "", sort = "set", show = "all", rarity = {}, set = {}, cond = {}, more = {} }
+	local SORTS = opts.sorts or Filter.SORTS
+	local SHOW = opts.show or Filter.SHOW
+	local MORE = opts.more or Filter.MORE
+	local defaultSort = opts.sort or SORTS[1].id
+	local labels = {}
+	for _, sort in SORTS do
+		labels[sort.id] = sort.label
+	end
+	local noun = opts.noun or { "CAR", "CARS" } -- singular, plural
+	local state = { search = "", sort = defaultSort, show = "all", rarity = {}, set = {}, cond = {}, more = {} }
 	local api = { state = state }
 	local x, y, w = opts.x, opts.y, opts.w
 	local refreshChips -- set further down
@@ -189,7 +251,7 @@ function Filter.new(page: GuiObject, opts)
 	local glass = label(searchFrame, 6, 0, 20, 28, 13, C.Muted)
 	glass.Text = "🔍"
 	local box = UI.new("TextBox", { Name = "Box", Position = UDim2.fromOffset(26, 0), Size = UDim2.fromOffset(SEARCH_W - 52, 28),
-		BackgroundTransparency = 1, Text = "", PlaceholderText = "Search cars", PlaceholderColor3 = C.Muted,
+		BackgroundTransparency = 1, Text = "", PlaceholderText = opts.placeholder or "Search cars", PlaceholderColor3 = C.Muted,
 		TextColor3 = C.Text, Font = UI.BodyFont, TextSize = 13, TextXAlignment = Enum.TextXAlignment.Left,
 		ClearTextOnFocus = false, TextTruncate = Enum.TextTruncate.AtEnd, Parent = searchFrame })
 	local clear = button(searchFrame, "Clear", "X", SEARCH_W - 26, 3, 22, 22, C.PanelLight, function()
@@ -198,9 +260,14 @@ function Filter.new(page: GuiObject, opts)
 	clear.TextSize = 12
 	clear.Visible = false
 	box:GetPropertyChangedSignal("Text"):Connect(function()
-		if #box.Text > MAX_SEARCH then
-			box.Text = string.sub(box.Text, 1, MAX_SEARCH)
-			return
+		-- Cut by characters, not bytes, so a pasted emoji at the limit isn't split in half.
+		local length = utf8.len(box.Text)
+		if length and length > MAX_SEARCH then
+			local cut = utf8.offset(box.Text, MAX_SEARCH + 1)
+			if cut then
+				box.Text = string.sub(box.Text, 1, cut - 1)
+				return
+			end
 		end
 		local text = string.lower((string.gsub(box.Text, "^%s+", ""):gsub("%s+$", "")))
 		clear.Visible = box.Text ~= ""
@@ -209,8 +276,14 @@ function Filter.new(page: GuiObject, opts)
 			changed()
 		end
 	end)
-	box.Focused:Connect(function() searchStroke.Color = C.Accent end)
-	box.FocusLost:Connect(function() searchStroke.Color = C.PanelLight end)
+	box.Focused:Connect(function()
+		searchStroke.Color = C.Accent
+		holdDriving(true)
+	end)
+	box.FocusLost:Connect(function()
+		searchStroke.Color = C.PanelLight
+		holdDriving(false)
+	end)
 
 	-- SORT and FILTER buttons.
 	local sortButton, filterButton
@@ -238,11 +311,11 @@ function Filter.new(page: GuiObject, opts)
 	catcher.Activated:Connect(closeList)
 	local ROW = 26
 	list = UI.new("Frame", { Name = "SortList", Position = UDim2.fromOffset(x + SEARCH_W + 6, y + 32),
-		Size = UDim2.fromOffset(160, #Filter.SORTS * ROW + 8), BackgroundColor3 = C.Ink, BorderSizePixel = 0,
+		Size = UDim2.fromOffset(160, #SORTS * ROW + 8), BackgroundColor3 = C.Ink, BorderSizePixel = 0,
 		Visible = false, ZIndex = 41, Parent = page }, { UI.corner(10) })
 	UI.stroke(C.Accent, 2).Parent = list
 	local sortRows = {}
-	for i, sort in Filter.SORTS do
+	for i, sort in SORTS do
 		local row = UI.new("TextButton", { Name = sort.id, Text = sort.label, Font = UI.Font, TextSize = 12,
 			TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(4, 4 + (i - 1) * ROW), Size = UDim2.fromOffset(152, ROW - 2),
 			BackgroundColor3 = C.Blue, BackgroundTransparency = 1, TextColor3 = C.Text, AutoButtonColor = true, BorderSizePixel = 0,
@@ -325,9 +398,10 @@ function Filter.new(page: GuiObject, opts)
 		local isCond, toggleCond = multi(state.cond)
 		chipRow("CONDITION", condItems, 84, isCond, toggleCond)
 	end
-	local more = MORE
-	if not opts.conditions then
-		more = { MORE[1], MORE[2], MORE[3] } -- "2+ copies" means nothing without copies
+	local more = {}
+	for _, item in MORE do
+		-- "2+ copies" means nothing without copies.
+		if opts.conditions or item.id ~= "dupes" then table.insert(more, item) end
 	end
 	local isMore, toggleMore = multi(state.more)
 	chipRow("MORE", more, 112, isMore, toggleMore)
@@ -346,8 +420,8 @@ function Filter.new(page: GuiObject, opts)
 			row.TextColor3 = if on then C.Text else C.Muted
 		end
 		local n = Filter.count(state)
-		sortButton.Text = "SORT: " .. (SORT_LABEL[state.sort] or "SET")
-		sortButton.BackgroundColor3 = if state.sort ~= "set" then C.Blue else C.PanelLight
+		sortButton.Text = "SORT: " .. (labels[state.sort] or "?")
+		sortButton.BackgroundColor3 = if state.sort ~= defaultSort then C.Blue else C.PanelLight
 		filterButton.Text = if n > 0 then string.format("FILTER  %d", n) else "FILTER"
 		filterButton.BackgroundColor3 = if n > 0 then C.Accent else C.PanelLight
 		filterButton.TextColor3 = if n > 0 then C.Ink else C.Text
@@ -356,12 +430,16 @@ function Filter.new(page: GuiObject, opts)
 
 	-- GarageView tells the panel how many cars match, for its bottom button.
 	function api.setCount(n: number)
-		done.Text = if n == 1 then "SHOW 1 CAR" elseif n > 0 then string.format("SHOW %d CARS", n) else "NO CARS MATCH"
+		done.Text = if n == 1 then "SHOW 1 " .. noun[1] elseif n > 0 then string.format("SHOW %d %s", n, noun[2]) else "NO " .. noun[2] .. " MATCH"
+	end
+	function api.sortLabel(): string
+		return labels[state.sort] or "?"
 	end
 	function api.close()
 		closeList()
 		panel.Visible = false
 		if box:IsFocused() then box:ReleaseFocus() end
+		holdDriving(false)
 	end
 	function api.reset()
 		state.show = "all"

@@ -55,6 +55,7 @@ local MarketView = require(script.Parent.GarageMarketView) -- the MARKET tab
 local CarReveal = require(script.Parent.CarReveal) -- the full-screen delivery for one new car
 local CrateArt = require(script.Parent.GarageCrateArt) -- each crate tier's own 3D crate
 local CarFilter = require(script.Parent.GarageCarFilter) -- the CARS tab's search, sort and filters
+local InventoryView = require(script.Parent.GarageInventoryView) -- the INVENTORY tab: every copy as an item
 local Customize = require(script.Parent.CustomizeController) -- the paint shop, opened from an owned car
 local C = UI.Colors
 local CC = Config.Collection
@@ -77,7 +78,7 @@ local MAX_DEAL_BUTTONS = 3 -- what fits in the deals bar
 -- window instead of sitting small in the middle (it was 1.1, which left everything tiny).
 local MAX_SCALE = 1.5
 -- What each tab says. The icons are Emoji 5.0 or older, which Roblox draws.
-local TAB_LABELS = { cars = "🚗 CARS", crates = "📦 CRATES", challenges = "🎯 CHALLENGES", tradeup = "🔁 TRADE UP", trade = "🤝 TRADE", market = "💰 MARKET" }
+local TAB_LABELS = { cars = "🚗 CARS", inventory = "🎒 INVENTORY", crates = "📦 CRATES", challenges = "🎯 CHALLENGES", tradeup = "🔁 TRADE UP", trade = "🤝 TRADE", market = "💰 MARKET" }
 local MAX_REVEAL_CARDS = 10 -- two rows of five result cards
 
 -- Rarity names, lowest rank first: the order the odds are listed in.
@@ -742,10 +743,15 @@ local function newCratesPage(panel, top, request, showOdds)
 		return total
 	end
 
-	-- Every frame while the CRATES tab shows: each crate sways a little and bobs, each on its own beat.
-	local swayTime = 0
+	-- While the CRATES tab shows: each crate sways a little and bobs, each on its own beat. Moving a
+	-- camera redraws its viewport, so this runs 30 times a second on computers and 12 on phones.
+	local swayTime, swayWait = 0, 0
+	local SWAY_STEP = if UI.isTouch then 1 / 12 else 1 / 30
 	function page.step(dt)
 		swayTime += dt
+		swayWait -= dt
+		if swayWait > 0 then return end
+		swayWait = SWAY_STEP
 		for _, card in cards do
 			local t = swayTime + card.phase
 			CrateArt.aim(card.camera, 0.5 * math.sin(t * 0.6), (if card.count > 0 then 0.14 else 0.06) * math.sin(t * 1.9))
@@ -1893,6 +1899,7 @@ function GarageView.new(gui, legacy, request, onClose)
 	local cratesPage, challengesPage, tradePage, sheet, reveal
 	local swapPage -- the TRADE tab (player trading); `tradePage` is the TRADE UP tab
 	local marketPage -- the MARKET tab (cars for cash, GarageMarketView)
+	local inventoryPage -- the INVENTORY tab (every copy as an item, GarageInventoryView)
 	local thumbQueue, thumbsRunning = {}, false -- car pictures the TRADE tab is waiting for
 	local tradeSeen, pendingTrade = nil, nil
 	local crateTotal, challengesOpen = 0, 0
@@ -2291,6 +2298,7 @@ function GarageView.new(gui, legacy, request, onClose)
 		for _, rarity in RARITY_ORDER do
 			table.insert(rarityList, { id = rarity, color = rarityColorOf(rarity) })
 		end
+		browse.sets, browse.rarities = setList, rarityList
 		-- One car as the filter rules see it (GarageCarFilter's `info`).
 		function browse.info(entry, position)
 			local car = entry.spec
@@ -2307,10 +2315,12 @@ function GarageView.new(gui, legacy, request, onClose)
 			return { position = position, shown = revealed(entry), name = car.label,
 				setId = if entry.collection then car.set else "Originals", setLabel = if set then set.label else "Originals",
 				rarity = rarity, rank = if rarity and Catalog.rarities[rarity] then Catalog.rarities[rarity].rank else 0,
-				owned = has, price = price, canBuy = price ~= nil and cash >= price,
-				deal = not has and entry.collection and state ~= nil and type(state.deals) == "table" and type(state.deals[entry.id]) == "number",
-				limited = car.crate ~= nil, pass = car.passOnly == true or (type(car.passId) == "number" and car.passId > 0),
-				-- CarCatalog only ever appends cars, so book position is the order they joined the game.
+				owned = has, price = price,
+				tags = { owned = has, missing = not has, buy = price ~= nil and cash >= price,
+					deal = not has and entry.collection and state ~= nil and type(state.deals) == "table" and type(state.deals[entry.id]) == "number",
+					limited = car.crate ~= nil, pass = car.passOnly == true or (type(car.passId) == "number" and car.passId > 0),
+					dupes = #held > 1 },
+				-- CarCatalog lists sets in the order they came out, so later in the book is newer.
 				newest = if entry.collection then position else -1,
 				speed = num(car.speed, 0), hp = num(car.hp, 0), copies = #held,
 				bestWear = if held[1] then num(held[1].wear, nil) else nil,
@@ -2349,7 +2359,7 @@ function GarageView.new(gui, legacy, request, onClose)
 				s.frame.Visible = not flatMode and any
 			end
 			browse.flat.Visible = flatMode and #matched > 0
-			browse.header.Text = string.format("SORTED BY %s   ·   %d %s", CarFilter.sortLabel(rules.sort), #matched, if #matched == 1 then "CAR" else "CARS")
+			browse.header.Text = string.format("SORTED BY %s   ·   %d %s", f.sortLabel(), #matched, if #matched == 1 then "CAR" else "CARS")
 			browse.empty.Visible = #matched == 0
 			f.setCount(#matched)
 		end
@@ -2422,12 +2432,29 @@ function GarageView.new(gui, legacy, request, onClose)
 				marketPage.opened()
 			end
 		end
+		if inventoryPage then
+			inventoryPage.frame.Visible = id == "inventory"
+			if id == "inventory" then inventoryPage.refresh(copiesByCar, selected) end
+		end
 		paintTabs()
 	end
 	if enabled then
 		cratesPage = newCratesPage(panel, TOP, request, function(tierId) sheet.show(tierId, state) end)
 		challengesPage = newChallengesPage(panel, TOP)
 		local tabIds = { "cars", "crates", "challenges" }
+		if COPIES then
+			inventoryPage = InventoryView.new(panel, TOP, { UI = UI, label = label, button = button, fit = fit, centered = centered,
+				money = money, rarityColorOf = rarityColorOf, viewportIn = viewportIn, buildModel = buildModel, aim = aim,
+				Filter = CarFilter, entries = entries, sets = browse.sets or {}, rarities = browse.rarities or {},
+				H = H, PAGE_W = PAGE_W,
+				drive = function(carId) request("buyCar", carId) end,
+				scrap = function(uid) request("garage", "scrap", uid) end,
+				offered = function(uid) return swapPage ~= nil and swapPage.offered(uid) end,
+				hasTab = function(id) return tabs[id] ~= nil end,
+				goTab = function(id) if tabs[id] then showTab(id) end end,
+				notify = function(text) noticeNow(text) end })
+			table.insert(tabIds, 2, "inventory")
+		end
 		if TradeUp.enabled then
 			tradePage = newTradeUpPage(panel, TOP, request, function(text) noticeNow(text) end)
 			table.insert(tabIds, "tradeup")
@@ -2478,8 +2505,12 @@ function GarageView.new(gui, legacy, request, onClose)
 			tabW, tabStep = 158, 164
 		elseif #tabIds == 5 then
 			tabW, tabStep = 126, 131
-		elseif #tabIds > 5 then
+		elseif #tabIds == 6 then
 			tabW, tabStep = 105, 109
+		elseif #tabIds > 6 then
+			-- Seven (with INVENTORY): 89 with 4 between (7 x 89 + 6 x 4 = 647).
+			tabW = math.floor((650 - 4 * (#tabIds - 1)) / #tabIds)
+			tabStep = tabW + 4
 		end
 		for position, id in tabIds do
 			local b = button(panel, "Tab" .. id, TAB_LABELS[id] or string.upper(id),
@@ -2559,6 +2590,7 @@ function GarageView.new(gui, legacy, request, onClose)
 		if tradePage then tradePage.tick() end
 		if swapPage then swapPage.tick() end
 		if marketPage then marketPage.tick() end
+		if inventoryPage then inventoryPage.tick() end
 	end
 
 	local function refreshAll()
@@ -2622,6 +2654,7 @@ function GarageView.new(gui, legacy, request, onClose)
 			if swapPage then swapPage.refresh(copiesByCar, selected) end
 			if marketPage and tab == "market" then marketPage.refresh(copiesByCar, selected) end
 			if browse.apply then browse.apply() end
+			if inventoryPage and tab == "inventory" then inventoryPage.refresh(copiesByCar, selected) end
 			paintTabs()
 			tickTimers()
 		end
@@ -2680,6 +2713,8 @@ function GarageView.new(gui, legacy, request, onClose)
 					aim(camera, entries[index], angle, 0.34)
 				elseif tab == "crates" and cratesPage then
 					cratesPage.step(dt)
+				elseif tab == "inventory" and inventoryPage then
+					inventoryPage.step(dt)
 				end
 				if reveal then reveal.step(dt) end
 				local tick = math.floor(os.clock())
@@ -2827,6 +2862,7 @@ function GarageView.new(gui, legacy, request, onClose)
 			noticeId += 1
 			noticeBar.Visible = false
 			if browse.filter then browse.filter.close() end
+			if inventoryPage then inventoryPage.close() end
 			if model then model:Destroy(); model = nil end
 			if enabled then
 				sheet.hide()
