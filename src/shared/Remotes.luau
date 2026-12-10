@@ -49,9 +49,12 @@ table.insert(EVENTS, "Settings")
 -- boolean); server -> client ("honked") when the server saw the honk step's honk.
 table.insert(EVENTS, "Tutorial")
 
--- ⚡ Powers: the Laser Blaster (LaserService). Client -> server ("fire", carModel) / ("buy", "cash" |
--- "robux"); server -> client ("shot", { from, to, shooter }) / ("owned", bool).
+-- ⚡ Powers: the Laser Blaster (LaserService). Client -> server ("fire", carModel) / ("buy") for
+-- Bolts; server -> client ("shot", { from, to, shooter }).
 table.insert(EVENTS, "Laser")
+-- 💣 The Bomb (BombService). Client -> server ("throw", Vector3 spot) / ("buy") for Bolts; server ->
+-- client ("thrown", { id, from, to, landAt, boomAt, radius, thrower }) and ("boom", { id, at }).
+table.insert(EVENTS, "Bomb")
 
 local folder: Instance
 if RunService:IsServer() then

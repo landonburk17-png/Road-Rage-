@@ -202,7 +202,7 @@ It has **no end date yet**: the game hasn't launched. Put `retires = "YYYY-MM-DD
 ## ⚡ Powers are copies too (built 2026-12-10)
 
 Landon (2026-12-10): the 🔫 Laser Blaster is a Legendary item with the same tradeable properties as
-the cars. It is a `CarCatalog` row with `power = "Laser"` in its own "Powers" set, so every stage
+the cars (and the 💣 Bomb, an Epic, works the same way). It is a `CarCatalog` row with `power = "Laser"` in its own "Powers" set, so every stage
 above handles it without new code paths: crates roll it with the Legendaries (so it is on every odds
 sheet that has a Legendary share), the dealership sells it at the Legendary price (and the ⚡ POWERS shop for 500,000 🔩 Bolts, the same
 fixed-wear dealer copy), and copies,

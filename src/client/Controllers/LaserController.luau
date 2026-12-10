@@ -2,7 +2,8 @@
 	LaserController: the 🔫 Laser Blaster on this device (server half: LaserService; numbers in
 	Config.Powers.Laser).
 
-	The 🔫 LASER button sits on RAGE's row, left of HONK (UI.Hud.laser).
+	The 🔫 LASER button (UI.Hud.laser: above AWAY on computers, left of HONK on phones). Arming it puts
+	the 💣 Bomb's throw away (BombController.disarm) and the other way round: both use the click.
 	  * Not owned: it opens a small card saying where to get it (the ⚡ POWERS shop, crates, trades)
 	    with a button that opens the shop (ShopController's RoadRageOpenShop).
 	  * 😈 Revenge: someone blasted you, so you get one free shot back at them (owner or not) until
@@ -38,6 +39,7 @@ local L = UI.Hud
 
 local Laser = {}
 
+local controllers = {}
 local remote: RemoteEvent
 local gui: ScreenGui
 local action -- UI.actionButton
@@ -214,10 +216,21 @@ end
 
 local function setArmed(on: boolean)
 	armed = on and canShoot()
-	if not armed then
+	if armed then
+		local bomb = controllers.BombController
+		if bomb and bomb.disarm then
+			bomb.disarm() -- one click, one power
+		end
+	else
 		setHovered(nil)
 	end
 	refreshButton()
+end
+
+function Laser.disarm()
+	if armed then
+		setArmed(false)
+	end
 end
 
 local function fireAt(car: Model?)
@@ -324,7 +337,8 @@ local function buildOffer(root: GuiObject)
 	end)
 end
 
-function Laser.start(_controllers)
+function Laser.start(ctx)
+	controllers = ctx or {}
 	if not LC.Enabled then
 		return
 	end

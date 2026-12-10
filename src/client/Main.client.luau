@@ -32,6 +32,7 @@ local ORDER = {
 	"CarSoundController", -- 🚗 engines that rev with your throttle, and crash sounds
 	"SoundController", -- 🔊 event sounds, clicks, traffic ambience, the radio, and the SOUND panel
 	"LaserController", -- 🔫 the Laser Blaster power: hover outline, click / tap to blast any car (Config.Powers.Laser)
+	"BombController", -- 💣 the Bomb power: aim ring, throw where you click / tap, the ticking bomb everyone sees (Config.Powers.Bomb)
 	"TutorialController", -- new-player coach cards; last, so every HUD piece it points at already exists
 }
 

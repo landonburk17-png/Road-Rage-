@@ -1045,6 +1045,29 @@ Config.Powers = {
 		HighlightColor = Color3.fromRGB(255, 60, 60), -- the outline on the car under the cursor
 		ShotsPerSecond = 2, -- remote rate limit (the cooldown is the real limit)
 	},
+	-- 💣 The Bomb (Landon 2026-12-10: "an epic bomb you throw wherever you click"): BombService, client
+	-- BombController. An Epic collection item (CarCatalog "Bomb", power = "Bomb"), owned like the
+	-- Laser. Thrown at a spot on the ground, it ticks and flashes red for FuseTime seconds with its
+	-- blast ring drawn on the road (time to drive off), then blows up every car within Radius: NPCs
+	-- (TrafficService.blowUp) and players (the host's destroyCar, with the PowerGuard rules). Never
+	-- your own car. A blasted player gets the Laser's free 😈 revenge shot at the thrower.
+	Bomb = {
+		Enabled = true,
+		EveryoneInStudio = true, -- Studio play tests: everyone has it
+		BoltsPrice = 250000, -- the ⚡ POWERS shop's price (the dealership also sells it at the Epic cash price)
+		Key = Enum.KeyCode.X, -- arms / disarms the throw on keyboards (X marks the spot)
+		Range = 160, -- studs from your car to where it lands
+		Radius = 28, -- blast radius in studs (a jam car is about 16 long: the cars around the spot)
+		Height = 14, -- only cars within this many studs above or below the bomb (not the bridge overhead)
+		FuseTime = 3, -- seconds of ticking and flashing after it lands
+		FlightTime = 0.6, -- seconds in the air (the arc each device draws)
+		Cooldown = 20, -- seconds between throws, counted from the throw
+		MaxNpcCars = 10, -- NPC cars one bomb can take, nearest first
+		PlayerTargetGrace = 45, -- a player blown up by any power is safe from player hits this long
+		RageForVictim = 20, -- 🤬 rage for a player whose car it blew up
+		RingColor = Color3.fromRGB(255, 50, 40), -- the blast ring on the road, and the aim ring
+		ThrowsPerSecond = 2, -- remote rate limit (the cooldown is the real limit)
+	},
 }
 
 Config.Monetization = {
@@ -2190,6 +2213,7 @@ Config.Sounds = {
 	Click = "rbxassetid://9119717529", -- any button
 	Buy = "rbxassetid://9113728049", -- cash register
 	Error = "rbxassetid://9113085665", -- a buy that didn't go through
+	BombTick = "rbxassetid://9119717529", -- 💣 each tick of a lit bomb (the button click, pitched up; swap for a real tick)
 	-- The 📱 phone coming up (P, the button, a text notification) and going down: a real phone's side
 	-- button. These recordings are quiet, so Config.Audio.Volume plays them above 1.
 	PhoneOpen = "rbxassetid://9125434359", -- Cell Phone Volume Button Pressing Double Click

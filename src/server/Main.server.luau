@@ -44,6 +44,7 @@ local ORDER = {
 	"CustomizeService", -- paint, rims, underglow, horn, tuning per car (dresses cars through GarageService)
 	"PassService", -- game passes (VIP, Pro Paint) and the Starter Pack (Config.Passes)
 	"LaserService", -- 🔫 the Laser Blaster power: shoot any car, NPC or player, and it blows up (Config.Powers.Laser)
+	"BombService", -- 💣 the Bomb power: thrown where you click, ticks, then blows up every car near it (Config.Powers.Bomb)
 	"SettingsService", -- 🔊 each player's sound volumes (saved in their profile) and the SoundGroups
 }
 
