@@ -2486,11 +2486,21 @@ local function countIn(lane, from: number, to: number): number
 end
 
 local function pickSpawn(request, now: number): number?
+	local function sOf(track): number
+		return predS(track, now)
+	end
 	for attempt = 1, 6 do
 		-- First tries: the far edge of the bubble, so cars appear out of sight. (Not when the windows
-		-- cover a whole ring, request.ring: there is no far edge.)
-		local from = if attempt <= 3 and not request.ring then math.max(request.from, request.to - 150) else request.from
-		local s = LaneMath.wrap(request.lane.path, rng:NextNumber(from, request.to))
+		-- cover a whole ring, request.ring: there is no far edge.) A junction's stretch of loop
+		-- (request.upstream) refills from its upstream end instead: its cars drive in, past the join
+		-- and off, so they come from where nobody at the join is looking (CityFlow header point 6).
+		local from, to = request.from, request.to
+		if request.upstream then
+			to = if attempt <= 3 then math.min(to, from + 150) else to
+		elseif attempt <= 3 and not request.ring then
+			from = math.max(from, to - 150)
+		end
+		local s = LaneMath.wrap(request.lane.path, rng:NextNumber(from, to))
 		local farFromPlayers = true
 		for _, playerS in request.playerS do
 			if math.abs(LaneMath.delta(request.lane.path, s, playerS)) < MIN_SPAWN_GAP then
@@ -2498,7 +2508,12 @@ local function pickSpawn(request, now: number): number?
 				break
 			end
 		end
-		if farFromPlayers and spotClear(request.lane, s, SPAWN_RADIUS, now) then
+		-- (And never where a driver beside it would watch it appear: CityFlow.inSight.)
+		if
+			farFromPlayers
+			and spotClear(request.lane, s, SPAWN_RADIUS, now)
+			and not CityFlow.inSight(request.lane, s, tracks, sOf, BEHIND_WINDOW, AHEAD_WINDOW)
+		then
 			return s
 		end
 	end
@@ -3317,13 +3332,13 @@ local function manage(now: number)
 		end
 		local spacing = if road.kind == "street" then CITY.StreetSpacing elseif road.kind == "ramp" then CITY.RampSpacing else SPACING
 		local bubble = bubbles[road]
-		local sources = {} -- { window, the group it asks for cars from }
+		local sources = {} -- { window, the group it asks for cars from, refill from its upstream end }
 		for _, w in bubble.windows do
-			table.insert(sources, { w, group })
+			table.insert(sources, { w, group, false })
 		end
 		if junctionCars > 0 then
 			for _, w in bubble.extra do
-				table.insert(sources, { w, junctionGroup })
+				table.insert(sources, { w, junctionGroup, true })
 				GROUP_CAP.highway = MAX_CARS + junctionCars
 			end
 		end
@@ -3353,6 +3368,7 @@ local function manage(now: number)
 						wanted = wanted,
 						playerS = bubble.playerS,
 						ring = w.whole, -- the windows cover a whole loop (windowsFor): pickSpawn has no far edge
+						upstream = source[3], -- a junction's stretch: refill from where its cars drive in
 					})
 				end
 			end
@@ -3376,16 +3392,21 @@ local function manage(now: number)
 			if group.name == DOWNTOWN and downtownReserve > 0 and groupCount[DOWNTOWN] >= group.budget then
 				break -- the rest of downtown's budget is the garages'
 			end
-			-- A district at its cap: the stretches round drivers come first, so a car kept only because
-			-- someone can see it (CityFlow.keep, the farthest first) makes way. None left: stop asking.
-			local full = group.name ~= nil and groupCount[group.name] >= (GROUP_CAP[group.name] or 0)
-			if full and not CityFlow.hasKept(group.name) then
-				break
+			-- A district (or the jam: the highway group and the junctions' cars share its cap) at its cap:
+			-- the stretches round drivers come first, so a car kept only because someone can see it
+			-- (CityFlow.keep, the farthest first) makes way. None left: stop asking.
+			local capName = group.name or "highway"
+			local full = groupCount[capName] >= (GROUP_CAP[capName] or 0)
+			if full and not CityFlow.hasKept(capName) then
+				if group.name then
+					break
+				end
+				continue -- (the jam: spawnCar refuses at the cap anyway; a wall may still free a car)
 			end
 			if countIn(request.lane, request.countFrom, request.countTo) < math.floor(request.wanted * scale) then
 				local s = pickSpawn(request, now)
 				if s then
-					local victim = if full then CityFlow.takeKept(group.name) else nil
+					local victim = if full then CityFlow.takeKept(capName) else nil
 					if victim then
 						despawn(victim)
 					end
