@@ -80,6 +80,15 @@ Landon asked for the garage and collection screens to look better. The book (`Ga
 
 Client only: no request, price, odds text or rule changed.
 
+### Search, sort, filters and crates of their own (2026-12-10)
+
+Landon asked for more ways to sort and look up cars, a better crate than a box, and a CHALLENGES page that pops more. Still client only.
+
+- **CARS toolbar** (`GarageCarFilter`): a search box (name, set or rarity; a silhouette's name stays secret), SORT (set, rarity, name, newest to the game, fastest, toughest, price, owned first, condition, most copies) and FILTER, a panel of chips: show all / owned / not owned / can buy now, rarity, set, condition (and Signature), today's deals, limited, game pass, 2+ copies. Chips in a row are OR'd, rows AND'd. Any sort but SET shows one flat grid; the cards move between grids, so no thumbnail is rebuilt. The choice lasts for the play session. Typing never drives the car (ContextActionService ignores keys while a TextBox has focus, and every add-on key handler checks `gameProcessed`).
+- **Crates** (`GarageCrateArt`): each tier has its own 3D crate that sways on its card: Commuter a wooden shipping crate with a traffic cone on the lid, Rush Hour a blue road case with a hazard band and an amber beacon, Turbo a purple case with a chrome turbo fan, Gold a treasure chest with gems and light from the seam, Green Light a crate wearing a traffic light on green. A tier without a design gets the plain crate in its colour. The odds line on each card now colours each rarity; DETAILS and the odds sheet are unchanged.
+- **Challenges**: pill headers with the reset time and "n / m DONE", an icon per challenge, thick bars, rewards as tickets, amber rows when 75% done, green rows when done, the "finish them all" row in its crate's colour, and a brighter reward calendar.
+- **The book**: an amber wash from the header and a blue one from the floor, an amber bar under the open tab, and a rarity glow behind each car card's picture.
+
 ## The delivery
 
 Getting a car should feel like getting a real one, so every new car has a full-screen delivery (`src/client/Controllers/CarReveal.luau`, numbers in `Config.Collection.Reveal`), whether it came out of a crate, was bought at the dealership or arrived with a game pass:
