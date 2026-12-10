@@ -1882,6 +1882,13 @@ end
 -- Retires the ambient car of a budget that is farthest from every player, if it is far enough away
 -- that nobody sees it go (Config.Wall.RecycleMinDistance). No compact(): safe inside simStep's loop.
 local function retireFarCar(now: number, group: string): boolean
+	-- A car kept only because a driver can see it (CityFlow.keep) goes first, if it's far enough off:
+	-- it's out of every window, so it's the one the road needs least.
+	local keptCar = CityFlow.takeKept(group, WC.RecycleMinDistance)
+	if keptCar then
+		despawn(keptCar)
+		return true
+	end
 	local victim, victimDistance = nil, WC.RecycleMinDistance
 	for _, car in cars do
 		if car.group == group and not car.dead and not car.flung and not car.pinned and not car.escort and now >= car.holdUntil then
@@ -2511,8 +2518,8 @@ local function pickSpawn(request, now: number): number?
 		-- (And never where a driver beside it would watch it appear: CityFlow.inSight.)
 		if
 			farFromPlayers
-			and spotClear(request.lane, s, SPAWN_RADIUS, now)
 			and not CityFlow.inSight(request.lane, s, tracks, sOf, BEHIND_WINDOW, AHEAD_WINDOW)
+			and spotClear(request.lane, s, SPAWN_RADIUS, now)
 		then
 			return s
 		end
@@ -3378,6 +3385,9 @@ local function manage(now: number)
 	-- 3) Top up the emptiest stretches, a few cars per pass: the jam first, then each district (in name
 	-- order, the same on every server).
 	local spawned = 0
+	-- Swaps (a kept car out, a car where it's wanted in) are capped apart from real top-ups, so a full
+	-- jam swapping cars never uses up the pass before the junctions and the cities get theirs.
+	local swaps, maxSwaps = 0, math.max(1, math.floor(TC.SpawnPerTick / 2))
 	table.sort(cityOrder)
 	local order = { highways, junctionGroup }
 	for _, name in cityOrder do
@@ -3395,9 +3405,12 @@ local function manage(now: number)
 			-- A district (or the jam: the highway group and the junctions' cars share its cap) at its cap:
 			-- the stretches round drivers come first, so a car kept only because someone can see it
 			-- (CityFlow.keep, the farthest first) makes way. None left: stop asking.
+			-- (Over the cap, one car out wouldn't make room, so nothing is swapped: the count settles as
+			-- cars leave their windows.)
 			local capName = group.name or "highway"
-			local full = groupCount[capName] >= (GROUP_CAP[capName] or 0)
-			if full and not CityFlow.hasKept(capName) then
+			local cap = GROUP_CAP[capName] or 0
+			local full = groupCount[capName] >= cap
+			if full and (groupCount[capName] > cap or swaps >= maxSwaps or not CityFlow.hasKept(capName)) then
 				if group.name then
 					break
 				end
@@ -3406,11 +3419,16 @@ local function manage(now: number)
 			if countIn(request.lane, request.countFrom, request.countTo) < math.floor(request.wanted * scale) then
 				local s = pickSpawn(request, now)
 				if s then
-					local victim = if full then CityFlow.takeKept(capName) else nil
+					-- (A kept loop car only from out of a driver's close view, like the wall's recycling.)
+					local victim = if full then CityFlow.takeKept(capName, if group.name then nil else WC.RecycleMinDistance) else nil
+					if full and not victim then
+						continue -- (every kept car turned out to be busy or close: nothing to swap)
+					end
 					if victim then
 						despawn(victim)
+						swaps += 1
 					end
-					if spawnCar(request.lane, s) then
+					if spawnCar(request.lane, s) and not victim then
 						spawned += 1
 					end
 				end

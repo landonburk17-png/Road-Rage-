@@ -141,8 +141,9 @@ Config.City = {
 	-- In Studio a driver beside a join watched the loop next to it pop ~28 cars in and ~14 out every
 	-- 20 s, because that stretch wasn't their own window (CityFlow header point 6). These three stop it.
 	JunctionUpstream = 250, -- studs of loop kept before an on-ramp's merge; it refills from that end, out of sight
+	-- (Both only on a highway that meets a city: other maps keep Traffic.DespawnMargin and their spawning.)
 	LoopKeepRadius = 450, -- a loop car out of every window stays while a driver is this close (spare jam budget only). 0 = off
-	HiddenSpawnRadius = 220, -- no loop or ramp car appears this close to a driver, except in their own jam window. 0 = off
+	HiddenSpawnRadius = 220, -- no loop or ramp car appears this close to a driver, except in the jam round drivers on that road. 0 = off
 	-- The cities crawl with the loop's stop-and-go wave (Config.Jam CrawlMin..CrawlMax), so the way
 	-- in and the streets are a jam too (Landon 2026-12-05). false: city traffic drives at the limit.
 	JamTraffic = true,

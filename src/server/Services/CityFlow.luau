@@ -216,7 +216,10 @@ local keptSorted = {} -- [group] = true once sorted, farthest last
 -- farthest first (takeKept), for the stretches round drivers and for cars turning off the loop. Call
 -- clearKept() before each pass.
 function CityFlow.keep(car, tracks): boolean
-	local radius = if car.lane.road.kind == "highway" then CITY.LoopKeepRadius or 0 else CITY.KeepRadius or 0
+	local road = car.lane.road
+	-- (A highway only where it meets a city: a map without one, or a road without junctions, keeps
+	-- Traffic.DespawnMargin as it always had.)
+	local radius = if road.kind == "highway" then (if junctions[road] then CITY.LoopKeepRadius or 0 else 0) else CITY.KeepRadius or 0
 	if radius <= 0 then
 		return false
 	end
@@ -251,8 +254,10 @@ function CityFlow.hasKept(group: string): boolean
 end
 
 -- The kept car of this budget farthest from every driver, taken off the list (nil if none). Never a
--- car that has since become a wall car, been pinned, crashed or changed budget.
-function CityFlow.takeKept(group: string)
+-- car that has since become a wall car, been pinned, crashed, changed budget, or is mid-way through a
+-- lane change or onto its next road; never one nearer a driver than `minDistance` (straight line, as
+-- of the last manage pass) when that's given.
+function CityFlow.takeKept(group: string, minDistance: number?)
 	local list = kept[group]
 	if not list then
 		return nil
@@ -264,8 +269,11 @@ function CityFlow.takeKept(group: string)
 		keptSorted[group] = true
 	end
 	while #list > 0 do
+		if minDistance and list[#list].distance < minDistance then
+			return nil -- (sorted: every car left is nearer still)
+		end
 		local car = table.remove(list).car
-		if not car.dead and not car.flung and not car.escort and not car.pinned and car.group == group then
+		if not car.dead and not car.flung and not car.escort and not car.pinned and not car.toLane and not car.link and car.group == group then
 			return car
 		end
 	end
@@ -273,26 +281,38 @@ function CityFlow.takeKept(group: string)
 end
 
 -- Would a car appearing at s on this lane pop up in front of a driver (header point 6)? True when a
--- driver is within City.HiddenSpawnRadius of the spot, unless it's in that driver's own jam window
--- (`behind` / `ahead` studs round them on this same highway, sOf(track) = where they are now): the jam
--- round a driver refills as it always has (Jam.MinSpawnGapToPlayer along the lane). Streets never
--- count: their blocks hide them, and the stretch round a driver there is the whole of their window.
+-- driver is within City.HiddenSpawnRadius of the spot, except inside the jam round drivers on this same
+-- highway (`behind` / `ahead` studs round each, sOf(track) = where they are now): the jam round a
+-- driver refills as it always has (Jam.MinSpawnGapToPlayer along the lane), and so does the stretch
+-- between two drivers bunched on it. A driver on the same highway who is near in a straight line but
+-- far along the road (the far side of a bend, a crossover) still counts. Streets never count: their
+-- blocks hide them, and the stretch round a driver there is the whole of their window. A highway only
+-- counts where it meets a city (its junctions), so other maps spawn as they always did.
 function CityFlow.inSight(lane, s: number, tracks, sOf: (any) -> number, behind: number, ahead: number): boolean
 	local radius = CITY.HiddenSpawnRadius or 0
 	local road = lane.road
-	if radius <= 0 or road.kind == "street" then
+	local highway = road.kind == "highway"
+	if radius <= 0 or road.kind == "street" or (highway and not junctions[road]) then
 		return false
+	end
+	-- Is s in the jam round any driver on this highway?
+	local inJam = false
+	if highway then
+		for _, track in tracks do
+			if track.road == road then
+				local d = LaneMath.delta(lane.path, sOf(track), s)
+				if d >= -behind and d <= ahead then
+					inJam = true
+					break
+				end
+			end
+		end
 	end
 	local position = (LaneMath.sample(lane.path, s))
 	for _, track in tracks do
 		local driver = track.position
 		if driver and (driver - position).Magnitude < radius then
-			local own = false
-			if road.kind == "highway" and track.road == road then
-				local d = LaneMath.delta(lane.path, sOf(track), s)
-				own = d >= -behind and d <= ahead
-			end
-			if not own then
+			if not (inJam and track.road == road and math.abs(LaneMath.delta(lane.path, sOf(track), s)) <= math.max(radius, ahead)) then
 				return true
 			end
 		end
