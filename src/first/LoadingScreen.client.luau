@@ -13,8 +13,12 @@
 	waits for WorldController's first sky and colour grade (Lighting's local `RoadRageGraded`), then
 	keeps the camera on the garage for `SettleTime` under the screen, because the showroom's many
 	lights and shadows take a moment to catch up after the camera arrives and Roblox has no signal for
-	that. It waits for those five stages in order, with a progress bar that always creeps (a stage that
-	takes a while still looks alive), rotating tips from shared `LoadingTips`, and a clock running
+	that. (Studio's test play starts at a low graphics level when Studio Settings > Rendering >
+	Quality Level is Automatic and switches to full lighting 20-45 s later, so there the garage lights
+	can still come on after this screen; set it to a fixed level to judge the lights. Measured
+	2026-12-10: no game script turns the garage lights on late.) It waits for those five stages in
+	order, with a progress bar that always creeps (a stage that takes a while still looks alive),
+	rotating tips from shared `LoadingTips`, and a clock running
 	towards 9:00 AM, because you're late for work. Then it fills the bar and fades out.
 
 	It must never trap anyone, so there are three ways out besides "ready":
