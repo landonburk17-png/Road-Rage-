@@ -852,6 +852,17 @@ function LobbyService.setRideHandler(handler: (Player, { Player }) -> boolean)
 end
 
 -- For StateService's State packet (the lobby screen and the party card).
+-- Warns each different error once per server: a tick that fails for one player every second
+-- would otherwise flood the log. The playtest monitor records [RoadRage] warnings.
+local warnedErrors: { [string]: boolean } = {}
+local function warnOnce(prefix: string, err: any)
+	local message = prefix .. tostring(err)
+	if not warnedErrors[message] then
+		warnedErrors[message] = true
+		warn(message)
+	end
+end
+
 function LobbyService.getState(player: Player)
 	if not LC.Enabled then
 		return nil
@@ -950,7 +961,11 @@ function LobbyService.start()
 			end
 			-- Only a drive leaves the lobby. A car that turns up anywhere else (a fresh spawn or a
 			-- respawn on the host's spawn slots, even one on a lane) is put back on its spot.
-			park(player, now)
+			-- In a pcall: one car mid-respawn mustn't stop parking and invites for everyone.
+			local ok, err = pcall(park, player, now)
+			if not ok then
+				warnOnce("[RoadRage] LobbyService: parking failed for a player: ", err)
+			end
 		end
 		-- Expired invites
 		for target, pending in invites do

@@ -678,8 +678,21 @@ local function pay(player: Player, amount: number, now: number)
 	end
 end
 
-local function tick(now: number)
-	for driver, ride in rides do
+-- Warns each different error once per server: a tick that fails for one player every second
+-- would otherwise flood the log. The playtest monitor records [RoadRage] warnings.
+local warnedErrors: { [string]: boolean } = {}
+local function warnOnce(prefix: string, err: any)
+	local message = prefix .. tostring(err)
+	if not warnedErrors[message] then
+		warnedErrors[message] = true
+		warn(message)
+	end
+end
+
+-- One ride's check. Run per driver in a pcall by `tick`, so one broken ride (a seat destroyed
+-- mid-respawn) can't stop every other ride, invite expiry and ride pay.
+local function checkRide(driver: Player, ride, now: number)
+	do
 		local model = VehicleService.getVehicle(driver)
 		if model ~= ride.car or not ride.root.Parent then
 			-- Exploded, swapped in the garage, reset or left: everyone gets their own car back.
@@ -704,6 +717,15 @@ local function tick(now: number)
 					end
 				end
 			end
+		end
+	end
+end
+
+local function tick(now: number)
+	for driver, ride in rides do
+		local ok, err = pcall(checkRide, driver, ride, now)
+		if not ok then
+			warnOnce("[RoadRage] RideService: ride check failed: ", err)
 		end
 	end
 	for invitee, pending in invites do
