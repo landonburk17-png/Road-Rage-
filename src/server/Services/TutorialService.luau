@@ -208,6 +208,13 @@ function TutorialService.getState(player: Player)
 	}
 end
 
+-- True while this player has the coach cards up (began, not finished): JamService holds the
+-- fender bender back until it's done, so a brand-new player's first minute isn't a pile-up of banners.
+function TutorialService.isRunning(player: Player): boolean
+	local session = sessions[player]
+	return session ~= nil and session.begun == true and not session.finished and eligible(player)
+end
+
 -- Shows the tutorial to a player again this session (testing). From outside this module's own
 -- require (the command bar has its own), set the Player attribute RoadRageTutorialReset instead.
 -- The cards start the next time the player is on the road for StartDelay seconds.

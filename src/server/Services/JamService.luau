@@ -83,6 +83,7 @@ local joinAt = {} -- [Player] = os.clock() to auto-join at
 local offRoadSince = {} -- [Player] = os.clock() they left the road (auto rejoin)
 local lastTracked = {} -- [Player] = { at = os.clock(), position } last time they were in traffic
 local hadCar = {} -- [Player] = true once their first car of the session has been seen
+local retryJoin = {} -- [Player] = true: a respawn keeps trying to rejoin the jam until it lands (Jam.RejoinEveryRespawn)
 local windowUp = {} -- [Player] = true while their window is rolled up
 local joinHold: ((Player) -> boolean)? = nil -- LobbyService: true while the player is in the lobby
 local voiceFilters: { (Player, Player) -> boolean } = {} -- (speaker, listener) -> true = listener can't hear
@@ -1319,6 +1320,19 @@ local function onStandstillHonk(player: Player)
 	end
 end
 
+-- Required lazily: TutorialService boots after JamService (Main.server ORDER) and needs nothing from it.
+local tutorialModule = nil
+local function tutorialService()
+	if tutorialModule == nil then
+		local module = script.Parent:FindFirstChild("TutorialService")
+		local ok, result = pcall(function()
+			return if module then require(module) else nil
+		end)
+		tutorialModule = if ok and result then result else false
+	end
+	return tutorialModule or nil
+end
+
 local function standstillTick(now: number, nextAt: number): number
 	local jam = standstill
 	if jam then
@@ -1342,6 +1356,15 @@ local function standstillTick(now: number, nextAt: number): number
 	local onRoad = playersInJam()
 	if #onRoad < SC.MinPlayersOnRoad then
 		return now + SC.RetryDelay -- nobody to strand right now: check again soon
+	end
+	if SC.WaitForTutorial then
+		-- A new player's coach cards are up: the fender bender waits (playtest 2026-12-10, first-minute clutter).
+		local Tutorial = tutorialService()
+		for _, player in onRoad do
+			if Tutorial and Tutorial.isRunning(player) then
+				return now + SC.RetryDelay
+			end
+		end
 	end
 	TrafficService.startStandstill(SC.Duration)
 	local jam = {
@@ -1539,12 +1562,17 @@ local function autoJoin(player: Player, model: Model?, now: number)
 		-- Auto-join the first car of the session, and respawns of players who were in the jam just
 		-- now (exploded, reset). A garage swap out in RageCity leaves you where you are.
 		local recent = lastTracked[player] ~= nil and now - lastTracked[player].at < JC.RejoinMemory
-		if JC.AutoJoinOnSpawn and (not hadCar[player] or recent) then
-			joinAt[player] = now + JC.AutoJoinDelay
+		-- Every respawn after the first car goes back on the road too (a RESET after a long time
+		-- stuck sideways used to leave you alone in the RageCity field: playtest 2026-12-10).
+		local respawn = hadCar[player] == true and JC.RejoinEveryRespawn == true
+		if JC.AutoJoinOnSpawn and (not hadCar[player] or recent or respawn) then
+			joinAt[player] = now + (if respawn or recent then JC.RespawnJoinDelay or JC.AutoJoinDelay else JC.AutoJoinDelay)
+			retryJoin[player] = respawn or nil
 		end
 		hadCar[player] = true
 	end
 	if track then
+		retryJoin[player] = nil
 		lastTracked[player] = { at = now, position = model:GetPivot().Position }
 		joinAt[player] = nil
 		offRoadSince[player] = nil
@@ -1557,7 +1585,9 @@ local function autoJoin(player: Player, model: Model?, now: number)
 	end
 	if joinAt[player] and now >= joinAt[player] then
 		joinAt[player] = nil
-		if not JamService.join(player, true) and TrafficService.recentJamSpot(player, JC.LastSpotMemory) then
+		if JamService.join(player, true) then
+			retryJoin[player] = nil
+		elseif retryJoin[player] or TrafficService.recentJamSpot(player, JC.LastSpotMemory) then
 			-- Nowhere to put them back yet (a paid obstacle filling the stretch behind where they left):
 			-- try again shortly, while that spot is still remembered.
 			joinAt[player] = now + JC.AutoJoinDelay
@@ -1911,7 +1941,7 @@ function JamService.start()
 		escapeReadyAt[player], lastEscape[player], buddyCash[player] = nil, nil, nil
 		lastLeave[player] = nil
 		seenCar[player], joinAt[player], offRoadSince[player] = nil, nil, nil
-		lastTracked[player], hadCar[player] = nil, nil
+		lastTracked[player], hadCar[player], retryJoin[player] = nil, nil, nil
 		windowUp[player], lastWindow[player], snackPairAt[player] = nil, nil, nil
 		snackReadyAt[player], balloonReadyAt[player] = nil, nil
 		splashLog[player], inFlight[player], balloonRevenge[player], joinedJamAt[player] = nil, nil, nil, nil

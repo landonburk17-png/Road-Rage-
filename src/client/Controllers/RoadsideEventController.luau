@@ -1466,7 +1466,7 @@ function RoadsideEventController.start()
 					end
 				end
 				applyFade(run, t)
-				if checkNotes and anchor and not run.noted and os.clock() >= noteBusyUntil and t < run.seconds - 4 and (anchor - from).Magnitude < W.EventHintRadius then
+				if checkNotes and anchor and not run.noted and os.clock() >= noteBusyUntil and player:GetAttribute("RoadRageTutorialOn") ~= true and t < run.seconds - 4 and (anchor - from).Magnitude < W.EventHintRadius then
 					run.noted = true
 					showNote(run.title, whereIs(anchor))
 				end

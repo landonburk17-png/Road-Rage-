@@ -664,6 +664,7 @@ end
 local function finish()
 	running = false
 	Tutorial.active = false
+	player:SetAttribute("RoadRageTutorialOn", nil) -- local only: other controllers release what they held back
 	pointerTarget = function()
 		return nil, nil
 	end
@@ -681,6 +682,9 @@ end
 local function run()
 	running = true
 	Tutorial.active = true
+	-- Set on this device only (never replicates): the phone's "Post this?" popup and banners and the
+	-- roadside event notes wait while it's on, so the coach cards have the screen to themselves.
+	player:SetAttribute("RoadRageTutorialOn", true)
 	skipped = false
 	honked = false
 	send("begin")

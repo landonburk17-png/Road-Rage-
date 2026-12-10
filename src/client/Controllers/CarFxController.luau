@@ -461,45 +461,87 @@ end
 
 local leanNow = 0
 local faded = {} -- NPC part -> true while we have it see-through (LocalTransparencyModifier)
-local blockerParams: RaycastParams? = nil
+local blockerOverlap: OverlapParams? = nil
+-- NPC model -> its whole bounding box in its root's space, measured once: the body is welded to the
+-- root, so the box only moves with it. Weak keys, so cleared cars drop out.
+local boxCache: { [Model]: { root: BasePart, offset: CFrame, half: Vector3 } } = setmetatable({}, { __mode = "k" }) :: any
 
--- NPC cars between your car and the chase camera go see-through. Their Body / Cabin boxes are the
--- only NPC parts raycasts see (NpcCarBody), so a ray from the car to the camera finds the car
--- behind; a small box round the camera catches the one it sits inside.
+local function boxOf(model: Model): (CFrame?, Vector3?)
+	local root = model.PrimaryPart or model:FindFirstChild("Body")
+	if not root or not root:IsA("BasePart") then
+		return nil, nil
+	end
+	local entry = boxCache[model]
+	if not entry or entry.root ~= root then
+		local cframe, size = model:GetBoundingBox()
+		entry = { root = root, offset = root.CFrame:ToObjectSpace(cframe), half = size / 2 }
+		boxCache[model] = entry
+	end
+	return root.CFrame * entry.offset, entry.half
+end
+
+-- Does the segment a -> b pass through the box (cframe, half), grown by pad on every side?
+local function segmentHitsBox(a: Vector3, b: Vector3, cframe: CFrame, half: Vector3, pad: number): boolean
+	local p0 = cframe:PointToObjectSpace(a)
+	local d = cframe:PointToObjectSpace(b) - p0
+	local tMin, tMax = 0, 1
+	for _, axis in { "X", "Y", "Z" } do
+		local start, dir, h = (p0 :: any)[axis], (d :: any)[axis], (half :: any)[axis] + pad
+		if math.abs(dir) < 1e-6 then
+			if math.abs(start) > h then
+				return false
+			end
+		else
+			local t1, t2 = (-h - start) / dir, (h - start) / dir
+			if t1 > t2 then
+				t1, t2 = t2, t1
+			end
+			tMin, tMax = math.max(tMin, t1), math.min(tMax, t2)
+			if tMin > tMax then
+				return false
+			end
+		end
+	end
+	return true
+end
+
+-- NPC cars between your car and the chase camera go see-through. Raycasts only see an NPC's Body /
+-- Cabin boxes (NpcCarBody), and on vans, trucks and buses those sit well inside the body, so the
+-- camera could end up inside a tall car behind you with nothing faded (playtest 2026-12-10). So we
+-- test each nearby car's whole bounding box against the line from your car to the camera instead,
+-- and fade a car the camera sits inside almost all the way.
 local function fadeBlockers(camera: Camera, root: BasePart?)
 	local wanted = {}
 	local F = G.CameraFeel
 	local mapRoot = workspace:FindFirstChild(Config.Map.RootFolderName)
 	local traffic = mapRoot and mapRoot:FindFirstChild("TrafficCars")
 	if root and traffic and F.FadeBlockers then
-		if not blockerParams then
-			blockerParams = RaycastParams.new()
-			blockerParams.FilterType = Enum.RaycastFilterType.Include
+		if not blockerOverlap then
+			blockerOverlap = OverlapParams.new()
+			blockerOverlap.FilterType = Enum.RaycastFilterType.Include
 		end
-		local params = blockerParams :: RaycastParams
-		params.FilterDescendantsInstances = { traffic }
-		local models = {}
-		local origin = root.Position + Vector3.new(0, 2, 0)
-		local hit = workspace:Raycast(origin, camera.CFrame.Position - origin, params)
-		local car = hit and hit.Instance:FindFirstAncestorWhichIsA("Model")
-		if car then
-			models[car] = true
-		end
-		local overlap = OverlapParams.new()
-		overlap.FilterType = Enum.RaycastFilterType.Include
+		local overlap = blockerOverlap :: OverlapParams
 		overlap.FilterDescendantsInstances = { traffic }
-		for _, part in workspace:GetPartBoundsInRadius(camera.CFrame.Position, 1.5, overlap) do
-			local inside = part:FindFirstAncestorWhichIsA("Model")
-			if inside then
-				models[inside] = true
+		local origin = root.Position + Vector3.new(0, 2, 0)
+		local eye = camera.CFrame.Position
+		local reach = (eye - origin).Magnitude / 2 + (F.BlockerSearch or 24)
+		local seen = {}
+		for _, part in workspace:GetPartBoundsInRadius((origin + eye) / 2, reach, overlap) do
+			local model = part:FindFirstAncestorWhichIsA("Model")
+			while model and model.Parent ~= traffic and model:IsDescendantOf(traffic) do
+				model = model:FindFirstAncestorWhichIsA("Model")
 			end
-		end
-		for model in models do
-			if model:IsDescendantOf(traffic) then
-				for _, part in model:GetDescendants() do
-					if part:IsA("BasePart") then
-						wanted[part] = true
-						part.LocalTransparencyModifier = F.BlockerFade
+			if model and not seen[model] then
+				seen[model] = true
+				local cframe, half = boxOf(model)
+				if cframe and half and segmentHitsBox(origin, eye, cframe, half, F.BlockerPad or 0.6) then
+					local inside = segmentHitsBox(eye, eye, cframe, half, F.BlockerPad or 0.6)
+					local fade = if inside then (F.InsideFade or F.BlockerFade) else F.BlockerFade
+					for _, piece in model:GetDescendants() do
+						if piece:IsA("BasePart") then
+							wanted[piece] = true
+							piece.LocalTransparencyModifier = fade
+						end
 					end
 				end
 			end
