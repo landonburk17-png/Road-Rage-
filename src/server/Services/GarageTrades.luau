@@ -188,6 +188,7 @@ end
 local REFUSALS = {
 	gone = "%s's offer changed.",
 	hold = "One of %s's cars is still on hold from an earlier trade.",
+	bound = "One of %s's cars can't be traded.",
 	driving = "%s is driving the only copy of a car in the trade.",
 	full = "%s's garage is full.",
 	daily = "%s has no trades left today.",
@@ -586,6 +587,7 @@ function ACTIONS.add(player, s, arg)
 		return if s.mints[arg] then "That car is still being delivered. Try again in a moment." else "You don't have that copy any more."
 	end
 	if not Trading.accepts(item.c) then return "That car can't be traded." end
+	if item.b then return "That car was a gift from the game and stays in your garage: it can't be traded, sold or scrapped." end -- the owner's free copies (OwnerGrant)
 	if #offer >= Trading.maxOffer then return string.format("An offer holds at most %d cars.", Trading.maxOffer) end
 	local left = Trading.holdLeft(item.h, os.time())
 	if left > 0 then

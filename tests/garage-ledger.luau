@@ -622,4 +622,16 @@ do
 	local odd = Ledger.read({ listings = { Q = { future = true } } })
 	assert(odd.listings.Q.future and not Ledger.marketCancel(odd, "Q").ok and #Ledger.marketSweep(odd, 1e9) == 0)
 end
+-- The owner's bound copies (Config.Collection.OwnerGrant): a bound copy survives the save's
+-- cleaning and can't be scrapped, put into a trade-up, offered in a trade or listed.
+do
+	local own = Ledger.read({ items = { g1 = { c = "Van", w = 0, b = true, o = "owner" }, g2 = { c = "Van", w = 0.2 } } })
+	assert(own.items.g1.b == true and own.items.g2.b == nil)
+	local scrapped = Ledger.scrap(own, { "g1" }, function() return 100 end)
+	assert(scrapped.count == 0 and own.items.g1, "a bound copy can't be scrapped")
+	assert(not Ledger.tradeUp(own, { "g1" }, "out", function() return { c = "Van", w = 0 } end).ok and own.items.g1)
+	assert(Ledger.marketList(own, "LB", "g1", { c = "Van", w = 0 }, { price = 1, now = 1, expires = 2 }).why == "bound")
+	assert(Ledger.tradeHold(own, "TB", { role = "lead", with = 2, t = 1, give = { g1 = { c = "Van", w = 0 } }, get = {} }).why == "bound")
+	assert(own.items.g1 and next(own.listings) == nil and next(own.trades) == nil)
+end
 print("garage-ledger: all tests passed")

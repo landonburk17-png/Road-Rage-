@@ -327,6 +327,7 @@ end
 local LIST_REFUSALS = {
 	gone = "That car changed or left your garage.",
 	hold = "That car is still on hold.",
+	bound = "That car was a gift from the game and stays in your garage: it can't be traded, sold or scrapped.",
 	driving = "You're driving your only copy of that car. Switch cars first.",
 	max = "You have too many cars listed. Take one down first.",
 }
@@ -339,6 +340,7 @@ local function list(player, s, uid, wanted)
 	end
 	local label = carLabel(item.c)
 	if not Rules.accepts(item.c) then return "That car can't be sold." end
+	if item.b then return "That car was a gift from the game and stays in your garage: it can't be traded, sold or scrapped." end -- the owner's free copies (OwnerGrant)
 	local now = os.time()
 	local hold = Trading.holdLeft(item.h, now)
 	if hold > 0 then
