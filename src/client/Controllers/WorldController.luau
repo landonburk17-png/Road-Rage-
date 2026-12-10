@@ -814,6 +814,10 @@ function WorldController.start()
 					clouds.Density = look.density
 					clouds.Color = look.cloud:Lerp(Color3.fromRGB(60, 64, 80), dark * 0.7)
 				end
+				-- The loading screen (ReplicatedFirst) waits for the first full look before it goes.
+				if not Lighting:GetAttribute("RoadRageGraded") then
+					Lighting:SetAttribute("RoadRageGraded", true)
+				end
 			end
 
 			-- Rain round the camera

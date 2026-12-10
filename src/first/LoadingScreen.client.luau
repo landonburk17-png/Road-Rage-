@@ -9,12 +9,16 @@
 	camera there and sets Lighting's `RoadRageLobbyView`). Without this screen a new player watched
 	all of that pop in, which was one of the first playtest complaints.
 
-	It waits for those four stages in order, with a progress bar that always creeps (a stage that
+	Last, "Turning on the lights": it downloads the sky and your garage's textures (ContentProvider),
+	waits for WorldController's first sky and colour grade (Lighting's local `RoadRageGraded`), then
+	keeps the camera on the garage for `SettleTime` under the screen, because the showroom's many
+	lights and shadows take a moment to catch up after the camera arrives and Roblox has no signal for
+	that. It waits for those five stages in order, with a progress bar that always creeps (a stage that
 	takes a while still looks alive), rotating tips from shared `LoadingTips`, and a clock running
 	towards 9:00 AM, because you're late for work. Then it fills the bar and fades out.
 
 	It must never trap anyone, so there are three ways out besides "ready":
-	  - a SKIP button after `Config.Loading.SkipAfter` seconds,
+	  - a SKIP button (from the start; `Config.Loading.SkipAfter`) that shows the game as it is,
 	  - `Config.Loading.MaxWait`: it goes after this, ready or not,
 	  - HARD_CAP below: a failsafe timer that destroys the screen even if this script errors or
 	    Config never arrives.
@@ -27,6 +31,7 @@
 	Nothing here touches server state; it only reads attributes and the workspace.
 ]]
 
+local ContentProvider = game:GetService("ContentProvider")
 local Lighting = game:GetService("Lighting")
 local Players = game:GetService("Players")
 local ReplicatedFirst = game:GetService("ReplicatedFirst")
@@ -45,11 +50,13 @@ local HARD_CAP = 120 -- seconds: the screen is destroyed after this whatever els
 local DEFAULTS = {
 	Enabled = true,
 	MaxWait = 45,
-	SkipAfter = 12,
+	SkipAfter = 0,
 	MinShow = 2.5,
 	TrafficCars = 12,
 	TrafficWait = 8,
 	LobbyWait = 6,
+	LightsWait = 10,
+	SettleTime = 2,
 	TipSeconds = 5,
 	FadeTime = 0.6,
 }
@@ -565,6 +572,47 @@ end
 
 local carSeenAt: number? = nil
 
+-- Your garage bay (LobbyService builds one per party in Workspace.RoadRageLobby): the one nearest
+-- your car.
+local function myBay(): Instance?
+	local folder = workspace:FindFirstChild("RoadRageLobby")
+	local car = myCarModel()
+	if not folder or not car or not car:IsA("Model") then
+		return nil
+	end
+	local carAt = car:GetPivot().Position
+	local best, bestDistance = nil, 400
+	for _, bay in folder:GetChildren() do
+		if bay:IsA("Model") then
+			local distance = (bay:GetPivot().Position - carAt).Magnitude
+			if distance < bestDistance then
+				best, bestDistance = bay, distance
+			end
+		end
+	end
+	return best
+end
+
+-- Downloads the sky, the post effects and your garage's textures, meshes and signs before the screen
+-- goes. PreloadAsync only waits; anything slow is cut off by LightsWait.
+local lightsStarted = false
+local lightsLoaded = false
+local function preloadLights()
+	local list: { Instance } = { Lighting }
+	local bay = myBay()
+	if bay then
+		table.insert(list, bay)
+	end
+	local car = myCarModel()
+	if car then
+		table.insert(list, car)
+	end
+	pcall(function()
+		ContentProvider:PreloadAsync(list)
+	end)
+	lightsLoaded = true
+end
+
 -- Each check gets the seconds spent on its stage.
 type Stage = { text: string, check: (number) -> boolean }
 local STAGES: { Stage } = {
@@ -603,6 +651,26 @@ local STAGES: { Stage } = {
 				return true
 			end
 			return os.clock() - (carSeenAt :: number) >= cfg.LobbyWait
+		end,
+	},
+	{
+		text = "Turning on the lights",
+		check = function(spent)
+			if spent >= cfg.LightsWait then
+				return true -- a texture that never loads mustn't hold anyone here
+			end
+			if not lightsStarted then
+				lightsStarted = true
+				task.spawn(preloadLights)
+			end
+			local world = ReplicatedStorage:FindFirstChild("RoadRageWorld")
+			local graded = Lighting:GetAttribute("RoadRageGraded") == true
+				or not world
+				or world:GetAttribute("Enabled") == false
+			-- The engine has no "lighting is done" signal: once the textures are in and the day's look
+			-- is applied, the camera sits on the garage for SettleTime under the screen, so the
+			-- showroom's lights and shadows have caught up before anyone sees them.
+			return lightsLoaded and graded and spent >= cfg.SettleTime
 		end,
 	},
 }
