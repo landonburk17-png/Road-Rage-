@@ -458,6 +458,9 @@ local function enterLobby()
 		local eye = (bayCFrame * CFrame.new(LC.CameraOffset + Vector3.new(sway, 0, 0))).Position
 		local target = (bayCFrame * CFrame.new(0, 3, 0)).Position
 		camera.CFrame = CFrame.lookAt(eye, target)
+		-- Roblox draws and updates lights near Camera.Focus first ("PointLights may not render at
+		-- distances far from the focus"), and a Scriptable camera has to set it itself every frame.
+		camera.Focus = CFrame.new(target)
 	end)
 end
 

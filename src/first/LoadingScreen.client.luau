@@ -597,6 +597,21 @@ end
 -- goes. PreloadAsync only waits; anything slow is cut off by LightsWait.
 local lightsStarted = false
 local lightsLoaded = false
+local settleFrom: number? = nil
+
+-- True once the lobby camera is in your garage (it can be set a frame or two after the lobby
+-- says it's showing), or when there's no garage to be in.
+local function cameraInBay(): boolean
+	if not lobbyEnabled or player:GetAttribute("RideIn") ~= nil then
+		return true
+	end
+	local bay = myBay()
+	local camera = workspace.CurrentCamera
+	if not bay or not camera then
+		return false
+	end
+	return (camera.CFrame.Position - bay:GetPivot().Position).Magnitude < 150
+end
 local function preloadLights()
 	local list: { Instance } = { Lighting }
 	local bay = myBay()
@@ -667,10 +682,15 @@ local STAGES: { Stage } = {
 			local graded = Lighting:GetAttribute("RoadRageGraded") == true
 				or not world
 				or world:GetAttribute("Enabled") == false
-			-- The engine has no "lighting is done" signal: once the textures are in and the day's look
-			-- is applied, the camera sits on the garage for SettleTime under the screen, so the
-			-- showroom's lights and shadows have caught up before anyone sees them.
-			return lightsLoaded and graded and spent >= cfg.SettleTime
+			-- The engine has no "lighting is done" signal: once the textures are in, the day's look is
+			-- applied and the camera really is in the garage, it sits there for SettleTime under the
+			-- screen, so the showroom's lights and shadows have caught up before anyone sees them.
+			if not (lightsLoaded and graded and cameraInBay()) then
+				settleFrom = nil
+				return false
+			end
+			settleFrom = settleFrom or os.clock()
+			return os.clock() - (settleFrom :: number) >= cfg.SettleTime
 		end,
 	},
 }
