@@ -1882,6 +1882,13 @@ end
 -- Retires the ambient car of a budget that is farthest from every player, if it is far enough away
 -- that nobody sees it go (Config.Wall.RecycleMinDistance). No compact(): safe inside simStep's loop.
 local function retireFarCar(now: number, group: string): boolean
+	-- A car kept only because a driver can see it (CityFlow.keep) goes first, if it's far enough off:
+	-- it's out of every window, so it's the one the road needs least.
+	local keptCar = CityFlow.takeKept(group, WC.RecycleMinDistance)
+	if keptCar then
+		despawn(keptCar)
+		return true
+	end
 	local victim, victimDistance = nil, WC.RecycleMinDistance
 	for _, car in cars do
 		if car.group == group and not car.dead and not car.flung and not car.pinned and not car.escort and now >= car.holdUntil then
@@ -1889,6 +1896,12 @@ local function retireFarCar(now: number, group: string): boolean
 			for _, track in tracks do
 				if track.road == car.lane.road then
 					nearest = math.min(nearest, math.abs(LaneMath.delta(car.lane.path, car.s, predS(track, now))))
+					if track.position then
+						-- (Far along the road can still be right in view: the far side of a bend, or the
+						-- loop's other stretch past a city join. Measured in Studio retiring cars ~160
+						-- studs from a driver at Exit 1.)
+						nearest = math.min(nearest, (car.root.Position - track.position).Magnitude)
+					end
 				elseif track.position then
 					-- A driver on a ramp or in a city can see the loop too: never retire a car right
 					-- in front of them because they're not on its road.
@@ -2427,10 +2440,14 @@ local function windowsFor(road, now: number)
 			-- sharing its asphalt, they see as far ahead as from inside the jam.
 			if highway and track.road.kind ~= "highway" and distance < CITY.HighwayViewRadius then
 				local ahead = if distance < Config.Map.LaneWidth * 2.5 then AHEAD_WINDOW else BEHIND_WINDOW
-				local from, to = s - BEHIND_WINDOW, s + ahead
+				-- (Reaching back past City.HiddenSpawnRadius: no car may appear right beside this driver
+				-- (CityFlow.inSight), so the jam beside them refills from behind, out of sight, and crawls
+				-- up past them.)
+				local back = math.max(BEHIND_WINDOW, (CITY.HiddenSpawnRadius or 0) + 40)
+				local from, to = s - back, s + ahead
 				if road.loop then
 					from = LaneMath.wrap(road, from)
-					to = from + BEHIND_WINDOW + ahead
+					to = from + back + ahead
 				end
 				table.insert(windows, { from, to })
 			end
@@ -2486,11 +2503,21 @@ local function countIn(lane, from: number, to: number): number
 end
 
 local function pickSpawn(request, now: number): number?
+	local function sOf(track): number
+		return predS(track, now)
+	end
 	for attempt = 1, 6 do
 		-- First tries: the far edge of the bubble, so cars appear out of sight. (Not when the windows
-		-- cover a whole ring, request.ring: there is no far edge.)
-		local from = if attempt <= 3 and not request.ring then math.max(request.from, request.to - 150) else request.from
-		local s = LaneMath.wrap(request.lane.path, rng:NextNumber(from, request.to))
+		-- cover a whole ring, request.ring: there is no far edge.) A junction's stretch of loop
+		-- (request.upstream) refills from its upstream end instead: its cars drive in, past the join
+		-- and off, so they come from where nobody at the join is looking (CityFlow header point 6).
+		local from, to = request.from, request.to
+		if request.upstream then
+			to = if attempt <= 3 then math.min(to, from + 150) else to
+		elseif attempt <= 3 and not request.ring then
+			from = math.max(from, to - 150)
+		end
+		local s = LaneMath.wrap(request.lane.path, rng:NextNumber(from, to))
 		local farFromPlayers = true
 		for _, playerS in request.playerS do
 			if math.abs(LaneMath.delta(request.lane.path, s, playerS)) < MIN_SPAWN_GAP then
@@ -2498,7 +2525,13 @@ local function pickSpawn(request, now: number): number?
 				break
 			end
 		end
-		if farFromPlayers and spotClear(request.lane, s, SPAWN_RADIUS, now) then
+		-- (And never where a driver beside it would watch it appear: CityFlow.inSight. A junction's
+		-- stretch never adds cars inside a driver's jam window either: that window fills itself.)
+		if
+			farFromPlayers
+			and not CityFlow.inSight(request.lane, s, tracks, sOf, BEHIND_WINDOW, AHEAD_WINDOW, request.upstream)
+			and spotClear(request.lane, s, SPAWN_RADIUS, now)
+		then
 			return s
 		end
 	end
@@ -3317,13 +3350,13 @@ local function manage(now: number)
 		end
 		local spacing = if road.kind == "street" then CITY.StreetSpacing elseif road.kind == "ramp" then CITY.RampSpacing else SPACING
 		local bubble = bubbles[road]
-		local sources = {} -- { window, the group it asks for cars from }
+		local sources = {} -- { window, the group it asks for cars from, refill from its upstream end }
 		for _, w in bubble.windows do
-			table.insert(sources, { w, group })
+			table.insert(sources, { w, group, false })
 		end
 		if junctionCars > 0 then
 			for _, w in bubble.extra do
-				table.insert(sources, { w, junctionGroup })
+				table.insert(sources, { w, junctionGroup, true })
 				GROUP_CAP.highway = MAX_CARS + junctionCars
 			end
 		end
@@ -3353,6 +3386,7 @@ local function manage(now: number)
 						wanted = wanted,
 						playerS = bubble.playerS,
 						ring = w.whole, -- the windows cover a whole loop (windowsFor): pickSpawn has no far edge
+						upstream = source[3], -- a junction's stretch: refill from where its cars drive in
 					})
 				end
 			end
@@ -3362,6 +3396,9 @@ local function manage(now: number)
 	-- 3) Top up the emptiest stretches, a few cars per pass: the jam first, then each district (in name
 	-- order, the same on every server).
 	local spawned = 0
+	-- Swaps (a kept car out, a car where it's wanted in) are capped apart from real top-ups, so a full
+	-- jam swapping cars never uses up the pass before the junctions and the cities get theirs.
+	local swaps, maxSwaps = 0, math.max(1, math.floor(TC.SpawnPerTick / 2))
 	table.sort(cityOrder)
 	local order = { highways, junctionGroup }
 	for _, name in cityOrder do
@@ -3376,20 +3413,33 @@ local function manage(now: number)
 			if group.name == DOWNTOWN and downtownReserve > 0 and groupCount[DOWNTOWN] >= group.budget then
 				break -- the rest of downtown's budget is the garages'
 			end
-			-- A district at its cap: the stretches round drivers come first, so a car kept only because
-			-- someone can see it (CityFlow.keep, the farthest first) makes way. None left: stop asking.
-			local full = group.name ~= nil and groupCount[group.name] >= (GROUP_CAP[group.name] or 0)
-			if full and not CityFlow.hasKept(group.name) then
-				break
+			-- A district (or the jam: the highway group and the junctions' cars share its cap) at its cap:
+			-- the stretches round drivers come first, so a car kept only because someone can see it
+			-- (CityFlow.keep, the farthest first) makes way. None left: stop asking.
+			-- (Over the cap, one car out wouldn't make room, so nothing is swapped: the count settles as
+			-- cars leave their windows.)
+			local capName = group.name or "highway"
+			local cap = GROUP_CAP[capName] or 0
+			local full = groupCount[capName] >= cap
+			if full and (groupCount[capName] > cap or swaps >= maxSwaps or not CityFlow.hasKept(capName)) then
+				if group.name then
+					break
+				end
+				continue -- (the jam: spawnCar refuses at the cap anyway; a wall may still free a car)
 			end
 			if countIn(request.lane, request.countFrom, request.countTo) < math.floor(request.wanted * scale) then
 				local s = pickSpawn(request, now)
 				if s then
-					local victim = if full then CityFlow.takeKept(group.name) else nil
+					-- (A kept loop car only from out of a driver's close view, like the wall's recycling.)
+					local victim = if full then CityFlow.takeKept(capName, if group.name then nil else WC.RecycleMinDistance) else nil
+					if full and not victim then
+						continue -- (every kept car turned out to be busy or close: nothing to swap)
+					end
 					if victim then
 						despawn(victim)
+						swaps += 1
 					end
-					if spawnCar(request.lane, s) then
+					if spawnCar(request.lane, s) and not victim then
 						spawned += 1
 					end
 				end

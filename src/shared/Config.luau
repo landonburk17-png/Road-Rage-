@@ -135,8 +135,15 @@ Config.City = {
 	KeepRadius = 700,
 	-- NPCs on the loop round a ramp's junction near a driver, on top of the jam's Jam.MaxCars, so cars
 	-- streaming into an exit or off an on-ramp never thin out the jam round the players in it.
-	JunctionCars = 40,
+	JunctionCars = 60, -- (40 until 2026-12-10, when a merge's stretch grew by JunctionUpstream)
 	JunctionReach = 260, -- studs of loop kept full before an exit and after an on-ramp's merge
+	-- One flowing jam at the joins (Landon 2026-12-10: city traffic "better connected to the loop").
+	-- In Studio a driver beside a join watched the loop next to it pop ~28 cars in and ~14 out every
+	-- 20 s, because that stretch wasn't their own window (CityFlow header point 6). These three stop it.
+	JunctionUpstream = 250, -- studs of loop kept before an on-ramp's merge; it refills from that end, out of sight
+	-- (Both only on a highway that meets a city: other maps keep Traffic.DespawnMargin and their spawning.)
+	LoopKeepRadius = 450, -- a loop car out of every window stays while a driver is this close (spare jam budget only). 0 = off
+	HiddenSpawnRadius = 220, -- no loop or ramp car appears this close to a driver, except in the jam round drivers on that road. 0 = off
 	-- The cities crawl with the loop's stop-and-go wave (Config.Jam CrawlMin..CrawlMax), so the way
 	-- in and the streets are a jam too (Landon 2026-12-05). false: city traffic drives at the limit.
 	JamTraffic = true,
