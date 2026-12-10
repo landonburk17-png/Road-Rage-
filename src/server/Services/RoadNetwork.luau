@@ -25,7 +25,6 @@
 	  Gate      distance of a boom gate across this road (an exit into downtown). CityService opens it.
 	  District  which city a ramp or street belongs to ("Downtown", "Uptown"...: Config.City.Districts).
 	            Missing means "Downtown", so a hand-built map or an old one is one district, as before.
-	            On a highway (a city's own ring) it only says which city's scenery it runs through.
 	  Loop      true on a closed ring (highways only): the last waypoint of every lane meets its
 	            first, and the road has no end. Lanes must line up (one shared distance axis, so
 	            one lap length). A last waypoint within Config.Map.LoopSnap of the first is taken
@@ -38,7 +37,7 @@
 	  RoadNetwork.project(position) -> { road, lane, s, distance } | nil
 	  RoadNetwork.featureAt(road, s) -> "bridge" | "tunnel" | "overpass" | "underpass" | "raised" | "city" | nil
 	A road is { name, kind, main, lanes = { lane }, length, loop?, features, signals = { { s, group } },
-	gateS?, spawnFromS?, district?, exitLane? }; district is a ramp's or street's city ("Downtown" by default), nil on a highway unless it carries one;
+	gateS?, spawnFromS?, district?, exitLane? }; district is a ramp's or street's city ("Downtown" by default), nil on a highway;
 	exitLane, on a multi-lane ramp, is the one lane that hands over at its end;
 	a lane is { road, index, name, path (LaneMath.Path), speedLimit, links, linkFrom }.
 	lane.links lists where a car at the end of the lane can go next: { lane, fromS, toS, turn, side,
@@ -278,10 +277,8 @@ local function loadRoad(roadInst: Instance)
 		nextName = stringAttribute(roadInst, "Next"),
 		nextLane = stringAttribute(roadInst, "NextLane"),
 		-- Which city a ramp or street serves: traffic budgets, shortcuts and scenery are per district.
-		-- A road without the attribute is downtown, as every road was before. A highway belongs to
-		-- none unless it says so (a city's own ring, Maps.CityFreeway), and even then only for
-		-- scenery: its traffic is the jam's (TrafficService budgets every highway as the jam).
-		district = if (KINDS[kindText] or "highway") == "highway" then stringAttribute(roadInst, "District") else (stringAttribute(roadInst, "District") or "Downtown"),
+		-- Highways belong to none; a road without the attribute is downtown, as every road was before.
+		district = if (KINDS[kindText] or "highway") == "highway" then nil else (stringAttribute(roadInst, "District") or "Downtown"),
 	}
 	if not KINDS[kindText] then
 		warn(string.format("[RoadRage] %s: Kind \"%s\" isn't Highway, Ramp or Street; treating it as Highway", road.name, kindText))

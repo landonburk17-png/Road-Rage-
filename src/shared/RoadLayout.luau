@@ -21,15 +21,6 @@
 	cities apart. CityDeadEnd's road runs through Uptown's site, so it has none. Maps.Winding and Maps.Straight are the older single-highway maps (their
 	pieces are in Layouts).
 
-	Maps.CityFreeway is the same loop with the cities built like the loop itself (Landon 2026-12-10:
-	"it just feel like a different part of the 4 lane highway loop ... like being stuck in LA traffic"):
-	downtown has no streets or ramps, its towers fill the square the loop wraps round, so the loop is
-	the downtown freeway; and Uptown is the Uptown Loop, a second four-lane ring (a highway, so it is
-	a jam road with the jam's traffic, wall and matching) among its towers, reached by two one-lane
-	connectors off the loop and left by one back onto it. Its city blocks have scenery streets between
-	them (`sceneryGrids`: asphalt, sidewalks, local cars and walkers on each device, never a
-	RoadNetwork road).
-
 	DemoMapBuilder turns a map into asphalt, barriers, bridges, tunnels and lane waypoints.
 	Traffic never reads this file: it only reads the lane waypoints the builder writes, so a
 	hand-built map works the same way.
@@ -123,7 +114,7 @@ export type RoadSpec = {
 	loop: boolean?, -- a closed ring: the last point repeats the first (x, z, h), in the middle of a straight. Highways only; never with next.
 	nextLane: string?, -- "right" (merge into the rightmost lane) or "left"; default keeps the lane
 	signalGroup: string?, -- streets: which traffic light phase they follow ("NS" or "EW")
-	district: string?, -- ramps and streets: which city they belong to (Config.City.Districts); nil = "Downtown". On a highway (a city's own ring): only which city's box and skyline it is in; its traffic is the jam's
+	district: string?, -- ramps and streets: which city they belong to (Config.City.Districts); nil = "Downtown"
 }
 
 -- A city block for buildings: { x1, z1, x2, z2 } from the map origin, plus the district whose
@@ -137,13 +128,7 @@ export type Map = {
 	-- drives) = road name. Every other street end carries on, or turns onto a crossing street or an
 	-- on-ramp, by itself (RoadNetwork works it out).
 	streetNext: { [string]: string }?,
-	-- Scenery streets between city blocks (DemoMapBuilder.sceneryStreets): every inner line of each
-	-- grid, block side by block side. Asphalt and sidewalks only, never a road anything drives on.
-	sceneryGrids: { SceneryGrid }?,
 }
-
--- The lines of a block grid (x of each avenue, z of each street), for scenery streets.
-export type SceneryGrid = { avenues: { number }, streets: { number }, district: string? }
 
 local function wrapAngle(a: number): number
 	while a > math.pi do
@@ -288,110 +273,9 @@ local function addBlocks(blocks: { Block }, avenues: { number }, streets: { numb
 	end
 end
 
--- CityFreeway's downtown: no streets, just towers filling the square the loop wraps round (inner
--- asphalt edges at x -124 / 524, z -1124 / -476), 50 studs from its barriers, so the loop is the
--- downtown freeway. Blocks the loop's rounded corners cut into lose those quadrants by themselves
--- (DemoMapBuilder skips any quadrant near a road).
-local FREEWAY_DOWNTOWN_AVENUES = { -100, 100, 300, 500 } -- x
-local FREEWAY_DOWNTOWN_STREETS = { -500, -700, -900, -1100 } -- z
-
--- The Uptown Loop's towers: a 3x3 grid inside the ring (inner asphalt edges x -1414 / -886,
--- z -914 / -286) and a band of blocks outside each side of it, 40 studs from its barriers, so it
--- runs between towers the whole way round. The bands stop short of the connectors (DemoMapBuilder
--- also drops any quadrant that comes near a road).
-local UPTOWN_LOOP_GRIDS = {
-	-- (Avenues west to east, streets south to north, as addBlocks reads them.)
-	{ avenues = { -1400, -1233, -1067, -900 }, streets = { -300, -500, -700, -900 } }, -- inside the ring
-	{ avenues = { -1700, -1500 }, streets = { -300, -500, -700, -900 } }, -- west of it
-	{ avenues = { -1500, -1300, -1100, -900 }, streets = { -1010, -1200 } }, -- north of it, west of Exit E
-	{ avenues = { -800, -620 }, streets = { -300, -500, -700, -900 } }, -- east of it, short of the river
-	{ avenues = { -1250, -1100, -950 }, streets = { 150, 0, -150 } }, -- inside the Fork's U-turn, south of it
-}
-
--- The cities of Maps.CityFreeway, added to `roads` (which holds the loop already). Downtown is only
--- towers (FREEWAY_DOWNTOWN_*). Uptown is the Uptown Loop: a four-lane ring, counterclockwise on the
--- map (east along its south side), so its right shoulder is always its outside and every connector
--- joins or leaves it there, the way the loop's own ramps do. It is a highway, so the game treats it
--- like the loop: the jam's traffic round each driver, the traffic wall, matching, Drive Away. Its
--- seam is mid-way down its west side, where no connector is.
---   Uptown Fork      off the loop's westbound right shoulder at the tunnel corner (as on Maps.City),
---                    on along that shoulder, then a U-turn north and east onto the ring's south side.
---   Uptown Exit E    off the LEFT shoulder of the loop's northbound x -160 straight, north, west
---                    across the river's north end (z -1207, as on Maps.City: River Rd's bulb and the
---                    river stop short of it), then down onto the ring's north side.
---   Uptown On-ramp W off the ring's south side, east past its corner, south and onto the loop's
---                    westbound right lane, ending where the Fork starts (Maps.City's On-ramp W tail,
---                    which already clears the loop coming down off bridge 1).
--- All three are one lane, like real freeway connectors (Landon 2026-12-07: the links don't need the
--- loop's four lanes). The Fork ends exactly where On-ramp W starts, on the ring's shoulder, so the
--- builder joins their outer barriers (as it does On-ramp W and the Fork on the loop's shoulder).
-local function freewayCities(roads: { RoadSpec }): Map
-	table.insert(roads, {
-		name = "Uptown Loop",
-		kind = "highway",
-		lanes = 4,
-		radius = 150,
-		district = "Uptown",
-		loop = true,
-		points = {
-			{ x = -1450, z = -600, h = 0 }, -- the seam, mid-way down the west side (southbound)
-			{ x = -1450, z = -250 },
-			{ x = -850, z = -250 }, -- south side, eastbound: the Fork merges and On-ramp W leaves here
-			{ x = -850, z = -950 },
-			{ x = -1450, z = -950 }, -- north side, westbound: Exit E merges here
-			{ x = -1450, z = -600, h = 0 },
-		},
-	})
-	local function ramp(name: string, nextName: string, points: { Point })
-		table.insert(roads, {
-			name = name,
-			kind = "ramp",
-			lanes = 1,
-			speedLimit = 40,
-			district = "Uptown",
-			next = nextName,
-			nextLane = "right",
-			points = points,
-		})
-	end
-	ramp("Uptown Fork", "Uptown Loop", {
-		{ x = -1050, z = 211 },
-		{ x = -1350, z = 211, r = 150 },
-		{ x = -1350, z = -211, r = 150 },
-		{ x = -1050, z = -211 }, -- 39 studs off the ring's south side: its shoulder
-	})
-	ramp("Uptown Exit E", "Uptown Loop", {
-		{ x = -199, z = -760 },
-		{ x = -199, z = -1207, r = 100 },
-		{ x = -650, z = -1207, r = 100 },
-		{ x = -850, z = -989, r = 100 },
-		{ x = -1150, z = -989 }, -- on the ring's north shoulder from x -1000
-	})
-	ramp("Uptown On-ramp W", "Highway", {
-		{ x = -1050, z = -211, h = 0 },
-		{ x = -907, z = -211, h = 0, r = 40 },
-		{ x = -907, z = 185, h = 0, r = 40 },
-		{ x = -990, z = 185, h = 0, r = 30 },
-		{ x = -1015, z = 211, h = 1, r = 30 },
-		{ x = -1050, z = 211, h = 0 },
-	})
-	local blocks: { Block } = {}
-	addBlocks(blocks, FREEWAY_DOWNTOWN_AVENUES, FREEWAY_DOWNTOWN_STREETS, nil)
-	local grids: { SceneryGrid } = {
-		{ avenues = FREEWAY_DOWNTOWN_AVENUES, streets = FREEWAY_DOWNTOWN_STREETS },
-	}
-	for _, grid in UPTOWN_LOOP_GRIDS do
-		addBlocks(blocks, grid.avenues, grid.streets, "Uptown")
-		table.insert(grids, { avenues = grid.avenues, streets = grid.streets, district = "Uptown" })
-	end
-	return { roads = roads, blocks = blocks, sceneryGrids = grids }
-end
-
--- `variant`: "loop" (Maps.City), "deadEnd" (the old road, which ends north of the tunnel:
--- Maps.CityDeadEnd) or "freeway" (Maps.CityFreeway: the loop, with its cities built like it).
-local function cityMap(variant: string): Map
-	local deadEnd = variant == "deadEnd"
-	local freeway = variant == "freeway"
+-- `deadEnd` = the old road, which ends north of the tunnel (Maps.CityDeadEnd). Otherwise the road
+-- is a closed loop.
+local function cityMap(deadEnd: boolean): Map
 	local roads: { RoadSpec } = {}
 	-- The long road wraps around downtown on all four sides (north up the west side, east along
 	-- the north, south down the east, west along the south), then climbs back over its own start
@@ -432,9 +316,6 @@ local function cityMap(variant: string): Map
 		points = points,
 		loop = if deadEnd then nil else true,
 	})
-	if freeway then
-		return freewayCities(roads)
-	end
 	-- Exits and on-ramps: one per side, each a short one-lane ramp along the highway's right
 	-- shoulder (downtown is always on the right) that curves off to a street corner. Ramps start or
 	-- end in the middle of the intersection they join, so traffic flows straight on.
@@ -552,9 +433,8 @@ local function cityMap(variant: string): Map
 end
 
 RoadLayout.Maps = {
-	City = cityMap("loop"),
-	CityDeadEnd = cityMap("deadEnd"), -- the road before it was closed into a loop
-	CityFreeway = cityMap("freeway"), -- the loop with its cities built like it (Config.Demo.Layout)
+	City = cityMap(false),
+	CityDeadEnd = cityMap(true), -- the road before it was closed into a loop
 	Winding = { roads = { { name = "DemoRoad", kind = "highway", lanes = 4, main = true, pieces = Winding } } },
 	Straight = { roads = { { name = "DemoHighway", kind = "highway", lanes = 4, main = true, pieces = Straight } } },
 } :: { [string]: Map }

@@ -681,31 +681,8 @@ local Buffers: { Buffer } = {
 -- By Config.Demo.Layout. A layout that isn't here has no plan (scatter only). CityDeadEnd has
 -- none on purpose: its road ends north through a tunnel where this plan has River Rd, and the
 -- lobe's land isn't inside anything.
--- CityFreeway (the loop with its cities built like it) keeps the whole plan except what stood on
--- downtown's streets, which that map doesn't have: the two parking garages (they feed cars onto a
--- downtown street lane) and the storefronts on downtown's edge streets. Towers fill that land.
-local function without(list: { any }, drop: (any) -> boolean): { any }
-	local kept = {}
-	for _, entry in list do
-		if not drop(entry) then
-			table.insert(kept, entry)
-		end
-	end
-	return kept
-end
-
 WorldPlan.Maps = {
 	City = { Streets = Streets, Frontages = Frontages, Specials = Specials, Buffers = Buffers },
-	CityFreeway = {
-		Streets = Streets,
-		Frontages = without(Frontages, function(frontage)
-			return frontage.group == "Edge"
-		end),
-		Specials = without(Specials, function(special)
-			return special.kind == "ParkingGarage"
-		end),
-		Buffers = Buffers,
-	},
 } :: { [string]: Map }
 
 -- The plan for a layout, or nil.
