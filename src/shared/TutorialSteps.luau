@@ -67,4 +67,27 @@ local Steps: { Step } = {
 	},
 }
 
+-- While the sabotage items are off (Config.Sabotage.ItemsEnabled), the shop card would point at a
+-- SHOP that isn't there, so it is left out and the menu bar it revealed comes with the next card.
+-- Filtered here, so the server (TutorialService) and the client count the same steps.
+local Config = require(script.Parent:WaitForChild("Config")) :: any
+if not Config.Sabotage.ItemsEnabled then
+	local kept: { Step } = {}
+	local carry: { string } = {}
+	for _, step in Steps do
+		if step.id == "shop" then
+			for _, piece in step.reveals do
+				table.insert(carry, piece)
+			end
+		else
+			for _, piece in carry do
+				table.insert(step.reveals, piece)
+			end
+			table.clear(carry)
+			table.insert(kept, step)
+		end
+	end
+	Steps = kept
+end
+
 return Steps
