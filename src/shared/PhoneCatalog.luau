@@ -152,6 +152,7 @@ PhoneCatalog.Apps = {
 	{ id = "Rate", name = "Rate", emoji = "⭐", color = rgb(255, 122, 30), ready = false, blurb = "Rate the driver you sat next to" },
 	{ id = "Ride", name = "Ride", emoji = "🚗", color = rgb(46, 112, 255), ready = false, blurb = "Invite a friend into your car" },
 	{ id = "Texts", name = "Texts", emoji = "💬", color = rgb(64, 200, 255), ready = true, blurb = "Message drivers you've met" },
+	{ id = "Arcade", name = "Arcade", emoji = "🕹️", color = rgb(255, 70, 160), ready = true, blurb = "Skill games that pay Bolts" },
 	{ id = "Calls", name = "Calls", emoji = "📞", color = rgb(56, 224, 138), ready = false, blurb = "Call a friend across the map" },
 } :: { App }
 

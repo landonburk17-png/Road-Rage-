@@ -41,6 +41,7 @@ local ORDER = {
 	"StateService",
 	"PhoneService",
 	"TextsService", -- the phone's private chats on TextChatService (needs PhoneService: registerAction, shutsOut)
+	"ArcadeService", -- 🕹️ the phone's Arcade: skill games that pay Bolts from a score the server replays (Config.Arcade)
 	"CustomizeService", -- paint, rims, underglow, horn, tuning per car (dresses cars through GarageService)
 	"PassService", -- game passes (VIP, Pro Paint) and the Starter Pack (Config.Passes)
 	"LaserService", -- 🔫 the Laser Blaster power: shoot any car, NPC or player, and it blows up (Config.Powers.Laser)

@@ -65,6 +65,11 @@ table.insert(EVENTS, "Shield")
 -- shop. The equipped power is the Player attribute RoadRagePower, the next allowed swap on the road
 -- RoadRagePowerSwapAt (server time), both set by the server.
 table.insert(EVENTS, "PowerEquip")
+-- 🕹️ The phone's Arcade (ArcadeService). Client -> server ("state"), ("start", gameId, nonce) and
+-- ("finish", roundId, endTick, taps, claimedScore); server -> client ("state", data), ("round",
+-- { id, game, seed, nonce }), ("result", data) and ("refused", text, roundId?). The server replays
+-- every round from its seed and the taps and pays from that score.
+table.insert(EVENTS, "Arcade")
 
 local folder: Instance
 if RunService:IsServer() then
