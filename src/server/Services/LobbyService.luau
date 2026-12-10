@@ -38,6 +38,7 @@ local Remotes = require(Shared:WaitForChild("Remotes"))
 local RateLimiter = require(script.Parent.Parent:WaitForChild("Util"):WaitForChild("RateLimiter"))
 local CarRig = require(script.Parent:WaitForChild("CarRig"))
 local JamService = require(script.Parent:WaitForChild("JamService"))
+local LobbyGarage = require(script.Parent:WaitForChild("LobbyGarage"))
 local TrafficService = require(script.Parent:WaitForChild("TrafficService"))
 local VehicleService = require(script.Parent:WaitForChild("VehicleService"))
 
@@ -177,7 +178,7 @@ local function part(parent: Instance, name: string, size: Vector3, cframe: CFram
 	return p
 end
 
--- A small showroom: dark floor with amber parking lines, back and side walls, a lit sign and
+-- The plain bay (Config.Lobby.Showroom = false): dark floor with amber parking lines, back and side walls, a lit sign and
 -- spotlights on the cars. Built once per bay index and kept (bays are reused).
 local function buildBay(index: number)
 	if builtBays[index] then
@@ -192,6 +193,13 @@ local function buildBay(index: number)
 	local model = Instance.new("Model")
 	model.Name = "Bay" .. index
 	local base = bayCFrame(index)
+	if LC.Showroom then
+		-- The indoor showroom garage (LobbyGarage); false brings back the plain bay below.
+		LobbyGarage.build(model, base, { index = index, slots = LC.MaxParty, slotGap = LC.SlotGap })
+		model.Parent = bayFolder
+		builtBays[index] = model
+		return
+	end
 	local width = LC.MaxParty * LC.SlotGap + 20
 	local depth = 60
 	local floorColor = Color3.fromRGB(52, 58, 74)
