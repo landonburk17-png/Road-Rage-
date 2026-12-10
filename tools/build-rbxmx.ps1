@@ -1,14 +1,15 @@
 <#
 .SYNOPSIS
-  Packs src/ into three Roblox model files (.rbxmx) that you can add to any place with
+  Packs src/ into four Roblox model files (.rbxmx) that you can add to any place with
   right-click -> "Insert from File..." in Studio's Explorer. No Rojo needed.
 
     build/RoadRage_ReplicatedStorage.rbxmx    -> right-click ReplicatedStorage
     build/RoadRage_ServerScriptService.rbxmx  -> right-click ServerScriptService
     build/RoadRage_StarterPlayerScripts.rbxmx -> right-click StarterPlayer > StarterPlayerScripts
+    build/RoadRage_ReplicatedFirst.rbxmx      -> right-click ReplicatedFirst (the loading screen)
 
-  Each file holds one folder: ReplicatedStorage.RoadRage, ServerScriptService.RoadRageServer and
-  StarterPlayerScripts.RoadRage. Delete the old folders before inserting a new build so you don't
+  Each file holds one folder: ReplicatedStorage.RoadRage, ServerScriptService.RoadRageServer,
+  StarterPlayerScripts.RoadRage and ReplicatedFirst.RoadRage. Delete the old folders before inserting a new build so you don't
   end up with two copies.
 
   Run from anywhere:
@@ -71,7 +72,8 @@ function Add-Folder([System.Text.StringBuilder]$sb, [string]$path, [string]$name
 $targets = @(
     @{ Source = 'src\shared'; Root = 'RoadRage'; Output = 'RoadRage_ReplicatedStorage.rbxmx' },
     @{ Source = 'src\server'; Root = 'RoadRageServer'; Output = 'RoadRage_ServerScriptService.rbxmx' },
-    @{ Source = 'src\client'; Root = 'RoadRage'; Output = 'RoadRage_StarterPlayerScripts.rbxmx' }
+    @{ Source = 'src\client'; Root = 'RoadRage'; Output = 'RoadRage_StarterPlayerScripts.rbxmx' },
+    @{ Source = 'src\first'; Root = 'RoadRage'; Output = 'RoadRage_ReplicatedFirst.rbxmx' }
 )
 
 New-Item -ItemType Directory -Force -Path $buildDir | Out-Null

@@ -24,12 +24,13 @@ A heavy-traffic, rage-inducing, voice-chat driving game for Roblox, set up as a 
 Open your place in Studio, then ask Claude in this folder to *"install the game into Studio"*. It uses the `/install-to-studio` skill and confirms the place before changing anything.
 
 ### Option C: Insert from File (no extra tools)
-1. Run `powershell -ExecutionPolicy Bypass -File tools\build-rbxmx.ps1` (or ask Claude to). It writes three files to `build/`.
+1. Run `powershell -ExecutionPolicy Bypass -File tools\build-rbxmx.ps1` (or ask Claude to). It writes four files to `build/`.
 2. In Studio's Explorer, right-click each target, choose **Insert from File...**, and pick its file:
    - `RoadRage_ReplicatedStorage.rbxmx` → **ReplicatedStorage**
    - `RoadRage_ServerScriptService.rbxmx` → **ServerScriptService**
    - `RoadRage_StarterPlayerScripts.rbxmx` → **StarterPlayer › StarterPlayerScripts**
-3. To update later, delete the three add-on folders (`ReplicatedStorage.RoadRage`, `ServerScriptService.RoadRageServer`, `StarterPlayerScripts.RoadRage`) and insert the new build. Leave your own `RoadRage` Script, `RoadRageConfig` and `RoadRageClient` alone.
+   - `RoadRage_ReplicatedFirst.rbxmx` → **ReplicatedFirst** (the loading screen)
+3. To update later, delete the four add-on folders (`ReplicatedStorage.RoadRage`, `ServerScriptService.RoadRageServer`, `StarterPlayerScripts.RoadRage`, `ReplicatedFirst.RoadRage`) and insert the new build. Leave your own `RoadRage` Script, `RoadRageConfig` and `RoadRageClient` alone.
 
 ### Open the latest build (one double-click)
 Double-click **`Open Latest Build.bat`** in this folder. It pulls the latest `main` from GitHub, rebuilds the test copy of your place with it (Option D) and opens that copy in Studio, so you never test an old build. The first time it looks for `Road_Rage_V2.rbxlx` in Downloads, Documents, Desktop and RobloxProject; if yours is elsewhere, drag the place file onto the .bat once and it's remembered. Close the old test copy in Studio first (it asks). Don't save work into the test copy: it's rebuilt from your original place every time (the previous copy is kept in `build\previous\`).
@@ -109,6 +110,7 @@ docs/                       ← design, monetization, viral playbook, voice
 src/shared/                 ← Config, LaneMath, DriverPersonalities, SabotageCatalog, Remotes
 src/server/                 ← Main + Services (Traffic, Jam, Match, JamPay, Sabotage, Rage, Data, State...)
 src/client/                 ← Main + Controllers (HUD, Shop, Effects, Input, VoiceRage, TrafficVisuals)
+src/first/                  ← ReplicatedFirst: the loading screen
 .claude/skills/             ← /add-sabotage /add-npc-driver /install-to-studio /playtest /ship-check
 .claude/agents/             ← luau-reviewer, roblox-compliance
 claude-ai-project/          ← instructions for a claude.ai Project
