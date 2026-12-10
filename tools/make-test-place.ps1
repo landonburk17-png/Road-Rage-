@@ -46,11 +46,16 @@ $root = $doc.DocumentElement
 $targets = @(
     @{ File = 'RoadRage_ReplicatedStorage.rbxmx'; Parent = "Item[@class='ReplicatedStorage']"; Replace = @('RoadRage') },
     @{ File = 'RoadRage_ServerScriptService.rbxmx'; Parent = "Item[@class='ServerScriptService']"; Replace = @('RoadRageServer', 'RoadRage') },
-    @{ File = 'RoadRage_StarterPlayerScripts.rbxmx'; Parent = "Item[@class='StarterPlayer']/Item[@class='StarterPlayerScripts']"; Replace = @('RoadRage') }
+    @{ File = 'RoadRage_StarterPlayerScripts.rbxmx'; Parent = "Item[@class='StarterPlayer']/Item[@class='StarterPlayerScripts']"; Replace = @('RoadRage') },
+    @{ File = 'RoadRage_ReplicatedFirst.rbxmx'; Parent = "Item[@class='ReplicatedFirst']"; Replace = @('RoadRage'); Optional = $true }
 )
 $counter = 0
 foreach ($target in $targets) {
     $parent = $root.SelectSingleNode($target.Parent)
+    if (-not $parent -and $target.Optional) {
+        Write-Warning "No $($target.Parent) in the place file, so $($target.File) was skipped (the loading screen won't show)."
+        continue
+    }
     if (-not $parent) { throw "Couldn't find $($target.Parent) in the place file." }
 
     foreach ($name in $target.Replace) {
