@@ -3078,10 +3078,12 @@ local function updateWalls(now: number)
 		local members = {}
 		for player, track in tracks do
 			local s = predS(track, now)
-			-- Idle time (a fender bender doesn't count: everyone is stopped then).
-			if math.abs(track.v) < WC.IdleSpeed and not standstill then
+			-- Idle time (a fender bender doesn't count: everyone is stopped then, and nor does waiting in a
+			-- wide street's queue or at its lights: CityFlow.waiting).
+			local waiting = standstill or CityFlow.waiting(track, s, cars)
+			if math.abs(track.v) < WC.IdleSpeed and not waiting then
 				idleSince[player] = idleSince[player] or now
-			elseif not standstill then
+			elseif not waiting then
 				idleSince[player] = nil
 			end
 			if

@@ -43,7 +43,9 @@
 	   Jam.AheadWindow along their street and on across the crossings it runs straight into, Jam.BehindWindow
 	   behind, the same stretch of the oncoming twin, and only City.WideStreetRadius round them for the
 	   cross streets (wide()/cityWindows). TrafficService does the rest: the wall holds them right up to
-	   the stop line and its cars obey the lights, the loop's spacing, and most cars go straight on.
+	   the stop line and its cars obey the lights, the loop's spacing, and most cars go straight on. A
+	   driver waiting in a queue or at a light isn't counted as parked, so their side columns stay
+	   (waiting()).
 
 	Kept out of TrafficService on purpose: that file is close to Luau's limit of 200 locals. ]]
 
@@ -187,6 +189,29 @@ function CityFlow.wallLetsGo(car): boolean
 		return #car.lane.links == 0 or (link ~= nil and car.s >= link.fromS - 2)
 	end
 	return link ~= nil or CityFlow.nearEnd(car.lane, car.s, Config.Wall.CityEndRelease)
+end
+
+-- Is a driver stopped on a wide street (header point 7) only because the traffic is: at the stop
+-- line, or with a car right in front of them? Then the traffic wall doesn't count them as parked, so
+-- its side columns stay beside them through a red light as they do through the loop's stops (a parked
+-- box keeps only its own lane walled, Config.Wall.IdleSeconds).
+function CityFlow.waiting(track, s: number, cars): boolean
+	local lane = track.lane
+	if not lane or not CityFlow.wide(lane.road) then
+		return false
+	end
+	if s > math.min(lane.linkFrom, lane.path.length) - 40 then
+		return true
+	end
+	for _, car in cars do
+		if car.lane == lane and not car.dead then
+			local ahead = car.s - s
+			if ahead > 0 and ahead < 40 then
+				return true
+			end
+		end
+	end
+	return false
 end
 
 function CityFlow.getDiverges()
