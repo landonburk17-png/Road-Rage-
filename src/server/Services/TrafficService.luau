@@ -295,7 +295,7 @@ local function loadRoads()
 	end)
 	-- (Garage cars may take downtown a few over its cap, so the forced-spawn ceiling rises with them.)
 	local garageExtra = if hasCity and GARAGES.Enabled then GARAGES.ExtraCars else 0
-	hardCap = math.max(TC.MaxCarsHard, MAX_CARS + cityCaps + garageExtra + 10)
+	hardCap = math.max(TC.MaxCarsHard, MAX_CARS + cityCaps + garageExtra + (CITY.JunctionCars or 0) + 10) -- (junction cars count too: with every budget full, paid convoys were refused)
 end
 
 local function loadTemplates()
@@ -3240,9 +3240,9 @@ local function manage(now: number)
 		if budget ~= MAX_CARS then
 			hardCap += budget - MAX_CARS
 			if budget < MAX_CARS then
-				-- Stepping down (a slow server): the cap drops now, so walls stop topping up past it. The
-				-- cars over it aren't taken away; they leave as their windows move on.
-				GROUP_CAP.highway = math.min(GROUP_CAP.highway, budget)
+				-- Stepping down: the cap follows the live count down (never under it, so walls still swap in
+				-- a far car instead of stalling) until the jam is back under the new budget.
+				GROUP_CAP.highway = math.max(budget, math.min(GROUP_CAP.highway, groupCount.highway))
 			end
 			MAX_CARS = budget
 		end
@@ -3288,6 +3288,10 @@ local function manage(now: number)
 	-- the cars over it have gone (out of every window), so the wall never finds the jam "over budget".
 	if groupCount.highway <= MAX_CARS then
 		GROUP_CAP.highway = MAX_CARS
+	else
+		-- Over budget (convoys, merges, a budget that stepped down): never under MAX_CARS, never over
+		-- the live count, so it settles as cars leave.
+		GROUP_CAP.highway = math.max(MAX_CARS, math.min(GROUP_CAP.highway, groupCount.highway))
 	end
 	local cities = {} -- [group] = { budget, wanted, requests, name }
 	local cityOrder = {}

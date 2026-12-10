@@ -8,7 +8,7 @@
 	Config.Playtest.Warn, and when a player's cash, Bolts or car copies grow faster than
 	Config.Playtest.Economy allows: a possible exploit to look at, never acted on.
 
-	Testers type /bug <what happened> (or /report) in chat. The report is logged at once with where
+	Testers type /bug <what happened> in chat (not /report: players would take that for Roblox's abuse report). The report is logged at once with where
 	they were, what they drove and the server's state, and kept in the server's record. Reports are
 	only read by the developers, never shown to other players.
 
@@ -83,9 +83,9 @@ local function getStore()
 		local ok, result = pcall(function()
 			return DataStoreService:GetDataStore(PC.StoreName or "RoadRage_Playtest_v1")
 		end)
-		store = if ok then result else false
+		store = if ok then result else nil -- not cached when it failed: turning API access on works without a restart
 	end
-	return store or nil
+	return store
 end
 
 -- Other services, found when first needed: this one boots last and only reads them.
@@ -145,6 +145,22 @@ local function warnOnce(kind: string, text: string)
 	end
 	lastWarn[kind] = now
 	warn("[Playtest] " .. text)
+end
+
+-- Cuts a string to at most maxBytes without splitting a character. DataStores refuse a record that
+-- holds invalid UTF-8, and one cut emoji in a bug report would stop every later save of it.
+local function cut(text: string, maxBytes: number): string
+	if utf8.len(text) == nil then
+		text = (string.gsub(text, "[\128-\255]", "?"))
+	end
+	if #text <= maxBytes then
+		return text
+	end
+	local stop = maxBytes
+	while stop > 0 and utf8.len(string.sub(text, 1, stop)) == nil do
+		stop -= 1
+	end
+	return string.sub(text, 1, stop)
 end
 
 local function median(list: { number }): number?
@@ -309,6 +325,7 @@ local function save()
 		return
 	end
 	-- The index lists recent servers for report(): one row per server, newest last.
+	local trimmed = {}
 	pcall(function()
 		target:UpdateAsync(INDEX_KEY, function(old)
 			local rows = if type(old) == "table" then old else {}
@@ -327,11 +344,20 @@ local function save()
 			row.players = record.peaks.players
 			row.version = record.placeVersion
 			while #rows > (PC.KeepServers or 30) do
-				table.remove(rows, 1)
+				local dropped = table.remove(rows, 1)
+				if type(dropped) == "table" and type(dropped.key) == "string" then
+					table.insert(trimmed, dropped.key)
+				end
 			end
 			return rows
 		end)
 	end)
+	-- Records that fell off the index go too: they hold user ids, names and testers' text.
+	for _, key in trimmed do
+		pcall(function()
+			target:RemoveAsync(key)
+		end)
+	end
 end
 
 -- Saves soon, at most once every 7 seconds (DataStore throttles writes to one key closer together).
@@ -486,7 +512,7 @@ local function onBug(player: Player, text: string)
 	end
 	lastBug[id] = now
 	bugCount[id] = (bugCount[id] or 0) + 1
-	text = string.sub(text, 1, BUG.MaxLength or 300)
+	text = cut((string.gsub(text, "%c", " ")), BUG.MaxLength or 300) -- no newlines: they could fake log lines
 	local carId, position = carOf(player)
 	local t = math.floor(now - started)
 	local report = {
@@ -503,7 +529,7 @@ local function onBug(player: Player, text: string)
 	table.insert(record.bugs, report)
 	warn(string.format("[Playtest] BUG #%d from %s at %s (%s, %s): %s", #record.bugs, player.Name, clock(t),
 		tostring(carId or "no car"), if position then string.format("%d, %d, %d", position.X, position.Y, position.Z) else "?", text))
-	tell("🐞 Bug noted. Thanks!")
+	tell("🐞 Bug noted for the developers. Thanks! (To report a player, use Report in the Roblox menu.)")
 	saveSoon() -- reports are the most useful part: don't wait five minutes
 end
 
@@ -513,7 +539,6 @@ local function setupBugCommand()
 		local command = Instance.new("TextChatCommand")
 		command.Name = "RoadRageBugCommand"
 		command.PrimaryAlias = "/bug"
-		command.SecondaryAlias = "/report"
 		command.Triggered:Connect(function(source, text)
 			local player = source and Players:GetPlayerByUserId(source.UserId)
 			if player then
@@ -527,7 +552,7 @@ local function setupBugCommand()
 	local function watch(player: Player)
 		player.Chatted:Connect(function(message)
 			local lower = string.lower(message)
-			if string.sub(lower, 1, 4) == "/bug" or string.sub(lower, 1, 7) == "/report" then
+			if string.sub(lower, 1, 4) == "/bug" then
 				onBug(player, message)
 			end
 		end)
@@ -544,7 +569,7 @@ end
 
 local function onMessage(message: string, kind: Enum.MessageType)
 	local isError = kind == Enum.MessageType.MessageError
-	local isOurWarning = kind == Enum.MessageType.MessageWarning and string.find(message, "[RoadRage]", 1, true) ~= nil
+	local isOurWarning = kind == Enum.MessageType.MessageWarning and string.sub(message, 1, 10) == "[RoadRage]"
 	if not isError and not isOurWarning then
 		return
 	end
@@ -556,7 +581,7 @@ local function onMessage(message: string, kind: Enum.MessageType)
 		record.warnCount += 1
 	end
 	-- Group repeats: the same message with different numbers in it is the same problem.
-	local key = string.sub(string.gsub(message, "%d+", "#"), 1, 200)
+	local key = cut((string.gsub(message, "%d+", "#")), 200)
 	local entry = record.errors[key]
 	if entry then
 		entry[1] += 1
@@ -638,7 +663,7 @@ end
 function PlaytestService.report(key: string?)
 	local target = getStore()
 	if not target then
-		warn("[Playtest] No DataStore. In Studio: Game Settings > Security > Enable Studio Access to API Services.")
+		warn("[Playtest] No DataStore. Open the PUBLISHED place (File > Open from Roblox, not a local .rbxlx) and turn on Game Settings > Security > Enable Studio Access to API Services.")
 		return nil
 	end
 	if not key then
@@ -678,17 +703,33 @@ end
 
 --------------------------------------------------------------------------------------------------
 
+-- Everything starts in init(), and this service is first in Main's ORDER: if another service's
+-- require or init fails, Main stops before any start() runs, and that is exactly when the log,
+-- /bug and the saved record are needed. It finds other services lazily, so it needs none of them.
+local initialized = false
 function PlaytestService.init()
-	if not PC.Enabled then
+	if not PC.Enabled or initialized or not RunService:IsServer() or not RunService:IsRunning() then
 		return
+	end
+	initialized = true
+	-- What was logged before this ran (requires further up Main) counts too.
+	local ok, history = pcall(function()
+		return LogService:GetLogHistory()
+	end)
+	if ok and type(history) == "table" then
+		for _, entry in history do
+			if type(entry) == "table" and type(entry.message) == "string" then
+				onMessage(entry.message, entry.messageType)
+			end
+		end
 	end
 	LogService.MessageOut:Connect(onMessage)
+	task.spawn(PlaytestService.run)
 end
 
-function PlaytestService.start()
-	if not PC.Enabled then
-		return
-	end
+function PlaytestService.start() end
+
+function PlaytestService.run()
 	setupBugCommand()
 	game:BindToClose(function()
 		record.closed = true
@@ -704,5 +745,10 @@ function PlaytestService.start()
 		end
 	end
 end
+
+-- Main requires every service before it inits any. If a later service fails to load, Main stops
+-- before init() is called here, so the monitor also starts itself once this module has loaded.
+-- (Not in Studio's edit mode, where report() is run from the command bar.)
+task.defer(PlaytestService.init)
 
 return PlaytestService

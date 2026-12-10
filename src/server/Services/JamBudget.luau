@@ -49,8 +49,9 @@ function JamBudget.cap(drivers: number, base: number): number
 	smoothFps = if smoothFps then smoothFps * 0.8 + fps * 0.2 else fps
 	local rate = smoothFps :: number
 	if now >= nextStep then
-		if rate < minFps and ceiling > base then
-			ceiling = math.max(base, ceiling - step)
+		if rate < minFps and math.min(ceiling, last.budget) > base then
+			-- From the live budget, not the ceiling: with few drivers the ceiling is far above it.
+			ceiling = math.max(base, math.min(ceiling, last.budget) - step)
 			nextStep = now + stepSeconds
 		elseif rate >= recoverFps and ceiling < maxCeiling then
 			ceiling = math.min(maxCeiling, ceiling + step)
