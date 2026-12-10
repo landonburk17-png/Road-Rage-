@@ -663,8 +663,13 @@ local function buildLayout()
 		honk = { size = small, anchor = centre, position = UDim2.new(1, cx - radius, 1, cy) },
 		away = { size = small, anchor = centre, position = UDim2.new(1, cx, 1, cy - radius) },
 		chat = { size = small, anchor = centre, position = UDim2.new(1, cx - diagonal, 1, cy - diagonal) },
-		-- 🔫 The Laser Blaster (LaserController): on RAGE's row, one step left of HONK.
-		laser = { size = small, anchor = centre, position = UDim2.new(1, cx - radius * 2, 1, cy) },
+		-- 🔫 The Laser Blaster (LaserController). Computers: straight above AWAY, so RAGE, AWAY and LASER
+		-- stack up the right edge, under the 👥 button and clear of the neighbours panel (left of HONK
+		-- it met AUTO on 16:10 and 4:3 screens, and CHAT's diagonal ran into a full panel). Phones:
+		-- left of HONK on RAGE's row, above the speed pill (above AWAY would reach the 👥 button).
+		laser = if touch
+			then { size = small, anchor = centre, position = UDim2.new(1, cx - radius * 2, 1, cy) }
+			else { size = small, anchor = centre, position = UDim2.new(1, cx, 1, cy - radius * 2) },
 		-- The 👥 button opens and closes the neighbours panel. Computers: halfway down the right edge
 		-- (Landon: mirrors the menu tab on the left), with the panel opening beside it. Phones: top
 		-- right, with the panel just left of the driving buttons (the right edge of a phone is theirs).

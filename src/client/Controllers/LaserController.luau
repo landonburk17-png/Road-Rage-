@@ -3,8 +3,8 @@
 	Config.Powers.Laser).
 
 	The 🔫 LASER button sits on RAGE's row, left of HONK (UI.Hud.laser).
-	  * Not owned: it opens a small card saying where to get it (a Legendary from crates, or the
-	    dealership) with a button that opens the GARAGE book (the host HUD's RoadRageOpenGarage).
+	  * Not owned: it opens a small card saying where to get it (the ⚡ POWERS shop, crates, trades)
+	    with a button that opens the shop (ShopController's RoadRageOpenShop).
 	  * 😈 Revenge: someone blasted you, so you get one free shot back at them (owner or not) until
 	    RoadRageLaserRevengeUntil: the button says REVENGE and only their car can be hit.
 	  * Owned: it arms and disarms the blaster (also the L key). While armed, the car under the cursor
@@ -285,8 +285,11 @@ local function buildOffer(root: GuiObject)
 	local width, height = if isTouch then 250 else 300, if isTouch then 150 else 170
 	offer = UI.glass({
 		Name = "LaserOffer",
-		AnchorPoint = Vector2.new(1, 1),
-		Position = UDim2.new(L.laser.position.X.Scale, L.laser.position.X.Offset + L.laser.size / 2, L.laser.position.Y.Scale, L.laser.position.Y.Offset - L.laser.size / 2 - 10),
+		-- Phones: above the button. Computers: to its left (the 👥 button is above it there).
+		AnchorPoint = if isTouch then Vector2.new(1, 1) else Vector2.new(1, 0.5),
+		Position = if isTouch
+			then UDim2.new(L.laser.position.X.Scale, L.laser.position.X.Offset + L.laser.size / 2, L.laser.position.Y.Scale, L.laser.position.Y.Offset - L.laser.size / 2 - 10)
+			else UDim2.new(L.laser.position.X.Scale, L.laser.position.X.Offset - L.laser.size / 2 - 12, L.laser.position.Y.Scale, L.laser.position.Y.Offset),
 		Size = UDim2.fromOffset(width, height),
 		Visible = false,
 		Parent = root,
@@ -294,7 +297,7 @@ local function buildOffer(root: GuiObject)
 	UI.padding(12).Parent = offer
 	UI.label({ Text = "🔫 LASER BLASTER", Size = UDim2.new(1, -30, 0, 26), TextXAlignment = Enum.TextXAlignment.Left, Font = UI.DisplayFont, Parent = offer })
 	UI.label({
-		Text = "Blow up any car in range, NPC or player. No ammo, just a cooldown. A Legendary: win it from crates, buy it at the dealership or trade for it.",
+		Text = "Blow up any car in range, NPC or player. No ammo, just a cooldown. Buy it in the shop, win it from crates as a Legendary, or trade for it.",
 		Position = UDim2.fromOffset(0, 30),
 		Size = UDim2.new(1, 0, 0, if isTouch then 44 else 54),
 		TextScaled = false,
@@ -310,10 +313,11 @@ local function buildOffer(root: GuiObject)
 	close.Activated:Connect(function()
 		offer.Visible = false
 	end)
-	local open = UI.button({ Text = "🚗 OPEN GARAGE", AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(0, 0, 1, 0), Size = UDim2.new(1, 0, 0, 36), BackgroundColor3 = C.Blue, Parent = offer })
+	local open = UI.button({ Text = "⚡ OPEN THE SHOP", AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(0, 0, 1, 0), Size = UDim2.new(1, 0, 0, 36), BackgroundColor3 = C.Blue, Parent = offer })
 	open.Activated:Connect(function()
 		offer.Visible = false
-		local event = player:FindFirstChild("RoadRageOpenGarage")
+		-- The POWERS shop sells it (ShopController); the GARAGE book as a fallback.
+		local event = player:FindFirstChild("RoadRageOpenShop") or player:FindFirstChild("RoadRageOpenGarage")
 		if event and event:IsA("BindableEvent") then
 			event:Fire()
 		end
