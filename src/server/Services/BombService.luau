@@ -293,7 +293,7 @@ local function onBuy(player: Player)
 		toast(player, "🔩 Not enough Bolts yet")
 		return
 	end
-	GarageService.purchased(player, POWER_ID)
+	GarageService.purchased(player, POWER_ID, "bolts") -- on hold for a while (Config.Powers.BoltsBought)
 	if GarageService.owns(player, POWER_ID) then
 		DataService.saveAsync(player)
 		toast(player, "💣 The Bomb is yours! Press " .. BC.Key.Name .. " or BOMB on the road")

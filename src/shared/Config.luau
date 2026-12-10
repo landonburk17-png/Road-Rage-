@@ -1045,6 +1045,19 @@ Config.Powers = {
 		HighlightColor = Color3.fromRGB(255, 60, 60), -- the outline on the car under the cursor
 		ShotsPerSecond = 2, -- remote rate limit (the cooldown is the real limit)
 	},
+	-- 🔩 Powers bought with Bolts in the POWERS shop (Landon 2026-12-10: "if they're a high cost in
+	-- bolts they should be able to be sold for cash, I just don't want it to crash the economy").
+	-- Such a copy (`o = "bolts"`) can be traded and sold on the Cash market like any other, but:
+	--   * it arrives on hold for HoldDays (no trading or listing yet), and the shop sells you a power
+	--     only while you hold none of it, so one player turns Bolts into cash at most once per power
+	--     per HoldDays;
+	--   * on the market it may ask at most MaxPriceShare of the car's dealership price (the Laser
+	--     $15,000, the Bomb $8,000), so 500,000 Bolts never become more than about $13,500 after the
+	--     market's 10% fee, even if the dealership stops selling powers one day.
+	BoltsBought = {
+		HoldDays = 7,
+		MaxPriceShare = 1,
+	},
 	-- 💣 The Bomb (Landon 2026-12-10: "an epic bomb you throw wherever you click"): BombService, client
 	-- BombController. An Epic collection item (CarCatalog "Bomb", power = "Bomb"), owned like the
 	-- Laser. Thrown at a spot on the ground, it ticks and flashes red for FuseTime seconds with its
