@@ -732,8 +732,8 @@ function WorldController.start()
 					lastFlip = os.clock()
 					flipBillboards()
 				end
-				-- Rain stops under a roof (tunnels, bridges) and in the party lobby (its bays have no
-				-- roof, but nobody wants a storm in the garage).
+				-- Rain stops under a roof (tunnels, bridges) and in the party lobby (the plain bays,
+				-- Config.Lobby.Showroom = false, have no roof, and nobody wants a storm in the garage).
 				local hit = workspace:Raycast(origin, Vector3.new(0, 60, 0))
 				local lobby = Config.Lobby
 				local inLobby = lobby.Enabled

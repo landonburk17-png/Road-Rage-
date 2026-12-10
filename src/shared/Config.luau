@@ -696,7 +696,11 @@ Config.Lobby = {
 	BaySpacing = 320, -- studs between bays
 	BayColumns = 6,
 	SlotGap = 15, -- studs between parked cars
+	-- true: each bay is an indoor showroom garage (Services/LobbyGarage: ceiling, turntables, neon sign,
+	-- tool wall, roll-up door). false: the plain open bay from before 2026-12-10.
+	Showroom = true,
 	ParkTolerance = 8, -- studs off its spot before a parked car is put back
+	ParkTurnTolerance = 15, -- ...or degrees turned away from facing the lobby camera
 	Repark = 1, -- seconds between put-backs (a car that keeps slipping isn't teleported every tick)
 	-- Invites
 	InviteSeconds = 30, -- an invite expires after this
