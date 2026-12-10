@@ -157,9 +157,10 @@ local function bayCFrame(index: number): CFrame
 	return CFrame.new(LC.Origin + Vector3.new(col * LC.BaySpacing, 0, row * LC.BaySpacing))
 end
 
--- Parking spot `slot` (1..MaxParty) in bay `index`. Cars face +Z, toward the lobby camera.
+-- Parking spot `slot` (1..MaxParty) in bay `index`. Cars face +Z, toward the lobby camera. Spots
+-- fill centre out (LobbyGarage.slotX), so a player alone isn't parked behind the party panel.
 local function slotCFrame(index: number, slot: number): CFrame
-	local x = (slot - (LC.MaxParty + 1) / 2) * LC.SlotGap
+	local x = LobbyGarage.slotX(slot, LC.MaxParty, LC.SlotGap)
 	local position = (bayCFrame(index) * CFrame.new(x, 0, 0)).Position
 	return CFrame.lookAt(position, position + Vector3.zAxis)
 end

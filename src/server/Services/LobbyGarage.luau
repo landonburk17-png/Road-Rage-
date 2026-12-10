@@ -9,8 +9,8 @@
 	drums and cones. The jokes on the walls (a clock stuck at 8:58, "days without a fender bender: 0")
 	are the game's premise: you're late, and traffic is the villain.
 
-	The parking spots don't move: LobbyService parks car `slot` at x = (slot - (slots + 1) / 2) * gap,
-	z = 0, facing +Z (toward the lobby camera at Config.Lobby.CameraOffset). The room is sized round
+	LobbyService parks car `slot` at x = LobbyGarage.slotX(slot), z = 0 (spot 1 beside the middle, the
+	outer spots last), facing +Z (toward the lobby camera at Config.Lobby.CameraOffset). The room is sized round
 	that, encloses the camera, and keeps an invisible kerb in front of the cars, as the old bay did.
 
 	Only anchored parts; no scripts. The only motion is client-side: the traffic light's red lamp is
@@ -40,6 +40,23 @@ type Opts = {
 	slots: number,
 	slotGap: number,
 }
+
+-- Where parking spot `slot` (1..slots) sits across the bay, centre out: spot 1 (the leader, or a
+-- player alone) is beside the middle, where the lobby's side panels don't cover the car, then the
+-- other middle spot, then the outer ones. LobbyService parks cars with this too.
+function LobbyGarage.slotX(slot: number, slots: number, gap: number): number
+	local spots = {}
+	for k = 1, slots do
+		table.insert(spots, (k - (slots + 1) / 2) * gap)
+	end
+	table.sort(spots, function(a, b)
+		if math.abs(a) ~= math.abs(b) then
+			return math.abs(a) < math.abs(b)
+		end
+		return a < b
+	end)
+	return spots[math.clamp(slot, 1, slots)]
+end
 
 -- Builds the bay into `model` round `base` (the bay centre on the floor, cars facing +Z).
 function LobbyGarage.build(model: Model, base: CFrame, opts: Opts)
@@ -176,7 +193,7 @@ function LobbyGarage.build(model: Model, base: CFrame, opts: Opts)
 
 	local padWidth = slots * gap + 8
 	local pad = part("ShowPad", Vector3.new(padWidth, 0.08, 20), at(0, 0.04, 0), PAD, Enum.Material.SmoothPlastic, false)
-	pad.Reflectance = 0.18
+	pad.Reflectance = 0.1
 	for _, z in { -10, 10 } do
 		part("PadEdge", Vector3.new(padWidth, 0.1, 0.35), at(0, 0.05, z), WHITE, Enum.Material.SmoothPlastic, false)
 	end
@@ -184,12 +201,13 @@ function LobbyGarage.build(model: Model, base: CFrame, opts: Opts)
 		part("PadEdge", Vector3.new(0.35, 0.1, 20), at(x, 0.05, 0), WHITE, Enum.Material.SmoothPlastic, false)
 	end
 	for slot = 1, slots do
-		local x = (slot - (slots + 1) / 2) * gap
+		local x = LobbyGarage.slotX(slot, slots, gap)
 		local ring = drum("TurntableRing", gap - 1.4, 0.1, at(x, 0.08, 0), ORANGE, Enum.Material.Neon, false)
 		light("PointLight", ring, ORANGE, 0.8, 9)
 		local disc = drum("Turntable", gap - 2.2, 0.14, at(x, 0.1, 0), Color3.fromRGB(64, 68, 80), Enum.Material.Metal, false)
 		disc.Reflectance = 0.1
-		local number = part("SlotNumber", Vector3.new(3.6, 0.05, 2.2), at(x, 0.06, 8.4), PAD, Enum.Material.SmoothPlastic, false)
+		-- Floor text: a Top-face SurfaceGui reads upright from the camera only on a part turned this way.
+		local number = part("SlotNumber", Vector3.new(2.2, 0.05, 3.6), at(x, 0.06, 8.4) * CFrame.Angles(0, -math.pi / 2, 0), PAD, Enum.Material.SmoothPlastic, false)
 		number.Transparency = 1
 		local gui = screen(number, Enum.NormalId.Top, 0.6)
 		text(gui, string.format("%02d", slot), WHITE, Enum.Font.GothamBlack, 0, 1).TextTransparency = 0.35
@@ -208,7 +226,7 @@ function LobbyGarage.build(model: Model, base: CFrame, opts: Opts)
 	curb.CastShadow = false
 
 	-- The bay's number painted big on the floor between the cars and the camera.
-	local paint = part("FloorPaint", Vector3.new(30, 0.05, 9), at(0, 0.03, 24), FLOOR, Enum.Material.SmoothPlastic, false)
+	local paint = part("FloorPaint", Vector3.new(9, 0.05, 30), at(0, 0.03, 24) * CFrame.Angles(0, -math.pi / 2, 0), FLOOR, Enum.Material.SmoothPlastic, false)
 	paint.Transparency = 1
 	local paintGui = screen(paint, Enum.NormalId.Top, 0.4)
 	paintGui.LightInfluence = 1
@@ -409,7 +427,10 @@ function LobbyGarage.build(model: Model, base: CFrame, opts: Opts)
 
 	local doorZ, doorW, doorH = -12, 20, 16
 	local doorX = halfW - 0.3
-	part("RollUpDoor", Vector3.new(0.4, doorH, doorW), at(doorX, doorH / 2, doorZ), Color3.fromRGB(150, 156, 166), Enum.Material.CorrugatedSteel)
+	part("RollUpDoor", Vector3.new(0.4, doorH, doorW), at(doorX, doorH / 2, doorZ), Color3.fromRGB(150, 156, 166), Enum.Material.Metal)
+	for y = 1, doorH - 1, 1.5 do -- the door's slats (Roblox has no corrugated material)
+		part("DoorSlat", Vector3.new(0.2, 0.25, doorW), at(doorX - 0.25, y, doorZ), Color3.fromRGB(118, 124, 134), Enum.Material.Metal, false)
+	end
 	part("DoorHousing", Vector3.new(2, 2, doorW + 2.4), at(halfW - 1, doorH + 1, doorZ), STEEL, Enum.Material.Metal, false)
 	for _, side in { -1, 1 } do
 		local pz = doorZ + side * (doorW / 2 + 0.6)
