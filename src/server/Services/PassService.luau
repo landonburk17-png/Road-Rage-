@@ -25,6 +25,7 @@
 
 local MarketplaceService = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("RoadRage")
@@ -38,6 +39,15 @@ local PassService = {}
 
 local owned = {} -- [Player] = { [key] = true }
 local known = {} -- [Player] = { [key] = true }: Roblox has answered for this pass at least once
+local IS_STUDIO = RunService:IsStudio()
+local boughtHere = {} -- [Player] = { [key] = true }: bought in this Studio session (test purchases)
+
+-- In Studio the creator owns every pass of their own game, so Config.Passes.StudioNotOwned passes
+-- count as not owned until a test purchase in this session; live servers never hide anything.
+local function studioHides(player: Player, key: string): boolean
+	local list = PS.StudioNotOwned
+	return IS_STUDIO and type(list) == "table" and list[key] == true and not (boughtHere[player] and boughtHere[player][key])
+end
 
 local function passId(key: string): number
 	-- Config.Passes.Only: while set, that is the one pass on offer (the playtest's City Pass).
@@ -114,6 +124,7 @@ function check(player: Player, key: string)
 	end
 	known[player] = known[player] or {}
 	known[player][key] = true
+	has = has and not studioHides(player, key)
 	setOwned(player, key, has)
 	if key == "VIP" and has then
 		task.spawn(giveVipCrate, player)
@@ -176,6 +187,7 @@ function PassService.start()
 	Players.PlayerRemoving:Connect(function(player)
 		owned[player] = nil
 		known[player] = nil
+		boughtHere[player] = nil
 	end)
 	MarketplaceService.PromptGamePassPurchaseFinished:Connect(function(player, id, purchased)
 		if not purchased then
@@ -185,6 +197,10 @@ function PassService.start()
 			if key ~= "StarterPack" and passId(key) == id then
 				-- This signal comes from Roblox on the server, not from the client: give access now (a
 				-- paying player shouldn't wait on another web call), then ask what they really have.
+				if IS_STUDIO then
+					boughtHere[player] = boughtHere[player] or {}
+					boughtHere[player][key] = true
+				end
 				if setOwned(player, key, true) and key == "VIP" then
 					task.spawn(giveVipCrate, player)
 				end

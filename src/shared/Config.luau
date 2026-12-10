@@ -1083,6 +1083,9 @@ Config.Passes = {
 	-- Starter Pack act as if their id were 0, even once they have one. nil = every pass with an id.
 	-- (The Showroom cars' passId rows in CarCatalog aren't covered: leave them empty while this is set.)
 	Only = "CityPass",
+	-- Studio only: these passes count as not owned until bought in this test session, so the game's
+	-- creator (who owns every pass of their own game) sees what players without it see.
+	StudioNotOwned = { CityPass = true },
 }
 
 Config.CityPass = {
