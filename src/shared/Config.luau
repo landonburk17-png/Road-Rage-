@@ -1033,6 +1033,10 @@ Config.Collection = {
 		-- Copies one player can hold, all cars together. A crate can't be opened with a full garage
 		-- (scrap or trade up first). It also keeps the save far below DataStore's 4 MB.
 		MaxCopies = 250,
+		-- Studio only, with Studio's API access off (Game Settings > Security), so nothing in the
+		-- session can be saved: the in-memory test garage starts with two or three copies of every
+		-- car in mixed conditions, to try the INVENTORY tab. Live servers never use it. false = empty.
+		StudioFullGarage = true,
 		-- Best first. `max` is the top of the band (a copy's wear is below it); `odds` is the percent
 		-- chance a crate copy lands in the band and must add up to 100. Inside a band every wear
 		-- value is equally likely. `id` is saved nowhere (the wear number is), so labels may change.

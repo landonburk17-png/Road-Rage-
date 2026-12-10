@@ -119,12 +119,14 @@ function Garage.setStreakItemHandler(fn)
 end
 
 local function retry(fn)
+	local err
 	for i = 1, 3 do
 		local success, value = pcall(fn)
 		if success then return true, value end
+		err = value
 		if i < 3 then task.wait(i) end
 	end
-	return false, nil
+	return false, nil, err -- the last error, for callers that need to know why
 end
 
 local function today()
@@ -732,6 +734,43 @@ local function checkPolicy(player, s)
 	return s.paidOk
 end
 
+-- Studio only (Config.Collection.Copies.StudioFullGarage, Landon 2026-12-10: "a full inventory"):
+-- the in-memory record Studio uses when the save can't load gets two or three copies of every car
+-- that can be owned, spread over every condition, some Signature and a few on trade hold, so the
+-- INVENTORY tab, its sorts and its filters can be tried. It only ever touches `s.sandbox`, which is
+-- never written to any DataStore, never runs outside Studio, and Garage.load calls it only when
+-- Studio's API access is off (see there).
+local function fillStudioGarage(record)
+	if not (studio and COPIES and CP.StudioFullGarage) then return end
+	if type(record) ~= "table" or type(record.items) ~= "table" then return end
+	if type(record.owned) ~= "table" then record.owned = {} end
+	-- Every set is complete now: mark them paid, or the visit would open with twelve "Set complete"
+	-- toasts and their cash.
+	if type(record.setsPaid) ~= "table" then record.setsPaid = {} end
+	for _, set in Catalog.sets do
+		record.setsPaid[set.id] = true
+	end
+	local test = Random.new()
+	local room = CP.MaxCopies - Ledger.copyCount(record)
+	local now = os.time()
+	for index, car in Catalog.order do
+		if not car.passOnly then -- game-pass cars are never saved: their pass unlocks them
+			for k = 1, if index % 3 == 0 then 3 else 2 do
+				if room <= 0 then return end
+				record.items[newUid()] = {
+					c = car.id,
+					w = Copies.rollWear(test:NextNumber(), test:NextNumber()),
+					s = if Copies.rollSignature(test:NextNumber()) then true else nil,
+					h = if k == 1 and index % 7 == 0 then now + 2 * DAY + 5 * 3600 else nil,
+					o = "studio",
+				}
+				record.owned[car.id] = true
+				room -= 1
+			end
+		end
+	end
+end
+
 -- walletOk = false: the host's wallet didn't load, so cash paid this visit would be thrown away.
 -- The garage then loads read-only: nothing is counted, paid or saved, and the player keeps their cars.
 function Garage.load(player, joinedAt, walletOk)
@@ -753,19 +792,20 @@ function Garage.load(player, joinedAt, walletOk)
 	}
 	sessions[player] = s
 	local success, data, day = false, nil, today()
+	local loadErr
 	-- A trade this save leads that a dead server left half done is undone as the save loads.
 	local tradeSweep = { now = os.time(), stale = TR.StaleSeconds }
 	if store then
 		if CC.Enabled and walletOk ~= false then
 			-- The load is also the daily check-in (and starts the challenge day), done inside one
 			-- UpdateAsync so two servers can't both count the same day.
-			success, data = retry(function()
+			success, data, loadErr = retry(function()
 				return store:UpdateAsync(tostring(player.UserId), function(old)
 					return (Ledger.daily(old, day, CC.Streak.GraceDays, tradeSweep))
 				end)
 			end)
 		else
-			success, data = retry(function() return store:GetAsync(tostring(player.UserId)) end)
+			success, data, loadErr = retry(function() return store:GetAsync(tostring(player.UserId)) end)
 		end
 	end
 	if sessions[player] ~= s or player.Parent ~= Players then
@@ -777,6 +817,12 @@ function Garage.load(player, joinedAt, walletOk)
 		-- the record in memory so crates, challenges and purchases can be play-tested. `write`
 		-- applies the same transforms to it; nothing is saved, and the book says "session-only".
 		s.sandbox = if CC.Enabled then (Ledger.daily(nil, day, CC.Streak.GraceDays)) else Ledger.read(nil)
+		-- The test garage only when Studio's API access is off: then no DataStore can be written in
+		-- this session, the wallet included, so nothing made from those copies (scrap cash, a
+		-- trade, a trade-up) can reach a real save. A plain load failure gets the empty record.
+		if string.find(tostring(loadErr), "StudioAccessToApisNotAllowed", 1, true) then
+			fillStudioGarage(s.sandbox)
+		end
 		data = s.sandbox
 	end
 	local record = Ledger.read(data)
