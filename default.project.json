@@ -2,6 +2,11 @@
   "name": "rush-hour-rage",
   "tree": {
     "$className": "DataModel",
+    "ReplicatedFirst": {
+      "RoadRage": {
+        "$path": "src/first"
+      }
+    },
     "ReplicatedStorage": {
       "RoadRage": {
         "$path": "src/shared"

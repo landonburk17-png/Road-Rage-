@@ -52,3 +52,7 @@ for _, name in ORDER do
 		end
 	end
 end
+
+-- Tells the loading screen (ReplicatedFirst RoadRage.LoadingScreen) that every controller has
+-- started. A local attribute: it never leaves this device.
+game:GetService("Players").LocalPlayer:SetAttribute("RoadRageClientReady", true)
