@@ -55,6 +55,12 @@ table.insert(EVENTS, "Laser")
 -- 💣 The Bomb (BombService). Client -> server ("throw", Vector3 spot) / ("buy") for Bolts; server ->
 -- client ("thrown", { id, from, to, landAt, boomAt, radius, thrower }) and ("boom", { id, at }).
 table.insert(EVENTS, "Bomb")
+-- 🛢️ The Oil Slick (OilService). Client -> server ("drop") / ("buy") for Bolts; server -> client
+-- ("dropped", { id, at, radius, untilTime, owner }) and ("slip", { id, at }) when a car slides on it.
+table.insert(EVENTS, "Oil")
+-- 🛡️ The Force Field (ShieldService). Client -> server ("press") turns it on / keeps it on, ("buy")
+-- for Bolts. Its state is the Player attribute RoadRageShieldUntil (server time), set by the server.
+table.insert(EVENTS, "Shield")
 
 local folder: Instance
 if RunService:IsServer() then

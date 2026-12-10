@@ -137,6 +137,28 @@ local function buildPower(model, spec, root, opts)
 	end
 	local BLOCK, BALL, CYL = Enum.PartType.Block, Enum.PartType.Ball, Enum.PartType.Cylinder
 	local along = CFrame.Angles(0, math.rad(90), 0) -- a cylinder's axis is X: turn it to Z
+	if spec.power == "Shield" then
+		-- A force field generator: a chrome base, a glowing core and a see-through dome over it.
+		piece("Base", CYL, Vector3.new(0.8, 4.6, 4.6), CFrame.new(0, 0.4, 0) * CFrame.Angles(0, 0, math.rad(90)), ROLE_COLORS.chrome, Enum.Material.Metal)
+		piece("Ring", CYL, Vector3.new(0.3, 4.9, 4.9), CFrame.new(0, 0.85, 0) * CFrame.Angles(0, 0, math.rad(90)), glow, Enum.Material.Neon)
+		piece("Core", BALL, Vector3.new(1.6, 1.6, 1.6), CFrame.new(0, 2, 0), glow, Enum.Material.Neon)
+		piece("Mast", CYL, Vector3.new(1.2, 0.4, 0.4), CFrame.new(0, 1.3, 0) * CFrame.Angles(0, 0, math.rad(90)), paint, Enum.Material.Metal)
+		local dome = piece("Dome", BALL, Vector3.new(5.6, 5.6, 5.6), CFrame.new(0, 1.2, 0), glow, Enum.Material.ForceField)
+		dome.Transparency = 0.2
+		return
+	end
+	if spec.power == "Oil" then
+		-- An oil drum on its side, leaking a glossy puddle.
+		local up = CFrame.Angles(0, 0, math.rad(90))
+		piece("Puddle", CYL, Vector3.new(0.2, 7.5, 7.5), CFrame.new(0.6, 0.1, 0.3) * up, Color3.fromRGB(16, 16, 22), Enum.Material.Glass)
+		piece("Sheen", CYL, Vector3.new(0.22, 3.2, 3.2), CFrame.new(1.6, 0.11, 1.1) * up, glow, Enum.Material.Glass)
+		piece("Drum", CYL, Vector3.new(4.2, 2.8, 2.8), CFrame.new(-1.2, 1.4, -0.4) * CFrame.Angles(0, math.rad(25), 0), paint, Enum.Material.Metal)
+		for _, x in { -2.6, 0.2 } do
+			piece("Rib", CYL, Vector3.new(0.25, 2.95, 2.95), CFrame.new(-1.2, 1.4, -0.4) * CFrame.Angles(0, math.rad(25), 0) * CFrame.new(x + 1.2, 0, 0), glow, Enum.Material.Neon)
+		end
+		piece("Spill", BALL, Vector3.new(1.4, 0.6, 1.4), CFrame.new(0.9, 0.3, 0.6), Color3.fromRGB(16, 16, 22), Enum.Material.Glass)
+		return
+	end
 	if spec.power == "Bomb" then
 		local up = CFrame.Angles(0, 0, math.rad(90)) -- a cylinder standing up
 		piece("Body", BALL, Vector3.new(4.6, 4.6, 4.6), CFrame.new(0, 1.6, 0), paint, Enum.Material.SmoothPlastic)

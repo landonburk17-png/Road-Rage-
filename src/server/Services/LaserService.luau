@@ -219,6 +219,7 @@ local function onFire(player: Player, target: any)
 		else
 			readyAt[player] = now + LC.Cooldown
 		end
+		PowerGuard.usingPower(player) -- 🛡️ their own Force Field goes
 		remote:FireAllClients("shot", { from = from, to = aim, shooter = player.UserId })
 		local ok, result = pcall(destroyCar, victim)
 		if not ok then
@@ -239,6 +240,7 @@ local function onFire(player: Player, target: any)
 	local blown, why = TrafficService.blowUp(model, myRoot.Position, LC.NpcRespawnDelay or 0.95, player)
 	if blown then
 		readyAt[player] = now + LC.Cooldown
+		PowerGuard.usingPower(player) -- 🛡️ their own Force Field goes
 		remote:FireAllClients("shot", { from = from, to = aim, shooter = player.UserId })
 	elseif why == "wall" then
 		toast(player, "🔫 That car is boxing another driver in")

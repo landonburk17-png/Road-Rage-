@@ -2,7 +2,8 @@
 	BombController: the 💣 Bomb on this device (server half: BombService; numbers in
 	Config.Powers.Bomb).
 
-	The 💣 BOMB button (UI.Hud.bomb; the X key on keyboards):
+	The 💣 BOMB button, one of the powers in the ⚡ power slot (PowerSlot, UI.Hud.power; the X key on
+	keyboards equips and arms it):
 	  * Not owned: opens the ⚡ POWERS shop (ShopController's RoadRageOpenShop), which sells it.
 	  * Owned: arms the throw. A red ring the size of the blast follows the cursor on the ground (grey
 	    when it is out of range); a click throws the bomb there. On phones a tap on the road throws it.
@@ -29,6 +30,7 @@ local CarCatalog = require(Shared:WaitForChild("CarCatalog"))
 local CarBody = require(Shared:WaitForChild("CarBody"))
 local Sfx = require(Shared:WaitForChild("Sfx"))
 local UI = require(script.Parent:WaitForChild("UI"))
+local PowerSlot = require(script.Parent:WaitForChild("PowerSlot")) -- the one power slot on the HUD
 
 local BC = Config.Powers.Bomb
 local player = Players.LocalPlayer
@@ -216,6 +218,10 @@ local function toggle()
 		end
 		return
 	end
+	if not armed and not PowerSlot.okToDropShield() then
+		return
+	end
+	PowerSlot.equip("Bomb")
 	setArmed(not armed)
 end
 
@@ -362,17 +368,25 @@ function Bomb.start(ctx)
 		caption = "BOMB",
 		key = BC.Key.Name,
 		color = LOCKED,
-		size = L.bomb.size,
-		anchor = L.bomb.anchor,
-		position = L.bomb.position,
+		size = L.power.size,
+		anchor = L.power.anchor,
+		position = L.power.position,
 		parent = root,
 	})
 	action.button.Activated:Connect(toggle)
 	refreshButton()
+	PowerSlot.start(ctx)
+	PowerSlot.register("Bomb", 2, action.button, owned)
+	PowerSlot.onChange(function(name)
+		if name ~= "Bomb" then
+			Bomb.disarm()
+		end
+	end)
 	player:GetAttributeChangedSignal("RoadRageBomb"):Connect(function()
 		if not owned() then
 			setArmed(false)
 		end
+		PowerSlot.refresh()
 		refreshButton()
 	end)
 

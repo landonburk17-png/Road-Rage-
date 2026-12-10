@@ -32,6 +32,9 @@ local ORDER = {
 	"CarSoundController", -- 🚗 engines that rev with your throttle, and crash sounds
 	"SoundController", -- 🔊 event sounds, clicks, traffic ambience, the radio, and the SOUND panel
 	"LaserController", -- 🔫 the Laser Blaster power: hover outline, click / tap to blast any car (Config.Powers.Laser)
+	"ShieldController", -- 🛡️ the Force Field power: FIELD button, the bubble round shielded cars (Config.Powers.Shield)
+	"OilController", -- 🛢️ the Oil Slick power: OIL button, the puddles everyone sees (Config.Powers.Oil)
+	"LookController", -- 👀 free look: swing the chase camera round to look behind (Config.FreeLook)
 	"BombController", -- 💣 the Bomb power: aim ring, throw where you click / tap, the ticking bomb everyone sees (Config.Powers.Bomb)
 	"TutorialController", -- new-player coach cards; last, so every HUD piece it points at already exists
 }

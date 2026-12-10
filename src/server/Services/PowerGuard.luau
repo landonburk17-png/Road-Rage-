@@ -13,6 +13,12 @@
 	    and 😈 one free Laser shot back at the attacker (the sabotage revenge rule, for powers).
 	  * clearLine(from, to, ignore): nothing solid in between (buildings, bridges, hills; cars,
 	    characters and see-through parts don't count). The Laser's shot and the Bomb's lob use it.
+	  * groundUnder(spot): the ground under a point (through cars and invisible walls), where a thrown
+	    bomb or a dropped oil slick lands, or nil.
+	  * shielded(player) / usingPower(player) / lastAttack(player): the 🛡️ Force Field (ShieldService).
+	    A shielded car can't be hit (SabotageService.protectionFor reads the same attribute, so
+	    blockReason already refuses it). Every power calls usingPower the moment it is used: that
+	    drops the user's own Force Field (it takes the power slot) and starts ShieldService's lockout.
 	  * revengeOf / useRevenge: that free shot (Player attributes RoadRageLaserRevenge = the attacker's
 	    UserId and RoadRageLaserRevengeUntil = server time, which LaserController shows).
 
@@ -34,6 +40,10 @@ local LobbyService = require(script.Parent:WaitForChild("LobbyService"))
 local PowerGuard = {}
 
 local blastedAt = {} -- [Player] = os.clock() when a power last blew their car up
+-- Keyed by UserId and kept through a rejoin (pruned once expired), so leaving and coming back
+-- never clears the Force Field lockout while a victim still holds their shot back.
+local attackedAt = {} -- [UserId] = os.clock() when they last used a power (ShieldService's lockout)
+local owedUntil = {} -- [UserId] = os.clock() until which someone they hit may still shoot back
 local revenge = {} -- [victim] = { attacker = UserId, untilTime = os.clock() }
 
 function PowerGuard.hasPassengers(driver: Player): boolean
@@ -98,6 +108,86 @@ function PowerGuard.clearLine(from: Vector3, to: Vector3, ignore: { Instance }):
 	return false -- too many things in the way: no shot (fail closed)
 end
 
+-- Everything a ray looking for the ground should look through: cars, characters, see-through parts.
+local function groundParams(): RaycastParams
+	local list = {}
+	local rageCars = workspace:FindFirstChild("RageCars")
+	if rageCars then
+		table.insert(list, rageCars)
+	end
+	local root = workspace:FindFirstChild(Config.Map.RootFolderName)
+	local npcs = root and root:FindFirstChild("TrafficCars")
+	if npcs then
+		table.insert(list, npcs)
+	end
+	for _, player in Players:GetPlayers() do
+		if player.Character then
+			table.insert(list, player.Character)
+		end
+	end
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = list
+	params.IgnoreWater = false -- a bomb thrown at the river lands on the water and blows there
+	return params
+end
+
+-- The ground under the spot the client asked for: a ray down from a little above it. Looks past
+-- invisible walls and decorations (a few tries), never through a solid floor.
+function PowerGuard.groundUnder(spot: Vector3): Vector3?
+	local params = groundParams()
+	local origin = spot + Vector3.new(0, 12, 0)
+	for _ = 1, 5 do
+		local hit = workspace:Raycast(origin, Vector3.new(0, -60, 0), params)
+		if not hit then
+			return nil
+		end
+		local part = hit.Instance
+		if part:IsA("Terrain") or (part.Transparency < 0.95 and part.CanCollide) then
+			return hit.Position
+		end
+		params:AddToFilter(part)
+		origin = hit.Position
+	end
+	return nil
+end
+
+function PowerGuard.shielded(player: Player): boolean
+	local untilTime = player:GetAttribute("RoadRageShieldUntil")
+	return typeof(untilTime) == "number" and untilTime > workspace:GetServerTimeNow()
+end
+
+-- A power is being used by `player` right now: their own Force Field goes (it held the slot).
+function PowerGuard.usingPower(player: Player)
+	attackedAt[player.UserId] = os.clock()
+	if player:GetAttribute("RoadRageShieldUntil") ~= nil then
+		local was = PowerGuard.shielded(player)
+		player:SetAttribute("RoadRageShieldUntil", nil)
+		if was then
+			Remotes.event("Effect"):FireClient(player, "Toast", { text = "🛡️ Force Field off: you used a power" })
+		end
+	end
+end
+
+function PowerGuard.lastAttack(player: Player): number
+	return attackedAt[player.UserId] or -math.huge
+end
+
+-- Seconds before `player` may turn a Force Field on (0 = now), and why not yet: "attack" for
+-- Config.Powers.Shield.AttackLockout after using any power, "revenge" while someone they hit still
+-- holds a free shot back at them (nobody blasts a player and hides from the payback).
+function PowerGuard.shieldWait(player: Player): (number, string?)
+	local now = os.clock()
+	local lockout = (Config.Powers.Shield and Config.Powers.Shield.AttackLockout or 0) - (now - (attackedAt[player.UserId] or -math.huge))
+	local owed = (owedUntil[player.UserId] or 0) - now
+	if owed > 0 and owed >= lockout then
+		return owed, "revenge"
+	elseif lockout > 0 then
+		return lockout, "attack"
+	end
+	return 0, nil
+end
+
 -- The free shot back, while it lasts (an expired one is cleared here).
 function PowerGuard.revengeOf(player: Player)
 	local entry = revenge[player]
@@ -123,6 +213,7 @@ function PowerGuard.hit(attacker: Player, victim: Player, opts)
 	if opts.revenge ~= false and Config.Powers.Laser.Enabled then
 		local window = Config.Powers.Laser.RevengeWindow or 60
 		revenge[victim] = { attacker = attacker.UserId, untilTime = now + window }
+		owedUntil[attacker.UserId] = math.max(owedUntil[attacker.UserId] or 0, now + window)
 		victim:SetAttribute("RoadRageLaserRevenge", attacker.UserId)
 		victim:SetAttribute("RoadRageLaserRevengeUntil", workspace:GetServerTimeNow() + window)
 	end
@@ -133,6 +224,19 @@ end
 
 Players.PlayerRemoving:Connect(function(player)
 	blastedAt[player], revenge[player] = nil, nil
+	-- attackedAt / owedUntil stay for a rejoin; drop only what has run out.
+	local now = os.clock()
+	local lockout = Config.Powers.Shield and Config.Powers.Shield.AttackLockout or 0
+	for userId, at in attackedAt do
+		if now - at > lockout then
+			attackedAt[userId] = nil
+		end
+	end
+	for userId, untilTime in owedUntil do
+		if untilTime <= now then
+			owedUntil[userId] = nil
+		end
+	end
 end)
 
 return PowerGuard
