@@ -75,6 +75,7 @@ local CityFlow = require(script.Parent:WaitForChild("CityFlow"))
 local WorldBuilder = require(script.Parent:WaitForChild("WorldBuilder"))
 local VehicleService = require(script.Parent:WaitForChild("VehicleService"))
 local CarRig = require(script.Parent:WaitForChild("CarRig"))
+local TrafficRooms = require(script.Parent:WaitForChild("TrafficRooms")) -- sealed rooms for matched players (Config.Rooms)
 
 local TC = Config.Traffic
 local JC = Config.Jam
@@ -181,7 +182,7 @@ local liveBoxKeys = {} -- [box key] = true for every box built this pass (cars s
 local idleSince = {} -- [Player] = os.clock() since they've sat still (an idle box frees the next lanes)
 local fillsThisPass = 0 -- wall-slot spawns this pass, server-wide (Config.Wall.FillPerPass)
 local recycleFailed = {} -- [group] = the wall pass in which recycleFarCar last found nothing of that budget to retire
-local pocketFilters = {} -- (a, b) -> boolean: may these two share a pocket? (addPocketFilter)
+local pocketFilters = { TrafficRooms.allowedTogether } -- (a, b) -> boolean: may these two share a pocket? (addPocketFilter; a recent room LEAVE keeps two apart)
 local nextId = 0
 local rootFolder: Instance = workspace
 local carsFolder: Instance = workspace
@@ -1041,6 +1042,9 @@ local function otherWall(car, ownBox, now: number): boolean
 	local escort = car.escort
 	if escort == nil or escort.box == ownBox or now >= escort.box.aliveUntil then
 		return false
+	end
+	if escort.box.room ~= nil and (car.escortRole == "front" or car.escortRole == "rear") then
+		return true -- a room's front and rear walls hold in its empty lanes too: nobody's opening drives into it
 	end
 	local lanes = escort.box.lanes
 	return lanes[car.lane] == true or (car.toLane ~= nil and lanes[car.toLane] == true)
@@ -2650,8 +2654,9 @@ local function assignEscort(car, box, offset: number, steer: Player?, lean: numb
 	used[car] = true
 	if not car.escort then
 		car.baseForce = car.baseForce or car.alignPos.MaxForce
-		car.alignPos.MaxForce = car.baseForce * WC.ForceFactor
 	end
+	-- (Every pass: a car can go from a box's wall to a room's, which pushes back much harder.)
+	car.alignPos.MaxForce = car.baseForce * (if box.room then Config.Rooms.ForceFactor else WC.ForceFactor)
 	-- squeeze: which way it leans to let someone else's opening by (squeezable), 0 = never. A lean
 	-- the new job doesn't allow ends here (escortLateral).
 	if car.squeezeDir ~= 0 and car.squeezeDir ~= squeeze then
@@ -2887,6 +2892,8 @@ local function buildBox(group, now: number, used, idle: boolean)
 	local minS, maxS = first.s, last.s
 	local c = (minS + maxS) / 2
 	local pocket = #group > 1
+	-- A traffic room (TrafficRooms): updateWalls only ever groups room-mates with each other.
+	local room = if pocket then TrafficRooms.roomOf(group[1].player) else nil
 	local inBox = {} -- [Player] = true for the members (they're never an obstacle to their own walls)
 	for _, member in group do
 		inBox[member.player] = true
@@ -2899,6 +2906,7 @@ local function buildBox(group, now: number, used, idle: boolean)
 		at = now,
 		aliveUntil = now + WC.Interval * 3, -- wall cars let go by themselves if passes stop
 		pocket = pocket,
+		room = room, -- sealed: nothing opens it, its cars push back harder, powers can't take them
 		idle = idle,
 		claimed = 0,
 	}
@@ -2910,6 +2918,10 @@ local function buildBox(group, now: number, used, idle: boolean)
 	local half, frontGap, rearGap
 	if pocket then
 		half, frontGap, rearGap = WC.PocketLength / 2, WC.PocketGap, WC.PocketGap
+		if room then
+			-- Stretched only to take a newcomer in, never by a member pushing on the front wall.
+			half = TrafficRooms.halfFor(room, maxS - minS, half, now)
+		end
 		if not idle then
 			-- "The lanes open up a bit": widen to PocketMinLanes, on the side with more road left.
 			while hi - lo + 1 < math.min(WC.PocketMinLanes, laneCount) do
@@ -2925,6 +2937,9 @@ local function buildBox(group, now: number, used, idle: boolean)
 		end
 	else
 		half, frontGap, rearGap = maxLength / 2, WC.FrontGap, WC.RearGap
+	end
+	if room then
+		TrafficRooms.noteBox(room, road, box.refS, half, lo, hi, now) -- where a lone player catches up with it
 	end
 	box.lanes = {} -- [lane] = true: the lanes its players are in (otherWall)
 	for _, member in group do
@@ -3014,8 +3029,9 @@ local function buildBox(group, now: number, used, idle: boolean)
 		if not lane then
 			continue
 		end
-		local top = c + half + frontGap + WC.ColumnOverhang
-		local bottom = c - half - rearGap - WC.ColumnOverhang
+		local overhang = WC.ColumnOverhang + (if room then Config.Rooms.ExtraOverhang else 0) -- a room's corners are shut tight
+		local top = c + half + frontGap + overhang
+		local bottom = c - half - rearGap - overhang
 		-- Roadwork (or a train crossing) in that lane that ends behind the middle of the box, or starts
 		-- ahead of it: its fence walls the stretch it closes, so the column covers the open road from
 		-- the closure on, instead of giving up on the whole side (the box could slip into the open bit
@@ -3131,6 +3147,7 @@ local function pocketAllowed(a: Player, b: Player): boolean
 	end
 	return true
 end
+TrafficRooms.setAllowed(pocketAllowed) -- nobody enters a room beside someone a pocket filter keeps them from
 
 -- Does a pocket filter keep any member of one group apart from any member of the other? (Groups
 -- are lists of indices into updateWalls' members.)
@@ -3168,10 +3185,12 @@ local function updateWalls(now: number)
 			elseif not waiting then
 				idleSince[player] = nil
 			end
+			-- (A room's members are never let out by an opening: only LEAVE takes them out, and it leaves
+			-- the room first. openWall / openEscape refuse them anyway.)
 			if
-				now >= (wallOpenUntil[player] or 0)
+				(now >= (wallOpenUntil[player] or 0) or TrafficRooms.roomOf(player) ~= nil)
 				and (not WC.MainRoadOnly or track.road == mainRoad)
-				and not mustMerge(track, s)
+				and (TrafficRooms.roomOf(player) ~= nil or not mustMerge(track, s)) -- (a room is 3+ lanes: merge inside it)
 			then
 				local since = idleSince[player]
 				local idle = since ~= nil and now - since >= WC.IdleSeconds
@@ -3185,6 +3204,8 @@ local function updateWalls(now: number)
 				idleSince[player] = nil -- off the road, respawning or gone: starts afresh when back
 			end
 		end
+		-- Rooms first: members who've gone leave, lone players who've caught up with a room join it.
+		TrafficRooms.update(members, now, pocketAllowed)
 		-- Players close together (in lane distance: every lane of a road shares one s axis) share a
 		-- pocket. A parked or AFK player never shares one with active players (the pocket would hold
 		-- everyone beside them in place), and nor do two players kept apart by a pocket filter (a
@@ -3193,7 +3214,19 @@ local function updateWalls(now: number)
 		for i = 1, #members do
 			for j = i + 1, #members do
 				local a, b = members[i], members[j]
-				if
+				local roomA, roomB = TrafficRooms.roomOf(a.player), TrafficRooms.roomOf(b.player)
+				if roomA or roomB then
+					-- A room holds together however its members are spread (its walls stretch only to let
+					-- someone in), and nobody outside it is ever boxed in with it: a full room, or someone
+					-- kept apart, gets their own box beside it.
+					-- (Not a member who's been dropped somewhere else on the road, a respawn: grouping them would
+					-- put the room's walls midway between, far from everyone. They get a box of their own.)
+					local gap = math.abs(LaneMath.delta(a.track.lane.path, a.s, b.s))
+					if roomA == roomB and a.track.road == b.track.road and gap <= TrafficRooms.reach(roomA) then
+						local idA, idB = a.player.UserId, b.player.UserId
+						table.insert(candidates, { i = i, j = j, gap = gap, shared = true, lowId = math.min(idA, idB), highId = math.max(idA, idB) })
+					end
+				elseif
 					a.idle == b.idle
 					and a.track.road == b.track.road
 					and math.abs(a.track.lane.index - b.track.lane.index) <= TOGETHER_LANES
@@ -3266,6 +3299,9 @@ local function updateWalls(now: number)
 						end
 					end
 				end
+				if TrafficRooms.sameRoom(members[pair.i].player, members[pair.j].player) then
+					limit = math.huge -- (only room-mates pair with room-mates: see the candidates above)
+				end
 				local ok = high - low <= limit
 				-- Nor through a third player: two people kept apart never end up in one group.
 				if ok and #pocketFilters > 0 and (#inGroup[ra] > 1 or #inGroup[rb] > 1) then
@@ -3309,7 +3345,13 @@ local function updateWalls(now: number)
 		end)
 		table.clear(pocketKey)
 		for _, group in groups do
-			buildBox(group.members, now, used, group.members[1].idle) -- a group is all idle or all active
+			-- A group is all idle or all active, except a room, which never goes idle: an idle box frees the
+			-- lanes beside it, and a room that did would open its sides to anyone who sat still for a moment.
+			local idle = group.members[1].idle
+			if #group.members > 1 and TrafficRooms.roomOf(group.members[1].player) then
+				idle = false
+			end
+			buildBox(group.members, now, used, idle)
 		end
 	end
 	for _, car in cars do
@@ -4044,6 +4086,9 @@ end
 -- NPCs in the player's lane ahead of them pull over for `duration` seconds (up to the next player in
 -- the lane: applySirens).
 function TrafficService.addSiren(player: Player, duration: number)
+	if TrafficRooms.roomOf(player) then
+		return -- a room opens for nothing (Config.Rooms). (Sabotage items are off: Config.Sabotage.ItemsEnabled)
+	end
 	sirens[player] = os.clock() + duration
 	TrafficService.openWall(player, duration + WC.OpenGrace) -- a paid Siren must not be boxed in
 end
@@ -4088,7 +4133,13 @@ function TrafficService.flingNear(player: Player, radius: number): number
 		local offset = car.root.Position - origin
 		-- A car on the road above or below you where roads cross isn't "around" you (same rule as the
 		-- neighbours card).
-		if not car.dead and not car.flung and offset.Magnitude < radius and math.abs(offset.Y) <= JC.NeighborMaxHeightGap then
+		if
+			not car.dead
+			and not car.flung
+			and offset.Magnitude < radius
+			and math.abs(offset.Y) <= JC.NeighborMaxHeightGap
+			and not TrafficRooms.holds(car, os.clock()) -- Rage Mode never knocks a room's walls down
+		then
 			fling(car, origin)
 			count += 1
 		end
@@ -4107,8 +4158,8 @@ function TrafficService.blowUp(model: Instance, from: Vector3, clearAfter: numbe
 	local ownBox = if shooter then walled[shooter] else nil
 	for _, car in cars do
 		if car.model == model and not car.dead and not car.flung then
-			if otherWall(car, ownBox, now) then
-				return false, "wall"
+			if otherWall(car, ownBox, now) or TrafficRooms.holds(car, now) then
+				return false, "wall" -- (a room's walls, its own members' shots included: Config.Rooms)
 			end
 			car.flung = true
 			car.pinned = false
@@ -4152,7 +4203,7 @@ function TrafficService.skid(model: Instance, shooter: Player?, velocity: Vector
 	for _, car in cars do
 		if car.model == model and not car.dead and not car.flung then
 			local escort = car.escort
-			if otherWall(car, ownBox, now) or (escort ~= nil and escort.box ~= ownBox and now < escort.box.aliveUntil) then
+			if otherWall(car, ownBox, now) or (escort ~= nil and escort.box ~= ownBox and now < escort.box.aliveUntil) or TrafficRooms.holds(car, now) then
 				return false, "wall"
 			end
 			if escort then
@@ -4235,7 +4286,7 @@ function TrafficService.spinOut(model: Instance, duration: number, shooter: Play
 			-- included. A wipeout leaves the car in its slot as a ghost for seconds, which would
 			-- let that player drive out through it.
 			local escort = car.escort
-			if otherWall(car, ownBox, now) or (escort ~= nil and escort.box ~= ownBox and now < escort.box.aliveUntil) then
+			if otherWall(car, ownBox, now) or (escort ~= nil and escort.box ~= ownBox and now < escort.box.aliveUntil) or TrafficRooms.holds(car, now) then
 				return false, "wall"
 			end
 			if escort then
@@ -4349,6 +4400,9 @@ function TrafficService.openEscape(player: Player, duration: number, dryRun: boo
 	local track = tracks[player]
 	if not track then
 		return 0, 0, 0, nil
+	end
+	if TrafficRooms.roomOf(player) then
+		return 0, 0, 0, "room" -- a room opens for nothing (Rage Mode included): only 🚪 LEAVE, which leaves it first
 	end
 	local now = os.clock()
 	local path = track.lane.path
@@ -4778,8 +4832,8 @@ end
 -- Opens this player's traffic wall for `seconds` (MatchService while it brings a pair together,
 -- SabotageService for a Nitro). Calling it again extends it. The wall closes again on its own.
 function TrafficService.openWall(player: Player, seconds: number)
-	if typeof(seconds) ~= "number" or seconds ~= seconds then
-		return
+	if typeof(seconds) ~= "number" or seconds ~= seconds or TrafficRooms.roomOf(player) then
+		return -- (a room member's wall never opens: see Config.Rooms)
 	end
 	local untilTime = os.clock() + math.clamp(seconds, 0, WC.MaxOpenSeconds)
 	wallOpenUntil[player] = math.max(wallOpenUntil[player] or 0, untilTime)
@@ -4793,7 +4847,7 @@ function TrafficService.getWall(player: Player): string?
 	if not box or box.claimed == 0 then
 		return nil
 	end
-	return if box.pocket then "pocket" else "box"
+	return if box.room then "room" elseif box.pocket then "pocket" else "box"
 end
 
 -- Is this player meant to be free of the traffic wall right now: with their wall open (a match being brought together, DRIVE AWAY, Rage Mode, a Siren, a Nitro)?

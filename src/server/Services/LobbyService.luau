@@ -39,6 +39,7 @@ local RateLimiter = require(script.Parent.Parent:WaitForChild("Util"):WaitForChi
 local CarRig = require(script.Parent:WaitForChild("CarRig"))
 local JamService = require(script.Parent:WaitForChild("JamService"))
 local LobbyGarage = require(script.Parent:WaitForChild("LobbyGarage"))
+local MatchService = require(script.Parent:WaitForChild("MatchService")) -- 🔍 FIND SOMEONE
 local TrafficService = require(script.Parent:WaitForChild("TrafficService"))
 local VehicleService = require(script.Parent:WaitForChild("VehicleService"))
 
@@ -753,6 +754,17 @@ local function onAction(player: Player, action: any, arg: any)
 		invitePrompted[player] = os.clock() -- they opened the 📨 game-invite prompt (see followInvite)
 	elseif action == "drive" or action == "solo" then
 		drive(player, action == "solo")
+	elseif action == "find" then
+		-- 🔍 FIND SOMEONE (like Neighbors' green button, Landon 2026-12-10): looking to chat from this moment
+		-- (MatchService pairs nobody while they're still parked here), then out on their own like Drive
+		-- solo. Once they're on the road the queue drops them into their match's traffic room.
+		if inLobby[player] and not (party and driving[party]) and VehicleService.getVehicle(player) then
+			if MatchService.startLooking(player) then
+				drive(player, true)
+			end
+		elseif inLobby[player] then
+			notice(player, "Your car is still on its way 🚗")
+		end
 	end
 end
 

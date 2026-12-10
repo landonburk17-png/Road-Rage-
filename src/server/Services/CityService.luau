@@ -591,7 +591,7 @@ local function patrol()
 					-- dash along the ramp lane and a swerve back in (or onto the shoulder and back), or a run
 					-- of them, keeps no gain. Meanwhile it moves at the pace of their own lane.
 					-- In a pocket the walls bound how far they can go, and moving about in it is fine: let go.
-					if freeToPass(player, run, now) or TrafficService.getWall(player) == "pocket" then
+					if freeToPass(player, run, now) or TrafficService.getWall(player) == "pocket" or TrafficService.getWall(player) == "room" then
 						sideRuns[player] = nil
 					else
 						checkRun(player, run, road, track.s, now, false, track, track.lane)

@@ -8,6 +8,12 @@
 	    one behind drives up.
 	  - Far apart, on another road, or not on the road yet: the jam shuffles one of you in right
 	    beside the other (the same landing as joining the jam).
+	Like Neighbors (Landon 2026-12-10, Config.Match.TeleportOnMatch): the pair is picked at random from
+	everyone looking in the server (RandomPairing), and a moment after MATCH FOUND one of them is
+	teleported in beside the other. Side by side, the two share a sealed traffic room (TrafficRooms):
+	nobody gets out but by 🚪 LEAVE (the Drive Away button), which skips the match, drops the leaver far
+	behind and keeps them apart from the room for a while. Someone already in a room is never moved out
+	of it: their match comes to them, into the room, while it has space (Config.Rooms.MaxPlayers).
 	Once you're side by side it's a normal jam pairing (neighbours card, voice, quick chat, snacks,
 	jam buddies), and both lanes ahead of you roll at the same speed so you stay level.
 
@@ -52,6 +58,7 @@ local Remotes = require(Shared:WaitForChild("Remotes"))
 local JamService = require(script.Parent:WaitForChild("JamService"))
 local GarageService = require(script.Parent:WaitForChild("GarageService")) -- collection stats (car unlocks)
 local TrafficService = require(script.Parent:WaitForChild("TrafficService"))
+local TrafficRooms = require(script.Parent:WaitForChild("TrafficRooms")) -- a match shares a sealed traffic room (Config.Rooms)
 local VehicleService = require(script.Parent:WaitForChild("VehicleService"))
 
 local MC = Config.Match
@@ -90,6 +97,12 @@ end
 local function avoiding(a: Player, b: Player, now: number): boolean
 	local mine, theirs = avoid[a], avoid[b]
 	return (mine ~= nil and (mine[b.UserId] or 0) > now) or (theirs ~= nil and (theirs[a.UserId] or 0) > now)
+end
+
+-- A pass (a Roblox block): never paired again this session, whatever else happens.
+local function passedOn(a: Player, b: Player): boolean
+	local mine, theirs = avoid[a], avoid[b]
+	return (mine ~= nil and mine[b.UserId] == math.huge) or (theirs ~= nil and theirs[a.UserId] == math.huge)
 end
 
 -- Not paired again for `seconds` (math.huge = for the rest of the session).
@@ -212,6 +225,12 @@ local function shuffle(match, g, now: number)
 		return
 	end
 	local a, b = match.a, match.b
+	-- Nobody is pulled out of a traffic room: the one who isn't in one goes to the other. (Two players in
+	-- different rooms are never paired: see pairScore.)
+	local aRoom, bRoom = TrafficRooms.roomOf(a), TrafficRooms.roomOf(b)
+	if aRoom and bRoom and aRoom ~= bRoom then
+		return
+	end
 	-- Both are measured along the jam (jamSpotOf), so stepping off its lanes (onto a ramp lane beside
 	-- it or the shoulder, or out of the car with a RESET) changes nothing here.
 	local aRoad, aS = jamSpotOf(a, g.track)
@@ -234,6 +253,11 @@ local function shuffle(match, g, now: number)
 		return
 	end
 	local order = if aFirst then { { a, b }, { b, a } } else { { b, a }, { a, b } }
+	if aRoom and not bRoom then
+		order = { { b, a } }
+	elseif bRoom and not aRoom then
+		order = { { a, b } }
+	end
 	for _, pair in order do
 		local mover, anchor = pair[1], pair[2]
 		local moverTrack, anchorTrack = TrafficService.getTrack(mover), TrafficService.getTrack(anchor)
@@ -244,8 +268,15 @@ local function shuffle(match, g, now: number)
 			and anchorTrack ~= nil
 			and moverTrack.road ~= anchorTrack.road
 			and TrafficService.paidObstacleBetween(moverTrack.road, moverTrack.s, moverTrack.s + Config.Jam.AheadWindow)
-		if not leavesPaidObstacle and now >= (shuffleReadyAt[mover] or 0) and anchorTrack and JamService.placeBeside(mover, anchor) then
+		-- The anchor's room must still take them (it may have filled since MATCH FOUND): never a teleport
+		-- that leaves someone pressed against a room they can't get into, or beside people they left.
+		local anchorRoom = TrafficRooms.roomOf(anchor)
+		local roomOk = anchorRoom == nil or TrafficRooms.canEnter(mover, anchorRoom)
+		if roomOk and not leavesPaidObstacle and now >= (shuffleReadyAt[mover] or 0) and anchorTrack and JamService.placeBeside(mover, anchor) then
 			shuffleReadyAt[mover] = now + MC.ShuffleCooldown
+			-- Into the room at once (the anchor's, or a new one for the two of them), so the traffic seals
+			-- round them from the first wall pass, as Neighbors puts a pair in one house.
+			TrafficRooms.pair(mover, anchor)
 			JamEvent:FireClient(mover, "Shuffled", { userId = anchor.UserId, name = anchor.DisplayName, moved = true })
 			JamEvent:FireClient(anchor, "Shuffled", { userId = mover.UserId, name = mover.DisplayName, moved = false })
 			return
@@ -256,6 +287,9 @@ end
 -- Close enough, and early enough, for the lane to part so one of them drives up? (Otherwise the
 -- traffic shuffles one of them over.) Used by assist and by the HUD hint, so they can't disagree.
 local function canDriveUp(match, g, now: number): boolean
+	if MC.TeleportOnMatch and not (g.sameRoad and not TrafficService.isJamRoad(g.track.road)) then
+		return false -- the match comes straight to you (shuffle). Not on a city street: placeBeside only lands in the jam
+	end
 	return g.sameRoad and math.abs(g.gap) <= MC.DriveUpRange and now - match.createdAt < MC.MergeTimeout
 end
 
@@ -431,6 +465,7 @@ local function updateMatch(match, now: number)
 	if match.state == "merging" then
 		if together then
 			setTogether(match, now)
+			TrafficRooms.pair(a, b) -- (not while a pass or a tune-out is pending: that branch returned above)
 		elseif now - match.createdAt > MC.GiveUpAfter then
 			endMatch(match, "fellThrough", nil)
 		else
@@ -439,6 +474,7 @@ local function updateMatch(match, now: number)
 	elseif together then
 		match.apartSince = nil
 		match.returnedAt = nil
+		TrafficRooms.pair(a, b) -- idempotent: back in one room after a respawn, or the room it lost
 		syncLanes(match)
 	elseif match.returnedAt and now - match.returnedAt <= MC.ApartGrace then
 		-- A respawn split them up (not a choice to leave): the traffic brings them back together.
@@ -461,23 +497,40 @@ end
 
 -- Could these two ever be paired? false = no (skipped each other, a tune-out, or Roblox says they
 -- can't talk), nil = Roblox hasn't answered yet (asked in the background), true = yes.
-local function compatible(a: Player, b: Player, now: number): boolean?
-	if avoiding(a, b, now) or JamService.isTunedOut(a, b) or JamService.isTunedOut(b, a) then
+-- relaxed = true: a skip, a drift or a LEAVE between them doesn't count (the empty-server rematch,
+-- see tick). A pass and a tune-out always do.
+local function compatible(a: Player, b: Player, now: number, relaxed: boolean?): boolean?
+	local avoided = if relaxed then passedOn(a, b) else avoiding(a, b, now)
+	if avoided or JamService.isTunedOut(a, b) or JamService.isTunedOut(b, a) then
 		return false
 	end
 	return JamService.canTalk(a, b)
 end
 
 -- Lower is better. nil = these two can't be paired (right now).
-local function pairScore(a: Player, b: Player, now: number): number?
-	if compatible(a, b, now) ~= true then
+local function pairScore(a: Player, b: Player, now: number, relaxed: boolean?): number?
+	if compatible(a, b, now, relaxed) ~= true then
 		return nil
+	end
+	-- Traffic rooms: one of them may be in a room with space (the other comes to it), never both (one
+	-- would be pulled out of theirs, or they share one already), never anyone they LEFT a room with.
+	local roomA, roomB = TrafficRooms.roomOf(a), TrafficRooms.roomOf(b)
+	if (roomA and roomB) or (TrafficRooms.keptApart(a, b) and not (relaxed and not roomA and not roomB)) then
+		return nil
+	elseif (roomA and not TrafficRooms.canEnter(b, roomA)) or (roomB and not TrafficRooms.canEnter(a, roomB)) then
+		return nil -- full, or someone in it is kept from them (a recent LEAVE, a mute, a block)
 	end
 	local g = geometry(a, b)
 	if not g.track and not g.otherTrack then
 		return nil -- neither is on the road: nobody to bring the other to (see tick)
 	end
-	local score = if g.sameRoad then math.abs(g.gap) else MC.OtherRoadPenalty
+	local score
+	if MC.RandomPairing then
+		-- Like Neighbors: anyone looking in the server. The teleport makes the distance meaningless.
+		score = rng:NextNumber(0, MC.RandomSpread)
+	else
+		score = if g.sameRoad then math.abs(g.gap) else MC.OtherRoadPenalty
+	end
 	if JamService.hasMic(a) == JamService.hasMic(b) then
 		score -= MC.SameMicBonus
 	end
@@ -522,6 +575,9 @@ local function tick()
 	end)
 	local taken = {}
 	local broughtIn = false
+	local function relaxedReady(player: Player): boolean
+		return now - seeking[player].since >= MC.RematchWait
+	end
 	for _, a in pool do
 		if not taken[a] then
 			local best, bestScore = nil, math.huge
@@ -531,6 +587,28 @@ local function tick()
 					if score and score < bestScore then
 						best, bestScore = b, score
 					end
+				end
+			end
+			if not best and relaxedReady(a) then
+				-- Nobody else is looking (Landon 2026-12-10: "in an empty server you should be able to match
+				-- with the same person"): someone they skipped or LEFT will do, after RematchWait in the
+				-- queue. Never someone either of them passed on (a block) or tuned out.
+				for _, b in pool do
+					if b ~= a and not taken[b] and relaxedReady(b) then
+						local score = pairScore(a, b, now, true)
+						if score and score < bestScore then
+							best, bestScore = b, score
+						end
+					end
+				end
+				if best then
+					for _, pair in { { a, best }, { best, a } } do
+						local set = avoid[pair[1]]
+						if set and set[pair[2].UserId] ~= math.huge then
+							set[pair[2].UserId] = nil
+						end
+					end
+					TrafficRooms.forgive(a, best) -- so the teleport puts them in one room again
 				end
 			end
 			if best then
@@ -649,7 +727,8 @@ function MatchService.getState(player: Player)
 		-- or passed on them would show "1 driver is looking" forever, and give the mute or block away.
 		local others = 0
 		for other in seeking do
-			if other ~= player and not matchOf[other] and compatible(player, other, now) ~= false then
+			-- (relaxed: someone you just skipped still counts, the empty-server rematch can pair you again)
+			if other ~= player and not matchOf[other] and compatible(player, other, now, true) ~= false then
 				others += 1
 			end
 		end
@@ -680,6 +759,27 @@ function MatchService.getState(player: Player)
 	}
 end
 
+-- LobbyService's 🔍 FIND SOMEONE (Neighbors' green button): looking to chat from the garage on. Allowed
+-- while they're still held in the lobby: eligible() keeps them out of the pool until they're on the
+-- road. false (with a word why) for an account that can't chat with anyone.
+function MatchService.startLooking(player: Player): boolean
+	if not ENABLED then
+		return false
+	end
+	if seeking[player] then
+		return true
+	end
+	if JamService.canSocialise(player) == false then
+		toast(player, "🔍 Chat is off for your account, so there's nobody to match you with. DRIVE, honk 📯 and pass 🍩 instead!")
+		return false
+	end
+	local now = os.clock()
+	toggledAt[player] = now
+	seeking[player] = { since = now, readyAt = now + MC.MinWait }
+	toast(player, "🔍 Looking for someone to chat with. You'll be put right in with them.")
+	return true
+end
+
 -- The player this one is matched with (merging or together), or nil.
 function MatchService.getPartner(player: Player): Player?
 	local match = matchOf[player]
@@ -701,6 +801,14 @@ function MatchService.init()
 	JamService.registerAction("seek", setSeeking)
 	JamService.registerAction("pass", pass)
 	JamService.setSkipHook(skip)
+	-- A room doesn't swallow someone on their way to a match somewhere else.
+	TrafficRooms.setJoinFilter(function(player: Player, room): boolean
+		local match = matchOf[player]
+		if match and match.state == "merging" then
+			return TrafficRooms.roomOf(partnerOf(match, player)) == room
+		end
+		return true
+	end)
 	-- Nobody shares a traffic-wall pocket with someone either of them passed on (blocked): a pass is
 	-- remembered for the whole session (math.huge in avoid).
 	TrafficService.addPocketFilter(function(a: Player, b: Player): boolean

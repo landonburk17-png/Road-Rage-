@@ -63,6 +63,7 @@ local mainTitle: TextLabel
 local mainSub: TextLabel
 local sideButton: TextButton
 local rideButton: TextButton
+local findButton: TextButton -- 🔍 FIND SOMEONE: straight into traffic, looking to chat (like Neighbors' green button)
 local privacyLabel: TextLabel
 local toasts: Frame
 local noticeLabel: TextLabel
@@ -706,6 +707,9 @@ local function drawButtons(state)
 	end
 	local iLead = state.leader == me
 	rideButton.Visible = false
+	-- 🔍 FIND SOMEONE (Config.Match): drives you out on your own, already looking, and the queue drops you
+	-- into your match's traffic room. In a party it takes you out of it, like Drive solo.
+	findButton.Visible = Config.Match.Enabled and state.parked and not state.driving
 	if not state.parked then
 		setMain("DRIVE", "Getting your car ready...", ORANGE, true, nil)
 	elseif state.driving then
@@ -734,6 +738,9 @@ local function drawButtons(state)
 		end
 		if state.canRide then
 			rideButton.Visible = true
+			-- Above 🔍 FIND SOMEONE when that shows, in its place otherwise.
+			local findTop = findButton.Position.Y.Offset
+			rideButton.Position = UDim2.new(0.5, 0, 1, if findButton.Visible then findTop - findButton.Size.Y.Offset - 8 else findTop)
 			rideButton.Text = if mine.ride
 				then "🚗 Riding in " .. name .. "'s car"
 				elseif LC.OwnCarsTogether then "🚙 Driving my own car"
@@ -955,6 +962,20 @@ local function build()
 	rideButton.Position = UDim2.new(0.5, 0, 1, -(bottom + S.main.Y + 8))
 	rideButton.Visible = false
 	rideButton.Parent = screen
+	-- 🔍 FIND SOMEONE sits right above the big button (the ride toggle goes above it when it shows).
+	findButton = button(if isTouch then "🔍 FIND SOMEONE" else "🔍 FIND SOMEONE TO TALK TO", C.Good, UDim2.fromOffset(S.main.X, math.floor(S.side.Y * 0.7)), function()
+		local now = os.clock()
+		if now - sentAt > 0.4 then
+			sentAt = now
+			send("find")
+		end
+	end)
+	findButton.Name = "FindSomeone"
+	findButton.TextColor3 = C.Ink
+	findButton.AnchorPoint = Vector2.new(0.5, 1)
+	findButton.Position = UDim2.new(0.5, 0, 1, -(bottom + S.main.Y + 8))
+	findButton.Visible = false
+	findButton.Parent = screen
 
 	-- GARAGE: the bay already shows your car, so this is where you pick one, open crates and
 	-- customize before driving. The book belongs to the host HUD, which the lobby hides, so its

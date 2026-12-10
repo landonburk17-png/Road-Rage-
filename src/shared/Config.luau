@@ -752,6 +752,19 @@ Config.Match = {
 	OtherRoadPenalty = 5000, -- someone on another road (or not on a road yet) is the last pick
 
 	MarkerDistance = 700, -- studs from which you can see the 💬 marker over your match's car
+
+	-- Like Neighbors (Landon 2026-12-10): a match puts you straight in with your match. true: the
+	-- one who isn't in a room yet (else the one behind) is teleported in beside the other, into their
+	-- traffic room (Config.Rooms), ShuffleDelay after MATCH FOUND. false: the old drive-up within
+	-- DriveUpRange, and a shuffle only after MergeTimeout.
+	TeleportOnMatch = true,
+	-- true: anyone looking in the server, at random (voice still prefers voice, SameMicBonus), since
+	-- the teleport makes distance meaningless. false: the nearest along the road first.
+	RandomPairing = true,
+	RandomSpread = 400, -- (RandomPairing) the random part of each pair's score, in the same units as SameMicBonus
+	-- Nobody else looking (Landon 2026-12-10): two players who just skipped or LEFT each other are
+	-- matched again once both have waited this long in the queue. Never after a pass (a block) or a tune-out.
+	RematchWait = 5,
 }
 
 -- The party lobby (LobbyService, LobbyController): the start menu. You join into a private garage
@@ -891,6 +904,34 @@ Config.Wall = {
 	MatchProgressStuds = 6, -- ...but only while the pair keeps getting closer by this much...
 	MatchProgressGrace = 4, -- ...every this many seconds (1.5 studs/s: no free openings from a stuck match)
 	MuteEscapeMemory = 240, -- muting / blocking a pocket-mate gives a free Drive Away, once per pair per this
+}
+
+Config.Rooms = {
+	-- Traffic rooms (Services/TrafficRooms, Landon 2026-12-10). A lone player keeps the ordinary box
+	-- above, where good driving can still nudge you ahead. Two matched players (Config.Match) share a
+	-- ROOM instead: a pocket of open road the traffic seals shut. Its walls stop rolling with the jam,
+	-- push back far harder, reach further round the corners, and nothing opens them: no Nitro, Siren,
+	-- Rage Mode or power. A solo player who catches up with a room from behind (or that the room rolls
+	-- up on) is let in, up to MaxPlayers. A queue match teleports you straight into your match's room.
+	-- The only way out is 🚪 LEAVE (the Drive Away button): you're dropped far behind the room and you
+	-- can't share a room or pocket with anyone still in it for KeepApartSeconds, so the people you
+	-- skipped can't catch back up (Landon's decision card, 2026-12-10). Needs Config.Wall.Enabled.
+	Enabled = true,
+	MaxPlayers = 4, -- same as a party (Config.Lobby.MaxParty); a full room keeps a 5th player in their own box
+	JoinReach = 35, -- studs past a room's open road (its front or rear wall) at which a lone player is let in
+	JoinLanes = 1, -- ...from the room's own lanes or this many lanes either side of them
+	Edge = 12, -- studs of open road kept past the furthest member when someone new stretches the room
+	GrowSeconds = 3, -- the room may stretch to fit a newcomer for this long after they join (never by pushing)
+	LoseReach = 60, -- a member this far outside the room's walls, off its road or without a car...
+	LostGrace = 12, -- ...for this long has left it (a respawn drops you back beside the room within this)
+	ForceFactor = 8, -- room wall cars push back this many times harder than normal NPCs (a box: Wall.ForceFactor)
+	ExtraOverhang = 10, -- studs the side columns reach past the front and rear walls, on top of Wall.ColumnOverhang
+	KeepApartSeconds = 240, -- after a LEAVE, the leaver and everyone still in the room stay in separate boxes this long
+	LeaveBehindMin = 900, -- 🚪 LEAVE drops you this far behind the room (lane distance)...
+	LeaveBehindMax = 1600, -- ...up to this far (on a short loop, never more than 45% of a lap)
+	LeaveClearance = 120, -- ...and at least this far from every other player, in any lane (never into someone's walls)
+	LeaveCooldown = 8, -- seconds between LEAVEs: a quick anti-spam timer, like Neighbors' skip (Landon 2026-12-10).
+	-- Skips are unlimited for the playtest (Landon's pick); an Infinite Skips pass may come after it.
 }
 
 Config.Window = {
