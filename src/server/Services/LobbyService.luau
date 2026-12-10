@@ -157,12 +157,24 @@ local function bayCFrame(index: number): CFrame
 	return CFrame.new(LC.Origin + Vector3.new(col * LC.BaySpacing, 0, row * LC.BaySpacing))
 end
 
--- Parking spot `slot` (1..MaxParty) in bay `index`. Cars face +Z, toward the lobby camera. Spots
--- fill centre out (LobbyGarage.slotX), so a player alone isn't parked behind the party panel.
+-- Parking spot `slot` (1..MaxParty) in bay `index`. Every car faces the lobby camera, nose aimed at
+-- the spot on the floor under it (the outer cars turn in, like a showroom). Spots fill centre out
+-- (LobbyGarage.slotX), so a player alone isn't parked behind the party panel.
 local function slotCFrame(index: number, slot: number): CFrame
 	local x = LobbyGarage.slotX(slot, LC.MaxParty, LC.SlotGap)
 	local position = (bayCFrame(index) * CFrame.new(x, 0, 0)).Position
-	return CFrame.lookAt(position, position + Vector3.zAxis)
+	local eye = (bayCFrame(index) * CFrame.new(0, 0, LC.CameraOffset.Z)).Position
+	return CFrame.lookAt(position, Vector3.new(eye.X, position.Y, eye.Z))
+end
+
+-- Degrees between two directions, seen from above.
+local function headingOff(a: Vector3, b: Vector3): number
+	local fa = Vector3.new(a.X, 0, a.Z)
+	local fb = Vector3.new(b.X, 0, b.Z)
+	if fa.Magnitude < 1e-3 or fb.Magnitude < 1e-3 then
+		return 0
+	end
+	return math.deg(math.acos(math.clamp(fa.Unit:Dot(fb.Unit), -1, 1)))
 end
 
 local function part(parent: Instance, name: string, size: Vector3, cframe: CFrame, color: Color3, material: Enum.Material?): Part
@@ -385,7 +397,7 @@ end
 
 local function park(player: Player, now: number)
 	local spot = spotFor(player)
-	local model, root = VehicleService.getVehicle(player)
+	local model, root, seat = VehicleService.getVehicle(player)
 	if not spot or not model or not root then
 		return
 	end
@@ -395,7 +407,9 @@ local function park(player: Player, now: number)
 	end
 	local offset = root.Position - spot.Position
 	local flat = Vector3.new(offset.X, 0, offset.Z).Magnitude
-	if (flat > LC.ParkTolerance or math.abs(offset.Y) > 12) and now - (lastPark[player] or -math.huge) >= LC.Repark then
+	-- A car that has turned away from the camera (a nudge, a spin on landing) is put back too.
+	local turned = seat ~= nil and headingOff(seat.CFrame.LookVector, spot.LookVector) > LC.ParkTurnTolerance
+	if (flat > LC.ParkTolerance or turned or math.abs(offset.Y) > 12) and now - (lastPark[player] or -math.huge) >= LC.Repark then
 		lastPark[player] = now
 		VehicleService.placeOnLane(player, spot)
 	end
