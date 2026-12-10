@@ -1093,7 +1093,21 @@ Config.Powers = {
 		BoltsPrice = 100000, -- the ⚡ POWERS shop's price (the dealership also sells it at the Rare cash price)
 		Key = Enum.KeyCode.O, -- drops a puddle on keyboards
 		DropBehind = 14, -- studs behind your car's centre (just past the rear bumper)
-		Radius = 9, -- the puddle's size: a car whose centre comes this close slides
+		Radius = 9, -- the deadly middle (the dark pool): a car whose centre comes this close is flung / wiped out
+		-- The slick edge (Landon 2026-12-10: "extend the oil spill and make the extended parts
+		-- the non-lethal, you just slide around then continue without blowing up"): from Radius out
+		-- to SlickRadius a car only slides (Slick, below) and drives on. It can still roll on into
+		-- the middle afterwards, and that counts as usual.
+		SlickRadius = 20,
+		Slick = {
+			NpcTime = 1.6, -- seconds an NPC car spins round once, still driving
+			NpcSlide = 4, -- studs it fishtails left and right of its lane meanwhile
+			NpcRoll = 10, -- degrees it rocks
+			PlayerTime = 1.5, -- seconds a player's car has no grip
+			PlayerKick = 14, -- studs/s sideways
+			PlayerHop = 3, -- studs/s up
+			PlayerGrace = 8, -- a player who slid on an edge can't slide on an edge again for this long
+		},
 		Height = 6, -- only cars within this many studs above or below it (not the bridge overhead)
 		Lifetime = 20, -- seconds a puddle stays on the road
 		Cooldown = 12, -- seconds between puddles
