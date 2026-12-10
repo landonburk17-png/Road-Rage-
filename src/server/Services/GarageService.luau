@@ -1609,6 +1609,10 @@ function Garage.request(player, what, a, b)
 	if not CC.Enabled or type(a) ~= "string" then return nil end
 	local tier = CR.Tiers[a]
 	if not tier then return nil end
+	if Seasons.paused(a) then
+		-- Switched off for now (Config `paused`): crates a player holds stay in the save, untouched.
+		return string.format("The %s is off for now. Crates you have are kept safe in your garage.", tier.label)
+	end
 	local amount = 1
 	if what == "open" then
 		if type(b) ~= "number" or b ~= b then return nil end
