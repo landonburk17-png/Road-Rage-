@@ -5,12 +5,16 @@
 	collection").
 
 	Same 680 x 430 book, same pieces: the display-font title with a summary line and a thin gold bar
-	(how many items you own), the book's tabs (🎒 ITEMS and 🚨 BOOSTS: blue, with an amber bar under the
-	open one) and, beside them, your two equipped slots: ITEM (the one item on your HUD) and BOOST (your
-	F key). Each tab is a grid of cards with a rarity glow behind a turning model, the name in its
-	rarity colour and a rarity strip along the bottom; on the right, a showroom stage in the selected
-	card's rarity colour with the thing turning on it, its name, rarity line, numbers, what it does, how
-	else to get it, and one big button. Switching tabs only flips which grid is visible.
+	(how many items you own). Under it, full width, the ⭐ EQUIPPED loadout bar (Landon 2026-12-10: "make
+	the currently equipped items UI stand out more"): an amber frame with a soft pulse and two big
+	slots, ITEM (the one item on your HUD) and BOOST (your F key), each with its turning model, its
+	name in its rarity colour and the key that uses it; a slot opens its card. Below that, on the
+	left, the book's tabs (🎒 ITEMS and 🚨 BOOSTS: blue, with an amber bar under the open one) and a
+	scrolling grid of same-size cards ("better organize the item layout"), sorted by rarity, each with
+	a rarity ribbon across the top, its model, name and status; the card you have equipped is
+	outlined amber with an EQUIPPED pill, the one you're looking at white. On the right, a showroom
+	stage in the selected card's rarity colour, its name, rarity line, numbers, what it does, how else
+	to get it, and one big button. Switching tabs only flips which grid is visible.
 
 	ITEMS: one card per CarCatalog `power` row, so a new item shows up by itself. An item is bought with
 	🔩 Bolts when Config.Powers.<power>.BoltsPrice is set (its service's ("buy") remote, POWERS below),
@@ -49,10 +53,19 @@ local C = UI.Colors
 local BOLTS_ICON = (Config.Economy.Bolts and Config.Economy.Bolts.Icon) or "🔩"
 
 local W, H = 680, 430
-local TOP = 82 -- below the tabs (y 44..72), as in the book
+-- Top to bottom: header (0..41), the EQUIPPED loadout bar (46..104), then tabs and cards on the left
+-- and the showroom stage and details on the right.
+local LOADOUT_Y, LOADOUT_H = 46, 58
+local TAB_Y, TAB_H = 112, 26
+local SECTION_Y = 142
+local GRID_Y = 162
+local RIGHT_TOP = TAB_Y
 local LEFT_X, LEFT_W = 14, 396
 local RIGHT_X, RIGHT_W = 422, 244
-local CARD_W, CARD_H = 192, 138
+-- Every card in every tab is the same size: two across, two rows in view, the grid scrolls for more.
+local CARD_W, CARD_H = 190, 120
+local GRID_PAD = 3 -- room for the cards' outlines inside the scrolling grid, which clips
+local RIBBON_H = 18
 local MAX_SCALE = 1.5
 local TAB_W, TAB_STEP = 120, 124
 local BOOSTS = Config.Boosts or { Order = {} }
@@ -103,7 +116,7 @@ local POWERS = {
 			(Config.Powers.Shield and Config.Powers.Shield.Duration or 300) / 60
 		),
 		stats = function(s)
-			return string.format("%g MIN OF COVER, THEN RE-TAP  ·  NOT FOR %g s AFTER YOU ATTACK", s.Duration / 60, s.AttackLockout)
+			return string.format("%g MIN OF COVER  ·  %g s LOCKOUT AFTER YOU ATTACK", s.Duration / 60, s.AttackLockout)
 		end,
 	},
 }
@@ -196,13 +209,13 @@ function PowersShopView.new(opts)
 			table.insert(items, { kind = "item", id = car.id, car = car, rarity = car.rarity })
 		end
 	end
-	-- Cheapest first: a new player opens the menu on the Common 🛡️ Force Field.
+	-- Grouped by rarity, Common first (a new player opens the menu on the 🛡️ Force Field), then by name.
 	table.sort(items, function(a, b)
 		local ra, rb = CarCatalog.rarities[a.rarity].rank, CarCatalog.rarities[b.rarity].rank
 		if ra ~= rb then
 			return ra < rb
 		end
-		return a.id < b.id
+		return a.car.label < b.car.label
 	end)
 	local boosts = {}
 	for _, name in BOOSTS.Order or {} do
@@ -216,11 +229,6 @@ function PowersShopView.new(opts)
 	local lists = { items = items, boosts = boosts }
 	local tab = if #items > 0 then "items" else "boosts"
 	local selected = { items = 1, boosts = 1 }
-
-	local function cardHeight(list): number
-		-- Up to two cards are tall; more get shorter ones, so two rows and "how it works" fit.
-		return if #list > 2 then 112 else CARD_H
-	end
 
 	local gui = UI.new("ScreenGui", { Name = "RoadRageShop", ResetOnSpawn = false, IgnoreGuiInset = true,
 		ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 25, Parent = opts.parent })
@@ -254,12 +262,60 @@ function PowersShopView.new(opts)
 		Size = UDim2.fromOffset(32, 30), BackgroundColor3 = C.PanelLight, Parent = panel })
 	close.Activated:Connect(opts.close)
 
-	-- Tabs (y 44..72, like the book's), then your two equipped slots to their right.
-	local tabButtons = {}
 	local showTab -- set below
+	local selectEntry -- set below
+
+	-- ⭐ The EQUIPPED loadout bar (Landon 2026-12-10: "make the currently equipped items UI stand
+	-- out more"): the full width of the book, an amber frame with a soft pulse, and two big slots,
+	-- ITEM and BOOST, each with its model, its name in its rarity colour and the key that uses it.
+	-- Tapping a slot opens its tab on that card.
+	local loadout = UI.new("Frame", { Name = "Loadout", Position = UDim2.fromOffset(LEFT_X, LOADOUT_Y),
+		Size = UDim2.fromOffset(W - 28, LOADOUT_H), BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0, Parent = panel }, { UI.corner(12),
+		UI.new("UIGradient", { Color = ColorSequence.new(UI.darken(C.Accent, 0.55), C.Panel), Rotation = 0 }) })
+	local loadoutEdge = UI.stroke(C.Accent, 2, 0.1)
+	loadoutEdge.Parent = loadout
+	local equippedTitle = label(loadout, 12, 8, 94, 22, 15, C.Accent, UI.DisplayFont)
+	equippedTitle.Text = "EQUIPPED"
+	UI.textStroke(equippedTitle, 1.5, 0.3)
+	label(loadout, 12, 31, 94, 16, 11, C.Text, UI.BodyFont).Text = "on your HUD"
+	local SLOT_X = 108
+	local slotW = math.floor((W - 28 - SLOT_X - 8 - 8) / 2)
+	local slots = {}
+	for i, id in TAB_ORDER do
+		local chip = UI.new("TextButton", { Name = "Equipped" .. id, Text = "", AutoButtonColor = true, BackgroundColor3 = C.Ink,
+			BorderSizePixel = 0, Position = UDim2.fromOffset(SLOT_X + (i - 1) * (slotW + 8), 6), Size = UDim2.fromOffset(slotW, LOADOUT_H - 12),
+			Parent = loadout }, { UI.corner(10) })
+		local edge = UI.stroke(C.Accent, 2.5, 0)
+		edge.Parent = chip
+		local thumb, camera, model = viewport(chip, 2, 0, 56, LOADOUT_H - 12)
+		model.Parent = thumb
+		aim(camera, 0.9, 13)
+		local tag = label(chip, 60, 4, slotW - 60 - 46, 13, 10, C.Muted)
+		tag.Text = if id == "items" then "ITEM" else "BOOST"
+		local value = label(chip, 60, 17, slotW - 60 - 46, 24, 15, C.Text)
+		local keycap = UI.new("Frame", { Name = "Key", AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -8, 0.5, 0),
+			Size = UDim2.fromOffset(34, 30), BackgroundColor3 = C.PanelLight, BorderSizePixel = 0, Parent = chip }, { UI.corner(6) })
+		local keyStroke = UI.stroke(C.Text, 1.5, 0.4)
+		keyStroke.Parent = keycap
+		local keyText = label(keycap, 0, 0, 34, 30, 15, C.Text)
+		keyText.TextXAlignment = Enum.TextXAlignment.Center
+		slots[id] = { chip = chip, edge = edge, model = model, value = value, keycap = keycap, keyText = keyText, shown = false }
+		chip.Activated:Connect(function()
+			showTab(id)
+			local list = lists[id]
+			for n, entry in list do
+				if slots[id].shown == entry.id then
+					selectEntry(id, n)
+				end
+			end
+		end)
+	end
+
+	-- Tabs (the book's look), under the loadout bar on the left.
+	local tabButtons = {}
 	for position, id in TAB_ORDER do
 		local b = UI.button({ Name = "Tab" .. id, Text = TAB_TEXT[id], TextScaled = false, TextSize = 13,
-			Position = UDim2.fromOffset(14 + (position - 1) * TAB_STEP, 44), Size = UDim2.fromOffset(TAB_W, 28),
+			Position = UDim2.fromOffset(LEFT_X + (position - 1) * TAB_STEP, TAB_Y), Size = UDim2.fromOffset(TAB_W, TAB_H),
 			BackgroundColor3 = C.Panel, Parent = panel })
 		UI.new("Frame", { Name = "Under", AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, 3),
 			Size = UDim2.new(0.62, 0, 0, 3), BackgroundColor3 = C.Accent, BorderSizePixel = 0, Visible = false, Parent = b }, { UI.round() })
@@ -268,54 +324,31 @@ function PowersShopView.new(opts)
 		end)
 		tabButtons[id] = b
 	end
-	local slotX = 14 + #TAB_ORDER * TAB_STEP + 10
-	local slotW = math.floor((W - 14 - slotX - 8) / 2)
-	local slots = {}
-	for i, id in TAB_ORDER do
-		local chip = UI.new("TextButton", { Name = "Equipped" .. id, Text = "", AutoButtonColor = true, BackgroundColor3 = C.Panel,
-			BorderSizePixel = 0, Position = UDim2.fromOffset(slotX + (i - 1) * (slotW + 8), 44), Size = UDim2.fromOffset(slotW, 28),
-			Parent = panel }, { UI.corner(8) })
-		local edge = UI.stroke(C.PanelLight, 1.5, 0.2)
-		edge.Parent = chip
-		local tagW = if id == "items" then 40 else 58
-		local tag = label(chip, 8, 0, tagW, 28, 10, C.Muted)
-		tag.Text = if id == "items" then "ITEM" else "BOOST " .. BOOST_KEY
-		local value = label(chip, 8 + tagW, 0, slotW - tagW - 14, 28, 12, C.Text)
-		slots[id] = { chip = chip, edge = edge, value = value }
-		chip.Activated:Connect(function()
-			showTab(id)
-		end)
-	end
 
-	-- Left: a section header and the open tab's cards, then how that tab works.
-	local section = label(panel, LEFT_X + 2, TOP, LEFT_W, 18, 12, C.Text)
+	-- Left: a section line (count, and a one-line rule on the right), then the open tab's cards.
+	local section = label(panel, LEFT_X + 2, SECTION_Y, 120, 18, 12, C.Text)
+	local hint = label(panel, LEFT_X + 124, SECTION_Y, LEFT_W - 126, 18, 10, C.Muted, UI.BodyFont)
+	hint.TextXAlignment = Enum.TextXAlignment.Right
+	local HINTS = {
+		items = string.format("One on your HUD  ·  swap every %d s on the road", (Config.Powers.Slot and Config.Powers.Slot.SwapCooldown) or 0),
+		boosts = "Your " .. BOOST_KEY .. " key  ·  swap any time",
+	}
 	local grids = {}
 	for _, id in TAB_ORDER do
-		local cardH = cardHeight(lists[id])
-		local grid = UI.new("Frame", { Name = "Grid" .. id, Position = UDim2.fromOffset(LEFT_X, TOP + 22),
-			Size = UDim2.fromOffset(LEFT_W, cardH * 2 + 8), BackgroundTransparency = 1, Visible = false, Parent = panel })
-		UI.new("UIGridLayout", { CellSize = UDim2.fromOffset(CARD_W, cardH), CellPadding = UDim2.fromOffset(8, 8),
+		local grid = UI.new("ScrollingFrame", { Name = "Grid" .. id, Position = UDim2.fromOffset(LEFT_X, GRID_Y),
+			Size = UDim2.fromOffset(LEFT_W, H - 14 - GRID_Y), BackgroundTransparency = 1, BorderSizePixel = 0,
+			CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollingDirection = Enum.ScrollingDirection.Y,
+			ScrollBarThickness = 4, ScrollBarImageColor3 = C.PanelLight, Visible = false, Parent = panel })
+		UI.new("UIPadding", { PaddingTop = UDim.new(0, GRID_PAD), PaddingBottom = UDim.new(0, GRID_PAD),
+			PaddingLeft = UDim.new(0, GRID_PAD), PaddingRight = UDim.new(0, GRID_PAD), Parent = grid })
+		UI.new("UIGridLayout", { CellSize = UDim2.fromOffset(CARD_W, CARD_H), CellPadding = UDim2.fromOffset(8, 8),
 			SortOrder = Enum.SortOrder.LayoutOrder, Parent = grid })
 		grids[id] = grid
 	end
-	local info = UI.new("Frame", { Name = "HowItWorks", Position = UDim2.fromOffset(LEFT_X, TOP), Size = UDim2.fromOffset(LEFT_W, 70),
-		BackgroundColor3 = C.Panel, BorderSizePixel = 0, ClipsDescendants = true, Parent = panel }, { UI.corner(10) })
-	local infoTitle = label(info, 12, 8, LEFT_W - 24, 16, 12, C.Accent)
-	local infoText = label(info, 12, 26, LEFT_W - 24, 60, 12, C.Muted, UI.BodyFont)
-	infoText.TextWrapped = true
-	infoText.TextTruncate = Enum.TextTruncate.None
-	infoText.TextYAlignment = Enum.TextYAlignment.Top
-	local INFO = {
-		items = { "HOW ITEMS WORK", "Yours for good: no ammo, just a cooldown. They hit NPC and player cars alike; new players, passengers and 🛡️ Force Fields are safe. "
-			.. string.format("One item on your HUD at a time: EQUIP it here (on the road, every %d s).", (Config.Powers.Slot and Config.Powers.Slot.SwapCooldown) or 0) },
-		boosts = { "HOW BOOSTS WORK", string.format(
-			"Your boost is your %s key, on top of your item, so you always carry one of each. Boosts get you through traffic and never hurt anyone. "
-				.. "Each recharges on its own, or spend rage to fire it early. EQUIP another boost here any time.", BOOST_KEY) },
-	}
 
 	-- Right: the showroom stage and the detail side.
-	local stageH = 110
-	local stage = UI.new("Frame", { Name = "Stage", Position = UDim2.fromOffset(RIGHT_X, TOP), Size = UDim2.fromOffset(RIGHT_W, stageH),
+	local stageH = 92
+	local stage = UI.new("Frame", { Name = "Stage", Position = UDim2.fromOffset(RIGHT_X, RIGHT_TOP), Size = UDim2.fromOffset(RIGHT_W, stageH),
 		BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0, ClipsDescendants = true, Parent = panel }, { UI.corner(10) })
 	local stageGlow = UI.gradient(C.Panel, C.Ink)
 	stageGlow.Parent = stage
@@ -325,13 +358,17 @@ function PowersShopView.new(opts)
 		Size = UDim2.new(0.9, 0, 0, 20), BackgroundColor3 = C.Text, BackgroundTransparency = 0.5, BorderSizePixel = 0, Parent = stage },
 		{ UI.round(), UI.new("UIGradient", { Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1),
 			NumberSequenceKeypoint.new(0.5, 0), NumberSequenceKeypoint.new(1, 1) }) }) })
-	local stageView, stageCamera, stageModel = viewport(panel, RIGHT_X, TOP, RIGHT_W, stageH)
+	local stageView, stageCamera, stageModel = viewport(panel, RIGHT_X, RIGHT_TOP, RIGHT_W, stageH)
 	stageModel.Parent = stageView
-	local y = TOP + stageH + 8
+	local y = RIGHT_TOP + stageH + 6
 	local name = label(panel, RIGHT_X, y, RIGHT_W, 24, 20, C.Text)
 	local rarityLine = label(panel, RIGHT_X, y + 24, RIGHT_W, 16, 12, C.Muted)
-	local statsLine = label(panel, RIGHT_X, y + 42, RIGHT_W, 16, 11, C.Text)
-	local blurb = label(panel, RIGHT_X, y + 60, RIGHT_W, 58, 12, C.Text, UI.BodyFont)
+	-- The numbers may wrap to a second line; the blurb and "Also:" follow whatever height they take.
+	local statsLine = label(panel, RIGHT_X, y + 42, RIGHT_W, 28, 11, C.Text)
+	statsLine.TextWrapped = true
+	statsLine.TextTruncate = Enum.TextTruncate.None
+	statsLine.TextYAlignment = Enum.TextYAlignment.Top
+	local blurb = label(panel, RIGHT_X, y + 60, RIGHT_W, 58, 11, C.Text, UI.BodyFont)
 	blurb.TextWrapped = true
 	blurb.TextTruncate = Enum.TextTruncate.None
 	blurb.TextYAlignment = Enum.TextYAlignment.Top
@@ -342,6 +379,7 @@ function PowersShopView.new(opts)
 	local status = label(panel, RIGHT_X, H - 14 - 40 - 20, RIGHT_W, 16, 11, C.Text, UI.BodyFont)
 	local buy = UI.button({ Name = "Buy", Text = "", TextScaled = false, TextSize = 17, Font = UI.Font,
 		Position = UDim2.fromOffset(RIGHT_X, H - 14 - 40), Size = UDim2.fromOffset(RIGHT_W, 40), BackgroundColor3 = C.Blue, Parent = panel })
+	local buySize = UI.new("UITextSizeConstraint", { MaxTextSize = 17, Parent = buy })
 	local equip = UI.button({ Name = "Equip", Text = "EQUIP", TextScaled = false, TextSize = 17, Font = UI.Font,
 		Position = UDim2.fromOffset(RIGHT_X, H - 14 - 40), Size = UDim2.fromOffset(RIGHT_W, 40), BackgroundColor3 = C.Good,
 		Visible = false, Parent = panel })
@@ -387,6 +425,15 @@ function PowersShopView.new(opts)
 	local function buttonOf(entry): string
 		return if entry.kind == "item" then POWERS[entry.car.power].button else (entry.look.Button or string.upper(entry.name))
 	end
+	-- The keyboard key that uses it ("N", "F"), or nil.
+	local function keyOf(entry): string?
+		if entry.kind == "boost" then
+			return BOOST_KEY
+		end
+		local settings = Config.Powers[entry.car.power]
+		local key = settings and settings.Key
+		return if typeof(key) == "EnumItem" then key.Name else nil
+	end
 	local function owns(entry): boolean
 		if entry.kind == "item" then
 			return player:GetAttribute(POWERS[entry.car.power].owned) == true
@@ -425,28 +472,47 @@ function PowersShopView.new(opts)
 	end
 
 	local function paintSlots()
-		local itemName, itemTint = "none yet", C.Muted
-		for _, entry in items do
-			if isEquipped(entry) then
-				itemName, itemTint = iconOf(entry) .. " " .. labelOf(entry), rarityColor(entry.rarity)
-			end
-		end
-		slots.items.value.Text = itemName
-		slots.items.value.TextColor3 = itemTint
-		local boostName, boostTint = "none", C.Muted
-		for _, entry in boosts do
-			if isEquipped(entry) then
-				boostName, boostTint = iconOf(entry) .. " " .. labelOf(entry), rarityColor(entry.rarity)
-			end
-		end
-		slots.boosts.value.Text = boostName
-		slots.boosts.value.TextColor3 = boostTint
 		for id, slot in slots do
-			slot.edge.Color = if id == tab then C.Accent else C.PanelLight
+			local on = nil
+			for _, entry in lists[id] do
+				if isEquipped(entry) then
+					on = entry
+				end
+			end
+			local shownId = if on then on.id else false
+			if slot.shown ~= shownId then
+				slot.shown = shownId
+				slot.model:ClearAllChildren()
+				if on then
+					buildModel(slot.model, on)
+				end
+			end
+			if on then
+				local tint = rarityColor(on.rarity)
+				slot.value.Text = iconOf(on) .. " " .. labelOf(on)
+				slot.value.TextColor3 = tint
+				slot.chip.BackgroundColor3 = UI.darken(tint, 0.78)
+				slot.edge.Color = C.Accent
+				local key = keyOf(on)
+				slot.keycap.Visible = key ~= nil and not UI.isTouch
+				slot.keyText.Text = key or ""
+			else
+				slot.value.Text = if id == "items" then "Pick an item below" else "None"
+				slot.value.TextColor3 = C.Muted
+				slot.chip.BackgroundColor3 = C.Ink
+				slot.edge.Color = C.PanelLight
+				slot.keycap.Visible = false
+				slot.edge.Transparency = 0.3
+			end
 		end
 	end
 
+	local placeAlso -- set below
+
 	local function refresh()
+		task.defer(function()
+			placeAlso() -- after the texts below are set
+		end)
 		local have = 0
 		for _, entry in items do
 			if owns(entry) then
@@ -463,6 +529,7 @@ function PowersShopView.new(opts)
 			end
 		end
 		section.Text = string.format("%s   %d/%d", if tab == "items" then "ITEMS" else "BOOSTS", listHave, #list)
+		hint.Text = HINTS[tab]
 		for id, b in tabButtons do
 			b.BackgroundColor3 = if id == tab then C.Blue else C.Panel
 			b.TextColor3 = if id == tab then C.Text else C.Muted
@@ -476,15 +543,6 @@ function PowersShopView.new(opts)
 		end
 		paintSlots()
 
-		-- "How it works" sits under this tab's cards (at most two rows), never taller than it needs.
-		local rows = math.max(1, math.ceil(#list / 2))
-		local infoY = TOP + 22 + math.min(rows, 2) * (cardHeight(list) + 8) + 2
-		info.Position = UDim2.fromOffset(LEFT_X, infoY)
-		info.Size = UDim2.fromOffset(LEFT_W, math.min(H - 14 - infoY, 104))
-		info.Visible = info.Size.Y.Offset >= 60
-		infoText.Size = UDim2.fromOffset(LEFT_W - 24, math.max(0, info.Size.Y.Offset - 30))
-		infoTitle.Text, infoText.Text = INFO[tab][1], INFO[tab][2]
-
 		for i, card in cards[tab] do
 			local entry = card.entry
 			local has = owns(entry)
@@ -493,22 +551,26 @@ function PowersShopView.new(opts)
 			local on = isEquipped(entry)
 			card.name.TextColor3 = if has then tint else C.Text
 			if entry.kind == "item" then
-				card.status.Text = if on then "🎒 Equipped" elseif has then "Owned" elseif price then show(price, currency) else "Crates only"
+				card.status.Text = if on then "On your HUD" elseif has then "Owned" elseif price then show(price, currency) else "Crates only"
 			else
-				card.status.Text = if on then "🚨 On " .. BOOST_KEY elseif entry.look.Free then "Free" elseif has then "Owned" else "Locked"
+				card.status.Text = if on then "On your " .. BOOST_KEY .. " key" elseif entry.look.Free then "Free" elseif has then "Owned" else "Locked"
 			end
 			card.status.TextColor3 = if on then C.Accent elseif has then C.Good else C.Muted
-			card.stroke.Color = if i == selected[tab] then C.Text elseif has then tint else C.PanelLight
-			card.stroke.Thickness = if i == selected[tab] then 3 else 2
-			card.button.BackgroundColor3 = if has then UI.darken(tint, 0.82) else C.Panel
+			-- White = the card you're looking at; amber = what you have equipped.
+			card.stroke.Color = if i == selected[tab] then C.Text elseif on then C.Accent elseif has then tint else C.PanelLight
+			card.stroke.Thickness = if i == selected[tab] or on then 3 else 2
+			card.button.BackgroundColor3 = if on then UI.darken(C.Accent, 0.8) elseif has then UI.darken(tint, 0.82) else C.Panel
 			card.glow.BackgroundColor3 = tint
 			card.glow.BackgroundTransparency = if has then 0.35 else 0.7
-			card.strip.BackgroundColor3 = tint
-			card.strip.BackgroundTransparency = if has then 0 else 0.45
+			card.equipped.Visible = on
+			for _, piece in card.ribbon do
+				piece.BackgroundTransparency = if has or on then 0 else 0.45
+			end
 		end
 
 		local entry = current()
-		for _, piece in { stage, stageView, name, rarityLine, statsLine, blurb, also, status } do
+		also.Visible = false -- placeAlso shows it when it fits
+		for _, piece in { stage, stageView, name, rarityLine, statsLine, blurb, status } do
 			piece.Visible = entry ~= nil
 		end
 		if not entry then
@@ -534,6 +596,7 @@ function PowersShopView.new(opts)
 			buy.Visible = not canEquip
 			buy.Size = UDim2.fromOffset(RIGHT_W, 40)
 			buy.TextSize = 17
+			buy.TextScaled = false
 			buy.Text = "LOCKED"
 			buy.BackgroundColor3 = C.PanelLight
 			buy.AutoButtonColor = false
@@ -549,7 +612,7 @@ function PowersShopView.new(opts)
 				status.Text = if UI.isTouch then "Tap " .. button .. " on the road" else "Press " .. BOOST_KEY .. " or " .. button .. " on the road"
 				status.TextColor3 = C.Good
 			elseif canEquip then
-				status.Text = "EQUIP puts it on " .. BOOST_KEY .. " in place of your current boost"
+				status.Text = "EQUIP puts it on " .. BOOST_KEY
 				status.TextColor3 = C.Muted
 			else
 				status.Text = "Not yours yet"
@@ -582,6 +645,8 @@ function PowersShopView.new(opts)
 		equip.Position = UDim2.fromOffset(if buy.Visible then RIGHT_X + half + 8 else RIGHT_X, H - 14 - 40)
 		equip.Size = UDim2.fromOffset(if buy.Visible then half else RIGHT_W, 40)
 		buy.TextSize = if equip.Visible then 13 else 17
+		buy.TextScaled = equip.Visible -- "TAP AGAIN: 🔩 500,000" in half a button (Studio) shrinks to fit
+		buySize.MaxTextSize = buy.TextSize
 		equip.TextSize = if buy.Visible then 13 else 17
 		if canEquip then
 			local wait = PowerSlot.swapWait()
@@ -595,7 +660,7 @@ function PowersShopView.new(opts)
 				status.Text = if UI.isTouch or not key then "Tap " .. more.button .. " on the road to use it" else "Press " .. key.Name .. " or " .. more.button .. " on the road"
 				status.TextColor3 = C.Good
 			else
-				status.Text = "EQUIP puts it on your HUD in place of your current item"
+				status.Text = "EQUIP swaps out your current item"
 				status.TextColor3 = C.Muted
 			end
 		elseif has then
@@ -619,11 +684,17 @@ function PowersShopView.new(opts)
 		end
 	end
 
-	-- "Also:" sits right under the blurb, however many lines it wrapped to.
-	local function placeAlso()
-		local lines = math.max(blurb.TextBounds.Y, 14)
-		also.Position = UDim2.fromOffset(RIGHT_X, math.min(y + 60 + lines + 4, H - 14 - 40 - 20 - 28))
+	-- Stack the right column under the numbers' real height: stats, blurb, then "Also:" (hidden when
+	-- it would run into the status line above the button).
+	function placeAlso()
+		local statsBottom = y + 42 + math.max(statsLine.TextBounds.Y, 13) + 3
+		blurb.Position = UDim2.fromOffset(RIGHT_X, statsBottom)
+		local blurbBottom = statsBottom + math.max(blurb.TextBounds.Y, 13) + 3
+		also.Position = UDim2.fromOffset(RIGHT_X, blurbBottom)
+		also.Visible = blurb.Visible and also.Text ~= "" and blurbBottom + 26 <= H - 14 - 40 - 20
 	end
+	statsLine:GetPropertyChangedSignal("TextBounds"):Connect(placeAlso)
+	also:GetPropertyChangedSignal("Text"):Connect(placeAlso)
 	blurb:GetPropertyChangedSignal("TextBounds"):Connect(placeAlso)
 
 	local function rebuildStage()
@@ -650,38 +721,52 @@ function PowersShopView.new(opts)
 		refresh()
 	end
 
+	function selectEntry(id: string, i: number)
+		if selected[id] ~= i or tab ~= id then
+			tab, selected[id], confirming = id, i, nil
+			rebuildStage()
+		end
+		refresh()
+	end
+
 	for _, id in TAB_ORDER do
-		local list = lists[id]
-		local cardH = cardHeight(list)
-		local thumbH = cardH - 46
-		for i, entry in list do
+		local thumbH = CARD_H - RIBBON_H - 44
+		for i, entry in lists[id] do
+			local tint = rarityColor(entry.rarity)
 			local b = UI.new("TextButton", { Name = entry.id, Text = "", AutoButtonColor = true, BackgroundColor3 = C.Panel,
-				BorderSizePixel = 0, LayoutOrder = i, Parent = grids[id] }, { UI.corner(8) })
+				BorderSizePixel = 0, LayoutOrder = i, ClipsDescendants = true, Parent = grids[id] }, { UI.corner(8) })
 			local stroke = UI.stroke(C.PanelLight, 2)
 			stroke.Parent = b
-			local glow = UI.new("Frame", { Name = "Glow", Size = UDim2.fromOffset(CARD_W, thumbH), BackgroundColor3 = C.Panel,
-				BackgroundTransparency = 1, BorderSizePixel = 0, Parent = b }, { UI.corner(8), UI.new("UIGradient", {
+			-- The rarity ribbon across the top: the grid reads as Common, Rare, Epic, Legendary at a glance.
+			local ribbon = UI.new("Frame", { Name = "Ribbon", Size = UDim2.fromOffset(CARD_W, RIBBON_H), BackgroundColor3 = tint,
+				BorderSizePixel = 0, Parent = b }, { UI.corner(8) })
+			local ribbonFill = UI.new("Frame", { Name = "Square", Position = UDim2.fromOffset(0, RIBBON_H / 2),
+				Size = UDim2.fromOffset(CARD_W, RIBBON_H / 2), BackgroundColor3 = tint, BorderSizePixel = 0, Parent = b })
+			local rarityText = label(b, 8, 0, 100, RIBBON_H, 10, C.Ink)
+			rarityText.Text = string.upper(entry.rarity)
+			rarityText.ZIndex = 2
+			local pill = UI.new("Frame", { Name = "Equipped", AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -4, 0, 2),
+				Size = UDim2.fromOffset(70, RIBBON_H - 4), BackgroundColor3 = C.Accent, BorderSizePixel = 0, Visible = false, ZIndex = 2,
+				Parent = b }, { UI.round() })
+			local pillText = label(pill, 0, 0, 70, RIBBON_H - 4, 9, C.Ink)
+			pillText.TextXAlignment = Enum.TextXAlignment.Center
+			pillText.Text = "EQUIPPED"
+			pillText.ZIndex = 3
+			UI.new("UIStroke", { Color = C.Ink, Thickness = 1.5, Transparency = 0.2, Parent = pill })
+			local glow = UI.new("Frame", { Name = "Glow", Position = UDim2.fromOffset(0, RIBBON_H), Size = UDim2.fromOffset(CARD_W, thumbH),
+				BackgroundColor3 = C.Panel, BackgroundTransparency = 1, BorderSizePixel = 0, Parent = b }, { UI.new("UIGradient", {
 					Rotation = 90, Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(1, 0) }) }) })
-			local thumb, camera, model = viewport(b, 0, 0, CARD_W, thumbH)
+			local thumb, camera, model = viewport(b, 0, RIBBON_H, CARD_W, thumbH)
 			buildModel(model, entry)
 			model.Parent = thumb
 			aim(camera, 0.6, 15)
-			local cardName = label(b, 10, thumbH + 2, CARD_W - 20, 20, 15, C.Text)
+			local cardName = label(b, 10, RIBBON_H + thumbH + 2, CARD_W - 20, 20, 15, C.Text)
 			cardName.Text = iconOf(entry) .. " " .. labelOf(entry)
-			local cardStatus = label(b, 10, thumbH + 22, CARD_W - 20, 15, 11, C.Muted, UI.BodyFont)
-			local strip = UI.new("Frame", { Name = "Rarity", AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -3),
-				Size = UDim2.new(1, -16, 0, 3), BackgroundColor3 = C.PanelLight, BorderSizePixel = 0, Parent = b }, { UI.corner(2) })
-			local rarityChip = label(b, CARD_W - 78, 6, 70, 16, 10, rarityColor(entry.rarity))
-			rarityChip.TextXAlignment = Enum.TextXAlignment.Right
-			rarityChip.Text = string.upper(entry.rarity)
-			UI.textStroke(rarityChip, 1.5, 0.3)
-			cards[id][i] = { entry = entry, button = b, stroke = stroke, glow = glow, name = cardName, status = cardStatus, strip = strip }
+			local cardStatus = label(b, 10, RIBBON_H + thumbH + 22, CARD_W - 20, 15, 11, C.Muted, UI.BodyFont)
+			cards[id][i] = { entry = entry, button = b, stroke = stroke, glow = glow, name = cardName, status = cardStatus,
+				ribbon = { ribbon, ribbonFill }, equipped = pill }
 			b.Activated:Connect(function()
-				if selected[id] ~= i then
-					selected[id], confirming = i, nil
-					rebuildStage()
-				end
-				refresh()
+				selectEntry(id, i)
 			end)
 			if entry.kind == "item" then
 				player:GetAttributeChangedSignal(POWERS[entry.car.power].owned):Connect(refresh)
@@ -743,8 +828,8 @@ function PowersShopView.new(opts)
 		end
 	end)
 
-	-- One loop while the menu is open: fit to the screen, turn the model, flash the Siren's lenses,
-	-- let "tap again" run out.
+	-- One loop while the menu is open: fit to the screen, turn the models, pulse the loadout bar,
+	-- flash the Siren's lenses, let "tap again" run out.
 	local render: RBXScriptConnection? = nil
 	local lastTick = 0
 	local function step(dt: number)
@@ -762,6 +847,13 @@ function PowersShopView.new(opts)
 		end
 		angle += dt * 0.5
 		aim(stageCamera, angle, 15)
+		local pulse = (math.sin(os.clock() * 3) + 1) / 2
+		loadoutEdge.Transparency = 0.05 + pulse * 0.45
+		for _, slot in slots do
+			if slot.shown then
+				slot.edge.Transparency = pulse * 0.5
+			end
+		end
 		if #stageLights > 0 then
 			local phase = math.floor(os.clock() / 0.22) % 2
 			for i, lens in stageLights do
