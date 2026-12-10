@@ -286,8 +286,14 @@ local function silhouette(parent: Instance, color: Color3, facingLeft: boolean):
 	return car, brake
 end
 
+-- The near lane is placed in design pixels, a fixed distance apart, so cars never overlap however
+-- narrow the screen is: each car is 80 wide (64 x 1.25) and JAM_SPACING leaves at least 12 px
+-- between bumpers after the jitter. JAM_CARS x JAM_SPACING is wider than any screen (an
+-- ultrawide at the 1.4 scale cap is about 2,460 design px).
 type Mover = { car: Frame, brake: Frame?, x: number, gap: number }
-local JAM_CARS, FLOW_CARS = 14, 7
+local JAM_CARS, FLOW_CARS = 24, 7
+local JAM_SPACING, JAM_JITTER = 108, 8
+local JAM_SPAN = JAM_CARS * JAM_SPACING
 local jam: { Mover } = {}
 local flow: { Mover } = {}
 local rng = Random.new()
@@ -295,7 +301,7 @@ for i = 1, JAM_CARS do
 	local car, brake = silhouette(band, CAR_COLORS[(i - 1) % #CAR_COLORS + 1], false)
 	car.Position = UDim2.new(0, 0, 1, -8)
 	new("UIScale", { Scale = 1.25, Parent = car }) -- the near lane, a little bigger
-	table.insert(jam, { car = car, brake = brake, x = (i - 1) / JAM_CARS * 1.2 - 0.1, gap = rng:NextNumber(-0.008, 0.008) })
+	table.insert(jam, { car = car, brake = brake, x = (i - 1) * JAM_SPACING - JAM_SPACING, gap = rng:NextNumber(-JAM_JITTER, JAM_JITTER) })
 end
 for i = 1, FLOW_CARS do
 	local car = silhouette(band, CAR_COLORS[(i + 2) % #CAR_COLORS + 1], true)
@@ -761,14 +767,14 @@ local function step(dt: number)
 
 	-- The jam: everyone moves together in stop-and-go waves; brake lights flare as it stops.
 	local wave = math.max(0, math.sin(t * 0.9))
-	local jamSpeed = 0.012 + 0.05 * wave * wave
+	local jamSpeed = 16 + 66 * wave * wave -- design px per second
 	local braking = wave < 0.35
 	for _, mover in jam do
 		mover.x += jamSpeed * dt
-		if mover.x > 1.1 then
-			mover.x -= 1.2
+		if mover.x > JAM_SPAN - JAM_SPACING then
+			mover.x -= JAM_SPAN
 		end
-		mover.car.Position = UDim2.new(mover.x + mover.gap, 0, 1, -8)
+		mover.car.Position = UDim2.new(0, mover.x + mover.gap, 1, -8)
 		if mover.brake then
 			mover.brake.BackgroundTransparency = if braking then 0 else 0.55
 			mover.brake.Size = if braking then UDim2.fromOffset(8, 8) else UDim2.fromOffset(6, 6)
