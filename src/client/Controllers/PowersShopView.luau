@@ -14,6 +14,12 @@
 	way. OWNED comes from the Player attribute each power's service keeps (POWERS[power].owned).
 	Nothing here decides a purchase: the server re-checks price, wallet and garage.
 
+	⚡ EQUIP: only one power is on your HUD at a time, and this is the only place to change it
+	(Landon 2026-12-10; PowerLoadout on the server, PowerSlot.equip here). A power you may use
+	(its service's `RoadRage<Power>` attribute) gets EQUIP instead of BUY, or beside BUY in Studio,
+	where everyone may use every power without owning it. On the road a swap waits
+	Config.Powers.Slot.SwapCooldown; the button counts it down.
+
 	ShopController makes it (PowersShopView.new) and opens / closes `panel` with its backdrop.
 ]]
 
@@ -27,6 +33,7 @@ local Remotes = require(Shared:WaitForChild("Remotes"))
 local CarCatalog = require(Shared:WaitForChild("CarCatalog"))
 local CarBody = require(Shared:WaitForChild("CarBody"))
 local UI = require(script.Parent:WaitForChild("UI"))
+local PowerSlot = require(script.Parent:WaitForChild("PowerSlot"))
 
 local player = Players.LocalPlayer
 local C = UI.Colors
@@ -78,11 +85,11 @@ local POWERS = {
 		owned = "RoadRageShieldOwned",
 		remote = "Shield",
 		blurb = string.format(
-			"Passive mode: while it's on, no power can touch you. Press FIELD at least every %g minutes or it switches off. Using a power switches it off too.",
+			"Passive mode: while it's on, no power can touch you. Each tap of FIELD covers you for the next %g minutes; tap again before it runs out to stay covered. Equipping another power switches it off.",
 			(Config.Powers.Shield and Config.Powers.Shield.Duration or 300) / 60
 		),
 		stats = function(s)
-			return string.format("LASTS %g min  ·  WAIT %g s AFTER ATTACKING", s.Duration / 60, s.AttackLockout)
+			return string.format("EACH TAP: %g MIN OF COVER  ·  NOT FOR %g s AFTER YOU ATTACK", s.Duration / 60, s.AttackLockout)
 		end,
 	},
 }
@@ -196,7 +203,7 @@ function PowersShopView.new(opts)
 	infoText.TextYAlignment = Enum.TextYAlignment.Top
 	infoText.Text = "Yours for good: no ammo, no uses, just a cooldown. They hit NPC cars and player cars alike. "
 		.. "New players, cars with passengers, anyone just blasted and anyone in a 🛡️ Force Field are safe. "
-		.. "One power sits on your HUD at a time: SWAP changes it."
+		.. string.format("One power on your HUD at a time: EQUIP it here (on the road, once every %d s).", (Config.Powers.Slot and Config.Powers.Slot.SwapCooldown) or 0)
 	info.Visible = info.Size.Y.Offset >= 60
 
 	-- Right: the showroom stage and the detail side.
@@ -228,6 +235,9 @@ function PowersShopView.new(opts)
 	local status = label(panel, RIGHT_X, H - 14 - 40 - 20, RIGHT_W, 16, 11, C.Text, UI.BodyFont)
 	local buy = UI.button({ Name = "Buy", Text = "", TextScaled = false, TextSize = 17, Font = UI.Font,
 		Position = UDim2.fromOffset(RIGHT_X, H - 14 - 40), Size = UDim2.fromOffset(RIGHT_W, 40), BackgroundColor3 = C.Blue, Parent = panel })
+	local equip = UI.button({ Name = "Equip", Text = "EQUIP", TextScaled = false, TextSize = 17, Font = UI.Font,
+		Position = UDim2.fromOffset(RIGHT_X, H - 14 - 40), Size = UDim2.fromOffset(RIGHT_W, 40), BackgroundColor3 = C.Good,
+		Visible = false, Parent = panel })
 
 	local cards = {}
 	local index = 1
@@ -260,6 +270,13 @@ function PowersShopView.new(opts)
 	local function ownsPower(car): boolean
 		return player:GetAttribute(POWERS[car.power].owned) == true
 	end
+	-- May use it (owns a copy, or Studio's everyone-has-it): it can be equipped.
+	local function usable(car): boolean
+		return player:GetAttribute("RoadRage" .. car.power) == true
+	end
+	local function isEquipped(car): boolean
+		return PowerSlot.equipped() == car.power and usable(car)
+	end
 
 	local function refresh()
 		local have = 0
@@ -278,8 +295,9 @@ function PowersShopView.new(opts)
 			local tint = rarityColor(car)
 			local price, currency = priceOf(car)
 			card.name.TextColor3 = if has then tint else C.Text
-			card.status.Text = if has then "Owned" elseif price then show(price, currency) else "Crates only"
-			card.status.TextColor3 = if has then C.Good else C.Muted
+			local on = isEquipped(car)
+			card.status.Text = if on then "⚡ Equipped" elseif has then "Owned" elseif price then show(price, currency) else "Crates only"
+			card.status.TextColor3 = if on then C.Accent elseif has then C.Good else C.Muted
 			card.stroke.Color = if i == index then C.Text elseif has then tint else C.PanelLight
 			card.stroke.Thickness = if i == index then 3 else 2
 			card.button.BackgroundColor3 = if has then UI.darken(tint, 0.82) else C.Panel
@@ -314,13 +332,38 @@ function PowersShopView.new(opts)
 		local has = ownsPower(car)
 		local price, currency = priceOf(car)
 		local wallet = if currency == "bolts" then boltsBalance() else cashBalance()
-		if has then
+		-- EQUIP takes the whole button for a power you own, half of it beside BUY in Studio (may use
+		-- it without owning it), and is hidden when you can't use it.
+		local canEquip = usable(car)
+		local on = isEquipped(car)
+		equip.Visible = canEquip
+		buy.Visible = not (canEquip and (has or not price))
+		local half = (RIGHT_W - 8) / 2
+		buy.Size = UDim2.fromOffset(if equip.Visible then half else RIGHT_W, 40)
+		equip.Position = UDim2.fromOffset(if buy.Visible then RIGHT_X + half + 8 else RIGHT_X, H - 14 - 40)
+		equip.Size = UDim2.fromOffset(if buy.Visible then half else RIGHT_W, 40)
+		buy.TextSize = if equip.Visible then 13 else 17
+		equip.TextSize = if buy.Visible then 13 else 17
+		if canEquip then
+			local wait = PowerSlot.swapWait()
+			equip.Text = if on then "✅ EQUIPPED" elseif wait > 0 then string.format("EQUIP (%ds)", math.ceil(wait)) else "EQUIP"
+			equip.BackgroundColor3 = if on then C.PanelLight elseif wait > 0 then C.PanelLight else C.Good
+			equip.AutoButtonColor = not on and wait <= 0
+		end
+		if canEquip and (has or not price) then
+			local key = settings.Key
+			if on then
+				status.Text = if UI.isTouch or not key then "Tap " .. info.button .. " on the road to use it" else "Press " .. key.Name .. " or " .. info.button .. " on the road"
+				status.TextColor3 = C.Good
+			else
+				status.Text = "EQUIP puts it on your HUD in place of your current power"
+				status.TextColor3 = C.Muted
+			end
+		elseif has then
 			buy.Text = "✅ OWNED"
 			buy.BackgroundColor3 = C.PanelLight
 			buy.AutoButtonColor = false
-			local key = settings.Key
-			status.Text = if UI.isTouch or not key then "Tap " .. info.button .. " on the road to use it" else "Press " .. key.Name .. " or " .. info.button .. " on the road"
-			status.TextColor3 = C.Good
+			status.Text = ""
 		elseif not price then
 			buy.Text = "CRATES ONLY"
 			buy.BackgroundColor3 = C.PanelLight
@@ -375,7 +418,17 @@ function PowersShopView.new(opts)
 			refresh()
 		end)
 		player:GetAttributeChangedSignal(POWERS[car.power].owned):Connect(refresh)
+		player:GetAttributeChangedSignal("RoadRage" .. car.power):Connect(refresh)
 	end
+
+	equip.Activated:Connect(function()
+		local car = powers[index]
+		if car and usable(car) and not isEquipped(car) then
+			PowerSlot.equip(car.power) -- the server checks ownership and the swap wait, and says why not
+		end
+	end)
+	player:GetAttributeChangedSignal("RoadRagePower"):Connect(refresh)
+	player:GetAttributeChangedSignal("RoadRagePowerSwapAt"):Connect(refresh)
 
 	buy.Activated:Connect(function()
 		local car = powers[index]
@@ -434,6 +487,8 @@ function PowersShopView.new(opts)
 			if confirming and os.clock() >= confirmAt then
 				confirming = nil
 				refresh()
+			elseif PowerSlot.swapWait() > 0 or equip.Text:find("%(") then
+				refresh() -- the EQUIP countdown
 			end
 		end
 	end

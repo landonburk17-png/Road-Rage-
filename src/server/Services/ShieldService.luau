@@ -33,6 +33,7 @@ local RateLimiter = require(script.Parent.Parent:WaitForChild("Util"):WaitForChi
 local GarageService = require(script.Parent:WaitForChild("GarageService"))
 local DataService = require(script.Parent:WaitForChild("DataService"))
 local PowerGuard = require(script.Parent:WaitForChild("PowerGuard"))
+local PowerLoadout = require(script.Parent:WaitForChild("PowerLoadout")) -- the one equipped power
 
 local SC = Config.Powers.Shield
 local POWER_ID = "ForceField"
@@ -68,7 +69,7 @@ local function refreshOwned(player: Player)
 end
 
 local function onPress(player: Player)
-	if not pressLimit:allow(player) or not SC.Enabled or not owns(player) then
+	if not pressLimit:allow(player) or not SC.Enabled or not owns(player) or not PowerLoadout.is(player, "Shield") then
 		return
 	end
 	local left, why = PowerGuard.shieldWait(player)
@@ -111,7 +112,7 @@ local function onBuy(player: Player)
 	GarageService.purchased(player, POWER_ID, "bolts") -- on hold for a while (Config.Powers.BoltsBought)
 	if GarageService.owns(player, POWER_ID) then
 		DataService.saveAsync(player)
-		toast(player, "🛡️ The Force Field is yours! Press " .. SC.Key.Name .. " or FIELD on the road")
+		toast(player, "🛡️ The Force Field is yours! Equip it here to put it on your HUD")
 	else
 		DataService.addBolts(player, price) -- a refund, so not earnBolts (no VIP x2)
 		toast(player, "🛡️ That didn't go through. Your Bolts are back.")

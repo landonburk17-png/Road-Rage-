@@ -44,6 +44,7 @@ local VehicleService = require(script.Parent:WaitForChild("VehicleService"))
 local TrafficService = require(script.Parent:WaitForChild("TrafficService"))
 local LobbyService = require(script.Parent:WaitForChild("LobbyService"))
 local PowerGuard = require(script.Parent:WaitForChild("PowerGuard"))
+local PowerLoadout = require(script.Parent:WaitForChild("PowerLoadout")) -- the one equipped power
 
 local BC = Config.Powers.Bomb
 local POWER_ID = "Bomb"
@@ -178,7 +179,7 @@ local function onThrow(player: Player, spot: any)
 	if spot.X ~= spot.X or spot.Y ~= spot.Y or spot.Z ~= spot.Z or spot.Magnitude > 1e6 then
 		return
 	end
-	if not BC.Enabled or not owns(player) then
+	if not BC.Enabled or not owns(player) or not PowerLoadout.is(player, "Bomb") then
 		return
 	end
 	local now = os.clock()
@@ -258,7 +259,7 @@ local function onBuy(player: Player)
 	GarageService.purchased(player, POWER_ID, "bolts") -- on hold for a while (Config.Powers.BoltsBought)
 	if GarageService.owns(player, POWER_ID) then
 		DataService.saveAsync(player)
-		toast(player, "💣 The Bomb is yours! Press " .. BC.Key.Name .. " or BOMB on the road")
+		toast(player, "💣 The Bomb is yours! Equip it here to put it on your HUD")
 	else
 		DataService.addBolts(player, price) -- a refund, so not earnBolts (no VIP x2)
 		toast(player, "💣 That didn't go through. Your Bolts are back.")

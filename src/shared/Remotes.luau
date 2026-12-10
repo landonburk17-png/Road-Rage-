@@ -61,6 +61,10 @@ table.insert(EVENTS, "Oil")
 -- 🛡️ The Force Field (ShieldService). Client -> server ("press") turns it on / keeps it on, ("buy")
 -- for Bolts. Its state is the Player attribute RoadRageShieldUntil (server time), set by the server.
 table.insert(EVENTS, "Shield")
+-- ⚡ The one equipped power (PowerLoadout). Client -> server ("equip", powerName) from the POWERS
+-- shop. The equipped power is the Player attribute RoadRagePower, the next allowed swap on the road
+-- RoadRagePowerSwapAt (server time), both set by the server.
+table.insert(EVENTS, "PowerEquip")
 
 local folder: Instance
 if RunService:IsServer() then

@@ -1047,6 +1047,15 @@ end
 -- per use, and they hit NPC cars and player cars alike. They replace the sabotage items
 -- (Sabotage.ItemsEnabled). The first is the Laser Blaster (LaserService, client LaserController).
 Config.Powers = {
+	-- ⚡ One power equipped at a time (PowerLoadout, Landon 2026-12-10: "you should only be able to
+	-- use one at a time with having to swap out what you have equipped through a menu"). The server
+	-- keeps the equipped one in the Player attribute RoadRagePower and saves it; only it may be used
+	-- (the 😈 Laser revenge shot excepted). It changes only from the POWERS shop's EQUIP button.
+	Slot = {
+		Order = { "Shield", "Laser", "Bomb", "Oil" }, -- the default when nothing is saved: first one you own
+		SwapCooldown = 30, -- seconds between two swaps on the road (free in the lobby)
+		SwapsPerSecond = 2, -- remote rate limit
+	},
 	Laser = {
 		Enabled = true,
 		-- How to own it: it is a Legendary item in the collection (CarCatalog "LaserBlaster", power =
@@ -1116,7 +1125,9 @@ Config.Powers = {
 		EveryoneInStudio = true, -- Studio play tests: everyone has it
 		BoltsPrice = 100000, -- the ⚡ POWERS shop's price (the dealership also sells it at the Rare cash price)
 		Key = Enum.KeyCode.O, -- drops a puddle on keyboards
-		DropBehind = 14, -- studs behind your car's centre (just past the rear bumper)
+		-- studs behind your car's centre: far enough that the whole SlickRadius film lands behind your
+		-- own rear bumper (a Studio test saw the 20-stud film reach under the car at 14)
+		DropBehind = 30,
 		Radius = 9, -- the deadly middle (the dark pool): a car whose centre comes this close is flung / wiped out
 		-- The slick edge (Landon 2026-12-10: "extend the oil spill and make the extended parts
 		-- the non-lethal, you just slide around then continue without blowing up"): from Radius out

@@ -2,8 +2,8 @@
 	OilController: the 🛢️ Oil Slick on this device (server half: OilService; numbers in
 	Config.Powers.Oil).
 
-	The 🛢️ OIL button, one of the powers in the ⚡ power slot (PowerSlot, UI.Hud.power; the O key on
-	keyboards equips it and drops a puddle):
+	The 🛢️ OIL button, one of the powers in the ⚡ power slot (PowerSlot, UI.Hud.power): it shows
+	while the Oil Slick is the power you equipped in the ⚡ POWERS shop, and the O key works only then:
 	  * Not owned: opens the ⚡ POWERS shop on the Oil Slick's card.
 	  * Owned: drops a puddle behind your car straight away (no aiming: it always lands behind you).
 	    The button counts the cooldown down. 👀 LOOK (LookController) swings the camera round to see
@@ -73,11 +73,6 @@ local function press()
 		end
 		return
 	end
-	-- Ask before the slot changes, so a first press that only warns keeps FIELD's countdown in view.
-	if not PowerSlot.okToDropShield() then
-		return
-	end
-	PowerSlot.equip("Oil")
 	if readyAt > os.clock() then
 		return
 	end
@@ -284,7 +279,7 @@ function Oil.start(ctx)
 
 	UserInputService.InputBegan:Connect(function(input, processed)
 		-- The lobby hides this layer: no oil there.
-		if input.KeyCode == OC.Key and not processed and gui.Enabled then
+		if input.KeyCode == OC.Key and not processed and gui.Enabled and PowerSlot.active("Oil") then
 			press()
 		end
 	end)

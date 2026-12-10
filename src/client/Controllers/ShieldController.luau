@@ -2,8 +2,8 @@
 	ShieldController: the 🛡️ Force Field on this device (server half: ShieldService; numbers in
 	Config.Powers.Shield).
 
-	The 🛡️ FIELD button is one of the powers in the ⚡ power slot (PowerSlot, UI.Hud.power; the N key
-	on keyboards equips and presses it). It comes first in the slot, so a player who owns no power
+	The 🛡️ FIELD button is one of the powers in the ⚡ power slot (PowerSlot, UI.Hud.power): it shows
+	while the Force Field is the power you equipped in the ⚡ POWERS shop, and the N key works only then. It comes first in the slot, so a player who owns no power
 	sees a locked FIELD, the cheap one, and pressing it opens the shop on its card.
 	  * Off: "FIELD". A press turns it on (unless you just used a power: the server says how long).
 	  * On: the minutes and seconds left ("4:32"), turning amber and pulsing for the last
@@ -79,7 +79,6 @@ local function press()
 		end
 		return
 	end
-	PowerSlot.equip("Shield")
 	remote:FireServer("press")
 end
 
@@ -174,7 +173,7 @@ function Shield.start(ctx)
 	end)
 
 	UserInputService.InputBegan:Connect(function(input, processed)
-		if input.KeyCode == SC.Key and not processed and gui.Enabled then
+		if input.KeyCode == SC.Key and not processed and gui.Enabled and PowerSlot.active("Shield") then
 			press()
 		end
 	end)
