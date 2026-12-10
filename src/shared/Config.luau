@@ -1053,7 +1053,7 @@ Config.Powers = {
 	-- (the 😈 Laser revenge shot excepted). It changes only from the POWERS shop's EQUIP button.
 	Slot = {
 		Order = { "Shield", "Laser", "Bomb", "Oil" }, -- the default when nothing is saved: first one you own
-		SwapCooldown = 30, -- seconds between two swaps on the road (free in the lobby)
+		SwapCooldown = 15, -- seconds between two swaps on the road (free in the lobby; Landon 2026-12-10: 15)
 		SwapsPerSecond = 2, -- remote rate limit
 	},
 	Laser = {
