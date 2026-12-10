@@ -918,6 +918,45 @@ Config.JamPay = {
 	HardCash = 0,
 }
 
+Config.Miles = {
+	-- 🏁 Miles driven (MilesService, client MilesBoardView; Landon 2026-12-10: "like Neighbors' playtime
+	-- leaderboard, but miles"). The server measures how far each player's own car really moves (never
+	-- anything the client says), saves a lifetime and a weekly total, shows "Miles" in the Roblox player
+	-- list (sorted first) and keeps global all-time and weekly top boards (OrderedDataStore) that the
+	-- lobby's 🏆 TOP DRIVERS button opens.
+	-- Pillars: 4 (a number worth posting: "#3 in the world this week") and 5 (no voice needed).
+	Enabled = true,
+	-- The fun scale: 500 studs = 1 mile. A lap of the City loop (about 7,320 studs) is about 15 miles,
+	-- and an hour of stop-and-go jam (about 12 studs/s on average) is about 85 miles.
+	StudsPerMile = 500,
+	SampleSeconds = 0.5, -- how often each car's position is read
+	MaxSpeed = 150, -- studs/s, the most one sample can count (fastest pass car 108, plus Rage Mode / Nitro)
+	JumpSpeed = 300, -- a move faster than this between two samples is a teleport or a reset: none of it counts
+	TeleportGrace = 2, -- seconds after any server teleport (placeOnLane: shuffles, Airlift, lobby, unsticks) that count nothing
+	InputWindow = 2, -- only counts while the driver held gas, brake or steering this recently (host input)
+	InputDeadzone = 0.05, -- host drive input smaller than this is a resting stick
+	-- Auto Drive moving the car counts this share (0 = not at all, 0.5 = half). 0, like jam pay: the
+	-- board is for driving, and nobody should top it by idling.
+	AutoDriveShare = 0,
+	-- Global boards. Writes are a player's totals, at most once per BoardWriteEvery seconds and when
+	-- they leave (an ordered write costs a read and a write: budget 30 + 5 per player a minute, we use
+	-- under 1 per player). Reads: both boards every BoardRefresh seconds (budget 5 + 2 per player).
+	BoardSize = 10,
+	BoardRefresh = 120,
+	BoardWriteEvery = 300,
+	MinMilesForBoard = 1, -- nobody joins a global board with less than this
+	StoreName = "RoadRage_Miles_v1", -- all time; keys "u_<UserId>", values in studs
+	WeekStorePrefix = "RoadRage_MilesWeek_v1_", -- + the week number; weeks start Monday 00:00 UTC
+	PublishSeconds = 5, -- how often the merged boards (global + this server's live totals) go to clients
+	CloseSeconds = 5, -- the most a server shutdown waits for its last board writes
+	UiRefreshSeconds = 3, -- how often an open board redraws
+	-- UserIds never shown on the global boards (a score from a bug or an exploit). The stores keep
+	-- the number; it's only hidden. Clear the key in the DataStore editor to remove it for good.
+	Blocked = {} :: { number },
+	Leaderstat = true, -- "Miles" in the Roblox player list, made the primary (sorting) stat
+	Milestones = { 10, 50, 100, 250, 500, 1000, 2500, 5000, 10000 }, -- lifetime miles that get a toast
+}
+
 Config.Sabotage = {
 	TargetGraceSeconds = 10, -- after a sabotage lands, that player is immune for this long
 	TargetMaxPerMinute = 4, -- anti-bullying cap per target
@@ -1039,6 +1078,10 @@ Config.Collection = {
 		-- Copies one player can hold, all cars together. A crate can't be opened with a full garage
 		-- (scrap or trade up first). It also keeps the save far below DataStore's 4 MB.
 		MaxCopies = 250,
+		-- Studio only, with Studio's API access off (Game Settings > Security), so nothing in the
+		-- session can be saved: the in-memory test garage starts with two or three copies of every
+		-- car in mixed conditions, to try the INVENTORY tab. Live servers never use it. false = empty.
+		StudioFullGarage = true,
 		-- Best first. `max` is the top of the band (a copy's wear is below it); `odds` is the percent
 		-- chance a crate copy lands in the band and must add up to 100. Inside a band every wear
 		-- value is equally likely. `id` is saved nowhere (the wear number is), so labels may change.
