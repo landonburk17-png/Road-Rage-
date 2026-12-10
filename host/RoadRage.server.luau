@@ -69,7 +69,10 @@ local function spawnCar(p,char)
  for _,obj in ipairs(char:GetDescendants()) do hide(obj) end
  char.DescendantAdded:Connect(hide);hum.DisplayDistanceType=Enum.HumanoidDisplayDistanceType.None;hum.HealthDisplayType=Enum.HumanoidHealthDisplayType.AlwaysOff
  local spec=specFor(s.selected);local m=Instance.new('Model');m.Name=p.Name..'_Car';m:SetAttribute('DriverId',p.UserId);m:SetAttribute('CarId',s.selected);m.Parent=cars
+ -- 20 spawn slots, then 16 more halfway between them on the same rows: with more than 20 players (a Server Nuke respawns
+ -- everyone at once) the 21st car used to spawn inside another one and get flung. The first 20 are tried first, as before.
  local slots={};for _,x in ipairs({0,-180,180,-360,360}) do for _,z in ipairs({-90,90,-270,270}) do table.insert(slots,Vector3.new(x+8,3,z)) end end
+ for _,x in ipairs({-90,90,-270,270}) do for _,z in ipairs({-90,90,-270,270}) do table.insert(slots,Vector3.new(x+8,3,z)) end end
  local origin=CFrame.new(slots[math.abs(p.UserId)%#slots+1]);for _,pos in ipairs(slots) do local free=true;for _,other in ipairs(cars:GetChildren()) do if other~=m and other.PrimaryPart and (other.PrimaryPart.Position-pos).Magnitude<20 then free=false;break end end;if free then origin=CFrame.new(pos);break end end
  local width=spec.width;local length=spec.length or CarBody.legacyLength(s.selected)
  local root=part(m,'Chassis',Vector3.new(width,1.85,length),origin,spec.color,false);root.Transparency=1;root.RootPriority=127;m.PrimaryPart=root
@@ -181,6 +184,9 @@ remote.OnServerEvent:Connect(function(p,action,a,b,c)
 			local price = Garage.priceFor(p, a)
 			if not price then send(p, "This car is still locked"); return end
 			if not spendCash(p, s, price) then send(p, "Not enough cash"); return end
+			-- The car is written to the garage's own save at once; save the wallet too, as the crate shop does, so
+			-- a server that stops before the next autosave can't keep both the car and the cash.
+			if unified then HostBridge.saveWallet(p) end
 			Garage.purchased(p, a)
 			if not Garage.owns(p, a) then return end
 		end
