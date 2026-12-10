@@ -3239,6 +3239,11 @@ local function manage(now: number)
 		local budget = TrafficService.jamBudget.cap(drivers, if JAM then JC.MaxCars else TC.MaxCars)
 		if budget ~= MAX_CARS then
 			hardCap += budget - MAX_CARS
+			if budget < MAX_CARS then
+				-- Stepping down (a slow server): the cap drops now, so walls stop topping up past it. The
+				-- cars over it aren't taken away; they leave as their windows move on.
+				GROUP_CAP.highway = math.min(GROUP_CAP.highway, budget)
+			end
 			MAX_CARS = budget
 		end
 	end
