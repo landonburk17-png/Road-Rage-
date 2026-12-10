@@ -75,13 +75,17 @@ Config.Demo = {
 	--              grid inside the Uptown Loop, a second four-lane ring round it (a jam road like the
 	--              loop: same traffic, wall and matching) with downtown-style ramps into and out of
 	--              its streets and three connectors to the loop (Landon 2026-12-10: keep the ring
-	--              "but you should also be able to go through the city"). Try it before making it
-	--              the default; "City" is unchanged.
+	--              "but you should also be able to go through the city"). Studio's default
+	--              (StudioLayout below); "City" is unchanged and is what live servers build.
 	--   "CityDeadEnd" the City map before the loop: the road ends through the tunnel (about 6,350
 	--              studs). The way back if the loop misbehaves.
 	--   "Winding"  curves, a river bridge, a loop that crosses over itself, a tunnel (about 5,900 studs)
 	--   "Straight" the original 3,000-stud highway
-	Layout = "City",
+	Layout = "City", -- live (published) servers
+	-- The map Roblox Studio builds instead (Play, Start Server, the editor preview), so testing in
+	-- Studio and Rojo syncs of main don't change what the live game runs. Landon 2026-12-10: "make
+	-- that the default in my studio" (CityRing). Set it to "City" to make Studio match the live game.
+	StudioLayout = "CityRing",
 	Origin = Vector3.new(2500, 1, 0), -- where the map sits (Winding and Straight start here; for City it's
 	-- layout (0, 0): downtown's south-west corner is 600 studs toward -Z). Move it if it overlaps your map.
 	Heading = 0, -- degrees, turns the whole map; 0 = Winding and Straight start toward -Z. The City map
@@ -95,6 +99,12 @@ Config.Demo = {
 	BuildGround = true, -- a grass ground and the river under the demo road
 	MinRoadGap = 25, -- the builder warns when two stretches of road are closer than this in height where they cross
 }
+
+-- Studio builds Demo.StudioLayout; live servers build Demo.Layout. Every reader of Layout gets the
+-- right one from here.
+if game:GetService("RunService"):IsStudio() then
+	Config.Demo.Layout = Config.Demo.StudioLayout
+end
 
 Config.City = {
 	-- Downtown (the City map; CityService + TrafficService). The long road is still the jam; downtown
