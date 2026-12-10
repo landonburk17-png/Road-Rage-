@@ -85,11 +85,11 @@ local POWERS = {
 		owned = "RoadRageShieldOwned",
 		remote = "Shield",
 		blurb = string.format(
-			"Passive mode: while it's on, no power can touch you. Each tap of FIELD covers you for the next %g minutes; tap again before it runs out to stay covered. Equipping another power switches it off.",
+			"Passive mode: while it's on, no power can touch you. A tap of FIELD covers you for %g minutes and can't be topped up: once it runs out you're open until you tap it again. Equipping another power switches it off.",
 			(Config.Powers.Shield and Config.Powers.Shield.Duration or 300) / 60
 		),
 		stats = function(s)
-			return string.format("EACH TAP: %g MIN OF COVER  ·  NOT FOR %g s AFTER YOU ATTACK", s.Duration / 60, s.AttackLockout)
+			return string.format("%g MIN OF COVER, THEN RE-TAP  ·  NOT FOR %g s AFTER YOU ATTACK", s.Duration / 60, s.AttackLockout)
 		end,
 	},
 }
