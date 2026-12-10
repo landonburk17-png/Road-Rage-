@@ -539,7 +539,12 @@ local function spawnCar(lane, s: number, personality, force: boolean?, opts)
 		if totalCars() >= hardCap then
 			return nil
 		end
-	elseif groupCount[group] >= GROUP_CAP[group] + (if opts and opts.extraCap then opts.extraCap else 0) then
+	elseif
+		groupCount[group] >= GROUP_CAP[group] + (if opts and opts.extraCap then opts.extraCap else 0)
+		-- The server's total (JamBudget): only paid convoys go over it, and a swap (opts.overTotal: a car
+		-- was just retired for this one, so the total doesn't grow).
+		or (not (opts and opts.overTotal) and totalCars() >= TrafficService.jamBudget.limit())
+	then
 		return nil
 	end
 	personality = personality or DriverPersonalities.pick(rng)
@@ -1901,18 +1906,28 @@ local function handOff(car)
 end
 
 -- Retires the ambient car of a budget that is farthest from every player, if it is far enough away
--- that nobody sees it go (Config.Wall.RecycleMinDistance). No compact(): safe inside simStep's loop.
-local function retireFarCar(now: number, group: string): boolean
+-- that nobody sees it go (Config.Wall.RecycleMinDistance), and returns it (nil: none). No compact():
+-- safe inside simStep's loop. group nil = from any budget (the server's total is full: JamBudget);
+-- allow(car), when given, must agree too (manage only gives up a car from a stretch over its share).
+local function retireFarCar(now: number, group: string?, allow: ((any) -> boolean)?): any
 	-- A car kept only because a driver can see it (CityFlow.keep) goes first, if it's far enough off:
 	-- it's out of every window, so it's the one the road needs least.
-	local keptCar = CityFlow.takeKept(group, WC.RecycleMinDistance)
+	local keptCar = CityFlow.takeKept(group, WC.RecycleMinDistance, allow)
 	if keptCar then
 		despawn(keptCar)
-		return true
+		return keptCar
 	end
 	local victim, victimDistance = nil, WC.RecycleMinDistance
 	for _, car in cars do
-		if car.group == group and not car.dead and not car.flung and not car.pinned and not car.escort and now >= car.holdUntil then
+		if
+			(group == nil or car.group == group)
+			and not car.dead
+			and not car.flung
+			and not car.pinned
+			and not car.escort
+			and now >= car.holdUntil
+			and (allow == nil or allow(car))
+		then
 			local nearest = math.huge
 			for _, track in tracks do
 				if track.road == car.lane.road then
@@ -1935,10 +1950,10 @@ local function retireFarCar(now: number, group: string): boolean
 		end
 	end
 	if not victim then
-		return false
+		return nil
 	end
 	despawn(victim)
-	return true
+	return victim
 end
 
 -- Garages put more cars on the on-ramps, and every merge takes the jam one over its budget, which
@@ -2508,7 +2523,9 @@ local function windowsFor(road, now: number)
 			end
 		end
 	end
-	if #windows == 0 and road == mainRoad then
+	-- (Only while nobody is driving anywhere: cars go where players are, so a server whose drivers are
+	-- all in the cities doesn't keep a stretch of loop full for no one.)
+	if #windows == 0 and road == mainRoad and next(tracks) == nil then
 		table.insert(windows, { 0, TC.AmbientWindow })
 	end
 	-- Merge overlapping windows. Players bunched together (the whole point of the jam) would
@@ -2692,9 +2709,10 @@ end
 -- At the car cap: retire the ambient car farthest from every player, if it's far enough away that
 -- nobody sees it go. Walls are the game; empty road at the far end of a bubble isn't. Only a car from
 -- the same budget (groupCount) makes room: retiring a downtown car never frees a place in the jam.
-local function recycleFarCar(now: number, group: string): boolean
+-- group nil = from any budget, for a server whose total is full (JamBudget).
+local function recycleFarCar(now: number, group: string?): boolean
 	if not retireFarCar(now, group) then
-		recycleFailed[group] = wallPass
+		recycleFailed[group or "*"] = wallPass
 		return false
 	end
 	compact()
@@ -2703,19 +2721,12 @@ end
 
 -- No car around for a slot: one is spawned out of sight (FillDistance away, never near a player)
 -- and drives up into it on a later pass. Never with `force`: the headroom above MaxCars belongs to
--- paid convoys. At most FillPerPass spawns per pass for the whole server.
-local function fillSlot(lane, s: number, now: number)
+-- paid convoys. At most FillPerPass spawns per pass for the whole server. `need` (default 1) is how
+-- many cars the slot is short (a side column can be several): a slot a car could be spawned for
+-- counts toward the room the ambient top-ups leave free (JamBudget.reserve), so walls come first.
+local function fillSlot(lane, s: number, now: number, need: number?)
 	s = LaneMath.wrap(lane.path, s) -- callers pass box-frame values (a slot just over a loop's seam)
-	if not WC.FillEmptySlots or fillsThisPass >= WC.FillPerPass then
-		return
-	end
-	-- The slot's own budget (the jam, or the city it's in: groupCount). At the cap, a fill needs a far
-	-- car of that budget to retire, and once a pass has found none it won't find one later in that
-	-- pass (nothing moves during it): every other fill from that budget then costs nothing. (Per
-	-- budget, since walls stand in the cities too: a full city never stops the jam's fills.)
-	local group = groupOf(lane.road)
-	local cap = GROUP_CAP[group]
-	if groupCount[group] >= cap and (groupCount[group] > cap or recycleFailed[group] == wallPass) then
+	if not WC.FillEmptySlots then
 		return
 	end
 	if not lane.path.loop and (s < 10 or s > lane.path.length - 40 or CityFlow.nearEnd(lane, s, WC.CityFillMargin or 40)) then
@@ -2732,15 +2743,44 @@ local function fillSlot(lane, s: number, now: number)
 	if not spotClear(lane, s, SPAWN_RADIUS, now) then
 		return
 	end
-	-- Retiring a far car only helps if that brings us under the cap (paid convoys, or cars just in from
-	-- an on-ramp, may be over it: checked above).
-	if groupCount[group] >= cap and not recycleFarCar(now, group) then
+	-- The slot's own budget (the jam, or the city it's in: groupCount).
+	local group = groupOf(lane.road)
+	local short = TrafficService.wallShortNow -- (updateWalls hands it to JamBudget at the end of the pass)
+	if short then
+		short[group] = (short[group] or 0) + (need or 1)
+	end
+	if fillsThisPass >= WC.FillPerPass then
 		return
 	end
-	local car = spawnCar(lane, s)
+	-- At the cap, a fill needs a far car of that budget to retire, and once a pass has found none it
+	-- won't find one later in that pass (nothing moves during it): every other fill from that budget
+	-- then costs nothing. (Per budget, since walls stand in the cities too: a full city never stops
+	-- the jam's fills.) Retiring a far car only helps if that brings us under the cap (paid convoys,
+	-- or cars just in from an on-ramp, may be over it).
+	local cap = GROUP_CAP[group]
+	local swapped = false -- a far car went for this one, so the server's total doesn't grow
+	if groupCount[group] >= cap then
+		if groupCount[group] > cap or recycleFailed[group] == wallPass or not recycleFarCar(now, group) then
+			return
+		end
+		swapped = true
+	end
+	-- At (or over: the physics valve stepped it down) the server's total, any budget's far car makes
+	-- room the same way, so the walls never wait for the road to thin out by itself. (The ambient
+	-- top-ups leave room for the walls, so this is rare.)
+	if not swapped and totalCars() >= TrafficService.jamBudget.limit() then
+		if recycleFailed["*"] == wallPass or not recycleFarCar(now, nil) then
+			return
+		end
+		swapped = true
+	end
+	local car = spawnCar(lane, s, nil, nil, if swapped then { overTotal = true } else nil)
 	if car then
 		car.holdUntil = now + 3
 		fillsThisPass += 1
+		if short then
+			short[group] -= 1 -- (it's in the count now: the room kept for it isn't needed twice)
+		end
 	end
 end
 
@@ -3063,16 +3103,17 @@ local function buildBox(group, now: number, used, idle: boolean)
 			end
 		end
 		if covered < top - bottom then
+			local need = math.ceil((top - bottom - covered) / SPACING) -- (cars this side is short, roughly)
 			if clippedBottom then
 				-- Nothing can come up from behind the closure: a car spawned ahead waits for the box.
 				local fillS = maxS + WC.FillDistance
 				if not clippedTop and above > fillS then
-					fillSlot(lane, fillS, now)
+					fillSlot(lane, fillS, now, need)
 				end
 			else
 				local fillS = minS - WC.FillDistance -- behind the whole group, short of anything in the way
 				if below < fillS then
-					fillSlot(lane, fillS, now)
+					fillSlot(lane, fillS, now, need)
 				end
 			end
 		end
@@ -3109,6 +3150,7 @@ end
 local function updateWalls(now: number)
 	wallPass += 1
 	fillsThisPass = 0
+	TrafficService.wallShortNow = {} -- [budget] = wall slots with no car this pass (fillSlot counts them)
 	compact() -- despawned cars leave `cars` only when compacted (the budgets themselves are groupCount)
 	table.clear(walled)
 	table.clear(liveBoxKeys)
@@ -3275,6 +3317,13 @@ local function updateWalls(now: number)
 			releaseEscort(car)
 		end
 	end
+	-- Only what each budget still has room for: a slot its own full budget can't take a car for is
+	-- filled by swapping a far car of that budget (fillSlot), so it needs no room in the total.
+	local short = TrafficService.wallShortNow
+	for group, count in short do
+		short[group] = math.min(count, math.max(0, (GROUP_CAP[group] or 0) - (groupCount[group] or 0)))
+	end
+	TrafficService.jamBudget.setWallShort(short)
 end
 
 local function cleanup(now: number)
@@ -3314,9 +3363,9 @@ end
 
 local function manage(now: number)
 	cleanup(now)
-	-- The jam's budget follows its drivers and the server's physics rate (JamBudget): every traffic
-	-- wall borrows about a dozen cars, so a full server needs more than a quiet one. Forced spawns
-	-- (paid convoys) keep the same headroom over it.
+	-- The jam's own cap follows its drivers (JamBudget): every traffic wall borrows about a dozen cars,
+	-- so a full server needs more than a quiet one. The server's total over every budget (and the
+	-- physics-rate valve) is step 3's. Forced spawns (paid convoys) keep the same headroom over it.
 	do
 		local drivers = 0
 		for _, track in tracks do
@@ -3398,7 +3447,9 @@ local function manage(now: number)
 				-- (Less, downtown, the slots kept for garage cars, so they replace mid-street pop-ins
 				-- instead of adding to them.)
 				local reserve = if name == DOWNTOWN then downtownReserve else 0
-				group = { budget = math.max(0, (GROUP_CAP[name] or 0) - reserve), wanted = 0, requests = {}, name = name }
+				local budget = math.max(0, (GROUP_CAP[name] or 0) - reserve)
+				-- (cap: the budget before the server's total shares it out, JamBudget.share)
+				group = { budget = budget, cap = budget, wanted = 0, requests = {}, name = name }
 				cities[name] = group
 				table.insert(cityOrder, name)
 			end
@@ -3463,28 +3514,100 @@ local function manage(now: number)
 	for _, name in cityOrder do
 		table.insert(order, cities[name])
 	end
+	-- The server's total (JamBudget: every budget together). While what every stretch wants adds up to
+	-- more, each budget gets the same share of its wants (stretched thin), and the walls' empty slots
+	-- (reserveTotal, from the last wall pass) are left free for the walls.
+	local budget = TrafficService.jamBudget
+	local total = budget.total(totalCars())
+	budget.share(order, total)
+	local reserveAll = budget.reserveTotal()
 	for _, group in order do
-		local scale = if group.wanted > group.budget then group.budget / group.wanted else 1
+		group.scale = if group.wanted > group.budget then group.budget / group.wanted else 1
+	end
+	-- Over the total (it stepped down for the server's physics rate): the farthest ambient cars go, out
+	-- of sight, a couple a pass, so the walls never wait for the jam to thin out by itself.
+	while totalCars() > total and swaps < maxSwaps and retireFarCar(now, nil) do
+		swaps += 1
+	end
+	-- At the total, a stretch under its share takes a car from stretches over theirs (never one a
+	-- driver can see: retireFarCar), so a newcomer's road fills without waiting for old cars to drive
+	-- off. Every request's share and count, by lane, worked out once per pass on first need.
+	local byLane = nil
+	local function shares()
+		if byLane then
+			return
+		end
+		byLane = {}
+		for _, group in order do
+			for _, request in group.requests do
+				request.share = math.floor(request.wanted * group.scale)
+				request.count = 0
+				local list = byLane[request.lane]
+				if not list then
+					list = {}
+					byLane[request.lane] = list
+				end
+				table.insert(list, request)
+			end
+		end
+		for _, other in cars do
+			local list = not other.dead and not other.flung and byLane[other.lane]
+			if list then
+				for _, request in list do
+					if LaneMath.inSpan(other.lane.path, other.s, request.countFrom, request.countTo) then
+						request.count += 1
+					end
+				end
+			end
+		end
+	end
+	-- A car may go only if every stretch it's in holds more than its share (where a junction's stretch
+	-- overlaps a driver's, both must), so a stretch never gives up a car it then asks for again. A car
+	-- in none (kept only because a driver can see it) may always go.
+	local function overShare(car): boolean
+		for _, request in byLane[car.lane] or {} do
+			if request.count <= request.share and LaneMath.inSpan(car.lane.path, car.s, request.countFrom, request.countTo) then
+				return false
+			end
+		end
+		return true
+	end
+	local function recount(car, delta: number)
+		for _, request in byLane[car.lane] or {} do
+			if LaneMath.inSpan(car.lane.path, car.s, request.countFrom, request.countTo) then
+				request.count += delta
+			end
+		end
+	end
+	local noSpare = false -- the server's total is full and no car anywhere can be given up this pass
+	for _, group in order do
+		local scale = group.scale
+		local groupSwapped = false -- one total-swap per budget per pass, so the cities aren't starved by the jam
 		for _, request in group.requests do
 			if spawned >= TC.SpawnPerTick then
 				return
 			end
-			if group.name == DOWNTOWN and downtownReserve > 0 and groupCount[DOWNTOWN] >= group.budget then
+			if group.name == DOWNTOWN and downtownReserve > 0 and groupCount[DOWNTOWN] >= group.cap then
 				break -- the rest of downtown's budget is the garages'
 			end
 			-- A district (or the jam: the highway group and the junctions' cars share its cap) at its cap:
 			-- the stretches round drivers come first, so a car kept only because someone can see it
 			-- (CityFlow.keep, the farthest first) makes way. None left: stop asking.
 			-- (Over the cap, one car out wouldn't make room, so nothing is swapped: the count settles as
-			-- cars leave their windows.)
+			-- cars leave their windows.) The walls' empty slots in this budget count as taken.
 			local capName = group.name or "highway"
 			local cap = GROUP_CAP[capName] or 0
-			local full = groupCount[capName] >= cap
+			local full = groupCount[capName] + budget.reserve(capName) >= cap
 			if full and (groupCount[capName] > cap or swaps >= maxSwaps or not CityFlow.hasKept(capName)) then
 				if group.name then
 					break
 				end
 				continue -- (the jam: spawnCar refuses at the cap anyway; a wall may still free a car)
+			end
+			-- The server's total full (the walls' empty slots count as taken): only a swap.
+			local serverFull = not full and totalCars() + reserveAll >= total
+			if serverFull and (noSpare or groupSwapped) then
+				continue
 			end
 			if countIn(request.lane, request.countFrom, request.countTo) < math.floor(request.wanted * scale) then
 				local s = pickSpawn(request, now)
@@ -3497,8 +3620,23 @@ local function manage(now: number)
 					if victim then
 						despawn(victim)
 						swaps += 1
+					elseif serverFull then
+						-- Any budget's kept car, or an ambient car from stretches over their share, out of sight.
+						shares()
+						victim = retireFarCar(now, nil, overShare)
+						if not victim then
+							noSpare = true
+							continue
+						end
+						recount(victim, -1)
+						groupSwapped = true
 					end
-					if spawnCar(request.lane, s) and not victim then
+					-- (A swap is net zero, so it may land at, or over, the server's total.)
+					local car = spawnCar(request.lane, s, nil, nil, if victim then { overTotal = true } else nil)
+					if car and byLane then
+						recount(car, 1)
+					end
+					if car and not victim then
 						spawned += 1
 					end
 				end
@@ -4561,6 +4699,14 @@ function TrafficService.prefillAround(road, s: number, radius: number, keepLane,
 		end
 		return false
 	end
+	-- At a car cap (the road's own budget, or the server's total: JamBudget) the cars right round a
+	-- joiner are the ones that become their traffic wall, and walls come first: for spots within two car
+	-- spacings of the join, up to Jam.PrefillSwaps ambient cars far from everyone (retireFarCar: out of
+	-- sight) make way. Further spots are skipped at the cap.
+	local swaps = JC.PrefillSwaps or 0
+	local function awayFromJoin(car): boolean -- (the joiner has no track yet, so retireFarCar can't see them)
+		return car.lane.road ~= road or math.abs(LaneMath.delta(car.lane.path, car.s, s)) > radius + MIN_SPAWN_GAP
+	end
 	for _, lane in road.lanes do
 		-- `at` walks one frame from s - radius to s + radius. An open road stops it short of its ends; on
 		-- a loop it runs on through the seam and each spot is wrapped as it is used (`spot`).
@@ -4572,11 +4718,20 @@ function TrafficService.prefillAround(road, s: number, radius: number, keepLane,
 			local pocket = lane == keepLane and math.abs(LaneMath.delta(lane.path, keepS, at)) < JC.JoinPocket
 			if not pocket and not inFrontOfSomeone(lane, spot) and spotClear(lane, spot, SPAWN_RADIUS, now) then
 				local car = spawnCar(lane, spot)
-				if not car then
-					return count -- hit the car cap
+				if not car and swaps > 0 and math.abs(LaneMath.delta(lane.path, s, spot)) < SPACING * 2 then
+					local group = groupOf(road)
+					-- (Over its own cap one car out wouldn't make room: the cap settles as cars leave.)
+					if groupCount[group] <= GROUP_CAP[group] and retireFarCar(now, if groupCount[group] >= GROUP_CAP[group] then group else nil, awayFromJoin) then
+						swaps -= 1
+						car = spawnCar(lane, spot, nil, nil, { overTotal = true }) -- (a swap: the total doesn't grow)
+					else
+						swaps = 0 -- nothing far enough to give up: no use asking again
+					end
 				end
-				car.holdUntil = now + 3
-				count += 1
+				if car then
+					car.holdUntil = now + 3
+					count += 1
+				end
 			end
 			at += SPACING * rng:NextNumber(1, 1.3)
 		end
@@ -4787,6 +4942,10 @@ function TrafficService.spawnFromDoor(id: string): (boolean, string?)
 	if groupCount.highway >= GROUP_CAP.highway + GARAGES.HighwaySlack then
 		return false, "the jam is over its budget"
 	end
+	-- (The server's total, less the room kept for the traffic walls' empty slots: walls come first.)
+	if totalCars() + TrafficService.jamBudget.reserveTotal() >= TrafficService.jamBudget.limit() then
+		return false, "the server's car total is full"
+	end
 	if not activeDistricts()[district] then
 		return false, "nobody is near downtown"
 	end
@@ -4887,14 +5046,22 @@ function TrafficService.stats()
 	for _ in tracks do
 		drivers += 1
 	end
+	local budget = if TrafficService.jamBudget then TrafficService.jamBudget.state() else nil
 	return {
 		total = totalCars(),
 		hardCap = hardCap,
-		jamCap = MAX_CARS,
+		-- The jam's real cap right now: its own budget (MAX_CARS, grows with its drivers) plus
+		-- City.JunctionCars while a city join near a driver keeps loop traffic round it. (The playtest
+		-- log used to show only MAX_CARS, so a jam of 150 looked over a cap of 100.)
+		jamCap = GROUP_CAP.highway,
+		jamBudget = MAX_CARS,
+		serverCap = if budget and budget.total > 0 then budget.total else nil, -- every budget together (JamBudget)
+		share = if budget then budget.share else nil, -- of what the road round drivers wanted (1 = all of it)
+		wallShort = if budget then budget.short else nil, -- wall slots with no car, last wall pass
 		walls = walls,
 		drivers = drivers,
 		groups = groups,
-		budget = if TrafficService.jamBudget then TrafficService.jamBudget.state() else nil,
+		budget = budget,
 	}
 end
 
