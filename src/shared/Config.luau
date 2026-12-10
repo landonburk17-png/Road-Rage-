@@ -135,8 +135,15 @@ Config.City = {
 	KeepRadius = 700,
 	-- NPCs on the loop round a ramp's junction near a driver, on top of the jam's Jam.MaxCars, so cars
 	-- streaming into an exit or off an on-ramp never thin out the jam round the players in it.
-	JunctionCars = 40,
+	JunctionCars = 60, -- (40 until 2026-12-10, when a merge's stretch grew by JunctionUpstream)
 	JunctionReach = 260, -- studs of loop kept full before an exit and after an on-ramp's merge
+	-- One flowing jam at the joins (Landon 2026-12-10: city traffic "better connected to the loop").
+	-- In Studio a driver beside a join watched the loop next to it pop ~28 cars in and ~14 out every
+	-- 20 s, because that stretch wasn't their own window (CityFlow header point 6). These three stop it.
+	JunctionUpstream = 250, -- studs of loop kept before an on-ramp's merge; it refills from that end, out of sight
+	-- (Both only on a highway that meets a city: other maps keep Traffic.DespawnMargin and their spawning.)
+	LoopKeepRadius = 450, -- a loop car out of every window stays while a driver is this close (spare jam budget only). 0 = off
+	HiddenSpawnRadius = 220, -- no loop or ramp car appears this close to a driver, except in the jam round drivers on that road. 0 = off
 	-- The cities crawl with the loop's stop-and-go wave (Config.Jam CrawlMin..CrawlMax), so the way
 	-- in and the streets are a jam too (Landon 2026-12-05). false: city traffic drives at the limit.
 	JamTraffic = true,
@@ -2151,17 +2158,19 @@ Config.UI = {
 }
 
 -- The loading screen (ReplicatedFirst `RoadRage.LoadingScreen`, tips in shared `LoadingTips`). It
--- covers the world being built, the traffic filling in and your car parking in the lobby, and goes
--- once those are done. It shows before this module has arrived, so the script keeps its own copy of
+-- covers the world being built, the traffic filling in, your car parking in the lobby and the
+-- garage's lighting, and goes once those are done. It shows before this module has arrived, so the script keeps its own copy of
 -- the time limits until it can read these; whatever happens, it never stays past MaxWait.
 Config.Loading = {
 	Enabled = true, -- false: the screen goes as soon as the game has loaded
 	MaxWait = 45, -- seconds: the screen always goes after this, ready or not
-	SkipAfter = 12, -- seconds before a SKIP button appears
+	SkipAfter = 0, -- seconds before SKIP appears (Landon 2026-12-10: from the start; it shows the game as it is)
 	MinShow = 2.5, -- seconds it stays at least, so it never just flickers
 	TrafficCars = 12, -- NPC cars on the map before the traffic counts as ready...
 	TrafficWait = 8, -- ...or seconds waited for them (a quiet test map may have none)
 	LobbyWait = 6, -- seconds to wait for the lobby camera once your car is there
+	LightsWait = 10, -- seconds at most for the sky and your garage's textures and lights
+	SettleTime = 2, -- seconds the camera sits on the garage under the screen, so its lights catch up
 	TipSeconds = 5, -- each tip shows this long
 	FadeTime = 0.6,
 }

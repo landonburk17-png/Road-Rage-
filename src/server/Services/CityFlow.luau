@@ -27,6 +27,16 @@
 	   view of a driver in the city. Now a junction within City.TrafficRadius of a driver keeps the loop
 	   traffic round it: behind and ahead of a merge, and the approach to an exit.
 
+	6. One flowing jam at the joins (Landon 2026-12-10: the cities' traffic should feel connected to the
+	   loop). Measured in Studio: a driver beside a join saw the loop next to it churn, about 28 cars
+	   popping up ~100 studs away and 14 vanishing ~160 studs away every 20 s, because a junction's
+	   stretch of loop isn't that driver's own window: it refilled in plain view and dropped cars as soon
+	   as they drove out of it. Now a loop car out of every window stays while a driver is within
+	   City.LoopKeepRadius (keep, spare jam budget only), no loop or ramp car appears within
+	   City.HiddenSpawnRadius of a driver unless it's in that driver's own jam window (inSight), and a
+	   junction's stretch starts City.JunctionUpstream before a merge and refills from that upstream end
+	   (TrafficService pickSpawn), so its cars drive in from out of sight and drive off out of sight.
+
 	Kept out of TrafficService on purpose: that file is close to Luau's limit of 200 locals. ]]
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -197,16 +207,20 @@ end
 local kept = {} -- [group] = { { car = car, distance = nearest driver } }
 local keptSorted = {} -- [group] = true once sorted, farthest last
 
--- Is this city car (ramp or street), out of every window, where a driver would see it go? Within
--- City.KeepRadius of any driver it stays: the windows are measured along each road, and a ramp leading
--- away from a driver in the jam ran out of window ~500 studs up, so every car going up it vanished at
--- the same spot (Landon 2026-12-07). It goes once it's that far from all of them. Kept cars only use
--- spare budget: a district at its cap takes them back, farthest first (takeKept), for the stretches
--- round drivers and for cars turning off the loop. Loop cars keep their own rule
--- (Traffic.DespawnMargin): the jam's budget is the players'. Call clearKept() before each pass.
+-- Is this car, out of every window, where a driver would see it go? A city car (ramp or street)
+-- within City.KeepRadius of any driver stays: the windows are measured along each road, and a ramp
+-- leading away from a driver in the jam ran out of window ~500 studs up, so every car going up it
+-- vanished at the same spot (Landon 2026-12-07). A loop car stays within City.LoopKeepRadius (the loop
+-- beside a join churned in view, header point 6). It goes once it's that far from all of them. Kept
+-- cars only use spare budget: a district (or the jam, group "highway") at its cap takes them back,
+-- farthest first (takeKept), for the stretches round drivers and for cars turning off the loop. Call
+-- clearKept() before each pass.
 function CityFlow.keep(car, tracks): boolean
-	local radius = CITY.KeepRadius or 0
-	if radius <= 0 or car.lane.road.kind == "highway" then
+	local road = car.lane.road
+	-- (A highway only where it meets a city: a map without one, or a road without junctions, keeps
+	-- Traffic.DespawnMargin as it always had.)
+	local radius = if road.kind == "highway" then (if junctions[road] then CITY.LoopKeepRadius or 0 else 0) else CITY.KeepRadius or 0
+	if radius <= 0 then
 		return false
 	end
 	local position = car.root.Position
@@ -240,8 +254,10 @@ function CityFlow.hasKept(group: string): boolean
 end
 
 -- The kept car of this budget farthest from every driver, taken off the list (nil if none). Never a
--- car that has since become a wall car, been pinned, crashed or changed budget.
-function CityFlow.takeKept(group: string)
+-- car that has since become a wall car, been pinned, crashed, changed budget, or is mid-way through a
+-- lane change or onto its next road; never one nearer a driver than `minDistance` (straight line, as
+-- of the last manage pass) when that's given.
+function CityFlow.takeKept(group: string, minDistance: number?)
 	local list = kept[group]
 	if not list then
 		return nil
@@ -253,16 +269,66 @@ function CityFlow.takeKept(group: string)
 		keptSorted[group] = true
 	end
 	while #list > 0 do
+		if minDistance and list[#list].distance < minDistance then
+			return nil -- (sorted: every car left is nearer still)
+		end
 		local car = table.remove(list).car
-		if not car.dead and not car.flung and not car.escort and not car.pinned and car.group == group then
+		if not car.dead and not car.flung and not car.escort and not car.pinned and not car.toLane and not car.link and car.group == group then
 			return car
 		end
 	end
 	return nil
 end
 
+-- Would a car appearing at s on this lane pop up in front of a driver (header point 6)? True when a
+-- driver is within City.HiddenSpawnRadius of the spot, except inside the jam round drivers on this same
+-- highway (`behind` / `ahead` studs round each, sOf(track) = where they are now): the jam round a
+-- driver refills as it always has (Jam.MinSpawnGapToPlayer along the lane), and so does the stretch
+-- between two drivers bunched on it. A driver on the same highway who is near in a straight line but
+-- far along the road (the far side of a bend, a crossover) still counts. Streets never count: their
+-- blocks hide them, and the stretch round a driver there is the whole of their window. A highway only
+-- counts where it meets a city (its junctions), so other maps spawn as they always did. `strict` is a
+-- junction's own stretch: it never adds a car inside the jam round a driver at all (that driver's own
+-- window fills it), because a junction stretch reaching into it used to put cars right beside the
+-- driver (Studio 2026-12-10: a driver 220 studs before an exit saw ~68 cars appear in 30 s).
+function CityFlow.inSight(lane, s: number, tracks, sOf: (any) -> number, behind: number, ahead: number, strict: boolean?): boolean
+	local radius = CITY.HiddenSpawnRadius or 0
+	local road = lane.road
+	local highway = road.kind == "highway"
+	if radius <= 0 or road.kind == "street" or (highway and not junctions[road]) then
+		return false
+	end
+	-- Is s in the jam round any driver on this highway?
+	local inJam = false
+	if highway then
+		for _, track in tracks do
+			if track.road == road then
+				local d = LaneMath.delta(lane.path, sOf(track), s)
+				if d >= -behind and d <= ahead then
+					inJam = true
+					break
+				end
+			end
+		end
+		if inJam and strict then
+			return true
+		end
+	end
+	local position = (LaneMath.sample(lane.path, s))
+	for _, track in tracks do
+		local driver = track.position
+		if driver and (driver - position).Magnitude < radius then
+			if not (inJam and track.road == road and math.abs(LaneMath.delta(lane.path, sOf(track), s)) <= math.max(radius, ahead)) then
+				return true
+			end
+		end
+	end
+	return false
+end
+
 -- A highway's extra windows round its junctions with ramps near a driver (see the header): `ahead`
--- studs of loop on the side the cars come from or go to, and `behind` on the other.
+-- studs of loop on the side the cars come from or go to, and `behind` on the other. A merge reaches
+-- at least City.JunctionUpstream back up the loop, so its cars drive in from out of sight.
 function CityFlow.junctionWindows(road, tracks, ahead: number, behind: number): { { number } }
 	local list = junctions[road]
 	if not list then
@@ -278,7 +344,7 @@ function CityFlow.junctionWindows(road, tracks, ahead: number, behind: number): 
 			if position and (position - junction.point).Magnitude < radius then
 				-- A merge: the cars it joins behind it, and the stretch they drive off into. An exit:
 				-- the approach the cars taking it come down, and a little past it.
-				local from = if junction.merge then junction.s - behind else junction.s - ahead
+				local from = if junction.merge then junction.s - math.max(behind, CITY.JunctionUpstream or 0) else junction.s - ahead
 				local to = if junction.merge then junction.s + ahead else junction.s + behind
 				if road.loop then
 					local width = to - from
