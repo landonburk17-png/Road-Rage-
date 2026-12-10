@@ -873,6 +873,11 @@ function TradeView.new(panel, top, request, kit)
 		paint()
 	end
 
+	-- Whether a copy is on the table in the live trade (the INVENTORY tab marks it).
+	function page.offered(uid)
+		return table.find(mine(), uid) ~= nil
+	end
+
 	-- Whether the tab should catch the eye: an invite is waiting, or a trade is open.
 	function page.calling()
 		if not data then return false end
