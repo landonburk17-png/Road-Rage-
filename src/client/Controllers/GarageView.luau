@@ -919,7 +919,9 @@ local function newChallengesPage(panel, top)
 		end
 	end
 
-	local TEXT_W = 330
+	-- The text column, the count and the reward ticket sit side by side with a gap, so a long count
+	-- ("120 / 120!") never slides under the ticket's outline.
+	local TEXT_W = 320
 	local function newRow(g, position)
 		local box = UI.new("Frame", { Size = UDim2.fromOffset(ROW_W - 4, 52), BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0,
 			LayoutOrder = g.base + 1 + position, Parent = frame }, { UI.corner(10) })
@@ -941,7 +943,7 @@ local function newChallengesPage(panel, top)
 			{ UI.round() })
 		local fillShade = UI.gradient(C.Good, C.Good, 0)
 		fillShade.Parent = fill
-		local count = label(box, 56 + TEXT_W + 8, 0, 84, 52, 13, C.Muted)
+		local count = label(box, 56 + TEXT_W + 6, 0, 84, 52, 13, C.Muted)
 		count.TextXAlignment = Enum.TextXAlignment.Right
 		-- The reward as a ticket on the right.
 		local ticket = UI.new("Frame", { Position = UDim2.fromOffset(ROW_W - 4 - 162, 9), Size = UDim2.fromOffset(152, 34),
