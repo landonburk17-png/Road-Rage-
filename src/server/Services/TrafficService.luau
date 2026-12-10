@@ -1896,6 +1896,12 @@ local function retireFarCar(now: number, group: string): boolean
 			for _, track in tracks do
 				if track.road == car.lane.road then
 					nearest = math.min(nearest, math.abs(LaneMath.delta(car.lane.path, car.s, predS(track, now))))
+					if track.position then
+						-- (Far along the road can still be right in view: the far side of a bend, or the
+						-- loop's other stretch past a city join. Measured in Studio retiring cars ~160
+						-- studs from a driver at Exit 1.)
+						nearest = math.min(nearest, (car.root.Position - track.position).Magnitude)
+					end
 				elseif track.position then
 					-- A driver on a ramp or in a city can see the loop too: never retire a car right
 					-- in front of them because they're not on its road.
@@ -2434,10 +2440,14 @@ local function windowsFor(road, now: number)
 			-- sharing its asphalt, they see as far ahead as from inside the jam.
 			if highway and track.road.kind ~= "highway" and distance < CITY.HighwayViewRadius then
 				local ahead = if distance < Config.Map.LaneWidth * 2.5 then AHEAD_WINDOW else BEHIND_WINDOW
-				local from, to = s - BEHIND_WINDOW, s + ahead
+				-- (Reaching back past City.HiddenSpawnRadius: no car may appear right beside this driver
+				-- (CityFlow.inSight), so the jam beside them refills from behind, out of sight, and crawls
+				-- up past them.)
+				local back = math.max(BEHIND_WINDOW, (CITY.HiddenSpawnRadius or 0) + 40)
+				local from, to = s - back, s + ahead
 				if road.loop then
 					from = LaneMath.wrap(road, from)
-					to = from + BEHIND_WINDOW + ahead
+					to = from + back + ahead
 				end
 				table.insert(windows, { from, to })
 			end
