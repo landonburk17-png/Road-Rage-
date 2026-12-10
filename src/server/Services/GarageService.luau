@@ -1950,4 +1950,16 @@ function Garage.start()
 	end)
 end
 
+-- For the playtest monitor (PlaytestService): how many car copies and unopened crates this player
+-- holds right now, so a garage that grows suspiciously fast shows up in the log. Read-only.
+function Garage.audit(player)
+	local s = sessions[player]
+	if not s or not s.ready then return nil end
+	local copies = 0
+	for _ in eachCopy(s) do copies += 1 end
+	local crates = 0
+	for _, tierId in CR.Order do crates += crateCount(s, tierId) end
+	return { copies = copies, crates = crates }
+end
+
 return Garage

@@ -19,6 +19,7 @@ local Services = script.Parent:WaitForChild("Services")
 require(Services:WaitForChild("DemoMapBuilder")).buildIfMissing()
 
 local ORDER = {
+	"PlaytestService", -- first, and it starts itself in init(): the monitor and /bug keep working if a later service fails to boot (Config.Playtest)
 	"DataService",
 	"TrafficService",
 	"CityService",

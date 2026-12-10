@@ -10,6 +10,46 @@ local Config = {}
 Config.Debug = false -- prints traffic counts and purchase diagnostics to the Output window
 Config.DebugSeamChecks = false -- loop roads: once a second, warn about a car whose lane distance or leader went wrong at the seam
 
+-- Playtest monitor (server PlaytestService). Every SnapshotSeconds it writes one line to the server
+-- log (F9 > Server in a live game): players, physics rate and frame time, memory, network, NPC
+-- traffic against its budget, DataStore budget, errors. It warns when a number crosses Warn, or when
+-- a player's cash, Bolts or cars grow faster than Economy allows in WindowSeconds (a possible exploit
+-- to look at; nothing is done to the player). Testers type /bug <what happened> in chat to report a
+-- bug with where they were. The record is saved to StoreName every SaveEvery snapshots and when the
+-- server closes, so it survives the server. Read it from Studio's command bar (API Services on):
+--   require(game.ServerScriptService.RoadRageServer.Services.PlaytestService).report()
+-- Nothing in it changes the game. Enabled = false before launch.
+Config.Playtest = {
+	Enabled = true,
+	SnapshotSeconds = 30,
+	SaveEvery = 10, -- snapshots between saves (5 minutes)
+	SaveInStudio = false, -- Studio test servers aren't saved (they'd bury the real ones in the index)
+	StoreName = "RoadRage_Playtest_v1",
+	KeepSnapshots = 240, -- per server: 2 hours at 30 s (the oldest go first)
+	KeepServers = 30, -- servers listed in the index that report() reads
+	KeepErrors = 40, -- different error messages kept per server, with a count each
+	Warn = {
+		PhysicsFps = 45, -- server physics rate under this
+		HeartbeatMs = 25, -- server frame time over this
+		MemoryMb = 3000,
+		SendKbps = 20000, -- everything the server sends, all clients together
+		DataStoreBudget = 20, -- requests left in a DataStore budget (GetAsync, UpdateAsync, SetAsync)
+		Cooldown = 60, -- seconds before the same warning is repeated
+	},
+	Economy = {
+		WindowSeconds = 600,
+		Cash = 5000, -- 💵 gained in the window (a big market sale is legal: look before acting)
+		Bolts = 15000, -- 🔩 gained in the window
+		Copies = 12, -- car copies gained in the window
+	},
+	Bug = {
+		Cooldown = 20, -- seconds between one player's reports
+		MaxPerPlayer = 15, -- reports one player can file per server
+		MaxLength = 300, -- characters kept
+		MaxPerServer = 150,
+	},
+}
+
 Config.Map = {
 	RootFolderName = "RoadRage", -- Workspace.RoadRage
 	RoadsFolderName = "Roads", -- Workspace.RoadRage.Roads.<RoadName>.Lane1..LaneN.<waypoint parts 1..N>
@@ -498,6 +538,20 @@ Config.Jam = {
 	MinSpawnGapToPlayer = 90,
 	SpawnClearRadius = 26, -- a new NPC needs this much room (centre to centre; trucks are 34 long)
 	MaxCars = 100,
+	-- The jam's budget grows with its drivers (server JamBudget). Every player's traffic wall borrows
+	-- about a dozen cars (front, rear, a column in each lane beside them), so MaxCars alone left a full
+	-- server with walls round each player and no traffic between them. Budget = MaxCars plus
+	-- CarsPerDriver for each driver on the jam over BaseDrivers, at most MaxCarsCeiling. While the
+	-- server's physics rate stays under MinPhysicsFps the ceiling steps down (BudgetStep cars every
+	-- BudgetStepSeconds, never under MaxCars) and it climbs back once the rate is over
+	-- RecoverPhysicsFps. CarsPerDriver = 0: always MaxCars, as before. Tune from the playtest log.
+	CarsPerDriver = 10,
+	BaseDrivers = 4,
+	MaxCarsCeiling = 150, -- first 20-player test: raise it if the playtest log shows the server has room
+	MinPhysicsFps = 50,
+	RecoverPhysicsFps = 57,
+	BudgetStep = 10,
+	BudgetStepSeconds = 5,
 
 	-- Stop-and-go waves. NPC speed is capped somewhere between CrawlMin and CrawlMax by a wave that
 	-- rolls backwards up the road, like a real jam. Each lane is out of phase with its neighbours,
