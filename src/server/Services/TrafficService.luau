@@ -4482,6 +4482,15 @@ function TrafficService.addDoor(id: string, door: CFrame): boolean
 		warn("[RoadRage] Garage door " .. id .. " has no street lane to turn right onto within reach")
 		return false
 	end
+	-- On a street of more than one lane each way (Maps.CityRing) a car leaving turns into the kerb-side
+	-- lane, never across it.
+	local kerb = bestLane.road.lanes[#bestLane.road.lanes]
+	if kerb ~= bestLane then
+		local s, distance = LaneMath.project(kerb.path, probe)
+		if distance < GARAGES.LaneReach then
+			bestLane, bestS = kerb, s
+		end
+	end
 	local landS = bestS + DOOR_LANDING
 	if landS <= 20 or landS >= bestLane.linkFrom - 40 then
 		warn("[RoadRage] Garage door " .. id .. " is too close to the end of " .. bestLane.road.name)

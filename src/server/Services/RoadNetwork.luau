@@ -385,16 +385,13 @@ end
 -- road's leftmost lane), only the rightmost turns right (into its rightmost lane), and every lane
 -- goes straight on into the lane lined up with it. nil = not from this lane.
 local function laneRule(road, lane, other, probe)
-	if probe.turn == 1 then
-		if lane.index ~= #road.lanes then
+	if probe.turn == 1 or probe.turn == -1 then
+		if lane.index ~= (if probe.turn == 1 then #road.lanes else 1) then
 			return nil
 		end
-		return computeLink(lane, other.lanes[#other.lanes])
-	elseif probe.turn == -1 then
-		if lane.index ~= 1 then
-			return nil
-		end
-		return computeLink(lane, other.lanes[1])
+		local link = computeLink(lane, other.lanes[if probe.turn == 1 then #other.lanes else 1])
+		-- (If that lane's corner doesn't fit, computeLink falls back to a sideways jump: none of that.)
+		return if link.turn == probe.turn then link else nil
 	end
 	-- Straight on: the lane with the same number (or the last one), and only if it lines up (a
 	-- sideways jump across the junction would slide the car over the kerb line).
@@ -409,7 +406,9 @@ end
 -- starts at its end (an on-ramp starting in the junction): never the street it came down (its
 -- other half), never onto the highway, and never onto the last stretch of a lane (so not up an exit).
 -- Where either road has more than one lane each way, laneRule picks the lanes. A lane those rules
--- leave with nowhere to go keeps every way on, so no car is ever stuck at a junction.
+-- leave with nowhere to go keeps every real way on (never a sideways jump across the junction); one
+-- with none at all (the outside lane at a grid corner, whose only way on is a left turn it can't
+-- make) is a dead end that resolveLinks turns into a lane cars move out of (road.exitLane).
 local function streetLinks(road, lane)
 	local links, all = {}, {}
 	local endPoint, endForward = LaneMath.sample(lane.path, lane.path.length)
@@ -439,7 +438,16 @@ local function streetLinks(road, lane)
 			end
 		end
 	end
-	return if #links > 0 then links else all
+	if #links > 0 or #road.lanes == 1 then
+		return if #links > 0 then links else all
+	end
+	local real = {}
+	for _, link in all do
+		if link.turn ~= 0 or link.side == 0 then
+			table.insert(real, link)
+		end
+	end
+	return real
 end
 
 -- No left turns across oncoming traffic: where another road's lane ends facing this one at the same
@@ -513,6 +521,31 @@ local function resolveLinks()
 				end
 			elseif road.kind == "street" and not road.nextName then
 				lane.links = streetLinks(road, lane)
+			end
+		end
+		-- A street of more than one lane each way where some lanes have no way on (Maps.CityRing: the
+		-- outside lane at a grid corner, whose only way on is a left turn) gets an exit lane like a
+		-- multi-lane ramp: TrafficService moves cars over to it and holds any that can't at the end of
+		-- their lane (deadEndLane) instead of letting them vanish in the junction. The nearest lane
+		-- that does lead on.
+		if road.kind == "street" and #road.lanes > 1 then
+			local dead = {}
+			for _, lane in road.lanes do
+				if #lane.links == 0 then
+					table.insert(dead, lane.index)
+				end
+			end
+			if #dead > 0 and #dead < #road.lanes then
+				local best, bestGap = nil, math.huge
+				for _, lane in road.lanes do
+					if #lane.links > 0 then
+						local gap = math.abs(lane.index - dead[1])
+						if gap < bestGap then
+							best, bestGap = lane.index, gap
+						end
+					end
+				end
+				road.exitLane = best
 			end
 		end
 		-- A multi-lane ramp has one lane that hands over at its end: the lane closest to what it
