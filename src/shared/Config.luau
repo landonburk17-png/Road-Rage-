@@ -1078,7 +1078,7 @@ Config.Passes = {
 	-- cities. Without it every way from the loop into Downtown and Uptown is closed by a pile of
 	-- stopped traffic (CityPassService, Config.CityPass). With id 0 the cities stay open to everyone.
 	-- Create it in Creator Hub: Monetization > Passes > Create a Pass, price 100, then paste its id here.
-	CityPass = { id = 0, PriceRobux = 100 },
+	CityPass = { id = 2117994546, PriceRobux = 100 },
 	-- Only this pass is offered while it is set (the playtest's one pass): VIP, Pro Paint and the
 	-- Starter Pack act as if their id were 0, even once they have one. nil = every pass with an id.
 	-- (The Showroom cars' passId rows in CarCatalog aren't covered: leave them empty while this is set.)
