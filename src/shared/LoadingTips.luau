@@ -16,7 +16,7 @@ local LoadingTips = {}
 LoadingTips.Tips = {
 	"Honk to vent. Every honk fills your RAGE meter.",
 	"RAGE full? Hit Rage Mode and the traffic finally gets out of your way.",
-	"Don't like who you're stuck next to? DRIVE AWAY and the lane ahead opens up.",
+	"Don't like who you're stuck next to? Hit 🚨 SIREN and the traffic pulls over to let you past.",
 	"Flip 🔍 Find someone and the traffic will bring you someone new to talk to.",
 	"Roll your window down to toss 🍩 snacks to a neighbour. Or 💦 water balloons.",
 	"Fender-bender blocking everyone? Honk together and the road clears.",

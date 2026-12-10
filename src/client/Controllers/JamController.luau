@@ -67,6 +67,14 @@ local NUMBER_KEYS = {
 
 local Jam = {}
 
+-- 🚨 The BOOST equipped on F (Config.Boosts; the server's Player attribute RoadRageBoost): its icon and
+-- caption for the button that used to say AWAY. The Used Police Siren unless the server says otherwise.
+local function boostLook()
+	local boosts = Config.Boosts or {}
+	local name = player:GetAttribute("RoadRageBoost")
+	return (type(name) == "string" and boosts[name]) or boosts.Siren or {}
+end
+
 local controllers = nil
 local refs = {}
 local rows = {}
@@ -305,7 +313,7 @@ local function build()
 
 	refs.chat = actionButton(root, L.chat, "💬", "CHAT", keys.QuickChat, C.Blue, Jam.toggleChat)
 	refs.chatButton = refs.chat.button
-	refs.away = actionButton(root, L.away, "💨", "AWAY", keys.DriveAway, AWAY, Jam.driveAway)
+	refs.away = actionButton(root, L.away, boostLook().Icon or "🚨", boostLook().Button or "SIREN", keys.DriveAway, AWAY, Jam.driveAway)
 	refs.awayButton = refs.away.button
 
 	-- 🚨 Fender bender banner and JOIN THE JAM share the top-centre slot (you only see one).
@@ -622,7 +630,7 @@ local function refreshMatch(): (string?, Color3?)
 	if not m or not refs.matchShown then
 		return nil, nil
 	end
-	local skipKey = if isTouch then "AWAY" else Config.Controls.DriveAway.Name
+	local skipKey = if isTouch then (boostLook().Button or "SIREN") else Config.Controls.DriveAway.Name
 	-- Same rule as the Drive Away button: during the skip cooldown that key is an ordinary Drive Away.
 	local skipHint = if (m.skipIn or 0) > 0 then string.format("skip in %ds", m.skipIn) else skipKey .. " = skip"
 	local voice = if m.mic then " 🎙" else ""
@@ -840,7 +848,9 @@ function Jam.refresh()
 			refs.away.set("⏭", "SKIP", SKIP)
 		elseif s.escapeReady then
 			-- Boxed in by the traffic wall (s.wall): Drive Away is the way out, and the button says so.
-			refs.away.set(if s.wall == "box" then "🚧" else "💨", "AWAY", AWAY)
+			-- The F slot shows the equipped BOOST (Config.Boosts: the 🚨 Used Police Siren).
+			local look = boostLook()
+			refs.away.set(look.Icon or "🚨", look.Button or "SIREN", AWAY)
 		else
 			refs.away.set(string.format("%ds", s.escapeIn), string.format("or %d💢", s.escapeRageCost), if rage >= s.escapeRageCost then UI.darken(AWAY, 0.25) else IDLE)
 		end

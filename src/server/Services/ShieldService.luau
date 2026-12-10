@@ -76,7 +76,7 @@ local function onPress(player: Player)
 	end
 	local left, why = PowerGuard.shieldWait(player)
 	if left > 0 then
-		local text = if why == "revenge" then "🛡️ Someone you hit can still shoot back: Force Field in %ds" else "🛡️ You just used a power: Force Field in %ds"
+		local text = if why == "revenge" then "🛡️ Someone you hit can still shoot back: Force Field in %ds" else "🛡️ You just used an item: Force Field in %ds"
 		toast(player, string.format(text, math.ceil(left)))
 		return
 	end

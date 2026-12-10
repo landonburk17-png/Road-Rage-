@@ -319,7 +319,7 @@ local function buildOffer(root: GuiObject)
 	UI.padding(12).Parent = offer
 	UI.label({ Text = "🔫 LASER BLASTER", Size = UDim2.new(1, -30, 0, 26), TextXAlignment = Enum.TextXAlignment.Left, Font = UI.DisplayFont, Parent = offer })
 	UI.label({
-		Text = "Blow up any car in range, NPC or player. No ammo, just a cooldown. Buy it in the shop, win it from crates as a Legendary, or trade for it.",
+		Text = "Blow up any car in range, NPC or player. No ammo, just a cooldown. Buy it in the 🎒 ITEMS menu, win it from crates as a Legendary, or trade for it.",
 		Position = UDim2.fromOffset(0, 30),
 		Size = UDim2.new(1, 0, 0, if isTouch then 44 else 54),
 		TextScaled = false,
@@ -335,7 +335,7 @@ local function buildOffer(root: GuiObject)
 	close.Activated:Connect(function()
 		offer.Visible = false
 	end)
-	local open = UI.button({ Text = "⚡ OPEN THE SHOP", AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(0, 0, 1, 0), Size = UDim2.new(1, 0, 0, 36), BackgroundColor3 = C.Blue, Parent = offer })
+	local open = UI.button({ Text = "🎒 OPEN ITEMS", AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(0, 0, 1, 0), Size = UDim2.new(1, 0, 0, 36), BackgroundColor3 = C.Blue, Parent = offer })
 	open.Activated:Connect(function()
 		offer.Visible = false
 		-- The POWERS shop sells it (ShopController); the GARAGE book as a fallback.

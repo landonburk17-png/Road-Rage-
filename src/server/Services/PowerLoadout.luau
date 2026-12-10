@@ -24,6 +24,14 @@
 	Ownership attributes arrive one by one after the garage loads, so a default picked that way is
 	only a stand-in (`autoPicked`): the saved choice replaces it as soon as it is yours, unless you
 	equipped something by hand first.
+
+	🚨 The BOOST slot (Config.Boosts, Landon 2026-12-10: the F button "boost different items"): one
+	boost equipped beside the item, the Player attribute `RoadRageBoost`, saved as `boostSlot`, changed
+	with ("boost", name) from the ITEMS menu's BOOSTS tab. A boost may be used when its entry is `Free`
+	(the Used Police Siren, free for everyone: Landon picked it on a card) or the player holds the
+	attribute `RoadRageBoost<Name>Owned` (for boosts sold later). What F does is JamService's Drive
+	Away, which reads RoadRageBoost directly (JamService can't require this module: LobbyService
+	requires JamService). Boost swaps have no wait yet: there is only one boost.
 ]]
 
 local Players = game:GetService("Players")
@@ -40,6 +48,8 @@ local SLOT = Config.Powers.Slot
 local ATTR = "RoadRagePower"
 local SWAP_ATTR = "RoadRagePowerSwapAt"
 local LABELS = { Shield = "🛡️ Force Field", Laser = "🔫 Laser Blaster", Bomb = "💣 Bomb", Oil = "🛢️ Oil Slick" }
+local BOOSTS = Config.Boosts
+local BOOST_ATTR = "RoadRageBoost"
 
 local PowerLoadout = {}
 
@@ -81,7 +91,7 @@ local function set(player: Player, name: string?, byHand: boolean?)
 		local on = typeof(untilTime) == "number" and untilTime > workspace:GetServerTimeNow()
 		player:SetAttribute("RoadRageShieldUntil", nil)
 		if on and byHand then
-			toast(player, "🛡️ Force Field off: you equipped another power")
+			toast(player, "🛡️ Force Field off: you equipped another item")
 		end
 	end
 	player:SetAttribute(ATTR, name)
@@ -122,7 +132,7 @@ local function onEquip(player: Player, name: any)
 		return
 	end
 	if not mayUse(player, name) then
-		toast(player, "⚡ You don't own that power yet")
+		toast(player, "🎒 You don't own that item yet")
 		return
 	end
 	if PowerLoadout.equipped(player) == name then
@@ -132,7 +142,7 @@ local function onEquip(player: Player, name: any)
 	local inLobby = LobbyService.isInLobby(player)
 	local wait = (swapReadyAt[player] or 0) - now
 	if not inLobby and wait > 0 then
-		toast(player, string.format("⚡ You can swap powers again in %ds", math.ceil(wait)))
+		toast(player, string.format("🎒 You can swap items again in %ds", math.ceil(wait)))
 		return
 	end
 	autoPicked[player] = nil
@@ -164,7 +174,77 @@ function PowerLoadout.used(player: Player)
 	player:SetAttribute(SWAP_ATTR, workspace:GetServerTimeNow() + cooldown)
 end
 
+-- 🚨 The boost slot ------------------------------------------------------------------------------
+
+local function knownBoost(name: any): boolean
+	return type(name) == "string" and BOOSTS ~= nil and table.find(BOOSTS.Order, name) ~= nil
+end
+
+local function mayUseBoost(player: Player, name: string): boolean
+	if not knownBoost(name) then
+		return false
+	end
+	local entry = BOOSTS[name]
+	return type(entry) == "table" and (entry.Free == true or player:GetAttribute(BOOST_ATTR .. name .. "Owned") == true)
+end
+
+function PowerLoadout.boost(player: Player): string?
+	local name = player:GetAttribute(BOOST_ATTR)
+	return if knownBoost(name) and mayUseBoost(player, name) then name else nil
+end
+
+-- The equipped boost must still be yours; otherwise the saved one, else the first you may use.
+local function validateBoost(player: Player)
+	if not player.Parent or BOOSTS == nil then
+		return
+	end
+	local current = player:GetAttribute(BOOST_ATTR)
+	local profile = DataService.get(player)
+	local saved = profile and profile.boostSlot
+	if knownBoost(current) and mayUseBoost(player, current) and (saved == nil or saved == current or not mayUseBoost(player, saved)) then
+		return
+	end
+	if knownBoost(saved) and mayUseBoost(player, saved) then
+		player:SetAttribute(BOOST_ATTR, saved)
+		return
+	end
+	for _, name in BOOSTS.Order do
+		if mayUseBoost(player, name) then
+			player:SetAttribute(BOOST_ATTR, name)
+			return
+		end
+	end
+	player:SetAttribute(BOOST_ATTR, nil)
+end
+
+local function onEquipBoost(player: Player, name: any)
+	if not swapLimit:allow(player) or not knownBoost(name) then
+		return
+	end
+	if not mayUseBoost(player, name) then
+		toast(player, "🚨 You don't own that boost yet")
+		return
+	end
+	if player:GetAttribute(BOOST_ATTR) == name then
+		return
+	end
+	player:SetAttribute(BOOST_ATTR, name)
+	local profile = DataService.get(player)
+	if profile then
+		profile.boostSlot = name
+	end
+	local entry = BOOSTS[name]
+	toast(player, string.format("%s %s equipped on F", entry.Icon or "🚨", entry.Label or name))
+end
+
 local function watch(player: Player)
+	validateBoost(player)
+	-- A boost you must own (not Free) that leaves your garage comes off F.
+	for _, name in BOOSTS and BOOSTS.Order or {} do
+		player:GetAttributeChangedSignal(BOOST_ATTR .. name .. "Owned"):Connect(function()
+			validateBoost(player)
+		end)
+	end
 	for _, name in SLOT.Order do
 		player:GetAttributeChangedSignal("RoadRage" .. name):Connect(function()
 			validate(player)
@@ -177,6 +257,7 @@ local function watch(player: Player)
 		local profile = DataService.waitFor(player, 30)
 		if profile and player.Parent then
 			validate(player)
+			validateBoost(player)
 		end
 	end)
 end
@@ -189,6 +270,8 @@ function PowerLoadout.start()
 	remote.OnServerEvent:Connect(function(player: Player, action: any, name: any)
 		if action == "equip" then
 			onEquip(player, name)
+		elseif action == "boost" then
+			onEquipBoost(player, name)
 		end
 	end)
 	Players.PlayerAdded:Connect(watch)
