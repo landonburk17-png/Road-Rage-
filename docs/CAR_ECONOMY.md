@@ -12,7 +12,7 @@ It is built in five stages, each its own pull request. This file is the design f
 | 2 | Trade-up contract: 5 copies of one rarity for 1 car of the next | Built (`Config.Collection.TradeUp`) |
 | 3 | Player trading: car for car, between two players in a server | Built (`Config.Collection.Trading`) |
 | 4 | Cash market | Built 2026-12-07 on Landon's decision (no written Roblox answer on file), `Market.Enabled` switch |
-| 5 | Limited crates that retire | Built (shared `CrateSeasons`, the Green Light Crate) |
+| 5 | Limited crates that retire | Built (shared `CrateSeasons`, the Green Light Crate; paused since 2026-12-10, see below) |
 
 ## Rules that hold for every stage
 
@@ -174,6 +174,8 @@ In CSGO a case holds its own collection, and when the case stops dropping its sk
 - **Still a paid random item.** The limited crate costs cash, so its odds sheet, the PolicyService gate and the condition and Signature odds are the same as for every cash crate. The sheet says it is limited, and how long it has left. Roblox's paid random items policy and Community Standards (read 2026-12-07) say nothing about time limits or countdowns on such items; what applies is that nothing shown may mislead, so the date on screen is the date.
 - **Restricted accounts** (`ArePaidRandomItemsRestricted`) can't buy the crate. They can open the ones they earned by playing, never ones that were bought: the save counts the bought crates of each tier (`bought`), bought ones are opened first, and a restricted account opens only the rest. This also covers the Rush Hour Crate, which is earned and sold too.
 - **A limited crate sold for Robux** (none today) must also be taken off sale in Creator Hub on its end date: a receipt is always granted, because that player has paid. GarageService warns at startup.
+
+**Paused (Landon 2026-12-10, "remove the greenlight case for right now"):** the tier has `paused = true` in Config. Its card is gone from CRATES, the server refuses to sell or open it, rewards that name it give Rush Hour, and the six cars are off the dealership (each car's detail says "Not in any crate right now"). Crates players already hold stay in their saves untouched and open again when the line is deleted. Cars players own are untouched and still trade, scrap, sell and trade up as before. No refund: nothing is lost, only waiting.
 
 **Season 1: the Green Light Crate** ($750; `retiredGives = "RushHour"`, used only if a free reward names it again). Six cars in signal-green liveries:
 

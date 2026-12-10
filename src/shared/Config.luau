@@ -1219,7 +1219,13 @@ Config.Collection = {
 		  retiredGives = "<tier>" what a streak day or challenge that names this tier hands out
 		                        once it has retired, so those rewards don't have to be edited that
 		                        day. It must be a tier players already earn and that never retires
-		                        (GarageService warns at startup otherwise). ]]
+		                        (GarageService warns at startup otherwise).
+		  paused = true         a temporary off switch (Landon 2026-12-10, "remove the greenlight case
+		                        for right now"): the tier's card leaves the CRATES tab, it can't be
+		                        bought or opened, a reward that names it gives its `retiredGives`, and
+		                        its exclusive cars leave the dealership. Crates players already hold
+		                        stay in their save, untouched, and open again once this is removed.
+		                        Unlike `retires` it can be turned back on at any time. ]]
 	Crates = {
 		Order = { "GreenLight", "Commuter", "RushHour", "Turbo", "Gold" }, -- the season's crate is the first card
 		Tiers = {
@@ -1239,9 +1245,10 @@ Config.Collection = {
 			-- season's tier and cars.
 			GreenLight = { label = "Green Light Crate", color = Color3.fromRGB(60, 220, 110), cashPrice = 750,
 				exclusive = true, retiredGives = "RushHour",
+				paused = true, -- off for now (Landon 2026-12-10); delete this line to bring it back
 				odds = { Uncommon = 50, Rare = 34, Epic = 12, Legendary = 4 } },
 		} :: { [string]: { label: string, color: Color3, productId: number?, cashPrice: number?, odds: { [string]: number },
-			exclusive: boolean?, retires: string?, retiredGives: string? } },
+			exclusive: boolean?, retires: string?, retiredGives: string?, paused: boolean? } },
 		-- What scrapping a copy pays (Config.Collection.Copies), by rarity: a twentieth of its
 		-- dealership price. (With Copies off: what a crate pays for a car you already own.)
 		-- Kept well under every cash crate's price (GarageService warns at startup otherwise), so buying
