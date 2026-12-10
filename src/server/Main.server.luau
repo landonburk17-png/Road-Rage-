@@ -20,6 +20,7 @@ require(Services:WaitForChild("DemoMapBuilder")).buildIfMissing()
 
 local ORDER = {
 	"PlaytestService", -- first, and it starts itself in init(): the monitor and /bug keep working if a later service fails to boot (Config.Playtest)
+	"SeatHudService", -- turns off Roblox's own VehicleSeat speedometer bar on every seat (Config.Vehicle.HideSeatHud)
 	"DataService",
 	"TrafficService",
 	"CityService",

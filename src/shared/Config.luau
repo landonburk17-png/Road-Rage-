@@ -505,6 +505,9 @@ Config.Vehicle = {
 	-- Drivers sit in VehicleSeats. If your cars use a plain Seat for the driver,
 	-- set this to true and give that Seat the attribute RoadRageDriverSeat = true.
 	AcceptPlainSeats = false,
+	-- Hide Roblox's built-in speed/throttle bar that every VehicleSeat draws at the bottom of the
+	-- screen (HeadsUpDisplay). Our own HUD shows speed. Services/SeatHudService.
+	HideSeatHud = true,
 }
 
 Config.CarRig = {
