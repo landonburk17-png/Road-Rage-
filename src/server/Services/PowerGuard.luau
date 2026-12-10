@@ -36,6 +36,7 @@ local VehicleService = require(script.Parent:WaitForChild("VehicleService"))
 local RageService = require(script.Parent:WaitForChild("RageService"))
 local SabotageService = require(script.Parent:WaitForChild("SabotageService"))
 local LobbyService = require(script.Parent:WaitForChild("LobbyService"))
+local PowerLoadout = require(script.Parent:WaitForChild("PowerLoadout"))
 
 local PowerGuard = {}
 
@@ -160,6 +161,7 @@ end
 -- A power is being used by `player` right now: their own Force Field goes (it held the slot).
 function PowerGuard.usingPower(player: Player)
 	attackedAt[player.UserId] = os.clock()
+	PowerLoadout.used(player) -- the swap wait starts again
 	if player:GetAttribute("RoadRageShieldUntil") ~= nil then
 		local was = PowerGuard.shielded(player)
 		player:SetAttribute("RoadRageShieldUntil", nil)

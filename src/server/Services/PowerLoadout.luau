@@ -15,7 +15,9 @@
 	(the HUD has no swap). In the lobby it's free; on the road a swap waits `SwapCooldown` seconds
 	after the last one and after you drive out of the lobby (so the choice made there counts). The
 	attribute `RoadRagePowerSwapAt` (server time, nil in the lobby) lets the shop count down.
-	Swapping away from the Force Field switches it off: it was what that slot held.
+	Swapping away from the Force Field switches it off: it was what that slot held. Using the
+	equipped power starts the same wait (`PowerLoadout.used`, Landon 2026-12-10: "make the cooldown
+	trigger whenever the item is used"), so nobody fires one power and swaps straight to another.
 
 	When the equipped power stops being yours (sold, traded, scrapped) or you own one and nothing is
 	equipped, the saved choice or else the first one you own in `Slot.Order` is equipped by itself.
@@ -145,6 +147,21 @@ local function onEquip(player: Player, name: any)
 		player:SetAttribute(SWAP_ATTR, workspace:GetServerTimeNow() + cooldown)
 	end
 	toast(player, (LABELS[name] or name) .. " equipped")
+end
+
+-- The equipped power was just used (PowerGuard.usingPower, a Force Field tap): the swap wait
+-- starts again, so firing one power and swapping straight to the next isn't possible.
+function PowerLoadout.used(player: Player)
+	if LobbyService.isInLobby(player) then
+		return
+	end
+	local cooldown = SLOT.SwapCooldown or 0
+	local now = os.clock()
+	if cooldown <= 0 or (swapReadyAt[player] or 0) >= now + cooldown then
+		return
+	end
+	swapReadyAt[player] = now + cooldown
+	player:SetAttribute(SWAP_ATTR, workspace:GetServerTimeNow() + cooldown)
 end
 
 local function watch(player: Player)
