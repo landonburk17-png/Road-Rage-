@@ -59,6 +59,13 @@ function Seasons.limited(tierId: string): boolean
 	return tier ~= nil and tier.exclusive == true
 end
 
+-- Whether a tier is switched off for now (`paused = true` in Config): hidden from the CRATES tab,
+-- never sold, opened or handed out, its exclusive cars off the dealership. Held crates stay saved.
+function Seasons.paused(tierId: string): boolean
+	local tier = TIERS[tierId]
+	return tier ~= nil and tier.paused == true
+end
+
 -- The second a tier retires, or nil when it has no end date.
 function Seasons.retiresAt(tierId: string): number?
 	return retiresAt[tierId]
@@ -77,7 +84,7 @@ end
 
 -- The tier a reward that names `tierId` hands out right now: the tier itself, its `retiredGives`
 -- once it has retired, or nil when it has retired and names no live stand-in (the reward is then
--- given without a crate).
+-- given without a crate). A paused tier hands out its stand-in the same way.
 function Seasons.grants(tierId: string?, now: number): string?
 	local id = tierId
 	for _ = 1, 8 do -- a stand-in can retire too; 8 hops also ends a loop written by mistake
@@ -85,7 +92,7 @@ function Seasons.grants(tierId: string?, now: number): string?
 		if not id or not tier then
 			return nil
 		end
-		if not Seasons.retired(id, now) then
+		if not Seasons.retired(id, now) and not Seasons.paused(id) then
 			return id
 		end
 		id = tier.retiredGives
@@ -99,10 +106,11 @@ function Seasons.tierOf(carId: string): string?
 	return if car then car.crate else nil
 end
 
--- Whether a car is retired: a limited car whose crate has retired. It is no longer sold.
+-- Whether a car is retired: a limited car whose crate has retired (or is paused for now). It is
+-- no longer sold.
 function Seasons.carRetired(carId: string, now: number): boolean
 	local tierId = Seasons.tierOf(carId)
-	return tierId ~= nil and Seasons.retired(tierId, now)
+	return tierId ~= nil and (Seasons.retired(tierId, now) or Seasons.paused(tierId))
 end
 
 -- "12d 4h", "4h 10m", "9m": how long a limited crate has left, for the book.

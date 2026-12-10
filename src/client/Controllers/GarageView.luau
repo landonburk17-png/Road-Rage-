@@ -148,7 +148,9 @@ end
 -- is in one crate only ("Only in the Green Light Crate: 25%"), and the limited crates are left out
 -- of every other car's line.
 local function crateLine(car)
-	if car.crate then
+	if car.crate and Seasons.paused(car.crate) then
+		return "Not in any crate right now"
+	elseif car.crate then
 		for _, item in Catalog.cratePool(car.crate) do
 			if item.car.id == car.id then
 				return string.format("Only in the %s: %s", TIERS[car.crate].label, percent(item.chance))
@@ -480,7 +482,10 @@ local function newOddsSheet(panel, request)
 		buy.Visible = false
 		status.TextColor3 = C.Muted
 		local cashPrice = if type(tier.cashPrice) == "number" and tier.cashPrice > 0 then tier.cashPrice else nil
-		if Seasons.retired(current, serverNow()) then
+		if Seasons.paused(current) then
+			status.Text = "Off for now: not sold or opened. Crates you have are kept safe."
+			status.TextColor3 = C.Warning
+		elseif Seasons.retired(current, serverNow()) then
 			-- Never sold again; the ones a player still holds open from the CRATES tab.
 			status.Text = "Retired: no longer sold or earned. Crates you still have can be opened."
 			status.TextColor3 = C.Warning
@@ -572,7 +577,12 @@ local function newCratesPage(panel, top, request, showOdds)
 	page.frame = frame
 	-- Two cards to a row: 3 + 2 x 316 + 8 = 643 of 652 px. Two rows (four tiers) are 294 px and need
 	-- no scrolling; more tiers scroll.
-	local rows = math.ceil(#CRATES.Order / 2)
+	-- A paused tier (Config `paused`) has no card; crates players hold of it stay in their save.
+	local shown = {}
+	for _, tierId in CRATES.Order do
+		if TIERS[tierId] and not Seasons.paused(tierId) then table.insert(shown, tierId) end
+	end
+	local rows = math.ceil(#shown / 2)
 	local list = UI.new("ScrollingFrame", { Name = "Tiers", Size = UDim2.fromOffset(PAGE_W, 296), BackgroundTransparency = 1,
 		BorderSizePixel = 0, ScrollBarThickness = 5, ScrollBarImageColor3 = C.Good,
 		CanvasSize = UDim2.fromOffset(0, math.max(0, rows * 148 - 2)), Parent = frame })
@@ -620,7 +630,7 @@ local function newCratesPage(panel, top, request, showOdds)
 		page.refresh(lastState)
 	end
 
-	for order, tierId in CRATES.Order do
+	for order, tierId in shown do
 		local tier = TIERS[tierId]
 		local card = { id = tierId, tier = tier, count = 0, many = 0, buttons = {}, phase = order * 1.7 }
 		-- A wash of the tier's colour that brightens toward the crate, a pool of light under it, and
@@ -2616,7 +2626,8 @@ function GarageView.new(gui, legacy, request, onClose)
 				-- A limited set: no reward to miss out on, only the cars themselves.
 				local now = serverNow()
 				local left = Seasons.left(limitedTier, now)
-				s.bonus.Text = if Seasons.retired(limitedTier, now) then "RETIRED  ·  trade or trade up to get them"
+				s.bonus.Text = if Seasons.paused(limitedTier) then "LIMITED  ·  not available right now"
+					elseif Seasons.retired(limitedTier, now) then "RETIRED  ·  trade or trade up to get them"
 					elseif left then string.format("LIMITED  ·  %s  ·  %s left", TIERS[limitedTier].label, Seasons.leftText(left))
 					else "LIMITED  ·  only from the " .. TIERS[limitedTier].label
 				s.bonus.TextColor3 = TIERS[limitedTier].color
