@@ -1083,7 +1083,8 @@ Config.Collection = {
 		RelockDays = 3,
 		-- New accounts can't trade: a throwaway account would be a free-crate farm for a main one.
 		MinAccountAgeDays = 3, -- Roblox account age
-		MinPlayMinutes = 60, -- active playtime in this game
+		MinPlayMinutes = 15, -- active playtime in this game. 15 for the first playtest (testers start
+		-- fresh, and at 60 nobody could trade in an hour-long test); put it back to 60 before launch
 		StudioSkipGuards = true, -- Studio test players are brand new: skip the two limits above there
 		LogSize = 50, -- trades kept in each save's history
 		-- A history row names another player (by user id), so it doesn't stay for ever.
@@ -1108,7 +1109,10 @@ Config.Collection = {
 		Buying is a fixed price for an exact copy (car, condition and edition shown), so nothing
 		about it is random. Listings are anonymous and carry no text a player wrote. Needs Copies. ]]
 	Market = {
-		Enabled = true,
+		-- Off for the first 20-player playtest (Dec 2026): it has never run, and it writes to every
+		-- server's saves. Trading (two players, one server) is what the test checks. Turn it back on
+		-- once a test has shown trades work.
+		Enabled = false,
 		FeePercent = 10, -- of the price, taken from what the seller is paid; it leaves the economy
 		-- The lowest and highest price a copy may be listed for, by rarity. The floor keeps a sale
 		-- (after the fee) above what SCRAP pays; the ceiling keeps the market from being a way to
