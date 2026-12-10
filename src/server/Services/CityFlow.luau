@@ -37,6 +37,16 @@
 	   junction's stretch starts City.JunctionUpstream before a merge and refills from that upstream end
 	   (TrafficService pickSpawn), so its cars drive in from out of sight and drive off out of sight.
 
+	7. Wide streets drive like the loop (Maps.CityRing, Config.City.WideStreetJam; Landon 2026-12-10:
+	   driving the city was "WAY different" from the loop, "I need it to be just like being stuck in the
+	   main loop"). On a street with more than one lane each way the window round a driver is the loop's:
+	   Jam.AheadWindow along their street and on across the crossings it runs straight into, Jam.BehindWindow
+	   behind, the same stretch of the oncoming twin, and only City.WideStreetRadius round them for the
+	   cross streets (wide()/cityWindows). TrafficService does the rest: the wall holds them right up to
+	   the stop line and its cars obey the lights, the loop's spacing, and most cars go straight on. A
+	   driver waiting in a queue or at a light isn't counted as parked, so their side columns stay
+	   (waiting()).
+
 	Kept out of TrafficService on purpose: that file is close to Luau's limit of 200 locals. ]]
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -62,6 +72,9 @@ local diverges = {} -- { { jamRoad, jamLane, fromS, rampLane, toS, side, point }
 local divergesByLane = {} -- [jamLane] = { diverge }
 local junctions = {} -- [highway road] = { { s, point, merge: boolean } }
 local roadBoxes = {} -- [road] = { minX, maxX, minZ, maxZ } grown by the widest window radius
+local straightNext = {} -- [ramp or street] = the street it runs straight on into at its end (header point 7)
+local twins = {} -- [street] = the street over the centre line (same blocks, the other way)
+local OPPOSITE = { N = "S", S = "N", E = "W", W = "E" }
 
 local function addJunction(road, s: number, point: Vector3, merge: boolean)
 	junctions[road] = junctions[road] or {}
@@ -69,8 +82,34 @@ local function addJunction(road, s: number, point: Vector3, merge: boolean)
 end
 
 -- Works everything out from the loaded roads. isJam(road) -> true for a jam road (the loop).
+-- A street with more than one lane each way that drives like the loop (header point 7).
+function CityFlow.wide(road): boolean
+	return CITY.WideStreetJam == true and road.kind == "street" and #road.lanes > 1
+end
+
 function CityFlow.build(roads, isJam: (any) -> boolean)
 	diverges, divergesByLane, junctions, roadBoxes = {}, {}, {}, {}
+	straightNext, twins = {}, {}
+	local byName = {}
+	for _, road in roads do
+		byName[road.name] = road
+	end
+	for _, road in roads do
+		if road.kind == "highway" then
+			continue
+		end
+		for _, lane in road.lanes do
+			for _, link in lane.links do
+				if link.turn == 0 and link.lane.road.kind == "street" then
+					straightNext[road] = link.lane.road
+				end
+			end
+		end
+		local base, dir = string.match(road.name, "^(.+)_([NSEW])$")
+		if road.kind == "street" and base then
+			twins[road] = byName[base .. "_" .. OPPOSITE[dir]]
+		end
+	end
 	-- (As wide as any window reaches, or a driver beside a ramp but outside its box gets none.)
 	local radius = math.max(CITY.TrafficRadius, CITY.StreetRadius or 0, CITY.RampRadius or 0)
 	for _, road in roads do
@@ -139,6 +178,42 @@ function CityFlow.nearEnd(lane, s: number, margin: number): boolean
 	return s > math.min(lane.linkFrom, lane.path.length) - margin
 end
 
+-- Does a traffic wall car let go of its box here? Near a city lane's end (Config.Wall.CityEndRelease),
+-- or once it has picked its way on, it obeys the lights and turns like everyone else. On a wide
+-- street (header point 7) it holds right up to the stop line instead (TrafficService has it stop for
+-- the lights while it's in the wall) and only lets go as it starts its turn or its crossing; a lane
+-- that leads nowhere (road.exitLane) never holds one, because its cars must be free to move over.
+function CityFlow.wallLetsGo(car): boolean
+	local link = car.link
+	if CityFlow.wide(car.lane.road) then
+		return #car.lane.links == 0 or (link ~= nil and car.s >= link.fromS - 2)
+	end
+	return link ~= nil or CityFlow.nearEnd(car.lane, car.s, Config.Wall.CityEndRelease)
+end
+
+-- Is a driver stopped on a wide street (header point 7) only because the traffic is: at the stop
+-- line, or with a car right in front of them? Then the traffic wall doesn't count them as parked, so
+-- its side columns stay beside them through a red light as they do through the loop's stops (a parked
+-- box keeps only its own lane walled, Config.Wall.IdleSeconds).
+function CityFlow.waiting(track, s: number, cars): boolean
+	local lane = track.lane
+	if not lane or not CityFlow.wide(lane.road) then
+		return false
+	end
+	if s > math.min(lane.linkFrom, lane.path.length) - 40 then
+		return true
+	end
+	for _, car in cars do
+		if car.lane == lane and not car.dead then
+			local ahead = car.s - s
+			if ahead > 0 and ahead < 40 then
+				return true
+			end
+		end
+	end
+	return false
+end
+
 function CityFlow.getDiverges()
 	return diverges
 end
@@ -175,7 +250,36 @@ end
 -- tracks: TrafficService's [player] = track; sOf(track) is where a driver on this road is now.
 function CityFlow.cityWindows(road, tracks, sOf: (any) -> number): { { number } }
 	local windows = {}
-	local radius = if road.kind == "street" then CITY.StreetRadius or CITY.TrafficRadius else CITY.RampRadius or CITY.TrafficRadius
+	local wide = CityFlow.wide(road)
+	local radius = if wide
+		then CITY.WideStreetRadius or CITY.StreetRadius
+		elseif road.kind == "street" then CITY.StreetRadius or CITY.TrafficRadius
+		else CITY.RampRadius or CITY.TrafficRadius
+	if wide then
+		-- The loop's window along each driver's way (header point 7): this road, if it is (or is the
+		-- twin of) a stretch of the street a driver is on or runs straight into within AheadWindow.
+		local ahead, behind = Config.Jam.AheadWindow, Config.Jam.BehindWindow
+		local function add(r, from: number, to: number)
+			if r == road then
+				table.insert(windows, { math.max(0, from), math.min(road.length, to) })
+			elseif twins[r] == road then
+				table.insert(windows, { math.max(0, road.length - to), math.min(road.length, road.length - from) })
+			end
+		end
+		for _, track in tracks do
+			local on = track.road
+			if on and on.kind ~= "highway" and (CityFlow.wide(on) or straightNext[on]) then
+				local s = sOf(track)
+				add(on, s - behind, s + ahead)
+				local reach, nextRoad, steps = ahead - (on.length - s), straightNext[on], 0
+				while nextRoad and reach > 0 and steps < 4 do
+					add(nextRoad, 0, reach)
+					reach -= nextRoad.length
+					nextRoad, steps = straightNext[nextRoad], steps + 1
+				end
+			end
+		end
+	end
 	local box = roadBoxes[road]
 	for _, track in tracks do
 		local s, distance

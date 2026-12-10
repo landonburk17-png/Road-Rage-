@@ -681,8 +681,46 @@ local Buffers: { Buffer } = {
 -- By Config.Demo.Layout. A layout that isn't here has no plan (scatter only). CityDeadEnd has
 -- none on purpose: its road ends north through a tunnel where this plan has River Rd, and the
 -- lobe's land isn't inside anything.
+-- CityRing (Config.Demo.Layout): the same plan, except that its city streets are two lanes each way,
+-- so each half is one lane wider and what fronts a downtown street (the two garages, the edge shops)
+-- stands one lane further back, a lane shallower so its back keeps clear of the loop. WorldParcels
+-- tests every piece against the real map and leaves out what the Uptown ring or a connector covers.
+local WIDER = Config.Map.LaneWidth
+local function setBack<T>(list: { T }, pick: (any) -> boolean): { T }
+	local out = {}
+	for _, entry: any in list do
+		if pick(entry) then
+			local copy = table.clone(entry)
+			-- (Away from the street: a frontage's inward, or opposite the way a special faces.)
+			local away: Vector3 = if copy.inward then copy.inward else -(copy.face :: Vector3)
+			if copy.from then
+				copy.from += away * WIDER
+				copy.to += away * WIDER
+			end
+			if copy.at then
+				copy.at += away * (WIDER / 2) -- (a special's at is its centre: front back a lane, back where it was)
+			end
+			copy.depth -= WIDER
+			table.insert(out, copy)
+		else
+			table.insert(out, entry)
+		end
+	end
+	return out
+end
+
 WorldPlan.Maps = {
 	City = { Streets = Streets, Frontages = Frontages, Specials = Specials, Buffers = Buffers },
+	CityRing = {
+		Streets = Streets,
+		Frontages = setBack(Frontages, function(frontage)
+			return frontage.group == "Edge"
+		end),
+		Specials = setBack(Specials, function(special)
+			return special.kind == "ParkingGarage"
+		end),
+		Buffers = Buffers,
+	},
 } :: { [string]: Map }
 
 -- The plan for a layout, or nil.

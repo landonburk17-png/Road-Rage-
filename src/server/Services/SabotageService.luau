@@ -137,7 +137,14 @@ local function jamOrder()
 			table.insert(list, { player = player, road = road, s = s })
 		end
 	end
+	-- Distances on two roads can't be compared (a city's own ring, Maps.CityRing, is a jam road
+	-- too): drivers on the main loop come first, each road furthest along first.
+	local main = TrafficService.getMainRoad()
 	table.sort(list, function(a, b)
+		local aMain, bMain = a.road == main, b.road == main
+		if aMain ~= bMain then
+			return aMain
+		end
 		return a.s > b.s
 	end)
 	return list

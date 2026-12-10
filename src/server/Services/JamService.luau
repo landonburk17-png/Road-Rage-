@@ -398,6 +398,13 @@ function JamService.join(player: Player, auto: boolean?): boolean
 	if not road then
 		return false
 	end
+	-- Back moments after leaving another jam road (a RESET on a city's own ring, Maps.CityRing):
+	-- rejoin on that road, so pickJoinSpot keeps them behind any paid obstacle that was ahead of them
+	-- there. Rejoining on the main loop instead would be a free way past it.
+	local lastRoad = TrafficService.recentJamSpot(player, JC.LastSpotMemory)
+	if lastRoad and lastRoad ~= road and TrafficService.isJamRoad(lastRoad) then
+		road = lastRoad
+	end
 	if not VehicleService.getVehicle(player) then
 		if not auto then
 			toast(player, "Hop in a car first! 🚗")

@@ -262,6 +262,7 @@ local function loadRoads()
 	local cityCaps = 0 -- the sum of the caps of every district on the map
 	GROUP_CAP[DOWNTOWN] = districtCap(DOWNTOWN) -- (always there: garages and setDowntownReserve use it)
 	local seen = {}
+	local wide = {} -- districts whose streets have more than one lane each way (City.WideStreetBudget)
 	districtRoads, districtBoxes = {}, {}
 	for _, road in roads do
 		if road.kind == "highway" then
@@ -278,6 +279,9 @@ local function loadRoads()
 				districtBoxes[group] = { math.huge, -math.huge, math.huge, -math.huge }
 			end
 			table.insert(districtRoads[group], road)
+			if road.kind == "street" and #road.lanes > 1 then
+				wide[group] = true
+			end
 			local box = districtBoxes[group]
 			for _, lane in road.lanes do
 				for _, point in lane.path.points do
@@ -288,6 +292,11 @@ local function loadRoads()
 				end
 			end
 		end
+	end
+	for group in wide do
+		local extra = math.floor(GROUP_CAP[group] * math.max(1, CITY.WideStreetBudget or 1)) - GROUP_CAP[group]
+		GROUP_CAP[group] += extra
+		cityCaps += extra
 	end
 	-- Exits NPCs take off the loop, and the junctions where the loop keeps traffic for city drivers.
 	CityFlow.build(roads, function(road)
@@ -1595,11 +1604,12 @@ end
 --------------------------------------------------------------------------------------------------
 
 -- Where a car goes at the end of its lane: mostly right turns, some straight on, a few lefts.
-local function chooseLink(links)
+local function chooseLink(links, road)
 	if #links == 1 then
 		return links[1]
 	end
-	local odds = CITY.TurnOdds
+	-- (Wide streets drive like the loop: most cars go straight on, so the queue in front of you stays.)
+	local odds = if CityFlow.wide(road) and CITY.WideStreetTurnOdds then CITY.WideStreetTurnOdds else CITY.TurnOdds
 	local function weight(link): number
 		return if link.turn > 0 then odds.Right elseif link.turn < 0 then odds.Left else odds.Straight
 	end
@@ -1789,7 +1799,7 @@ local function approachLink(car, now: number, occupancy): (number?, number?, num
 		if car.s < car.lane.linkFrom - LINK_LOOKAHEAD then
 			return nil, cap, 0
 		end
-		link = chooseLink(links)
+		link = chooseLink(links, car.lane.road)
 		car.link = link
 		car.waitSince = nil
 		if link.side ~= 0 and not car.personality.ghostBlinker then
@@ -2020,8 +2030,7 @@ local function simStep(dt: number, now: number)
 				-- obeys the lights and picks its way on like any car, and a car that has turned onto
 				-- another road is no longer beside its box (Config.Wall.CityEndRelease).
 				or car.lane.road ~= escort.box.road
-				or car.link ~= nil
-				or CityFlow.nearEnd(car.lane, car.s, WC.CityEndRelease)
+				or CityFlow.wallLetsGo(car)
 			)
 		then
 			escort = nil
@@ -2119,6 +2128,11 @@ local function simStep(dt: number, now: number)
 		end
 		if escort then
 			accel = escortAccel(car, escort, now, desired)
+			if hold and CityFlow.wide(car.lane.road) then
+				-- A wall car on a wide street holds its box right up to the stop line (CityFlow.wallLetsGo),
+				-- so it must still stop there for a red light or a junction that isn't clear.
+				accel = math.min(accel, idm(p, car.v, desired, hold, car.v - holdV))
+			end
 		else
 			accel = math.clamp(accel, -TC.HardBrakeDecel, p.accel)
 		end
@@ -2567,8 +2581,7 @@ local function wallCandidate(car, now: number, used, key: number): boolean
 		or now < car.crashedUntil
 		or now < car.sirenSlowUntil
 		or (now < car.squeezeUntil and car.escortKey ~= key) -- leaning for an opening, not for this box
-		or car.link ~= nil -- about to turn or merge onto the next road
-		or CityFlow.nearEnd(car.lane, car.s, WC.CityEndRelease) -- near a city lane's end: lights and junctions first
+		or CityFlow.wallLetsGo(car) -- about to turn or merge onto the next road, or near a city lane's end
 	then
 		return false
 	end
@@ -3065,10 +3078,12 @@ local function updateWalls(now: number)
 		local members = {}
 		for player, track in tracks do
 			local s = predS(track, now)
-			-- Idle time (a fender bender doesn't count: everyone is stopped then).
-			if math.abs(track.v) < WC.IdleSpeed and not standstill then
+			-- Idle time (a fender bender doesn't count: everyone is stopped then, and nor does waiting in a
+			-- wide street's queue or at its lights: CityFlow.waiting).
+			local waiting = standstill or CityFlow.waiting(track, s, cars)
+			if math.abs(track.v) < WC.IdleSpeed and not waiting then
 				idleSince[player] = idleSince[player] or now
-			elseif not standstill then
+			elseif not waiting then
 				idleSince[player] = nil
 			end
 			if
@@ -3348,7 +3363,11 @@ local function manage(now: number)
 				table.insert(cityOrder, name)
 			end
 		end
-		local spacing = if road.kind == "street" then CITY.StreetSpacing elseif road.kind == "ramp" then CITY.RampSpacing else SPACING
+		local spacing = if CityFlow.wide(road)
+			then CITY.WideStreetSpacing or CITY.StreetSpacing
+			elseif road.kind == "street" then CITY.StreetSpacing
+			elseif road.kind == "ramp" then CITY.RampSpacing
+			else SPACING
 		local bubble = bubbles[road]
 		local sources = {} -- { window, the group it asks for cars from, refill from its upstream end }
 		for _, w in bubble.windows do
@@ -4338,10 +4357,11 @@ function TrafficService.prefillAround(road, s: number, radius: number, keepLane,
 end
 
 -- A free spot roughly `distance` studs ahead of the player (for Airlift). Clears one if needed.
--- Only on the jam road: lifting someone along an exit ramp would drop them past its gate.
+-- Only on a jam road (the main loop, or a city's own ring on Maps.CityRing): lifting someone
+-- along an exit ramp would drop them past its gate.
 function TrafficService.findClearSpotAhead(player: Player, distance: number): CFrame?
 	local track = tracks[player]
-	if not track or track.road ~= mainRoad then
+	if not track or (track.road ~= mainRoad and not jamRoads[track.road]) then
 		return nil
 	end
 	local now = os.clock()
@@ -4480,6 +4500,15 @@ function TrafficService.addDoor(id: string, door: CFrame): boolean
 	if not bestLane then
 		warn("[RoadRage] Garage door " .. id .. " has no street lane to turn right onto within reach")
 		return false
+	end
+	-- On a street of more than one lane each way (Maps.CityRing) a car leaving turns into the kerb-side
+	-- lane, never across it.
+	local kerb = bestLane.road.lanes[#bestLane.road.lanes]
+	if kerb ~= bestLane then
+		local s, distance = LaneMath.project(kerb.path, probe)
+		if distance < GARAGES.LaneReach then
+			bestLane, bestS = kerb, s
+		end
 	end
 	local landS = bestS + DOOR_LANDING
 	if landS <= 20 or landS >= bestLane.linkFrom - 40 then
