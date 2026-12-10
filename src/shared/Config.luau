@@ -2151,17 +2151,19 @@ Config.UI = {
 }
 
 -- The loading screen (ReplicatedFirst `RoadRage.LoadingScreen`, tips in shared `LoadingTips`). It
--- covers the world being built, the traffic filling in and your car parking in the lobby, and goes
--- once those are done. It shows before this module has arrived, so the script keeps its own copy of
+-- covers the world being built, the traffic filling in, your car parking in the lobby and the
+-- garage's lighting, and goes once those are done. It shows before this module has arrived, so the script keeps its own copy of
 -- the time limits until it can read these; whatever happens, it never stays past MaxWait.
 Config.Loading = {
 	Enabled = true, -- false: the screen goes as soon as the game has loaded
 	MaxWait = 45, -- seconds: the screen always goes after this, ready or not
-	SkipAfter = 12, -- seconds before a SKIP button appears
+	SkipAfter = 0, -- seconds before SKIP appears (Landon 2026-12-10: from the start; it shows the game as it is)
 	MinShow = 2.5, -- seconds it stays at least, so it never just flickers
 	TrafficCars = 12, -- NPC cars on the map before the traffic counts as ready...
 	TrafficWait = 8, -- ...or seconds waited for them (a quiet test map may have none)
 	LobbyWait = 6, -- seconds to wait for the lobby camera once your car is there
+	LightsWait = 10, -- seconds at most for the sky and your garage's textures and lights
+	SettleTime = 2, -- seconds the camera sits on the garage under the screen, so its lights catch up
 	TipSeconds = 5, -- each tip shows this long
 	FadeTime = 0.6,
 }
