@@ -271,7 +271,8 @@ function Ledger.completedSets(owned, cars)
 		-- Robux, and a pass car inside a crate set would put that set behind a purchase.
 		-- Limited cars (`crate`) don't either: once their crate retires a late player couldn't
 		-- finish the set, and a set reward must stay earnable by everyone.
-		if car.set and not car.passOnly and not car.crate then
+		-- ⚡ Powers (`power`) are items, not cars: a set of one would pay for owning it.
+		if car.set and not car.passOnly and not car.crate and not car.power then
 			seen[car.set] = true
 			if not owned[car.id] then
 				missing[car.set] = true

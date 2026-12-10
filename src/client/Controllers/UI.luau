@@ -663,6 +663,8 @@ local function buildLayout()
 		honk = { size = small, anchor = centre, position = UDim2.new(1, cx - radius, 1, cy) },
 		away = { size = small, anchor = centre, position = UDim2.new(1, cx, 1, cy - radius) },
 		chat = { size = small, anchor = centre, position = UDim2.new(1, cx - diagonal, 1, cy - diagonal) },
+		-- 🔫 The Laser Blaster (LaserController): on RAGE's row, one step left of HONK.
+		laser = { size = small, anchor = centre, position = UDim2.new(1, cx - radius * 2, 1, cy) },
 		-- The 👥 button opens and closes the neighbours panel. Computers: halfway down the right edge
 		-- (Landon: mirrors the menu tab on the left), with the panel opening beside it. Phones: top
 		-- right, with the panel just left of the driving buttons (the right edge of a phone is theirs).

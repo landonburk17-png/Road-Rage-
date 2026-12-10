@@ -288,7 +288,8 @@ local function dailyDeals()
 		-- day (a crate retires at 00:00 UTC), so every server picks from the same list all day.
 		local priced = {}
 		for _, car in Catalog.order do
-			if car.price and not Seasons.carRetired(car.id, day * DAY) then table.insert(priced, car) end
+			-- (⚡ Powers are never a deal: that also keeps the cars on sale the same as before they came.)
+			if car.price and not car.power and not Seasons.carRetired(car.id, day * DAY) then table.insert(priced, car) end
 		end
 		for _, car in Ledger.challenges(priced, CC.Dealership.DailyDeals, day * 7919 + 17) do
 			deals[car.id] = math.floor(car.price * (1 - CC.Dealership.Discount) / 50 + 0.5) * 50
@@ -974,6 +975,8 @@ function Garage.equip(player, id)
 	local s = sessions[player]
 	if not s or not s.ready or s.leftAt then return false end
 	if Catalog.byId[id] and not has(s, id) then return false end
+	-- ⚡ A power (the Laser Blaster) is owned like a car but never driven.
+	if Catalog.byId[id] and Catalog.byId[id].power then return false end
 	-- A scrap of this car is being written: it was allowed because the car wasn't being driven.
 	if s.leaving[id] then return false end
 	-- Every copy of it is in the player's trade offer: it would leave while being driven.

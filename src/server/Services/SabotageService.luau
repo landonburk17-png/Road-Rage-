@@ -956,6 +956,20 @@ function SabotageService.isProtected(target: Player): string?
 	return nil
 end
 
+-- ⚡ Powers (LaserService) use the same guardrails as sabotage: the full reason a player can't be hit
+-- right now (new player, just spawned, sheltered in the lobby, just hit, hit too often this minute),
+-- or nil...
+function SabotageService.protectionFor(target: Player): string?
+	return protectionReason(target, os.clock()) or (if justSpawned(target) then target.DisplayName .. " just spawned - give them a second" else nil)
+end
+
+-- ...and a power's hit counts toward them (the per-target cap and grace, and isInTheLine, so the
+-- victim can't be dodged into a friend's car either).
+function SabotageService.recordHit(victim: Player)
+	markIncoming(victim, os.clock())
+	DataService.bump(victim, "timesSabotaged")
+end
+
 -- Ride along (RideService): can't hop into a friend's car to dodge sabotage. True while a sabotage
 -- landed on this player in the last `seconds`, or someone still holds a revenge window on them.
 function SabotageService.isInTheLine(player: Player, seconds: number): boolean

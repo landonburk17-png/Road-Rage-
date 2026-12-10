@@ -349,7 +349,7 @@ local function onRequest(player, action, carId, slotId, optionId)
 	if not CFG.Enabled or not usable(s) then return end
 	if (action ~= "buy" and action ~= "equip") or not validId(carId) or not validId(slotId) then return end
 	if optionId ~= nil and not validId(optionId) then return end
-	if not Catalog.byId[carId] or not CarMods.slotById[slotId] then return end
+	if not Catalog.byId[carId] or Catalog.byId[carId].power or not CarMods.slotById[slotId] then return end -- (a ⚡ power isn't a car)
 	if not GarageService.owns(player, carId) then
 		result(player, false, "You don't own that car")
 		return

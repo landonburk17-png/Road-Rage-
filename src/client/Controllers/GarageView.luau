@@ -1964,7 +1964,7 @@ function GarageView.new(gui, legacy, request, onClose)
 					total += 1
 					if mine then have += 1 end
 					-- Pass exclusives don't count toward a set (GarageLedger.completedSets).
-					if other.spec.set == entry.spec.set and not other.spec.passOnly and not other.spec.crate then
+					if other.spec.set == entry.spec.set and not other.spec.passOnly and not other.spec.crate and not other.spec.power then
 						setTotal += 1
 						if mine then setHave += 1 end
 					end
@@ -1972,7 +1972,7 @@ function GarageView.new(gui, legacy, request, onClose)
 			end
 			local set = Catalog.setById[entry.spec.set]
 			info.number, info.total = have, total
-			if set and setTotal > 0 and not entry.spec.passOnly and not entry.spec.crate then
+			if set and setTotal > 0 and not entry.spec.passOnly and not entry.spec.crate and not entry.spec.power then
 				info.setLabel, info.setHave, info.setTotal = set.label, setHave, setTotal
 				info.setDone = setHave >= setTotal and not options.duplicate
 			end
@@ -2103,7 +2103,7 @@ function GarageView.new(gui, legacy, request, onClose)
 		stats.Text = if shown then "" else "Spot it on the road to reveal it"
 		for key, row in statBars do
 			local value = num(car[key], 0)
-			row.caption.Visible, row.track.Visible = shown, shown
+			row.caption.Visible, row.track.Visible = shown and not car.power, shown and not car.power
 			row.caption.Text = string.format("%s %d", if key == "speed" then "SPEED" else "HP", value)
 			row.bar.Size = UDim2.fromScale(math.clamp(value / row.best, 0.04, 1), 1)
 		end
@@ -2111,6 +2111,8 @@ function GarageView.new(gui, legacy, request, onClose)
 		fill.Size = UDim2.fromScale(math.clamp(progress or 0, 0, 1), 1)
 		if not state then
 			how.Text = "Loading your garage…"
+		elseif has and car.power then
+			how.Text = "Yours! Use it on the road with the 🔫 LASER button" .. (if UI.isTouch then "" else " (" .. Config.Powers.Laser.Key.Name .. ")")
 		elseif has then
 			how.Text = if active then "Your current ride" else "In your collection"
 			-- The copy you drive is your best one: say what it is.
@@ -2125,7 +2127,7 @@ function GarageView.new(gui, legacy, request, onClose)
 		crateText.Text = crateLineFor(e)
 		note.Text = if state and state.temporary then "Garage progress is session-only right now" else ""
 		local price = if state and not has then priceNow(e) else nil
-		primary.Visible = has or price ~= nil
+		primary.Visible = (has and not car.power) or price ~= nil
 		if has then
 			primary.Text = if active then "EQUIPPED" else "DRIVE"
 			primary.BackgroundColor3 = if active then C.PanelLight else C.Blue
@@ -2139,7 +2141,7 @@ function GarageView.new(gui, legacy, request, onClose)
 		end
 		pass.Visible = state ~= nil and not kept(e) and e.collection and car.passId ~= nil and car.passId > 0
 		if customize then
-			customize.Visible = state ~= nil and e.collection and has and Customize.available(e.id) and not pass.Visible
+			customize.Visible = state ~= nil and e.collection and has and not car.power and Customize.available(e.id) and not pass.Visible
 		end
 		-- COPIES shares the row with CUSTOMIZE (or takes all of it).
 		if copiesButton then
@@ -2156,7 +2158,7 @@ function GarageView.new(gui, legacy, request, onClose)
 	local function display()
 		if model then model:Destroy() end
 		model = buildModel(entries[index], viewport)
-		if entries[index].collection and owned(entries[index]) then Customize.dress(model, entries[index].id) end
+		if entries[index].collection and owned(entries[index]) and not entries[index].spec.power then Customize.dress(model, entries[index].id) end
 		angle = 0.65
 		confirming = nil
 		update()
@@ -2173,7 +2175,7 @@ function GarageView.new(gui, legacy, request, onClose)
 		local e = entries[index]
 		if not state then return end
 		if owned(e) then
-			if selected ~= e.id then request("buyCar", e.id) end
+			if selected ~= e.id and not e.spec.power then request("buyCar", e.id) end
 			return
 		end
 		local price = priceNow(e)
