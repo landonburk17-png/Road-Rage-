@@ -663,19 +663,20 @@ local function buildLayout()
 		honk = { size = small, anchor = centre, position = UDim2.new(1, cx - radius, 1, cy) },
 		away = { size = small, anchor = centre, position = UDim2.new(1, cx, 1, cy - radius) },
 		chat = { size = small, anchor = centre, position = UDim2.new(1, cx - diagonal, 1, cy - diagonal) },
-		-- 🔫 The Laser Blaster (LaserController). Computers: straight above AWAY, so RAGE, AWAY and LASER
-		-- stack up the right edge, under the 👥 button and clear of the neighbours panel (left of HONK
-		-- it met AUTO on 16:10 and 4:3 screens, and CHAT's diagonal ran into a full panel). Phones:
-		-- left of HONK on RAGE's row, above the speed pill (above AWAY would reach the 👥 button).
-		laser = if touch
+		-- ⚡ The power slot (PowerSlot): ONE round button for the power you have equipped (LASER, BOMB,
+		-- OIL or FIELD), with a SWAP chip beside it. Computers: straight above AWAY, so RAGE, AWAY and
+		-- the slot stack up the right edge, under the 👥 button and clear of the neighbours panel
+		-- (left of HONK it met AUTO on 16:10 and 4:3 screens, and CHAT's diagonal ran into a full
+		-- panel). Phones: left of HONK on RAGE's row, above the speed pill (above AWAY would reach
+		-- the 👥 button). `laser` is the same spot (LaserController's offer card is placed from it).
+		power = if touch
 			then { size = small, anchor = centre, position = UDim2.new(1, cx - radius * 2, 1, cy) }
 			else { size = small, anchor = centre, position = UDim2.new(1, cx, 1, cy - radius * 2) },
-		-- 💣 The Bomb (BombController). Computers: on the outer ring round RAGE, low and to the left
-		-- of LASER (22.5 degrees up from RAGE's row, twice HONK's distance), above AUTO and clear of
-		-- CHAT and the neighbours panel's lower half. Phones: one more step left on RAGE's row.
-		bomb = if touch
-			then { size = small, anchor = centre, position = UDim2.new(1, cx - radius * 3, 1, cy) }
-			else { size = small, anchor = centre, position = UDim2.new(1, math.floor(cx - radius * 2 * 0.924), 1, math.floor(cy - radius * 2 * 0.383)) },
+		-- 👀 Free look (LookController): a small round button. Computers: left of the speed pill,
+		-- mirroring AUTO on its right. Phones: left of the power slot on RAGE's row.
+		look = if touch
+			then { size = 54, anchor = centre, position = UDim2.new(1, cx - radius * 3, 1, cy) }
+			else { size = 52, anchor = Vector2.new(1, 1), position = UDim2.new(0.5, -(125 + 10), 1, -(margin + 2)) },
 		-- The 👥 button opens and closes the neighbours panel. Computers: halfway down the right edge
 		-- (Landon: mirrors the menu tab on the left), with the panel opening beside it. Phones: top
 		-- right, with the panel just left of the driving buttons (the right edge of a phone is theirs).
@@ -741,6 +742,7 @@ local function buildLayout()
 	}
 end
 UI.Hud = buildLayout()
+UI.Hud.laser = UI.Hud.power -- the Laser Blaster's button is the power slot
 
 function UI.backdrop(parent: Instance, onClick: (() -> ())?): TextButton
 	local backdrop = UI.new("TextButton", {

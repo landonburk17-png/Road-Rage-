@@ -80,50 +80,6 @@ local function centreOf(model: Model): Vector3
 	return if root then root.Position else model:GetPivot().Position
 end
 
--- Everything a ray looking for the ground should look through: cars, characters, see-through parts.
-local function groundParams(): RaycastParams
-	local list = {}
-	local rageCars = workspace:FindFirstChild("RageCars")
-	if rageCars then
-		table.insert(list, rageCars)
-	end
-	local root = workspace:FindFirstChild(Config.Map.RootFolderName)
-	local npcs = root and root:FindFirstChild("TrafficCars")
-	if npcs then
-		table.insert(list, npcs)
-	end
-	for _, player in Players:GetPlayers() do
-		if player.Character then
-			table.insert(list, player.Character)
-		end
-	end
-	local params = RaycastParams.new()
-	params.FilterType = Enum.RaycastFilterType.Exclude
-	params.FilterDescendantsInstances = list
-	params.IgnoreWater = false -- a bomb thrown at the river lands on the water and blows there
-	return params
-end
-
--- The ground under the spot the client asked for: a ray down from a little above it. Looks past
--- invisible walls and decorations (a few tries), never through a solid floor.
-local function groundUnder(spot: Vector3): Vector3?
-	local params = groundParams()
-	local origin = spot + Vector3.new(0, 12, 0)
-	for _ = 1, 5 do
-		local hit = workspace:Raycast(origin, Vector3.new(0, -60, 0), params)
-		if not hit then
-			return nil
-		end
-		local part = hit.Instance
-		if part:IsA("Terrain") or (part.Transparency < 0.95 and part.CanCollide) then
-			return hit.Position
-		end
-		params:AddToFilter(part)
-		origin = hit.Position
-	end
-	return nil
-end
-
 local function near(spot: Vector3, position: Vector3): number?
 	local offset = position - spot
 	if math.abs(offset.Y) > BC.Height then
@@ -195,7 +151,12 @@ end
 local function explode(thrower: Player, spot: Vector3, id: number)
 	-- A thrower who left, went back to the lobby or took passengers aboard since the throw is no
 	-- longer someone players could hit back: their bomb takes NPC cars only.
-	local present = thrower.Parent ~= nil and not LobbyService.isInLobby(thrower) and not PowerGuard.hasPassengers(thrower)
+	-- (A thrower inside their own Force Field can't hurt players either; with today's numbers the
+	-- field's AttackLockout outlasts the fuse anyway, but that shouldn't depend on Config.)
+	local present = thrower.Parent ~= nil
+		and not LobbyService.isInLobby(thrower)
+		and not PowerGuard.hasPassengers(thrower)
+		and not PowerGuard.shielded(thrower)
 	-- Each half on its own: an error in one never skips the other or the "boom" everyone waits for.
 	local okNpc, npcErr = pcall(blastNpcs, thrower, spot, present)
 	if not okNpc then
@@ -239,7 +200,7 @@ local function onThrow(player: Player, spot: any)
 		toast(player, "💣 Too far away")
 		return
 	end
-	local landing = groundUnder(spot)
+	local landing = PowerGuard.groundUnder(spot)
 	if not landing or (landing - myRoot.Position).Magnitude > BC.Range + BC.Height then
 		toast(player, "💣 Can't throw it there")
 		return
@@ -257,6 +218,7 @@ local function onThrow(player: Player, spot: any)
 	local serverNow = workspace:GetServerTimeNow()
 	local flight = math.max(0.1, BC.FlightTime or 0.6)
 	local fuse = math.max(0.5, BC.FuseTime or 3)
+	PowerGuard.usingPower(player) -- 🛡️ their own Force Field goes
 	remote:FireAllClients("thrown", {
 		id = id,
 		from = from,

@@ -62,6 +62,29 @@ local POWERS = {
 			return string.format("BLAST %g studs  ·  FUSE %g s  ·  COOLDOWN %g s", s.Radius, s.FuseTime, s.Cooldown)
 		end,
 	},
+	Oil = {
+		icon = "🛢️",
+		button = "OIL",
+		owned = "RoadRageOilOwned",
+		remote = "Oil",
+		blurb = "Drops a slick behind your car. Anything that drives over it spins out, NPC or player. Tap 👀 LOOK to watch who slides.",
+		stats = function(s)
+			return string.format("PUDDLE %g studs  ·  LASTS %g s  ·  COOLDOWN %g s", s.Radius, s.Lifetime, s.Cooldown)
+		end,
+	},
+	Shield = {
+		icon = "🛡️",
+		button = "FIELD",
+		owned = "RoadRageShieldOwned",
+		remote = "Shield",
+		blurb = string.format(
+			"Passive mode: while it's on, no power can touch you. Press FIELD at least every %g minutes or it switches off. Using a power switches it off too.",
+			(Config.Powers.Shield and Config.Powers.Shield.Duration or 300) / 60
+		),
+		stats = function(s)
+			return string.format("LASTS %g min  ·  WAIT %g s AFTER ATTACKING", s.Duration / 60, s.AttackLockout)
+		end,
+	},
 }
 
 local PowersShopView = {}
@@ -112,6 +135,17 @@ function PowersShopView.new(opts)
 			table.insert(powers, car)
 		end
 	end
+	-- Cheapest first: a new player opens the shop on the Common 🛡️ Force Field.
+	table.sort(powers, function(a, b)
+		local ra, rb = CarCatalog.rarities[a.rarity].rank, CarCatalog.rarities[b.rarity].rank
+		if ra ~= rb then
+			return ra < rb
+		end
+		return a.id < b.id
+	end)
+	-- Up to two powers get tall cards; more get shorter ones, so two rows and "how powers work" fit.
+	local cardH = if #powers > 2 then 112 else CARD_H
+	local thumbH = cardH - 46
 
 	local gui = UI.new("ScreenGui", { Name = "RoadRageShop", ResetOnSpawn = false, IgnoreGuiInset = true,
 		ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 25, Parent = opts.parent })
@@ -147,12 +181,12 @@ function PowersShopView.new(opts)
 
 	-- Left: a section header and the cards, then how powers work.
 	local section = label(panel, LEFT_X + 2, TOP, LEFT_W, 18, 12, C.Text)
-	local grid = UI.new("Frame", { Name = "Powers", Position = UDim2.fromOffset(LEFT_X, TOP + 22), Size = UDim2.fromOffset(LEFT_W, CARD_H * 2 + 8),
+	local grid = UI.new("Frame", { Name = "Powers", Position = UDim2.fromOffset(LEFT_X, TOP + 22), Size = UDim2.fromOffset(LEFT_W, cardH * 2 + 8),
 		BackgroundTransparency = 1, Parent = panel })
-	UI.new("UIGridLayout", { CellSize = UDim2.fromOffset(CARD_W, CARD_H), CellPadding = UDim2.fromOffset(8, 8),
+	UI.new("UIGridLayout", { CellSize = UDim2.fromOffset(CARD_W, cardH), CellPadding = UDim2.fromOffset(8, 8),
 		SortOrder = Enum.SortOrder.LayoutOrder, Parent = grid })
 	local rows = math.max(1, math.ceil(#powers / 2))
-	local infoY = TOP + 22 + rows * (CARD_H + 8) + 2
+	local infoY = TOP + 22 + math.min(rows, 2) * (cardH + 8) + 2
 	local info = UI.new("Frame", { Name = "HowItWorks", Position = UDim2.fromOffset(LEFT_X, infoY), Size = UDim2.fromOffset(LEFT_W, H - 14 - infoY),
 		BackgroundColor3 = C.Panel, BorderSizePixel = 0, Parent = panel }, { UI.corner(10) })
 	label(info, 12, 8, LEFT_W - 24, 16, 12, C.Accent).Text = "HOW POWERS WORK"
@@ -161,7 +195,8 @@ function PowersShopView.new(opts)
 	infoText.TextTruncate = Enum.TextTruncate.None
 	infoText.TextYAlignment = Enum.TextYAlignment.Top
 	infoText.Text = "Yours for good: no ammo, no uses, just a cooldown. They hit NPC cars and player cars alike. "
-		.. "New players, cars with passengers and anyone just blasted are safe, and whoever you hit gets a free shot back."
+		.. "New players, cars with passengers, anyone just blasted and anyone in a 🛡️ Force Field are safe. "
+		.. "One power sits on your HUD at a time: SWAP changes it."
 	info.Visible = info.Size.Y.Offset >= 60
 
 	-- Right: the showroom stage and the detail side.
@@ -268,7 +303,8 @@ function PowersShopView.new(opts)
 		rarityLine.TextColor3 = tint
 		statsLine.Text = info.stats(settings)
 		blurb.Text = info.blurb
-		local ways = { "Drops from crates as " .. (if car.rarity == "Epic" then "an " else "a ") .. car.rarity }
+		local article = if string.find(car.rarity, "^[AEIOU]") then "an " else "a "
+		local ways = { "Drops from crates as " .. article .. car.rarity }
 		if car.price then
 			table.insert(ways, "the dealership sells it for $" .. commas(car.price))
 		end
@@ -314,16 +350,16 @@ function PowersShopView.new(opts)
 			BorderSizePixel = 0, LayoutOrder = i, Parent = grid }, { UI.corner(8) })
 		local stroke = UI.stroke(C.PanelLight, 2)
 		stroke.Parent = b
-		local glow = UI.new("Frame", { Name = "Glow", Size = UDim2.fromOffset(CARD_W, 92), BackgroundColor3 = C.Panel,
+		local glow = UI.new("Frame", { Name = "Glow", Size = UDim2.fromOffset(CARD_W, thumbH), BackgroundColor3 = C.Panel,
 			BackgroundTransparency = 1, BorderSizePixel = 0, Parent = b }, { UI.corner(8), UI.new("UIGradient", {
 				Rotation = 90, Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(1, 0) }) }) })
-		local thumb, camera, model = viewport(b, 0, 0, CARD_W, 92)
+		local thumb, camera, model = viewport(b, 0, 0, CARD_W, thumbH)
 		CarBody.build(model, car)
 		model.Parent = thumb
 		aim(camera, 0.6, 15)
-		local cardName = label(b, 10, 94, CARD_W - 20, 20, 15, C.Text)
+		local cardName = label(b, 10, thumbH + 2, CARD_W - 20, 20, 15, C.Text)
 		cardName.Text = POWERS[car.power].icon .. " " .. car.label
-		local cardStatus = label(b, 10, 114, CARD_W - 20, 15, 11, C.Muted, UI.BodyFont)
+		local cardStatus = label(b, 10, thumbH + 22, CARD_W - 20, 15, 11, C.Muted, UI.BodyFont)
 		local strip = UI.new("Frame", { Name = "Rarity", AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -3),
 			Size = UDim2.new(1, -16, 0, 3), BackgroundColor3 = C.PanelLight, BorderSizePixel = 0, Parent = b }, { UI.corner(2) })
 		local rarityChip = label(b, CARD_W - 78, 6, 70, 16, 10, rarityColor(car))

@@ -1081,6 +1081,66 @@ Config.Powers = {
 		RingColor = Color3.fromRGB(255, 50, 40), -- the blast ring on the road, and the aim ring
 		ThrowsPerSecond = 2, -- remote rate limit (the cooldown is the real limit)
 	},
+	-- 🛢️ The Oil Slick (Landon 2026-12-10: "an oil slip power, this one will just go behind the player
+	-- and it should make NPC and regular cars spin out"): OilService, client OilController. A Rare
+	-- collection item (the Force Field is the only Common power) (CarCatalog "OilSlick", power = "Oil"). Press it and a puddle lands on the road
+	-- right behind your car; every NPC and player car that drives into it spins out (once per
+	-- puddle), except yours. Look behind with 👀 LOOK (Config.FreeLook) to see who slid.
+	Oil = {
+		Enabled = true,
+		EveryoneInStudio = true, -- Studio play tests: everyone has it
+		BoltsPrice = 100000, -- the ⚡ POWERS shop's price (the dealership also sells it at the Rare cash price)
+		Key = Enum.KeyCode.O, -- drops a puddle on keyboards
+		DropBehind = 14, -- studs behind your car's centre (just past the rear bumper)
+		Radius = 9, -- the puddle's size: a car whose centre comes this close slides
+		Height = 6, -- only cars within this many studs above or below it (not the bridge overhead)
+		Lifetime = 20, -- seconds a puddle stays on the road
+		Cooldown = 12, -- seconds between puddles
+		MaxLive = 2, -- puddles one player can have on the road at once
+		SpinDuration = 1.4, -- seconds a player's car spins (VehicleService "spin")
+		NpcSpinTime = 1.6, -- seconds an NPC car spins round once and stops (TrafficService.spinOut)
+		PlayerTargetGrace = 10, -- a player just spun by oil can't be spun by oil again for this long
+		RageForVictim = 10, -- 🤬 rage for a player who slid
+		DropsPerSecond = 2, -- remote rate limit (the cooldown is the real limit)
+	},
+	-- 🛡️ The Force Field (Landon 2026-12-10: "the only common power ... a sort of passive mode that
+	-- protects players who don't wanna die by other players ... it takes up your current item slot
+	-- but it makes you invulnerable ... you have to use it every 5 minutes or it goes away, and using
+	-- it would just be a button press"): ShieldService, client ShieldController. The only Common
+	-- power, and cheap, so every player can have the counterplay.
+	--   * Press FIELD: on for Duration seconds; press again any time to start the Duration over.
+	--     Not pressed in time, it goes away (a toast WarnBefore seconds ahead).
+	--   * While it is on you are immune to every power and sabotage (SabotageService.protectionFor
+	--     reads the server-set Player attribute RoadRageShieldUntil, so PowerGuard and every power
+	--     respect it) and everyone sees a bubble round your car.
+	--   * It takes your power slot: using any other power drops it (PowerGuard.usingPower; the
+	--     client asks for a second press first), and it can't come back on for AttackLockout seconds
+	--     after you used one, nor while someone you hit still holds their free 😈 shot back at you
+	--     (Laser.RevengeWindow), so nobody can blast someone and hide (PowerGuard.shieldWait).
+	Shield = {
+		Enabled = true,
+		EveryoneInStudio = true, -- Studio play tests: everyone has it
+		BoltsPrice = 5000, -- the ⚡ POWERS shop's price: about an hour of driving (dealership: the Common cash price)
+		Key = Enum.KeyCode.N, -- turns it on / keeps it on, on keyboards
+		Duration = 300, -- seconds it stays on after a press (Landon: every 5 minutes)
+		WarnBefore = 30, -- seconds before it runs out that the toast and the button warn you
+		AttackLockout = 15, -- seconds after you used a power before it can come on
+		BubbleColor = Color3.fromRGB(110, 200, 255),
+		PressesPerSecond = 2, -- remote rate limit
+	},
+}
+
+-- 👀 FREE LOOK (Landon 2026-12-10: "a button that unlocks the camera so they can look behind without
+-- having to turn around"): LookController. The 👀 LOOK button (or Key) swings the chase camera round
+-- to look back over your car; drag (right mouse button, or a finger on phones) to look anywhere, press
+-- again to go back. Only the camera on this device moves: the car and its controls never change.
+Config.FreeLook = {
+	Enabled = true,
+	Key = Enum.KeyCode.Z,
+	StartYaw = 180, -- degrees the camera swings round when free look turns on (180 = straight back)
+	DragSpeed = 0.35, -- degrees of turn per pixel dragged
+	MaxPitch = 35, -- degrees up or down the drag may tilt it
+	Blend = 10, -- how fast the camera eases to where you point it (higher = snappier)
 }
 
 Config.Monetization = {
@@ -2227,6 +2287,7 @@ Config.Sounds = {
 	Buy = "rbxassetid://9113728049", -- cash register
 	Error = "rbxassetid://9113085665", -- a buy that didn't go through
 	BombTick = "rbxassetid://9119717529", -- 💣 each tick of a lit bomb (the button click, pitched up; swap for a real tick)
+	OilDrop = "rbxassetid://9120497292", -- 🛢️ a puddle hits the road (the water balloon splash)
 	-- The 📱 phone coming up (P, the button, a text notification) and going down: a real phone's side
 	-- button. These recordings are quiet, so Config.Audio.Volume plays them above 1.
 	PhoneOpen = "rbxassetid://9125434359", -- Cell Phone Volume Button Pressing Double Click

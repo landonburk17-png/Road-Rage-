@@ -1436,6 +1436,11 @@ local function targetCFrame(car, now: number): CFrame
 	if wobble then
 		cframe *= CFrame.new(math.sin(now * 0.9 + car.wobblePhase) * wobble * car.wobbleScale, 0, 0)
 	end
+	-- 🛢️ Spinning out on oil (TrafficService.spinOut): one full turn, fast at first, ending straight.
+	if car.spinUntil and now < car.spinUntil then
+		local t = math.clamp((now - car.spinFrom) / math.max(0.1, car.spinUntil - car.spinFrom), 0, 1)
+		cframe *= CFrame.Angles(0, car.spinDir * (1 - (1 - t) * (1 - t)) * math.pi * 2, 0)
+	end
 	return cframe
 end
 
@@ -2135,6 +2140,14 @@ local function simStep(dt: number, now: number)
 			end
 		else
 			accel = math.clamp(accel, -TC.HardBrakeDecel, p.accel)
+		end
+		if car.spinUntil and now < car.spinUntil then
+			accel = -TC.HardBrakeDecel -- sliding on oil: it scrubs off its speed, even as a wall car
+		elseif car.spinSolid then
+			for _, part in car.spinSolid do -- the spin is over: solid again (spinOut)
+				part.CanCollide = true
+			end
+			car.spinSolid = nil
 		end
 		car.v = math.max(0, car.v + accel * dt)
 		local moved = car.s + car.v * dt
@@ -3949,6 +3962,41 @@ function TrafficService.blowUp(model: Instance, from: Vector3, clearAfter: numbe
 			blast.ExplosionType = Enum.ExplosionType.NoCraters
 			blast.Parent = workspace
 			task.delay(math.max(0.2, clearAfter), despawn, car)
+			return true
+		end
+	end
+	return false
+end
+
+-- 🛢️ An NPC car hit an oil slick (OilService): it spins round once and slows to a stop. Like blowUp,
+-- never a car boxing in another player (otherWall); the shooter's own wall cars are fair game.
+-- Returns (spun, why): why "wall" when it is another player's wall car.
+function TrafficService.spinOut(model: Instance, duration: number, shooter: Player?): (boolean, string?)
+	local now = os.clock()
+	local ownBox = if shooter then walled[shooter] else nil
+	for _, car in cars do
+		if car.model == model and not car.dead and not car.flung then
+			if car.spinUntil and now < car.spinUntil then
+				return false, "spinning"
+			end
+			if otherWall(car, ownBox, now) then
+				return false, "wall"
+			end
+			car.spinFrom, car.spinUntil = now, now + math.max(0.3, duration)
+			car.spinDir = if rng:NextNumber() < 0.5 then -1 else 1
+			-- While it turns, its corners swing out past its lane (a semi's reach the next lane's
+			-- centre): it goes non-solid so it never shoves a player's car (shielded or not) around.
+			-- AlignPosition holds its height meanwhile; the step loop makes it solid again after.
+			if not car.spinSolid then
+				local solid = {}
+				for _, part in car.model:GetDescendants() do
+					if part:IsA("BasePart") and part.CanCollide then
+						part.CanCollide = false
+						table.insert(solid, part)
+					end
+				end
+				car.spinSolid = solid
+			end
 			return true
 		end
 	end

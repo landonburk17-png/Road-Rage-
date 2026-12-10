@@ -2,8 +2,10 @@
 	LaserController: the 🔫 Laser Blaster on this device (server half: LaserService; numbers in
 	Config.Powers.Laser).
 
-	The 🔫 LASER button (UI.Hud.laser: above AWAY on computers, left of HONK on phones). Arming it puts
-	the 💣 Bomb's throw away (BombController.disarm) and the other way round: both use the click.
+	The 🔫 LASER button is one of the powers in the ⚡ power slot (PowerSlot, UI.Hud.power: above AWAY
+	on computers, left of HONK on phones): it shows while the Laser is equipped (SWAP, or the L key,
+	which equips it). Leaving the slot or arming the 💣 Bomb disarms it (both use the click). While
+	your 🛡️ Force Field is on, arming asks for a second press (firing drops the Force Field).
 	  * Not owned: it opens a small card saying where to get it (the ⚡ POWERS shop, crates, trades)
 	    with a button that opens the shop (ShopController's RoadRageOpenShop).
 	  * 😈 Revenge: someone blasted you, so you get one free shot back at them (owner or not) until
@@ -30,6 +32,7 @@ local Shared = ReplicatedStorage:WaitForChild("RoadRage")
 local Config = require(Shared:WaitForChild("Config"))
 local Remotes = require(Shared:WaitForChild("Remotes"))
 local UI = require(script.Parent:WaitForChild("UI"))
+local PowerSlot = require(script.Parent:WaitForChild("PowerSlot")) -- the one power slot on the HUD
 
 local LC = Config.Powers.Laser
 local player = Players.LocalPlayer
@@ -260,6 +263,10 @@ local function toggle()
 		return
 	end
 	offer.Visible = false
+	if not armed and not PowerSlot.okToDropShield() then
+		return
+	end
+	PowerSlot.equip("Laser")
 	setArmed(not armed)
 end
 
@@ -355,20 +362,31 @@ function Laser.start(ctx)
 		caption = "LASER",
 		key = LC.Key.Name,
 		color = LOCKED,
-		size = L.laser.size,
-		anchor = L.laser.anchor,
-		position = L.laser.position,
+		size = L.power.size,
+		anchor = L.power.anchor,
+		position = L.power.position,
 		parent = root,
 	})
 	action.button.Activated:Connect(toggle)
 	buildOffer(root)
 	refreshButton()
+	PowerSlot.start(ctx)
+	PowerSlot.register("Laser", 1, action.button, canShoot)
+	PowerSlot.onChange(function(name)
+		if name ~= "Laser" then
+			Laser.disarm()
+		end
+	end)
 
 	local function access()
 		if canShoot() then
 			offer.Visible = false
 		else
 			setArmed(false)
+		end
+		PowerSlot.refresh()
+		if revengeTarget() ~= nil then
+			PowerSlot.equip("Laser") -- 😈 the free shot back shows in the slot
 		end
 		refreshButton()
 	end

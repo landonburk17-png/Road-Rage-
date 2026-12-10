@@ -207,6 +207,13 @@ local rows: { any } = {
 	-- 💣 The Bomb (BombService, Landon 2026-12-10): an Epic power, thrown where you click.
 	{ id = "Bomb", label = "Bomb", body = "Kei", set = "Powers", rarity = "Epic", power = "Bomb",
 		speed = 0, hp = 0, color = rgb(34, 34, 42), accent = rgb(255, 60, 40) },
+	-- 🛢️ The Oil Slick (OilService, Landon 2026-12-10): a Rare power, a puddle dropped behind you.
+	{ id = "OilSlick", label = "Oil Slick", body = "Kei", set = "Powers", rarity = "Rare", power = "Oil",
+		speed = 0, hp = 0, color = rgb(40, 44, 52), accent = rgb(120, 220, 255) },
+	-- 🛡️ The Force Field (ShieldService, Landon 2026-12-10): the only Common power, immunity to all
+	-- the others while you keep pressing it.
+	{ id = "ForceField", label = "Force Field", body = "Kei", set = "Powers", rarity = "Common", power = "Shield",
+		speed = 0, hp = 0, color = rgb(60, 120, 200), accent = rgb(140, 220, 255) },
 
 	-- Green Light: season 1's limited cars, signal-green liveries on bodies the book already has
 	-- (like a skin: the paint is what is rare). Only the Green Light Crate gives them.

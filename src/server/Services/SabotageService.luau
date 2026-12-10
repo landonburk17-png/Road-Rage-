@@ -81,6 +81,12 @@ function SabotageService.setShelter(check: (Player) -> boolean)
 end
 
 local function protectionReason(target: Player, now: number): string?
+	-- 🛡️ A Force Field (ShieldService, Config.Powers.Shield): immune to every power and sabotage
+	-- while the server-set attribute runs. It is server time, so it is compared with server time.
+	local shieldUntil = target:GetAttribute("RoadRageShieldUntil")
+	if typeof(shieldUntil) == "number" and shieldUntil > workspace:GetServerTimeNow() then
+		return target.DisplayName .. " has a Force Field"
+	end
 	if shelter and shelter(target) then
 		return target.DisplayName .. " is in the garage lobby"
 	end
