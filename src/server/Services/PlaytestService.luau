@@ -2,8 +2,9 @@
 	PlaytestService: what a busy server is doing, for playtests (Config.Playtest).
 
 	Every SnapshotSeconds it writes one line to the server log (F9 > Server in a live game):
-	players, the server's physics rate and frame time, memory, network, NPC traffic against its
-	budget (and how many cars are holding traffic walls), DataStore budget left, errors and
+	players, the server's physics rate and frame time, memory, network, NPC traffic against the
+	server's total and the jam's cap (how many cars hold traffic walls, how many wall slots are short
+	of a car, and the share of the wanted traffic each driver gets), DataStore budget left, errors and
 	rate-limited remote calls since the last line. It warns when a number crosses
 	Config.Playtest.Warn, and when a player's cash, Bolts or car copies grow faster than
 	Config.Playtest.Economy allows: a possible exploit to look at, never acted on.
@@ -412,7 +413,10 @@ local function snapshot()
 			row.walls = s.walls
 			row.drivers = s.drivers
 			row.jam = s.groups and s.groups.highway and s.groups.highway[1]
-			row.jamCap = s.jamCap
+			row.jamCap = s.jamCap -- the jam's real cap (its own budget plus the loop round city joins)
+			row.cap = s.serverCap -- every budget together (nil: no total)
+			row.share = s.share -- of what the road round drivers wanted, after stretching it thin
+			row.short = s.wallShort -- wall slots with no car
 			row.cityCars = 0
 			for group, pair in s.groups or {} do
 				if group ~= "highway" then
@@ -448,10 +452,10 @@ local function snapshot()
 
 	-- One line in the server log.
 	print(string.format(
-		"[Playtest] %s | %d players (%d in lobby) | physics %s fps, frame %s ms | %s MB | send %s kbps | NPC %s (jam %s/%s, walls %s, city %s) | DS %s | errors %d, warnings %d, limited %s | per player %s $/min, %s bolts/min",
+		"[Playtest] %s | %d players (%d in lobby) | physics %s fps, frame %s ms | %s MB | send %s kbps | NPC %s/%s (jam %s/%s, walls %s, %s short, city %s, share %s) | DS %s | errors %d, warnings %d, limited %s | per player %s $/min, %s bolts/min",
 		clock(t), row.p, lobbyCount, tostring(row.fps or "?"), tostring(row.hb or "?"), tostring(row.mem or "?"),
-		tostring(row.send or "?"), tostring(row.cars or "?"), tostring(row.jam or "?"), tostring(row.jamCap or "?"),
-		tostring(row.walls or "?"), tostring(row.cityCars or "?"), tostring(row.ds or "?"), row.err, row.warn,
+		tostring(row.send or "?"), tostring(row.cars or "?"), tostring(row.cap or "-"), tostring(row.jam or "?"), tostring(row.jamCap or "?"),
+		tostring(row.walls or "?"), tostring(row.short or "?"), tostring(row.cityCars or "?"), tostring(row.share or "?"), tostring(row.ds or "?"), row.err, row.warn,
 		tostring(row.limited or "?"), tostring(row.cashMin or "?"), tostring(row.boltsMin or "?")
 	))
 
@@ -621,11 +625,12 @@ local function summary(r): string
 			tostring(round(median(cashes))), tostring(round(median(bolts)))))
 	end
 	-- Every 10th snapshot, to show the shape of the session.
-	add("  time  players  physics  frame  memory  NPC(jam/cap, walls)  send")
+	add("  time  players  physics  frame  memory  NPC/total (jam/cap, walls, short, share)  send")
 	for index, row in r.snapshots or {} do
 		if index % 10 == 1 or index == #r.snapshots then
-			add(string.format("  %5s  %7s  %7s  %5s  %6s  %s (%s/%s, %s)  %s", clock(row.t or 0), tostring(row.p), tostring(row.fps),
-				tostring(row.hb), tostring(row.mem), tostring(row.cars), tostring(row.jam), tostring(row.jamCap), tostring(row.walls), tostring(row.send)))
+			add(string.format("  %5s  %7s  %7s  %5s  %6s  %s/%s (%s/%s, %s, %s, %s)  %s", clock(row.t or 0), tostring(row.p), tostring(row.fps),
+				tostring(row.hb), tostring(row.mem), tostring(row.cars), tostring(row.cap or "-"), tostring(row.jam), tostring(row.jamCap),
+				tostring(row.walls), tostring(row.short or "-"), tostring(row.share or "-"), tostring(row.send)))
 		end
 	end
 	local sorted = {}

@@ -360,8 +360,10 @@ end
 -- The kept car of this budget farthest from every driver, taken off the list (nil if none). Never a
 -- car that has since become a wall car, been pinned, crashed, changed budget, or is mid-way through a
 -- lane change or onto its next road; never one nearer a driver than `minDistance` (straight line, as
--- of the last manage pass) when that's given.
-function CityFlow.takeKept(group: string, minDistance: number?)
+-- of the last manage pass) when that's given. group nil = the farthest of every budget's (the
+-- server's total is full: TrafficService/JamBudget); allow(car), when given, must agree too (a car it
+-- turns down stays on the list). farthestKept finds that car's place in one budget's list.
+local function farthestKept(group: string, minDistance: number?, allow: ((any) -> boolean)?): number?
 	local list = kept[group]
 	if not list then
 		return nil
@@ -372,16 +374,37 @@ function CityFlow.takeKept(group: string, minDistance: number?)
 		end)
 		keptSorted[group] = true
 	end
-	while #list > 0 do
-		if minDistance and list[#list].distance < minDistance then
+	local i = #list
+	while i > 0 do
+		local entry = list[i]
+		if minDistance and entry.distance < minDistance then
 			return nil -- (sorted: every car left is nearer still)
 		end
-		local car = table.remove(list).car
-		if not car.dead and not car.flung and not car.escort and not car.pinned and not car.toLane and not car.link and car.group == group then
-			return car
+		local car = entry.car
+		if car.dead or car.flung or car.escort or car.pinned or car.toLane or car.link or car.group ~= group then
+			table.remove(list, i) -- (no longer a kept car at all)
+		elseif allow == nil or allow(car) then
+			return i
 		end
+		i -= 1
 	end
 	return nil
+end
+
+function CityFlow.takeKept(group: string?, minDistance: number?, allow: ((any) -> boolean)?)
+	local bestGroup, bestIndex, bestDistance = nil, nil, -math.huge
+	for name in kept do
+		if group == nil or name == group then
+			local i = farthestKept(name, minDistance, allow)
+			if i and kept[name][i].distance > bestDistance then
+				bestGroup, bestIndex, bestDistance = name, i, kept[name][i].distance
+			end
+		end
+	end
+	if not bestGroup then
+		return nil
+	end
+	return table.remove(kept[bestGroup], bestIndex).car
 end
 
 -- Would a car appearing at s on this lane pop up in front of a driver (header point 6)? True when a

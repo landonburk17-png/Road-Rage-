@@ -542,6 +542,18 @@ Config.Traffic = {
 	SimHz = 30, -- traffic simulation steps per second
 	MaxCars = 80, -- cap for ambient traffic
 	MaxCarsHard = 110, -- sabotage convoys may go over MaxCars up to this
+	-- One total for every NPC car in the server: the jam, the loop round the city joins and every city
+	-- together (server JamBudget). Landon 2026-12-10: "only have cars where players are, if there are a
+	-- lot of people you kind of stretch it thin but still put cars where they would block the players".
+	-- Each budget (Config.Jam, Config.City) keeps its own cap; while they'd add up to more than this,
+	-- the traffic round every driver gets the same share of what it wanted, and the traffic walls get
+	-- their cars first (ambient top-ups leave room for a wall's empty slots; a slot that still finds no
+	-- room takes the ambient car farthest from every driver). A quiet server never reaches it. A low
+	-- server physics rate steps it down (Config.Jam MinPhysicsFps...), never under ServerMinCars.
+	-- 0 = no total (each budget on its own, as before; then put Jam.MaxCarsCeiling back to 150 too).
+	-- Tune both from the playtest log.
+	ServerMaxCars = 250,
+	ServerMinCars = 160,
 	AheadWindow = 450, -- keep traffic alive this far ahead of every driver
 	BehindWindow = 120, -- ...and this far behind
 	AmbientWindow = 600, -- with nobody on the road, keep traffic on this stretch after the on-ramp (from the lap line on a loop)
@@ -603,13 +615,15 @@ Config.Jam = {
 	-- The jam's budget grows with its drivers (server JamBudget). Every player's traffic wall borrows
 	-- about a dozen cars (front, rear, a column in each lane beside them), so MaxCars alone left a full
 	-- server with walls round each player and no traffic between them. Budget = MaxCars plus
-	-- CarsPerDriver for each driver on the jam over BaseDrivers, at most MaxCarsCeiling. While the
-	-- server's physics rate stays under MinPhysicsFps the ceiling steps down (BudgetStep cars every
-	-- BudgetStepSeconds, never under MaxCars) and it climbs back once the rate is over
-	-- RecoverPhysicsFps. CarsPerDriver = 0: always MaxCars, as before. Tune from the playtest log.
+	-- CarsPerDriver for each driver on the jam over BaseDrivers, at most MaxCarsCeiling, and always
+	-- inside the server's total (Config.Traffic.ServerMaxCars), which is what really limits a full
+	-- server. While the server's physics rate stays under MinPhysicsFps that total steps down
+	-- (BudgetStep cars every BudgetStepSeconds, never under Traffic.ServerMinCars) and it climbs back
+	-- once the rate is over RecoverPhysicsFps. CarsPerDriver = 0: always MaxCars, as before.
+	-- (A playtest log line's jam cap is this plus City.JunctionCars while a city join is near a driver.)
 	CarsPerDriver = 10,
 	BaseDrivers = 4,
-	MaxCarsCeiling = 150, -- first 20-player test: raise it if the playtest log shows the server has room
+	MaxCarsCeiling = 220, -- (150 until 2026-12-10: the server's total now holds a full server back; back to 150 if Traffic.ServerMaxCars = 0)
 	MinPhysicsFps = 50,
 	RecoverPhysicsFps = 57,
 	BudgetStep = 10,
@@ -678,6 +692,7 @@ Config.Jam = {
 	LastSpotMemory = 30,
 	JoinPocket = 32, -- studs kept free of NPCs (centre to centre) where a joining car lands
 	PrefillRadius = 160, -- fill this much jam around a player who joins, so they never land in an empty road
+	PrefillSwaps = 10, -- at a car cap, up to this many ambient cars far from everyone make way for the prefill right round the join (it becomes their traffic wall)
 	JoinEndMargin = 400, -- never join someone this close to the end of the road (open roads only: a loop has no end)
 	StuckRageMultiplier = 0.5, -- everyone crawls in a jam, so crawling fills rage slower
 
