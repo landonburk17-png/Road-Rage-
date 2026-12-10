@@ -53,7 +53,7 @@ local function toast(player: Player, text: string)
 end
 
 local function owns(player: Player): boolean
-	if IS_STUDIO and SC.EveryoneInStudio then
+	if (IS_STUDIO and SC.EveryoneInStudio) or Config.Powers.EveryoneForPlaytest == true then
 		return true
 	end
 	return GarageService.owns(player, POWER_ID)

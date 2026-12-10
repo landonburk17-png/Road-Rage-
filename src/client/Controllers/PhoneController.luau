@@ -159,8 +159,14 @@ end
 -- Banners and the draft popup (while the phone is closed)
 --------------------------------------------------------------------------------------------------
 
+-- The new-player coach cards are up (TutorialController, set on this device only): banners queue and
+-- the "Post this?" popup waits until they're done (playtest 2026-12-10: the first minute was a pile-up).
+local function tutorialOn(): boolean
+	return player:GetAttribute("RoadRageTutorialOn") == true
+end
+
 local function nextBanner()
-	if bannerBusy or #bannerQueue == 0 or isOpen then
+	if bannerBusy or #bannerQueue == 0 or isOpen or tutorialOn() then
 		return
 	end
 	bannerBusy = true
@@ -223,7 +229,7 @@ local function banner(text: string)
 		end)
 		return
 	end
-	if COMPACT and refs.popup:FindFirstChild("Draft") then
+	if COMPACT and refs.popup:FindFirstChild("Draft") and not tutorialOn() then
 		-- A phone screen: under the draft, a banner would reach the revenge pill.
 		hudToast(text)
 		buzz()
@@ -237,7 +243,7 @@ local function banner(text: string)
 end
 
 local function refreshPopup()
-	if isOpen or not refs.gui.Enabled then
+	if isOpen or not refs.gui.Enabled or tutorialOn() then
 		Feed.clearPopup(refs.popup)
 	elseif Feed.hasDraft() and not refs.popup:FindFirstChild("Draft") then
 		if Feed.renderPopup(refs.popup, SLOT.panel.size.X) then
@@ -913,6 +919,11 @@ function Phone.start(ctx)
 		return
 	end
 	build()
+	-- The coach cards finished: the held "Post this?" popup and queued banners come out now.
+	player:GetAttributeChangedSignal("RoadRageTutorialOn"):Connect(function()
+		refreshPopup()
+		nextBanner()
+	end)
 	Remotes.event("PhoneEvent").OnClientEvent:Connect(function(kind: any, data: any)
 		if kind == "texts" then
 			Texts.handle(data)

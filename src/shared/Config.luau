@@ -524,6 +524,12 @@ Config.CarRig = {
 	HoldSlope = 40, -- degrees: on ground up to this steep, gravity along the slope is cancelled (no rolling back)
 	SteerRate = 1.85, -- rad/s at full lock
 	FullSteerSpeed = 15, -- studs/s: steering is scaled down below this (no turning on the spot)
+	-- Speed-sensitive steering (playtest 2026-12-10: a 0.7 s tap at 55 studs/s after DRIVE AWAY put
+	-- the car sideways). Full lock from HighSpeedSteerFrom, easing down to HighSpeedSteerScale of it
+	-- at HighSpeedSteerAt and above. Players only: Auto Drive, spins and wipeouts are unchanged.
+	HighSpeedSteerFrom = 25, -- studs/s
+	HighSpeedSteerAt = 55, -- studs/s
+	HighSpeedSteerScale = 0.45,
 	YawResponse = 10,
 	MaxYawAccel = 40, -- rad/s²
 	WipeoutYaw = 9, -- rad/s a car on oil spins at its fastest (CarRig.wipeout)
@@ -582,6 +588,8 @@ Config.Traffic = {
 	PhysicsTorquePerMass = 2000,
 	PhysicsResponsiveness = 45,
 	ShowDriverLabels = true, -- floating "Sunday Driver" style tags over the annoying NPCs
+	LabelMaxDistance = 90, -- studs: tags farther than this are hidden (they piled up in the distance at 140)
+	LabelStudsWide = 7, -- a tag's width in studs, so it shrinks with distance (never over 180 x 28 px)
 
 	-- What the NPC cars look like. They wear the collection's part-built bodies (shared/TrafficBodies
 	-- says which); `Enabled = false` goes back to the old plain boxes.
@@ -684,8 +692,12 @@ Config.Jam = {
 	-- Getting into the jam.
 	AutoJoinOnSpawn = true, -- a freshly spawned car is dropped into the jam (next to a player if any)
 	AutoJoinDelay = 2.5,
+	-- RESET (or any respawn after your first car) puts you straight back in the jam, however long
+	-- you'd been off the lanes, and keeps trying until it lands. The party lobby still keeps its own.
+	RejoinEveryRespawn = true,
+	RespawnJoinDelay = 0.6, -- seconds a respawned car sits on the host's spawn slot before it's put back
 	-- Fell or drove off the jam road? After this many seconds you're put back, but only if you were in
-	-- the jam within RejoinMemory seconds and are still near the road (RageCity free-roam is left alone).
+	-- the jam within RejoinMemory seconds and are still near the road (RageCity free-roam is left alone; a respawn still rejoins, see RejoinEveryRespawn).
 	AutoRejoinAfterOffRoad = 8, -- 0 = off
 	RejoinMemory = 20,
 	RejoinMaxDistance = 60, -- studs from the nearest lane
@@ -977,6 +989,8 @@ Config.Standstill = {
 	Duration = 25, -- max length if nobody clears it
 	MinPlayersOnRoad = 1, -- players in traffic needed to trigger one
 	RetryDelay = 20, -- not enough players on the road: try again after this many seconds
+	WaitForTutorial = true, -- never start one while a player on the road has the new-player coach cards up
+	TutorialHoldMax = 150, -- ...but never wait on one player's cards longer than this (an idle new player)
 	ChorusOpensAfter = 6, -- honks before this don't count (let people take in the moment)
 	ChorusWindow = 3, -- seconds: honks from this many different players inside the window clear it
 	ChorusMaxHonkers = 3, -- needed = min(this, players in traffic)
@@ -1106,6 +1120,12 @@ end
 -- per use, and they hit NPC cars and player cars alike. They replace the sabotage items
 -- (Sabotage.ItemsEnabled). The first is the Laser Blaster (LaserService, client LaserController).
 Config.Powers = {
+	-- ⚠️ PLAYTEST ONLY: TURN OFF (false) BEFORE LAUNCH. Every player may equip and use all four
+	-- powers on live servers too, like Studio's EveryoneInStudio, so the Dec 11-12 testers try the
+	-- Laser, Bomb and Oil Slick (the Force Field alone took about 2 hours of Bolts). Nobody is given
+	-- a copy: the POWERS shop still shows BUY, and nothing is saved, so switching it off takes
+	-- every borrowed power away again.
+	EveryoneForPlaytest = true,
 	-- ⚡ One power equipped at a time (PowerLoadout, Landon 2026-12-10: "you should only be able to
 	-- use one at a time with having to swap out what you have equipped through a menu"). The server
 	-- keeps the equipped one in the Player attribute RoadRagePower and saves it; only it may be used
@@ -2860,6 +2880,9 @@ Config.Graphics = {
 		-- NPC cars between your car and the chase camera go see-through, on your device only.
 		FadeBlockers = true,
 		BlockerFade = 0.75, -- 0 = solid, 1 = invisible
+		InsideFade = 0.93, -- the car the camera is inside (a van or truck right behind you)
+		BlockerPad = 0.6, -- studs added round each car's bounding box
+		BlockerSearch = 24, -- studs past the car-to-camera line searched for cars (half a long truck)
 	},
 
 	-- The party lobby's garage bay: your car sharp, the wall behind it soft.

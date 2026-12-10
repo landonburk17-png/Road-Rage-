@@ -369,12 +369,19 @@ end
 local function addLabel(body: BasePart, personality, height: number)
 	local gui = Instance.new("BillboardGui")
 	gui.Name = "DriverLabel"
-	gui.Size = UDim2.fromOffset(180, 28)
+	-- Sized in studs, so tags shrink with distance instead of piling up into unreadable text far
+	-- down the jam (playtest 2026-12-10), capped in pixels so the car beside you doesn't get a huge one.
+	gui.Size = UDim2.new(TC.LabelStudsWide or 7, 0, (TC.LabelStudsWide or 7) * 28 / 180, 0)
 	gui.StudsOffset = Vector3.new(0, height, 0)
-	gui.MaxDistance = 140
+	gui.MaxDistance = TC.LabelMaxDistance or 140
 	gui.LightInfluence = 0
 	local text = Instance.new("TextLabel")
+	text.AnchorPoint = Vector2.new(0.5, 0.5)
+	text.Position = UDim2.fromScale(0.5, 0.5)
 	text.Size = UDim2.fromScale(1, 1)
+	local cap = Instance.new("UISizeConstraint")
+	cap.MaxSize = Vector2.new(180, 28)
+	cap.Parent = text
 	text.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
 	text.BackgroundTransparency = 0.35
 	text.TextColor3 = Color3.new(1, 1, 1)

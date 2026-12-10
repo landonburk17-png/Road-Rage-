@@ -227,7 +227,13 @@ function CarRig.step(root: BasePart, throttle: number, steer: number, topSpeed: 
 		yawTarget = rig.autoYaw * math.clamp(math.abs(forwardSpeed) / RC.FullSteerSpeed, rig.autoMinSteer, 1)
 	else
 		local reversing = forwardSpeed < -0.5
-		yawTarget = -steer * RC.SteerRate * math.clamp(math.abs(forwardSpeed) / RC.FullSteerSpeed, 0, 1) * (if reversing then -1 else 1)
+		local speed = math.abs(forwardSpeed)
+		-- Less lock the faster you go, so a quick tap at DRIVE AWAY speed changes lanes instead of
+		-- turning the car across the road.
+		local from, at = RC.HighSpeedSteerFrom or math.huge, RC.HighSpeedSteerAt or math.huge
+		local highSpeed = if at > from then math.clamp((speed - from) / (at - from), 0, 1) else 0
+		local lock = 1 - highSpeed * (1 - (RC.HighSpeedSteerScale or 1))
+		yawTarget = -steer * RC.SteerRate * lock * math.clamp(speed / RC.FullSteerSpeed, 0, 1) * (if reversing then -1 else 1)
 	end
 	local yawAccel = math.clamp((yawTarget - spin:Dot(up)) * RC.YawResponse, -RC.MaxYawAccel, RC.MaxYawAccel)
 
