@@ -399,7 +399,11 @@ local function refresh()
 	local hot = s.rageReady or s.raging
 	refs.rageButton.set(
 		FACES[math.clamp(math.floor(fraction * #FACES) + 1, 1, #FACES)],
-		if s.raging then "RAGING" elseif s.rageReady then "READY!" else "RAGE",
+		-- The meter takes about 25 minutes, so it shows its number; 🎤 while yelling is filling it.
+		if s.raging then "RAGING"
+			elseif s.rageReady then "READY!"
+			elseif s.rageYelling then string.format("🎤 %d%%", math.floor(fraction * 100))
+			else string.format("RAGE %d%%", math.floor(fraction * 100)),
 		if hot then C.Rage else RAGE_IDLE
 	)
 	-- Ready: the RAGE button breathes until it's used.

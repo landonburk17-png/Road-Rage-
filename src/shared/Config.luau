@@ -669,8 +669,10 @@ Config.Jam = {
 
 	-- DRIVE AWAY: the traffic in front of you pulls aside for a few seconds so you can leave.
 	-- One free use per EscapeCooldown; otherwise it costs EscapeRageCost rage (rage is a resource).
+	-- 4 since the rage rework (2026-12-10: the meter takes 25 minutes now, so 4 is a minute of play;
+	-- it was 20). A full meter is never spent: that is Rage Mode's (RageService.spend).
 	EscapeCooldown = 35,
-	EscapeRageCost = 20,
+	EscapeRageCost = 4,
 	EscapeMinInterval = 3,
 	EscapeDuration = 4,
 	EscapeRange = 110, -- NPCs this far ahead of you in your lane pull aside
@@ -709,7 +711,6 @@ Config.Jam = {
 	PrefillRadius = 160, -- fill this much jam around a player who joins, so they never land in an empty road
 	PrefillSwaps = 10, -- at a car cap, up to this many ambient cars far from everyone make way for the prefill right round the join (it becomes their traffic wall)
 	JoinEndMargin = 400, -- never join someone this close to the end of the road (open roads only: a loop has no end)
-	StuckRageMultiplier = 0.5, -- everyone crawls in a jam, so crawling fills rage slower
 
 	-- Courtesy: the traffic makes space for you. Drift toward the next lane and the NPC beside you
 	-- there slides over and holds back so you can move around. Paid convoys are excluded.
@@ -964,10 +965,10 @@ Config.Window = {
 	-- 🍩 Pass a snack: calms the other driver down. Free, and the nice thing to do.
 	SnackCooldown = 8, -- per sender
 	SnackPairCooldown = 45, -- the same snack to the same person only calms them once per this
-	SnackCalm = 15, -- rage removed from the receiver (never touches a full meter or Rage Mode)
+	SnackCalm = 0, -- rage removed from the receiver. 0 since the rage rework: on a 25-minute meter a snack would be a way to rob someone
 
 	-- 💦 Water balloon: a prank. Splashes the other driver's windshield for a moment.
-	BalloonRageCost = 15, -- rage is a resource: pranks cost some (Drive Away costs 20)
+	BalloonRageCost = 2, -- rage is a resource: pranks cost some (half a minute of play since the rage rework; the Siren costs 4)
 	BalloonCooldown = 8, -- per sender
 	BalloonTargetGrace = 12, -- a splashed player can't be splashed again for this long (anti-grief)
 	BalloonTargetMaxPerMinute = 3, -- per-target cap, on top of the grace (new-player protection applies too)
@@ -1002,20 +1003,89 @@ Config.Standstill = {
 }
 
 Config.Rage = {
+	-- 🤬 The rage rework (Landon 2026-12-10): "it should feel more special and rewarding. Like maybe
+	-- you get 1 rage mode every 25 minutes of playing. Unless you're actually raging through the
+	-- microphone then your rage meter would fill up way faster but only for select people actually
+	-- acting like they're getting mad." And: "the actual rage itself should last longer and like blow
+	-- up cars and send others spinning out."
+	-- Pillars: 3 (rage is a resource: now a rare one) and 4. The 10-second clip: someone screams at
+	-- the traffic in real life, the meter jumps, and 12 seconds of exploding cars follow.
+	-- Pillar 5: the meter fills for everyone just by playing (BaseMinutes); the mic is only faster.
 	Max = 100,
-	DecayPerSecond = 1.5,
-	FromHonk = 2,
-	FromVoicePerReport = 3, -- x loudness (0..1)
+	-- 1) Playing. The meter fills by itself while you are on the road and really playing (the jam
+	-- pay anti-AFK test; Auto Drive doesn't count): one Rage Mode per this many minutes.
+	BaseMinutes = 25,
+	DecayPerSecond = 0, -- the meter never drains (it did, back when it filled in two minutes)
+	Save = true, -- the meter is kept in the save, so 25 minutes can be spread over several visits
+	-- 2) Things that happen to you ("events": honking, a brake check, being honked at, splashed,
+	-- lasered, bombed, oiled, a cyclist's bell). Every number in the game for those was tuned for the
+	-- old two-minute meter, so RageService.add multiplies them by EventScale, and all of them
+	-- together give at most EventCapPerMinute. A driver who honks a lot and gets picked on reaches
+	-- Rage Mode in about 20 minutes instead of 25.
+	EventScale = 0.1,
+	EventCapPerMinute = 1,
+	FromHonk = 2, -- x EventScale: 5 honks a minute reach the cap
+	FromSabotaged = 25, -- x EventScale (capped)
+	FromBrakeChecked = 12, -- x EventScale (capped)
+	-- 3) Really yelling into your mic (client VoiceRageController measures loudness on your own
+	-- device and sends only a 0..1 number; RageService "Yelling" decides what it is worth, because
+	-- that number can't be trusted). A yell is a burst of loud reports:
+	--   * it pays nothing until it has lasted YellMinSeconds (a cough, a door, one loud word);
+	--   * it pays for at most YellMaxSeconds (nobody screams longer in one breath);
+	--   * noise that never pauses for NoiseSeconds is music, a fan or a vacuum cleaner: it pays
+	--     nothing, and nothing more for NoiseLockout seconds after it stops;
+	--   * at most VoiceCapPerMinute, whatever the client sends.
+	-- Three good screams a minute fill the meter in about 5 minutes instead of 25.
 	VoiceReportsPerSecond = 4, -- the client reports every 0.25 s; the server ignores anything faster
-	FromSabotaged = 25,
-	FromBrakeChecked = 12,
-	FromStuckPerSecond = 2, -- crawling below StuckSpeed on the road
-	StuckSpeed = 6,
-	RageModeDuration = 5,
-	RageModeFlingRadius = 35,
-	RageModeBoost = 60, -- extra studs/s pushed into your car during Rage Mode
+	VoiceFullPerSecond = 4, -- rage per second of yelling at full loudness
+	VoiceCapPerMinute = 20,
+	VoiceMinIntensity = 0.15, -- reports quieter than this (0..1) aren't yelling
+	YellGap = 0.7, -- seconds of quiet that end a yell
+	YellMinSeconds = 0.5,
+	YellMaxSeconds = 6,
+	NoiseSeconds = 15,
+	NoiseLockout = 30,
+	-- The client side of it: what counts as loud on YOUR mic. RmsLevel above VoiceThreshold, and
+	-- above VoiceOverUsual x your own usual level (a slow average of the last VoiceUsualSeconds, quiet
+	-- included), so talking normally, a hot mic or music playing in the room doesn't count, and
+	-- "acting mad" means louder than you usually are. 0 turns the second test off.
 	VoiceThreshold = 0.12, -- AudioAnalyzer.RmsLevel that counts as yelling (tune in playtests!)
 	VoiceLoud = 0.5, -- RmsLevel that counts as full-volume screaming
+	VoiceOverUsual = 1.6,
+	VoiceUsualSeconds = 45,
+	-- RAGE MODE itself.
+	RageModeDuration = 12, -- seconds (5 until the rework)
+	RageModeFlingRadius = 35, -- only used with Rampage.Enabled = false (the old launch-everything)
+	RageModeBoost = 60, -- extra studs/s pushed into your car during Rage Mode
+	-- 💥 What Rage Mode does to the cars around you (Services/RampageService). Every NPC car you
+	-- reach blows up, the ones a bit further out spin out of your way, and another player's car
+	-- near you spins out (never blown up, and only if every PowerGuard rule allows it: lobby, new
+	-- player, just spawned, Force Field, passengers).
+	Rampage = {
+		Enabled = true, -- false = the old Rage Mode (NPC cars launched into the air, players untouched)
+		TickSeconds = 0.2,
+		BlowRadius = 14, -- studs: NPC cars this close blow up (the ones you are hitting)
+		MaxBlowUps = 40, -- per Rage Mode, so one can't empty the whole jam
+		BlowClearAfter = 1.2, -- seconds a blown-up wreck stays before the traffic refills
+		SpinRadius = 34, -- NPC cars this close spin out
+		NpcTime = 2.6, -- seconds an NPC wipeout lasts
+		NpcTurns = { 2, 3 },
+		NpcSlide = 7, -- studs it zigzags (under a lane's width)
+		NpcHop = 2.2,
+		NpcRoll = 26, -- degrees
+		NpcWreck = 3, -- seconds it then sits stopped with its hazards on
+		-- Other players' cars (CarRig.wipeout, as the Oil Slick's). Kick + Forward stay under the
+		-- host's 22 studs/s ram-damage threshold: a spin-out must not take HP off anyone.
+		PlayerRadius = 26,
+		PlayerTime = 2.4,
+		PlayerKick = 16, -- studs/s sideways
+		PlayerForward = 4,
+		PlayerHop = 6,
+		PlayerDrag = 0.6,
+		PlayerWobble = 5,
+		PlayerGrace = 30, -- a player spun out by anyone's Rage Mode can't be again for this long
+		RageForVictim = 10, -- x EventScale: a little rage for being spun out
+	},
 }
 
 Config.JamPay = {
@@ -1732,13 +1802,15 @@ Config.Collection = {
 		(Dealership's note). ]]
 	Challenges = {
 		Daily = {
-			-- 4 a day: the 3 fixed ones (all doable alone, so a solo player can always get the crate)
+			-- 3 a day: the 2 fixed ones (both doable alone, so a solo player can always get the crate)
 			-- plus 1 picked from the pool, which needs another player in the server.
+			-- "Go into Rage Mode" (d_rage, $40) left with the rage rework (2026-12-10): a Rage Mode takes
+			-- about 25 minutes now, and far less for players with a mic, which must not decide who gets
+			-- the daily crate. Its $40 went to "Play for 20 minutes", so a day pays the same.
 			Count = 1,
 			Fixed = {
 				{ id = "d_honk", stat = "honks", goal = 25, text = "Honk 25 times", cash = 40 },
-				{ id = "d_rage", stat = "rages", goal = 1, text = "Go into Rage Mode", cash = 40 },
-				{ id = "d_minutes", stat = "minutes", goal = 20, text = "Play for 20 minutes", cash = 40 },
+				{ id = "d_minutes", stat = "minutes", goal = 20, text = "Play for 20 minutes", cash = 80 },
 			},
 			Bonus = { id = "d_all", text = "Finish all %d daily challenges", crate = "Commuter" },
 			-- "Land 2 sabotages" (d_sabotage) and the weekly "Land 15 sabotages" (w_sabotage) left the pools
@@ -1759,7 +1831,8 @@ Config.Collection = {
 			Pool = {
 				{ id = "w_honk", stat = "honks", goal = 300, text = "Honk 300 times", cash = 200 },
 				{ id = "w_chat", stat = "chats", goal = 10, text = "Meet 10 chat partners", cash = 300 },
-				{ id = "w_rage", stat = "rages", goal = 8, text = "Go into Rage Mode 8 times", cash = 250 },
+				-- (w_rage was "8 times", from when a meter filled in two minutes: retired, never reuse the id.)
+				{ id = "w_rage2", stat = "rages", goal = 2, text = "Go into Rage Mode 2 times", cash = 250 },
 				{ id = "w_spot", stat = "spots", goal = 10, text = "Park next to 10 players' cars", cash = 250 },
 			},
 		},

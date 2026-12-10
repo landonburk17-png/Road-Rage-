@@ -8,6 +8,14 @@
 	Requirements: VoiceChatService.UseAudioApi = Enabled, voice turned on in Game Settings, and a
 	voice-eligible player (Roblox requires an age check, 13+). Everyone else builds rage by honking.
 
+	What counts as yelling (the rage rework, Landon 2026-12-10: the meter fills "way faster but only
+	for select people actually acting like they're getting mad"): louder than Config.Rage.VoiceThreshold
+	AND louder than VoiceOverUsual x your own usual level, a slow average of the last minute or so
+	of your mic, quiet included. So normal talking, a hot mic and music playing in the room don't
+	count (steady noise becomes "usual" and stops counting), and someone with a quiet mic still can.
+	This side is only the honest client's good manners: the server (RageService "Yelling") trusts
+	none of it and decides what a report is worth.
+
 	Roblox only processes audio on clients (analyzers read 0 on the server), so this must stay a
 	LocalScript-side controller. Verify RmsLevel on a real voice account before relying on it.
 ]]
@@ -59,17 +67,29 @@ local function run()
 	wire.Parent = analyzer
 
 	local VoiceRage = Remotes.event("VoiceRage")
-	local threshold, loud = Config.Rage.VoiceThreshold, Config.Rage.VoiceLoud
+	local RC = Config.Rage
+	local threshold, loud = RC.VoiceThreshold, RC.VoiceLoud
+	local usual = 0 -- this mic's usual level (see the header)
 	local loudestSeen = 0
 	local startedAt = os.clock()
 	local reported = false
 
 	while device.Parent do
-		task.wait(0.25)
+		local dt = task.wait(0.25)
 		local level = if device.Muted then 0 else analyzer.RmsLevel
+		if level ~= level then
+			level = 0
+		end
 		loudestSeen = math.max(loudestSeen, level)
 		controllers.HudController.setMic(level / loud)
-		local intensity = math.clamp((level - threshold) / (loud - threshold), 0, 1)
+		-- Yelling starts above the fixed threshold and above your own usual level, whichever is
+		-- higher. A mic that is always loud (music in the room) raises its own floor out of reach.
+		local floor = threshold
+		if RC.VoiceOverUsual > 0 then
+			floor = math.max(threshold, usual * RC.VoiceOverUsual)
+			usual += (level - usual) * math.min(1, dt / math.max(1, RC.VoiceUsualSeconds))
+		end
+		local intensity = math.clamp((level - floor) / math.max(loud - floor, 0.1), 0, 1)
 		if intensity > 0 then
 			VoiceRage:FireServer(intensity)
 		end

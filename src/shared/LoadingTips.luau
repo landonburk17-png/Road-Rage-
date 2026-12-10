@@ -14,8 +14,9 @@ local Config = require(script.Parent:WaitForChild("Config"))
 local LoadingTips = {}
 
 LoadingTips.Tips = {
-	"Honk to vent. Every honk fills your RAGE meter.",
-	"RAGE full? Hit Rage Mode and the traffic finally gets out of your way.",
+	"Your RAGE meter fills while you play. Honking helps a little.",
+	"Got a mic? Really yelling at the traffic fills your RAGE meter way faster.",
+	"RAGE full? Hit Rage Mode: 12 seconds of cars blowing up and spinning out of your way.",
 	"Don't like who you're stuck next to? Hit 🚨 SIREN and the traffic pulls over to let you past.",
 	"Flip 🔍 Find someone and the traffic will bring you someone new to talk to.",
 	"Roll your window down to toss 🍩 snacks to a neighbour. Or 💦 water balloons.",

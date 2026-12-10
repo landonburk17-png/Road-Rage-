@@ -43,8 +43,8 @@ local Steps: { Step } = {
 	{
 		id = "rage",
 		title = "🤬 RAGE MODE",
-		body = "Honking and crawling fill your rage. Your first tank is on us: press {rage} to plow through!",
-		touch = "Honking and crawling fill your rage. Your first tank is on us: tap RAGE to plow through!",
+		body = "Rage builds slowly while you play. Your first tank is on us: press {rage} and blow the traffic away!",
+		touch = "Rage builds slowly while you play. Your first tank is on us: tap RAGE and blow the traffic away!",
 		done = "Now THAT is a commute.",
 		reveals = {},
 	},

@@ -60,6 +60,7 @@ local function packetFor(player: Player)
 		rage = rage.value,
 		rageReady = rage.ready,
 		raging = rage.raging,
+		rageYelling = rage.yelling, -- 🎤 the mic is filling the meter right now
 		onRoad = TrafficService.getTrack(player) ~= nil,
 		revenge = SabotageService.getRevenge(player),
 		cooldowns = SabotageService.getCooldowns(player),

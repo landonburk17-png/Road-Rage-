@@ -204,7 +204,7 @@ function Effects.Spinout(data)
 	local duration = if typeof(data.duration) == "number" then math.clamp(data.duration, 0.6, 6) else 0.6
 	shake(if duration > 1 then 4 else 6, duration)
 	local from = data.from or "someone"
-	toast(if data.blow then "🛢️ DEAD CENTRE on " .. from .. "'s oil! She's gonna blow..." else "🛢️ OIL SLICK from " .. from .. "! No grip!")
+	toast(if data.rage then "🤬 " .. from .. "'s RAGE MODE spun you out!" elseif data.blow then "🛢️ DEAD CENTRE on " .. from .. "'s oil! She's gonna blow..." else "🛢️ OIL SLICK from " .. from .. "! No grip!")
 	local _, root = myCar()
 	if root and not data.serverPhysics then
 		root.AssemblyLinearVelocity *= 0.6

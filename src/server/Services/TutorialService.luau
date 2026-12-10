@@ -175,8 +175,8 @@ local function onAction(player: Player, action: any, arg: any)
 		if not TC.GiveRage or not session.honked or saved.rageGiven then
 			return
 		end
-		RageService.add(player, Config.Rage.Max, "tutorial")
-		-- Only spent once it really filled the meter (add does nothing during Rage Mode or while the
+		RageService.fill(player) -- past every cap: RageService.add would give a sliver of it
+		-- Only spent once it really filled the meter (fill does nothing during Rage Mode or while the
 		-- meter is already full), so the client may ask again.
 		if RageService.getState(player).ready then
 			saved.rageGiven = true

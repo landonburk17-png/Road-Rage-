@@ -59,7 +59,7 @@ Matchmaking never needs voice and never touches audio. It only decides who ends 
 
 ### Yell-to-rage (`src/client/Controllers/VoiceRageController.luau`)
 - Wires an `AudioAnalyzer` to **your own** `AudioDeviceInput` and reads `RmsLevel` 4x per second.
-- Loudness above `Config.Rage.VoiceThreshold` is sent to the server as a single number from 0 to 1. The server clamps it, rate-limits it, and adds rage.
+- Loudness above `Config.Rage.VoiceThreshold` AND above 1.6x your own usual mic level (`VoiceOverUsual`, a slow average, so talking or music in the room doesn't count) is sent to the server as a single number from 0 to 1. The server clamps and rate-limits it and pays only for yell-shaped bursts: nothing in the first half second, at most 6 seconds per yell, a 30-second lockout for noise that never pauses, and at most 20 rage a minute (RageService "Yelling"). Since the 2026-12-10 rework this is the fast way to Rage Mode (about 5 minutes against 25 by just playing), so players with voice rage more often; everyone still gets there without it.
 - **Privacy:** no audio is recorded, stored or transmitted by this feature. Only a loudness number. Say so on your game page; parents read those.
 - **Caveat:** Roblox processes audio only on clients (analyzers always read 0 on the server), and `GetSpectrum` returns nothing for mic input. Developers have reported `RmsLevel` reading 0 for mic input in some setups. **Verify it on a real voice account before you advertise "scream to rage."** If it reads 0, the feature quietly does nothing and honking still works.
 - Tune `VoiceThreshold` / `VoiceLoud` in playtests, because mics vary a lot.
