@@ -67,6 +67,9 @@ local function defaultProfile()
 		shields = Config.Sabotage.StartingShields,
 		tokens = table.clone(Config.Sabotage.StartingTokens),
 		jamMinutes = 0, -- minutes of jam pay earned (Config.JamPay)
+		driveStuds = 0, -- lifetime distance driven, in studs (MilesService, Config.Miles)
+		weekStuds = 0, -- the same for the week in milesWeek only
+		milesWeek = 0, -- week number weekStuds belongs to (MilesService.weekNumber)
 		sabotagesLanded = 0,
 		timesSabotaged = 0,
 		lastDaily = 0,

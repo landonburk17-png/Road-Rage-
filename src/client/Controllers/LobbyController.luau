@@ -28,6 +28,7 @@ local Shared = ReplicatedStorage:WaitForChild("RoadRage")
 local Config = require(Shared:WaitForChild("Config"))
 local Remotes = require(Shared:WaitForChild("Remotes"))
 local UI = require(script.Parent:WaitForChild("UI"))
+local MilesBoardView = require(script.Parent:WaitForChild("MilesBoardView")) -- 🏆 TOP DRIVERS (Config.Miles)
 
 local LC = Config.Lobby
 local C = UI.Colors
@@ -816,6 +817,18 @@ local function build()
 		Size = UDim2.fromOffset(if isTouch then 230 else 420, 20),
 		Parent = screen,
 	})
+
+	-- 🏆 TOP DRIVERS: the miles-driven boards (Config.Miles), top centre between the brand and the
+	-- privacy line, the one free spot that fits on phones too.
+	if Config.Miles and Config.Miles.Enabled then
+		local board = button("🏆 TOP DRIVERS", STEEL, UDim2.fromOffset(if isTouch then 130 else 210, if isTouch then 30 else 46), function()
+			MilesBoardView.toggle(screen)
+		end)
+		board.Name = "TopDrivers"
+		board.AnchorPoint = Vector2.new(0.5, 0)
+		board.Position = UDim2.new(0.5, 0, 0, if isTouch then 4 else 20)
+		board.Parent = screen
+	end
 
 	-- YOUR PARTY
 	local party = glass({
