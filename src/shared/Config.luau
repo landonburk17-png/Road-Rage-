@@ -762,6 +762,9 @@ Config.Match = {
 	-- the teleport makes distance meaningless. false: the nearest along the road first.
 	RandomPairing = true,
 	RandomSpread = 400, -- (RandomPairing) the random part of each pair's score, in the same units as SameMicBonus
+	-- Nobody else looking (Landon 2026-12-10): two players who just skipped or LEFT each other are
+	-- matched again once both have waited this long in the queue. Never after a pass (a block) or a tune-out.
+	RematchWait = 5,
 }
 
 -- The party lobby (LobbyService, LobbyController): the start menu. You join into a private garage

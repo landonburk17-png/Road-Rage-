@@ -99,6 +99,12 @@ local function avoiding(a: Player, b: Player, now: number): boolean
 	return (mine ~= nil and (mine[b.UserId] or 0) > now) or (theirs ~= nil and (theirs[a.UserId] or 0) > now)
 end
 
+-- A pass (a Roblox block): never paired again this session, whatever else happens.
+local function passedOn(a: Player, b: Player): boolean
+	local mine, theirs = avoid[a], avoid[b]
+	return (mine ~= nil and mine[b.UserId] == math.huge) or (theirs ~= nil and theirs[a.UserId] == math.huge)
+end
+
 -- Not paired again for `seconds` (math.huge = for the rest of the session).
 local function remember(a: Player, b: Player, seconds: number, now: number)
 	for _, pair in { { a, b }, { b, a } } do
@@ -491,22 +497,25 @@ end
 
 -- Could these two ever be paired? false = no (skipped each other, a tune-out, or Roblox says they
 -- can't talk), nil = Roblox hasn't answered yet (asked in the background), true = yes.
-local function compatible(a: Player, b: Player, now: number): boolean?
-	if avoiding(a, b, now) or JamService.isTunedOut(a, b) or JamService.isTunedOut(b, a) then
+-- relaxed = true: a skip, a drift or a LEAVE between them doesn't count (the empty-server rematch,
+-- see tick). A pass and a tune-out always do.
+local function compatible(a: Player, b: Player, now: number, relaxed: boolean?): boolean?
+	local avoided = if relaxed then passedOn(a, b) else avoiding(a, b, now)
+	if avoided or JamService.isTunedOut(a, b) or JamService.isTunedOut(b, a) then
 		return false
 	end
 	return JamService.canTalk(a, b)
 end
 
 -- Lower is better. nil = these two can't be paired (right now).
-local function pairScore(a: Player, b: Player, now: number): number?
-	if compatible(a, b, now) ~= true then
+local function pairScore(a: Player, b: Player, now: number, relaxed: boolean?): number?
+	if compatible(a, b, now, relaxed) ~= true then
 		return nil
 	end
 	-- Traffic rooms: one of them may be in a room with space (the other comes to it), never both (one
 	-- would be pulled out of theirs, or they share one already), never anyone they LEFT a room with.
 	local roomA, roomB = TrafficRooms.roomOf(a), TrafficRooms.roomOf(b)
-	if (roomA and roomB) or TrafficRooms.keptApart(a, b) then
+	if (roomA and roomB) or (TrafficRooms.keptApart(a, b) and not (relaxed and not roomA and not roomB)) then
 		return nil
 	elseif (roomA and not TrafficRooms.canEnter(b, roomA)) or (roomB and not TrafficRooms.canEnter(a, roomB)) then
 		return nil -- full, or someone in it is kept from them (a recent LEAVE, a mute, a block)
@@ -566,6 +575,9 @@ local function tick()
 	end)
 	local taken = {}
 	local broughtIn = false
+	local function relaxedReady(player: Player): boolean
+		return now - seeking[player].since >= MC.RematchWait
+	end
 	for _, a in pool do
 		if not taken[a] then
 			local best, bestScore = nil, math.huge
@@ -575,6 +587,28 @@ local function tick()
 					if score and score < bestScore then
 						best, bestScore = b, score
 					end
+				end
+			end
+			if not best and relaxedReady(a) then
+				-- Nobody else is looking (Landon 2026-12-10: "in an empty server you should be able to match
+				-- with the same person"): someone they skipped or LEFT will do, after RematchWait in the
+				-- queue. Never someone either of them passed on (a block) or tuned out.
+				for _, b in pool do
+					if b ~= a and not taken[b] and relaxedReady(b) then
+						local score = pairScore(a, b, now, true)
+						if score and score < bestScore then
+							best, bestScore = b, score
+						end
+					end
+				end
+				if best then
+					for _, pair in { { a, best }, { best, a } } do
+						local set = avoid[pair[1]]
+						if set and set[pair[2].UserId] ~= math.huge then
+							set[pair[2].UserId] = nil
+						end
+					end
+					TrafficRooms.forgive(a, best) -- so the teleport puts them in one room again
 				end
 			end
 			if best then
@@ -693,7 +727,8 @@ function MatchService.getState(player: Player)
 		-- or passed on them would show "1 driver is looking" forever, and give the mute or block away.
 		local others = 0
 		for other in seeking do
-			if other ~= player and not matchOf[other] and compatible(player, other, now) ~= false then
+			-- (relaxed: someone you just skipped still counts, the empty-server rematch can pair you again)
+			if other ~= player and not matchOf[other] and compatible(player, other, now, true) ~= false then
 				others += 1
 			end
 		end

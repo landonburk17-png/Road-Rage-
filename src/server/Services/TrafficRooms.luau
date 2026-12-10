@@ -92,6 +92,18 @@ function TrafficRooms.keptApart(a: Player, b: Player): boolean
 	return (mine ~= nil and (mine[b.UserId] or 0) > now) or (theirs ~= nil and (theirs[a.UserId] or 0) > now)
 end
 
+-- MatchService's empty-server rematch: two players who LEFT each other are matched again because
+-- nobody else is looking, so they may share a room again.
+function TrafficRooms.forgive(a: Player, b: Player)
+	local mine, theirs = apart[a], apart[b]
+	if mine then
+		mine[b.UserId] = nil
+	end
+	if theirs then
+		theirs[a.UserId] = nil
+	end
+end
+
 -- TrafficService's pocket filter: two players kept apart never share a box, so a wall of traffic always
 -- stands between someone who left and the people they left.
 function TrafficRooms.allowedTogether(a: Player, b: Player): boolean
