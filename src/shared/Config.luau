@@ -77,6 +77,7 @@ Config.Demo = {
 	--              Uptown Loop, a second 4-lane ring among towers (a jam road like the loop: same
 	--              traffic, wall and matching), reached by the Uptown Fork and Uptown Exit E and left
 	--              by Uptown On-ramp W. City blocks get scenery streets with local cars and walkers.
+	--              City.ExitsGated has nothing to gate there (no exit leads into streets).
 	--   "CityDeadEnd" the City map before the loop: the road ends through the tunnel (about 6,350
 	--              studs). The way back if the loop misbehaves.
 	--   "Winding"  curves, a river bridge, a loop that crosses over itself, a tunnel (about 5,900 studs)

@@ -1052,23 +1052,32 @@ end
 -- is there (Uptown On-ramp W comes in on the same shoulder just before the Uptown Fork), it moves
 -- further back, or a little closer, to the first clear spot. On raised road the posts reach down to
 -- the ground instead of hanging in the air.
-local function exitSign(parent: Instance, cells, highway, s: number, side: number, text: string, groundY: number)
+-- `eitherSide`: when no spot on `side` is clear, try the other side of the road before falling back
+-- (a city's ring, whose right shoulder can be taken by an on-ramp merging where its exit is signed).
+local function exitSign(parent: Instance, cells, highway, s: number, side: number, text: string, groundY: number, eitherSide: boolean?)
 	local x = side * (highway.asphaltHalf + 6)
 	local frame
-	for _, shift in { 0, -40, 40, -80, -120, -160 } do
-		-- An open road keeps the sign off its very start; on a loop "before s = 0" is the end of the lap.
-		local at = if highway.loop then (s + shift) % highway.length else math.max(20, s + shift)
-		local candidate = frameAt(highway.samples, at)
-		local clear = true
-		for _, dx in { -5, 0, 5 } do
-			local point = candidate * CFrame.new(x + dx, 0, 0)
-			if onOtherRoad(cells, highway, point.Position, 3) then
-				clear = false
+	local found = false
+	for _, trySide in (if eitherSide then { side, -side } else { side }) do
+		local tryX = trySide * (highway.asphaltHalf + 6)
+		for _, shift in { 0, -40, 40, -80, -120, -160 } do
+			-- An open road keeps the sign off its very start; on a loop "before s = 0" is the end of the lap.
+			local at = if highway.loop then (s + shift) % highway.length else math.max(20, s + shift)
+			local candidate = frameAt(highway.samples, at)
+			local clear = true
+			for _, dx in { -5, 0, 5 } do
+				local point = candidate * CFrame.new(tryX + dx, 0, 0)
+				if onOtherRoad(cells, highway, point.Position, 3) then
+					clear = false
+				end
+			end
+			frame = frame or candidate -- nowhere clear: where it always stood
+			if clear then
+				frame, x, found = candidate, tryX, true
+				break
 			end
 		end
-		frame = frame or candidate -- nowhere clear: where it always stood
-		if clear then
-			frame = candidate
+		if found then
 			break
 		end
 	end
@@ -1967,7 +1976,7 @@ function DemoMapBuilder.buildIfMissing(): boolean
 					if toHighway and toHighway == mainBuilt.name then
 						signText = "LOOP" -- back onto the main road, out of a city's ring
 					end
-					exitSign(scenery, cells, from, bestS - 140, side, string.upper(built.name) .. " • " .. signText, groundY)
+					exitSign(scenery, cells, from, bestS - 140, side, string.upper(built.name) .. " • " .. signText, groundY, from ~= mainBuilt)
 				end
 			else
 				road:SetAttribute("Features", featureString(built.samples))
