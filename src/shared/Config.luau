@@ -71,6 +71,12 @@ Config.Demo = {
 	--              and 2 on-ramps, flies back over its own start, crosses a river bridge, then comes
 	--              back round through a tunnel and over a second bridge onto its own start. A closed
 	--              loop of about 7,320 studs: the jam never ends. See Config.City.
+	--   "CityRing" the City loop with every city street four lanes across (two each way) and Uptown's
+	--              grid inside the Uptown Loop, a second four-lane ring round it (a jam road like the
+	--              loop: same traffic, wall and matching) with downtown-style ramps into and out of
+	--              its streets and three connectors to the loop (Landon 2026-12-10: keep the ring
+	--              "but you should also be able to go through the city"). Try it before making it
+	--              the default; "City" is unchanged.
 	--   "CityDeadEnd" the City map before the loop: the road ends through the tunnel (about 6,350
 	--              studs). The way back if the loop misbehaves.
 	--   "Winding"  curves, a river bridge, a loop that crosses over itself, a tunnel (about 5,900 studs)

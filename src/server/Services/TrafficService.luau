@@ -4338,10 +4338,11 @@ function TrafficService.prefillAround(road, s: number, radius: number, keepLane,
 end
 
 -- A free spot roughly `distance` studs ahead of the player (for Airlift). Clears one if needed.
--- Only on the jam road: lifting someone along an exit ramp would drop them past its gate.
+-- Only on a jam road (the main loop, or a city's own ring on Maps.CityFreeway): lifting someone
+-- along an exit ramp would drop them past its gate.
 function TrafficService.findClearSpotAhead(player: Player, distance: number): CFrame?
 	local track = tracks[player]
-	if not track or track.road ~= mainRoad then
+	if not track or (track.road ~= mainRoad and not jamRoads[track.road]) then
 		return nil
 	end
 	local now = os.clock()

@@ -941,6 +941,21 @@ local function buildStreet(parent: Instance, cells, built)
 	for _, offset in { -0.4, 0.4 } do
 		strip(parent, samples, { name = "CentreLine", lateral = offset, top = 0.05, width = 0.3, thickness = 0.1, color = YELLOW_PAINT, decor = true, include = centreOpen })
 	end
+	-- Dashed white dividers between the lanes going the same way (Maps.CityRing's four-lane
+	-- streets), kept out of the junction boxes at both ends.
+	local perSide = built.lanes / 2
+	if perSide > 1 then
+		local length = samples[#samples].s
+		local clear = half + 6
+		for i = 1, perSide - 1 do
+			for _, side in { -1, 1 } do
+				for s = clear + 6, length - clear - 6, 30 do
+					local dash = part(parent, "Dash", Vector3.new(0.5, 0.1, 10), frameAt(samples, s) * CFrame.new(side * i * LANE_WIDTH, 0.03, 0), WHITE)
+					decor(dash)
+				end
+			end
+		end
+	end
 	if CITY.StreetRails then
 		streetRails(parent, cells, built)
 	end
@@ -1052,23 +1067,32 @@ end
 -- is there (Uptown On-ramp W comes in on the same shoulder just before the Uptown Fork), it moves
 -- further back, or a little closer, to the first clear spot. On raised road the posts reach down to
 -- the ground instead of hanging in the air.
-local function exitSign(parent: Instance, cells, highway, s: number, side: number, text: string, groundY: number)
+-- `eitherSide`: when no spot on `side` is clear, try the other side of the road before falling back
+-- (a city's ring, whose shoulders carry ramps on both sides).
+local function exitSign(parent: Instance, cells, highway, s: number, side: number, text: string, groundY: number, eitherSide: boolean?)
 	local x = side * (highway.asphaltHalf + 6)
 	local frame
-	for _, shift in { 0, -40, 40, -80, -120, -160 } do
-		-- An open road keeps the sign off its very start; on a loop "before s = 0" is the end of the lap.
-		local at = if highway.loop then (s + shift) % highway.length else math.max(20, s + shift)
-		local candidate = frameAt(highway.samples, at)
-		local clear = true
-		for _, dx in { -5, 0, 5 } do
-			local point = candidate * CFrame.new(x + dx, 0, 0)
-			if onOtherRoad(cells, highway, point.Position, 3) then
-				clear = false
+	local found = false
+	for _, trySide in (if eitherSide then { side, -side } else { side }) do
+		local tryX = trySide * (highway.asphaltHalf + 6)
+		for _, shift in { 0, -40, 40, -80, -120, -160 } do
+			-- An open road keeps the sign off its very start; on a loop "before s = 0" is the end of the lap.
+			local at = if highway.loop then (s + shift) % highway.length else math.max(20, s + shift)
+			local candidate = frameAt(highway.samples, at)
+			local clear = true
+			for _, dx in { -5, 0, 5 } do
+				local point = candidate * CFrame.new(tryX + dx, 0, 0)
+				if onOtherRoad(cells, highway, point.Position, 3) then
+					clear = false
+				end
+			end
+			frame = frame or candidate -- nowhere clear: where it always stood
+			if clear then
+				frame, x, found = candidate, tryX, true
+				break
 			end
 		end
-		frame = frame or candidate -- nowhere clear: where it always stood
-		if clear then
-			frame = candidate
+		if found then
 			break
 		end
 	end
@@ -1241,12 +1265,12 @@ local function buildCarPark(parent: Instance, cells, frame: CFrame, across: numb
 	return parts
 end
 
-local function buildDowntown(parent: Instance, cells, blocks, place: (Vector3) -> Vector3, rotation: CFrame, groundY: number)
+local function buildDowntown(parent: Instance, cells, blocks, place: (Vector3) -> Vector3, rotation: CFrame, groundY: number, streetLanes: number)
 	local rng = Random.new(CITY.BuildingSeed)
 	local carParks = CITY.CarParks
 	-- Car parks roll their own dice, so choosing them never moves the skyline's sequence.
 	local lotRng = Random.new(CITY.BuildingSeed + (if carParks then carParks.SeedOffset else 0))
-	local margin = LANE_WIDTH + CITY.SidewalkWidth + 4 -- street half width + sidewalk + a gap
+	local margin = streetLanes * LANE_WIDTH + CITY.SidewalkWidth + 4 -- street half width + sidewalk + a gap
 	local billboard = 0
 	local carParkCount, carParkParts = 0, 0
 	for _, block in blocks do
@@ -1591,7 +1615,8 @@ function DemoMapBuilder.buildIfMissing(): boolean
 		for _, sample in samples do
 			sample.height = sample.position.Y - groundY
 		end
-		local lanes = if kind == "street" then 2 else (spec.lanes or DEMO.Lanes)
+		-- (A street's spec.lanes is lanes EACH WAY: Maps.CityRing's streets are four lanes across.)
+		local lanes = if kind == "street" then 2 * (spec.lanes or 1) else (spec.lanes or DEMO.Lanes)
 		local lanesWidth = lanes * LANE_WIDTH
 		-- A ramp of more than one lane is a road like the loop (Uptown's four-lane links): it gets the
 		-- loop's shoulder too, and its dashed dividers in buildRamp.
@@ -1675,7 +1700,12 @@ function DemoMapBuilder.buildIfMissing(): boolean
 		local right = if reverse then -frame.RightVector else frame.RightVector
 		local laneOffset = if built.kind == "street" then LANE_WIDTH / 2 else 0
 		table.insert(list, { s = stopS, group = group })
-		if built.kind == "ramp" and built.lanes > 1 then
+		if built.kind == "street" and built.lanes > 2 then
+			-- A four-lane street: a stop line across each lane going this way.
+			for i = 1, built.lanes / 2 do
+				stopLine(scenery, frame.Position + right * ((i - 0.5) * LANE_WIDTH), travel)
+			end
+		elseif built.kind == "ramp" and built.lanes > 1 then
 			-- A four-lane road (Uptown's links): a stop line across every lane.
 			for i = 1, built.lanes do
 				stopLine(scenery, frame.Position + right * (-built.lanesWidth / 2 + (i - 0.5) * LANE_WIDTH), travel)
@@ -1728,16 +1758,40 @@ function DemoMapBuilder.buildIfMissing(): boolean
 		local nextSpec = specsByName[nextName]
 		return nextSpec ~= nil and nextSpec.kind == "ramp" and leadsToStreet(nextSpec.next, depth + 1)
 	end
-	-- Does this ramp start on the main road's shoulder (sharing its asphalt, at the same level)?
-	local function startsBesideMain(built): boolean
+	-- Does this ramp start on a highway's shoulder (sharing its asphalt, at the same level)? Which
+	-- one: the main road first, then any other (a city's own ring, Maps.CityRing).
+	local function startsBeside(built, highway): boolean
 		local first = built.samples[1].position
-		for _, sample in mainBuilt.samples do
+		for _, sample in highway.samples do
 			local offset = sample.position - first
-			if math.abs(offset.Y) < SAME_LEVEL and Vector3.new(offset.X, 0, offset.Z).Magnitude < mainBuilt.asphaltHalf + built.asphaltHalf + 4 then
+			if math.abs(offset.Y) < SAME_LEVEL and Vector3.new(offset.X, 0, offset.Z).Magnitude < highway.asphaltHalf + built.asphaltHalf + 4 then
 				return true
 			end
 		end
 		return false
+	end
+	local function highwayBeside(built)
+		if startsBeside(built, mainBuilt) then
+			return mainBuilt
+		end
+		for _, other in builts do
+			if other.kind == "highway" and other ~= mainBuilt and startsBeside(built, other) then
+				return other
+			end
+		end
+		return nil
+	end
+	-- The highway a ramp ends on, straight away or through more ramps (nil: it ends in the streets).
+	local function leadsToHighway(nextName: string?, depth: number): string?
+		local nextSpec = if nextName and depth <= 4 then specsByName[nextName] else nil
+		if not nextSpec then
+			return nil
+		elseif nextSpec.kind == "highway" then
+			return nextSpec.name
+		elseif nextSpec.kind == "ramp" then
+			return leadsToHighway(nextSpec.next, depth + 1)
+		end
+		return nil
 	end
 
 	-- 4) Road models with lanes and attributes.
@@ -1756,8 +1810,12 @@ function DemoMapBuilder.buildIfMissing(): boolean
 				if streetNext[twin.name] then
 					road:SetAttribute("Next", streetNext[twin.name])
 				end
-				-- Drive on the right: the forward twin uses the right half, the reverse twin the left.
-				writeLane(road, "Lane1", built.samples, keep, if twin.reverse then -LANE_WIDTH / 2 else LANE_WIDTH / 2, twin.reverse)
+				-- Drive on the right: the forward twin uses the right half, the reverse twin the left. Lane1
+				-- is the one next to the centre line (each twin's leftmost, as on the highway), then out.
+				for laneIndex = 1, built.lanes / 2 do
+					local lateral = (laneIndex - 0.5) * LANE_WIDTH
+					writeLane(road, "Lane" .. laneIndex, built.samples, keep, if twin.reverse then -lateral else lateral, twin.reverse)
+				end
 			end
 		else
 			local road = newRoad(roadsFolder, built.name, if built.kind == "ramp" then "Ramp" else "Highway", spec.speedLimit)
@@ -1769,21 +1827,29 @@ function DemoMapBuilder.buildIfMissing(): boolean
 				-- the streets, straight away or through more ramps (Uptown's exits widen into four-lane
 				-- roads before the grid). Only that first ramp is gated and signed: the roads after it are
 				-- behind the gate already.
-				local isExit = startsBesideMain(built) and leadsToStreet(spec.next, 0)
+				local from = highwayBeside(built)
+				local isExit = from == mainBuilt and leadsToStreet(spec.next, 0)
+				-- Any ramp leaving one highway for the streets or for another highway (Maps.CityRing: off
+				-- the loop onto Uptown's ring, off the ring into its streets or back onto the loop) is an
+				-- exit too: it gets SpawnFrom and an EXIT sign on the highway it leaves. Only isExit is
+				-- ever gated. (On a map with one highway, anyExit is exactly isExit.)
+				local toHighway = leadsToHighway(spec.next, 0)
+				local anyExit = from ~= nil and (leadsToStreet(spec.next, 0) or (toHighway ~= nil and toHighway ~= from.name))
 				if isExit and CITY.ExitsGated then
 					local gateS = gateAt[built]
 					road:SetAttribute("Gate", gateS)
 					buildGate(gatesFolder, built, gateS, -(touchSideOf[built] or -1))
-				elseif isExit and gateAt[built] then
+				elseif anyExit and gateAt[built] then
 					-- An open exit: no gate, but NPCs still only appear past where it leaves the jam's
 					-- shoulder (TrafficService), so none queue on the asphalt the jam's wall cars use.
 					road:SetAttribute("SpawnFrom", gateAt[built])
 				end
-				if isExit then
-					-- Where the exit leaves the main road: an EXIT sign 140 studs before it.
+				if anyExit and from then
+					-- Where the exit leaves its highway: an EXIT sign 140 studs before it.
+					local highway = from
 					local first = built.samples[1].position
 					local bestS, bestD, best = 0, math.huge, nil
-					for _, sample in mainBuilt.samples do
+					for _, sample in highway.samples do
 						local d = (sample.position - first).Magnitude
 						if d < bestD then
 							bestS, bestD, best = sample.s, d, sample
@@ -1793,12 +1859,20 @@ function DemoMapBuilder.buildIfMissing(): boolean
 					local side = if best and (first - best.position):Dot(best.right) < 0 then -1 else 1
 					local district = districtConfig(spec.district)
 					local signText = if district then district.Sign else string.upper(spec.district or DEFAULT_DISTRICT)
-					exitSign(scenery, cells, mainBuilt, bestS - 140, side, string.upper(built.name) .. " • " .. signText, groundY)
+					if toHighway and toHighway == mainBuilt.name then
+						signText = "LOOP" -- back onto the main road, out of a city's ring
+					end
+					exitSign(scenery, cells, highway, bestS - 140, side, string.upper(built.name) .. " • " .. signText, groundY, highway ~= mainBuilt)
 				end
 			else
 				road:SetAttribute("Features", featureString(built.samples))
 				if spec.main then
 					road:SetAttribute("Main", true)
+				end
+				if spec.district then
+					-- A city's own ring (Maps.CityRing): which city it is in, for its box and scenery.
+					-- Its traffic is still the jam's (TrafficService budgets every highway as the jam).
+					road:SetAttribute("District", spec.district)
 				end
 			end
 			if built.loop then
@@ -1836,7 +1910,7 @@ function DemoMapBuilder.buildIfMissing(): boolean
 
 	-- 5) Downtown and ground.
 	if map.blocks then
-		buildDowntown(scenery, cells, map.blocks, place, rotation, groundY)
+		buildDowntown(scenery, cells, map.blocks, place, rotation, groundY, map.streetLanes or 1)
 	end
 	if DEMO.BuildGround then
 		buildGround(scenery, builts, groundY)

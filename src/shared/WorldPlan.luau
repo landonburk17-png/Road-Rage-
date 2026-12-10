@@ -681,8 +681,11 @@ local Buffers: { Buffer } = {
 -- By Config.Demo.Layout. A layout that isn't here has no plan (scatter only). CityDeadEnd has
 -- none on purpose: its road ends north through a tunnel where this plan has River Rd, and the
 -- lobe's land isn't inside anything.
+-- CityRing (four-lane streets, Uptown inside its own ring) keeps the same plan: WorldParcels tests
+-- every piece against the real map and leaves out what the ring or the wider streets cover.
 WorldPlan.Maps = {
 	City = { Streets = Streets, Frontages = Frontages, Specials = Specials, Buffers = Buffers },
+	CityRing = { Streets = Streets, Frontages = Frontages, Specials = Specials, Buffers = Buffers },
 } :: { [string]: Map }
 
 -- The plan for a layout, or nil.

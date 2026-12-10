@@ -25,6 +25,7 @@
 	  Gate      distance of a boom gate across this road (an exit into downtown). CityService opens it.
 	  District  which city a ramp or street belongs to ("Downtown", "Uptown"...: Config.City.Districts).
 	            Missing means "Downtown", so a hand-built map or an old one is one district, as before.
+	            On a highway (a city's own ring) it only says which city's scenery it runs through.
 	  Loop      true on a closed ring (highways only): the last waypoint of every lane meets its
 	            first, and the road has no end. Lanes must line up (one shared distance axis, so
 	            one lap length). A last waypoint within Config.Map.LoopSnap of the first is taken
@@ -37,7 +38,7 @@
 	  RoadNetwork.project(position) -> { road, lane, s, distance } | nil
 	  RoadNetwork.featureAt(road, s) -> "bridge" | "tunnel" | "overpass" | "underpass" | "raised" | "city" | nil
 	A road is { name, kind, main, lanes = { lane }, length, loop?, features, signals = { { s, group } },
-	gateS?, spawnFromS?, district?, exitLane? }; district is a ramp's or street's city ("Downtown" by default), nil on a highway;
+	gateS?, spawnFromS?, district?, exitLane? }; district is a ramp's or street's city ("Downtown" by default), nil on a highway unless it carries one;
 	exitLane, on a multi-lane ramp, is the one lane that hands over at its end;
 	a lane is { road, index, name, path (LaneMath.Path), speedLimit, links, linkFrom }.
 	lane.links lists where a car at the end of the lane can go next: { lane, fromS, toS, turn, side,
@@ -277,8 +278,10 @@ local function loadRoad(roadInst: Instance)
 		nextName = stringAttribute(roadInst, "Next"),
 		nextLane = stringAttribute(roadInst, "NextLane"),
 		-- Which city a ramp or street serves: traffic budgets, shortcuts and scenery are per district.
-		-- Highways belong to none; a road without the attribute is downtown, as every road was before.
-		district = if (KINDS[kindText] or "highway") == "highway" then nil else (stringAttribute(roadInst, "District") or "Downtown"),
+		-- A road without the attribute is downtown, as every road was before. A highway belongs to
+		-- none unless it says so (a city's own ring, Maps.CityFreeway), and even then only for
+		-- scenery: its traffic is the jam's (TrafficService budgets every highway as the jam).
+		district = if (KINDS[kindText] or "highway") == "highway" then stringAttribute(roadInst, "District") else (stringAttribute(roadInst, "District") or "Downtown"),
 	}
 	if not KINDS[kindText] then
 		warn(string.format("[RoadRage] %s: Kind \"%s\" isn't Highway, Ramp or Street; treating it as Highway", road.name, kindText))
@@ -377,27 +380,66 @@ local function computeLink(lane, nextLane)
 	return { lane = nextLane, fromS = fromS, toS = toS, turn = 0, side = side, corner = nil }
 end
 
+-- Where a lane of a street with more than one lane each way (Maps.CityRing) may go, given a link
+-- to some lane of `other`: like a real junction, only the leftmost lane turns left (into the other
+-- road's leftmost lane), only the rightmost turns right (into its rightmost lane), and every lane
+-- goes straight on into the lane lined up with it. nil = not from this lane.
+local function laneRule(road, lane, other, probe)
+	if probe.turn == 1 then
+		if lane.index ~= #road.lanes then
+			return nil
+		end
+		return computeLink(lane, other.lanes[#other.lanes])
+	elseif probe.turn == -1 then
+		if lane.index ~= 1 then
+			return nil
+		end
+		return computeLink(lane, other.lanes[1])
+	end
+	-- Straight on: the lane with the same number (or the last one), and only if it lines up (a
+	-- sideways jump across the junction would slide the car over the kerb line).
+	local link = computeLink(lane, other.lanes[math.min(lane.index, #other.lanes)])
+	if link.turn == 0 and link.side ~= 0 then
+		return nil
+	end
+	return link
+end
+
 -- A street with no Next carries on or turns onto any other street or ramp whose lane passes or
 -- starts at its end (an on-ramp starting in the junction): never the street it came down (its
 -- other half), never onto the highway, and never onto the last stretch of a lane (so not up an exit).
+-- Where either road has more than one lane each way, laneRule picks the lanes. A lane those rules
+-- leave with nowhere to go keeps every way on, so no car is ever stuck at a junction.
 local function streetLinks(road, lane)
-	local links = {}
+	local links, all = {}, {}
 	local endPoint, endForward = LaneMath.sample(lane.path, lane.path.length)
 	local d = flat(endForward)
 	for _, other in roads do
 		if other ~= road and other.kind ~= "highway" then
+			local ruled = false
 			for _, nextLane in other.lanes do
 				local s, distance = LaneMath.project(nextLane.path, endPoint)
 				if distance < Config.Map.LaneWidth * 1.2 and s <= nextLane.path.length - 20 then
 					local _, forward = LaneMath.sample(nextLane.path, s)
 					if d:Dot(flat(forward)) > -0.9 then
-						table.insert(links, computeLink(lane, nextLane))
+						local link = computeLink(lane, nextLane)
+						table.insert(all, link)
+						if #road.lanes == 1 and #other.lanes == 1 then
+							table.insert(links, link)
+						elseif not ruled then
+							-- (Once per road: laneRule chooses its lane, whichever lane found it.)
+							ruled = true
+							local chosen = laneRule(road, lane, other, link)
+							if chosen then
+								table.insert(links, chosen)
+							end
+						end
 					end
 				end
 			end
 		end
 	end
-	return links
+	return if #links > 0 then links else all
 end
 
 -- No left turns across oncoming traffic: where another road's lane ends facing this one at the same
@@ -463,6 +505,12 @@ local function resolveLinks()
 			if target then
 				local index = if road.nextLane == "right" then #target.lanes elseif road.nextLane == "left" then 1 else math.min(lane.index, #target.lanes)
 				lane.links = { computeLink(lane, target.lanes[index]) }
+				-- A street of more than one lane each way that runs into a one-lane on-ramp (Maps.CityRing)
+				-- does so from the lane lined up with it; the others turn there like any street end.
+				local link = lane.links[1]
+				if road.kind == "street" and #road.lanes > 1 and link.turn == 0 and link.side ~= 0 then
+					lane.links = streetLinks(road, lane)
+				end
 			elseif road.kind == "street" and not road.nextName then
 				lane.links = streetLinks(road, lane)
 			end
