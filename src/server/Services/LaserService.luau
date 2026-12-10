@@ -72,6 +72,8 @@ end
 local function refreshOwned(player: Player)
 	if typeof(player) == "Instance" and player:IsA("Player") and player.Parent then
 		player:SetAttribute("RoadRageLaser", LC.Enabled == true and owns(player))
+		-- Really holds a copy (not Studio's everyone-has-it): the POWERS shop's OWNED.
+		player:SetAttribute("RoadRageLaserOwned", GarageService.owns(player, POWER_ID))
 	end
 end
 
