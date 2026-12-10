@@ -724,6 +724,27 @@ function MatchService.getState(player: Player)
 	}
 end
 
+-- LobbyService's 🔍 FIND SOMEONE (Neighbors' green button): looking to chat from the garage on. Allowed
+-- while they're still held in the lobby: eligible() keeps them out of the pool until they're on the
+-- road. false (with a word why) for an account that can't chat with anyone.
+function MatchService.startLooking(player: Player): boolean
+	if not ENABLED then
+		return false
+	end
+	if seeking[player] then
+		return true
+	end
+	if JamService.canSocialise(player) == false then
+		toast(player, "🔍 Chat is off for your account, so there's nobody to match you with. DRIVE, honk 📯 and pass 🍩 instead!")
+		return false
+	end
+	local now = os.clock()
+	toggledAt[player] = now
+	seeking[player] = { since = now, readyAt = now + MC.MinWait }
+	toast(player, "🔍 Looking for someone to chat with. You'll be put right in with them.")
+	return true
+end
+
 -- The player this one is matched with (merging or together), or nil.
 function MatchService.getPartner(player: Player): Player?
 	local match = matchOf[player]
