@@ -115,6 +115,38 @@ try {
 }
 Set-Content -LiteralPath $rememberFile -Value $Place -Encoding UTF8
 
-# 6. Open it.
+# 6. Open it. Through the .rbxlx file association when Windows has one; many PCs don't ("Application
+#    not found"), so then Studio itself is found in its install folders and given the file.
 Write-Host "Opening $baseName.rbxlx in Roblox Studio. When it loads, press Play (F5)."
-Start-Process -FilePath $outPath
+$opened = $false
+try {
+    Start-Process -FilePath $outPath -ErrorAction Stop
+    $opened = $true
+} catch {
+    $roots = @()
+    foreach ($base in @($env:LOCALAPPDATA, ${env:ProgramFiles(x86)}, $env:ProgramFiles)) {
+        if ($base) {
+            $dir = Join-Path $base 'Roblox\Versions'
+            if (Test-Path -LiteralPath $dir) { $roots += $dir }
+        }
+    }
+    $studio = $roots | ForEach-Object {
+        Get-ChildItem -LiteralPath $_ -Recurse -Filter 'RobloxStudioBeta.exe' -ErrorAction SilentlyContinue
+    } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if ($studio) {
+        # Studio opens a local file with -task EditFile -localPlaceFile; an older Studio that doesn't
+        # know those still starts, on its start page.
+        try {
+            Start-Process -FilePath $studio.FullName -ArgumentList @('-task', 'EditFile', '-localPlaceFile', "`"$outPath`"") -ErrorAction Stop
+            $opened = $true
+        } catch {
+            $opened = $false
+        }
+    }
+}
+if (-not $opened) {
+    Write-Host ''
+    Write-Host "Couldn't start Roblox Studio from here. Open Studio yourself, then File > Open from File and pick:" -ForegroundColor Yellow
+    Write-Host "  $outPath"
+    exit 1
+}
