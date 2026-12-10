@@ -1759,8 +1759,11 @@ Config.Collection = {
 -- chat and talk, and their honks and yelling help fill the DRIVER's rage meter (capped). The car
 -- is one car in the jam: the driver is the one who gets matched, boxed in and sabotaged.
 -- Enabled = false hides it. Needs the host script's RideIn support (RoadRageEvent attribute RideSupport).
+-- OFF for the 20-player playtest (Landon 2026-12-10: "remove 2 people in the same car for the
+-- playtest"). Off, the server never listens for ride requests or seats a lobby party, the lobby's
+-- ride button, invite card, loading tip and phone tile are hidden. true brings it all back.
 Config.Ride = {
-	Enabled = true,
+	Enabled = false,
 	-- Seats, driver included. A party is up to 4, so nothing seats more than MaxSeats.
 	MaxSeats = 4,
 	DefaultSeats = 4,
