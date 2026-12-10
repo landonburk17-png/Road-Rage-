@@ -27,6 +27,7 @@
 ]]
 
 local HttpService = game:GetService("HttpService")
+local PhysicsService = game:GetService("PhysicsService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
@@ -45,6 +46,7 @@ local RoadsideEventService = {}
 
 local W = Config.World
 local STEP = 20 -- studs between published path points
+local RAGDOLL_GROUP = "RoadRageStreetRagdoll" -- same name as client StreetKnockdown.GROUP
 local rng = Random.new()
 
 local data: Instance? = nil
@@ -497,6 +499,23 @@ end
 
 function RoadsideEventService.init()
 	data = ReplicatedStorage:FindFirstChild("RoadRageWorld")
+	-- The collision group each device puts a knocked-over event person or cow in (client
+	-- StreetKnockdown): its parts never collide with each other (the joints would fight) or with NPC
+	-- cars (events never touch traffic). Groups made on the server replicate to every device.
+	if W.Knockdown and W.Knockdown.Enabled then
+		local ok, err = pcall(function()
+			if not PhysicsService:IsCollisionGroupRegistered(RAGDOLL_GROUP) then
+				PhysicsService:RegisterCollisionGroup(RAGDOLL_GROUP)
+			end
+			PhysicsService:CollisionGroupSetCollidable(RAGDOLL_GROUP, RAGDOLL_GROUP, false)
+			if PhysicsService:IsCollisionGroupRegistered("RoadRageNPC") then -- TrafficService.init registers it first
+				PhysicsService:CollisionGroupSetCollidable(RAGDOLL_GROUP, "RoadRageNPC", false)
+			end
+		end)
+		if not ok then
+			warn("[RoadRage] Roadside knockdowns are off: couldn't set up their collision group: " .. tostring(err))
+		end
+	end
 end
 
 function RoadsideEventService.start()

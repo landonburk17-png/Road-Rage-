@@ -475,6 +475,30 @@ Config.World = {
 	EventReach = 420, -- studs of road on each side of an event's centre that it may use
 	EventApart = 880, -- studs of jam between two events running at once (at least 2 x EventReach + 40, so their stretches never share road)
 	EventHintRadius = 480, -- players this close get a note saying where to look
+
+	-- Hitting the people and animals in roadside events (StreetKnockdown, Landon 2026-12-10): the
+	-- stranded driver, the cow and its farmer, the parade's band, the UFO's cow before it's beamed up.
+	-- A player car driving into one throws it in a cartoon ragdoll, like the NPC cyclists, then it
+	-- vanishes in a puff of smoke. Drawn on each device (events never go over the network), from the
+	-- same replicated cars, so everyone near sees the same hit. Kept cartoonish (no injuries) and
+	-- hitting one gives NOTHING (no score, cash, rage or challenge count), for the maturity rating.
+	Knockdown = {
+		Enabled = true,
+		HitMargin = 0.6, -- studs added round the car's bounding box
+		MinHitSpeed = 6, -- studs/s the car itself must be moving toward it; slower and it ghosts through
+		CheckRange = 40, -- studs: cars farther than this from an actor aren't tested
+		CarCarry = 0.6, -- share of the car's velocity it takes
+		Push = 30, -- studs/s thrown away from the car...
+		Up = 55, -- ...and upward (gravity is 196 studs/s², so this is a hop of about 8 studs)
+		Spin = 10, -- rad/s of random tumble
+		Density = 0.35, -- light, so it flies
+		CollideDelay = 0.2, -- seconds before the ragdoll collides (it starts inside the car)
+		DownSeconds = 2.5, -- lying in the road seeing stars...
+		PoofSeconds = 0.6, -- ...then a puff of smoke and it's gone for the rest of the event
+		-- What they shout (a speech bubble, one at random). Cartoon slapstick only. Emoji 12.0 or older.
+		DownLines = { "💫 OOF!", "💫 WHOA!", "💫 NOT AGAIN!", "💫 MY HAT!", "💫 HEY!" },
+		CowLines = { "💫 MOOOOO!", "💫 MOO?!", "💫 UDDERLY RUDE!" },
+	},
 }
 
 Config.Vehicle = {

@@ -4,7 +4,14 @@
 	on ReplicatedStorage.RoadRageWorld: the event's name, start time, seed, which side of the road,
 	and the road's centreline around it. Everything here is worked out from that and the server
 	clock, so every device near the event sees the same thing at the same moment, and a player who
-	joins halfway sees it halfway. Nothing collides, nothing goes back to the server.
+	joins halfway sees it halfway. Nothing goes back to the server.
+
+	The people and animals in them (the stranded driver, the cow and its farmer, the marching band,
+	the UFO's cow while it still grazes) are hittable: a player car that drives into one knocks it
+	over in a cartoon ragdoll, like the NPC cyclists, then it vanishes in a puff of smoke
+	(StreetKnockdown, Config.World.Knockdown; Landon 2026-12-10). Every device tests the same
+	replicated cars, so everyone near sees the same hit. Nothing else in an event collides, and a
+	ragdoll never touches NPC cars, so events still never change traffic. Hitting one gives nothing.
 
 	  - Breakdown: a car on the shoulder, hood up, steaming, hazards on, its driver waving. A tow
 	    truck rolls up the shoulder, hooks it and drives off past the whole jam.
@@ -38,6 +45,7 @@ local Config = require(Shared:WaitForChild("Config"))
 local Sfx = require(Shared:WaitForChild("Sfx"))
 local WorldCatalog = require(Shared:WaitForChild("WorldCatalog"))
 local UI = require(script.Parent:WaitForChild("UI"))
+local StreetKnockdown = require(script.Parent:WaitForChild("StreetKnockdown"))
 
 local RoadsideEventController = {}
 
@@ -300,6 +308,106 @@ local function poseCow(c: Cow, base: CFrame, walk: number)
 	end
 end
 
+--------------------------------------------------------------------------------------------------
+-- Knocking them over (StreetKnockdown does the physics, the bubble and the poof)
+--------------------------------------------------------------------------------------------------
+
+-- A thing in an event that a car can knock over. The builder keeps posing it while `down` is
+-- false; once it's down the ragdoll owns its parts, and once `gone` it stays hidden.
+type Actor = { kind: string, model: Model, rig: Rig?, cow: Cow?, canHit: (() -> boolean)?, down: boolean, gone: boolean }
+
+local function partsOf(model: Model): { BasePart }
+	local list = {}
+	for _, item in model:GetDescendants() do
+		if item:IsA("BasePart") then
+			table.insert(list, item)
+		end
+	end
+	return list
+end
+
+-- The top of a limb (where it hangs from the body), from where the builder last posed it.
+local function topOf(part: BasePart): Vector3
+	return (part.CFrame * CFrame.new(0, part.Size.Y / 2 - 0.1, 0)).Position
+end
+
+-- A person: hips, shoulders and neck are ball sockets on the torso; the hat stays on the head and
+-- anything else (a band member's horn) stays in their hands... well, on their chest.
+local function personRagdoll(rig: Rig)
+	local sockets = {
+		{ rig.legL, topOf(rig.legL) },
+		{ rig.legR, topOf(rig.legR) },
+		{ rig.armL, topOf(rig.armL) },
+		{ rig.armR, topOf(rig.armR) },
+		{ rig.head, (rig.torso.CFrame * CFrame.new(0, 1.05, 0)).Position },
+	}
+	local jointed = { [rig.torso] = true, [rig.legL] = true, [rig.legR] = true, [rig.armL] = true, [rig.armR] = true, [rig.head] = true }
+	local welds = {}
+	for _, part in partsOf(rig.model) do
+		if not jointed[part] then
+			table.insert(welds, { part, if part == rig.hat then rig.head else rig.torso })
+		end
+	end
+	return rig.torso, sockets, welds
+end
+
+local COW_HEAD = { Head = true, Snout = true, Patch = true, Horn = true, Ear = true, Eye = true }
+
+-- A cow: legs and head on ball sockets, its face stays on its head, spots, udder and tail on its body.
+local function cowRagdoll(c: Cow)
+	local body = c.model:FindFirstChild("Body") :: BasePart
+	local head = c.model:FindFirstChild("Head") :: BasePart?
+	local sockets = {}
+	local jointed = { [body] = true }
+	for _, leg in c.legs do
+		table.insert(sockets, { leg, topOf(leg) })
+		jointed[leg] = true
+	end
+	if head then
+		table.insert(sockets, { head, (body.CFrame * CFrame.new(0, 0.8, -3.1)).Position })
+		jointed[head] = true
+	end
+	local welds = {}
+	for _, part in partsOf(c.model) do
+		if not jointed[part] then
+			table.insert(welds, { part, if head and COW_HEAD[part.Name] then head else body })
+		end
+	end
+	return body, sockets, welds
+end
+
+-- The middle of an actor, for the hit test.
+local function actorPoint(actor: Actor): Vector3?
+	if actor.rig then
+		return actor.rig.torso.Position
+	end
+	local body = actor.model:FindFirstChild("Body")
+	return if body and body:IsA("BasePart") then body.Position else nil
+end
+
+local function knockOver(actor: Actor, car, onGone: () -> ())
+	local core, sockets, welds
+	if actor.rig then
+		core, sockets, welds = personRagdoll(actor.rig)
+	else
+		local c = actor.cow :: Cow
+		c.moo.Enabled = false
+		core, sockets, welds = cowRagdoll(c)
+	end
+	local K = W.Knockdown
+	StreetKnockdown.knock({
+		parts = partsOf(actor.model),
+		core = core,
+		sockets = sockets,
+		welds = welds,
+		car = car,
+		lines = if actor.cow then K.CowLines else K.DownLines,
+		sound = if actor.cow then "Moo" else nil,
+		onGone = onGone,
+	})
+	actor.down = true -- only now: if the knock failed, the builder keeps posing it
+end
+
 local function playSound(id: string, parent: Instance, volume: number, looped: boolean?): Sound?
 	if id == "" then
 		return nil
@@ -395,6 +503,9 @@ type Ctx = {
 	show: (thing: Instance, visible: boolean) -> (),
 	edge: (thing: Instance, d: number) -> (), -- fades a moving thing at `d` near the stretch's ends
 	spots: { Vector3 }, -- Balloons: each balloon's ground, picked by the server
+	-- Makes a person (Rig) or a cow knockable by cars. Pose it only while `not actor.down`.
+	-- canHit, if given, says when it can be hit (the UFO's cow only while it's on the ground).
+	hittable: (kind: string, thing: any, canHit: (() -> boolean)?) -> Actor,
 }
 
 --------------------------------------------------------------------------------------------------
@@ -425,6 +536,7 @@ EVENTS.Breakdown = function(ctx: Ctx)
 	local steam = smoke(lights.body, Vector3.new(0, 1.5, -5), Color3.fromRGB(225, 225, 225), 10)
 
 	local driver = person(ctx.model, Color3.fromRGB(70, 110, 180), Color3.fromRGB(50, 50, 60), SKIN[ctx.rng:NextInteger(1, #SKIN)])
+	local driverActor = ctx.hittable("person", driver)
 
 	local truck = newModel("TowTruck", ctx.model)
 	local truckColor = Color3.fromRGB(245, 175, 40)
@@ -503,7 +615,9 @@ EVENTS.Breakdown = function(ctx: Ctx)
 			ctx.edge(broken, if t >= 44 then dT - HITCH else c)
 
 			ctx.show(driver.model, t < 42.5)
-			if t < 34 then
+			if driverActor.down then
+				-- Knocked over: the ragdoll has him now (the tow truck leaves without him).
+			elseif t < 34 then
 				-- Waves until 16 s and again from 22 s to 30 s, arms easing up and down.
 				local wave = (1 - ease((t - 16) / 0.4)) + ease((t - 22) / 0.4) * (1 - ease((t - 30) / 0.4))
 				local lift = wave * (math.pi * 0.85 + math.sin(t * 9) * 0.35)
@@ -572,6 +686,8 @@ end
 EVENTS.Cow = function(ctx: Ctx)
 	local bessie = cow(ctx.model)
 	local farmer = person(ctx.model, Color3.fromRGB(200, 60, 50), Color3.fromRGB(60, 90, 160), SKIN[ctx.rng:NextInteger(1, #SKIN)], "straw")
+	local cowActor = ctx.hittable("cow", bessie)
+	local farmerActor = ctx.hittable("person", farmer)
 	local phase = ctx.rng:NextNumber(0, 6)
 	local WANDER = 0.25 -- radians per second round the figure-eight
 	local lastMoo = -1
@@ -601,12 +717,14 @@ EVENTS.Cow = function(ctx: Ctx)
 	return {
 		update = function(t: number)
 			local base = frameAt(t)
-			poseCow(bessie, base, t * 5)
+			if not cowActor.down then
+				poseCow(bessie, base, t * 5)
+			end
 			ctx.show(bessie.model, along(t) < roadEnd - 4)
 			ctx.edge(bessie.model, along(t))
 			-- MOO! every 6.5 seconds, the first once the cow has faded in (and a sound, if one is set).
 			local m = t - FADE_IN - 0.3
-			local mooing = m >= 0 and m % 6.5 < 1.3
+			local mooing = m >= 0 and m % 6.5 < 1.3 and not cowActor.down
 			bessie.moo.Enabled = mooing
 			local beat = math.floor(m / 6.5)
 			if mooing and beat ~= lastMoo then
@@ -628,7 +746,9 @@ EVENTS.Cow = function(ctx: Ctx)
 			local feet = spot(t - 5)
 			local toCow = Vector3.new(cowAt.X - feet.X, 0, cowAt.Z - feet.Z)
 			local facing = if toCow.Magnitude > 0.05 then CFrame.lookAt(feet, feet + toCow) else CFrame.new(feet) * base.Rotation
-			pose(farmer, facing, math.sin(t * 11) * 0.8, math.pi * 0.6, math.abs(math.sin(t * 5.5)) * 0.3)
+			if not farmerActor.down then
+				pose(farmer, facing, math.sin(t * 11) * 0.8, math.pi * 0.6, math.abs(math.sin(t * 5.5)) * 0.3)
+			end
 			ctx.show(farmer.model, along(t - 5) < roadEnd - 4)
 			ctx.edge(farmer.model, along(t - 5))
 		end,
@@ -650,7 +770,7 @@ EVENTS.Parade = function(ctx: Ctx)
 	local function bandMember(offset: number, colour: Color3)
 		local rig = person(ctx.model, colour, WHITE, SKIN[ctx.rng:NextInteger(1, #SKIN)], "band")
 		local horn = newPart(rig.model, "Horn", Vector3.new(0.6, 0.6, 1.6), CFrame.new(), Color3.fromRGB(230, 190, 60), Enum.Material.Metal)
-		table.insert(units, { kind = "band", rig = rig, offset = offset, horn = horn })
+		table.insert(units, { kind = "band", rig = rig, offset = offset, horn = horn, actor = ctx.hittable("person", rig) })
 	end
 
 	local function float(offset: number, prop: string, banner: string?): Model
@@ -710,7 +830,7 @@ EVENTS.Parade = function(ctx: Ctx)
 	end
 
 	local drumMajor = person(ctx.model, Color3.fromRGB(150, 20, 30), WHITE, SKIN[ctx.rng:NextInteger(1, #SKIN)], "band")
-	table.insert(units, { kind = "major", rig = drumMajor, offset = 0 })
+	table.insert(units, { kind = "major", rig = drumMajor, offset = 0, actor = ctx.hittable("person", drumMajor) })
 	local bannerText = WorldCatalog.ParadeBanners[ctx.rng:NextInteger(1, #WorldCatalog.ParadeBanners)]
 	local duck = float(16, "Duck", bannerText)
 	local bandColours = { Color3.fromRGB(150, 20, 30), Color3.fromRGB(30, 50, 140) }
@@ -735,6 +855,8 @@ EVENTS.Parade = function(ctx: Ctx)
 				if unit.kind == "float" then
 					ctx.show(unit.model, visible)
 					unit.model:PivotTo(base * CFrame.new(0, math.sin(t * 2 + unit.offset) * 0.05, 0))
+				elseif unit.actor.down then
+					ctx.show(unit.rig.model, visible) -- (stays where it lies until its poof)
 				else
 					ctx.show(unit.rig.model, visible)
 					local step = t * 6 + unit.offset
@@ -785,6 +907,10 @@ EVENTS.UFO = function(ctx: Ctx)
 	local beam = newPart(ctx.model, "Beam", Vector3.new(1, 13, 13), CFrame.new(), UFO_GREEN, Enum.Material.Neon, Enum.PartType.Cylinder)
 	beam.Transparency = 0.72
 	local victim = cow(ctx.model)
+	local grazing = true -- still on the road, so a car can knock it over (and the beam gets nothing)
+	local victimActor = ctx.hittable("cow", victim, function(): boolean
+		return grazing
+	end)
 	local victimParts = {}
 	for _, item in victim.model:GetDescendants() do
 		if item:IsA("BasePart") then
@@ -835,15 +961,18 @@ EVENTS.UFO = function(ctx: Ctx)
 			end
 			-- The cow grazes, gets lifted (turning a little), and is gone into the saucer at 23 s.
 			local lift = ease((t - 12) / 11)
+			grazing = lift <= 0
 			ctx.show(victim.model, t < 23)
-			local cowBase = spot * CFrame.new(0, (HOVER - 6) * lift, 0) * CFrame.Angles(math.sin(t * 2) * 0.3 * lift, t * 1.2 * lift, 0)
-			poseCow(victim, cowBase, if lift > 0 then t * 14 else 0)
-			-- It fades away as it reaches the saucer (most of it would hang below the hull).
-			local gone = math.clamp((t - 21.5) / 1.5, 0, 1)
-			for _, part in victimParts do
-				part.Transparency = gone
+			if not victimActor.down then
+				local cowBase = spot * CFrame.new(0, (HOVER - 6) * lift, 0) * CFrame.Angles(math.sin(t * 2) * 0.3 * lift, t * 1.2 * lift, 0)
+				poseCow(victim, cowBase, if lift > 0 then t * 14 else 0)
+				-- It fades away as it reaches the saucer (most of it would hang below the hull).
+				local gone = math.clamp((t - 21.5) / 1.5, 0, 1)
+				for _, part in victimParts do
+					part.Transparency = gone
+				end
+				victim.moo.Enabled = t > 12 and t < 21.5 and t % 3 < 1.2
 			end
-			victim.moo.Enabled = t > 12 and t < 21.5 and t % 3 < 1.2
 			for i, light in rim do
 				local lit = (math.floor(t * 8) + i) % 3 == 0
 				setLit(light, lit, if i % 2 == 0 then UFO_GREEN else Color3.fromRGB(255, 120, 230), LIGHT_OFF)
@@ -1027,7 +1156,7 @@ end
 --------------------------------------------------------------------------------------------------
 
 local folder: Folder? = nil
-local running = {} -- [slot] = { id, start, seconds, title, model, hidden, handle, home, parts, emitters, guis, edges, unitOf, written, noted }
+local running = {} -- [slot] = { id, start, seconds, title, model, hidden, handle, home, parts, emitters, guis, edges, unitOf, written, noted, actors }
 local titles = {}
 for _, event in WorldCatalog.Events do
 	titles[event.name] = event.title
@@ -1133,6 +1262,8 @@ local function begin(slot: number, text: any)
 		end
 	end
 	local edges = {} -- [top-level thing] = how faded it is near the stretch's ends (0..1)
+	local actors: { Actor } = {}
+	local actorOf: { [Instance]: Actor } = {}
 	local ctx: Ctx = {
 		path = path,
 		model = model,
@@ -1148,15 +1279,42 @@ local function begin(slot: number, text: any)
 			return pathFrame(path, d, lateral, height or 0)
 		end,
 		show = function(thing: Instance, visible: boolean)
+			local actor = actorOf[thing]
+			if actor then
+				-- Knocked over: stays where it lies until its poof, then hidden for good.
+				if actor.gone then
+					visible = false
+				elseif actor.down then
+					visible = true
+				end
+			end
 			local parent = if visible then model else hidden
 			if thing.Parent ~= parent then
 				thing.Parent = parent
 			end
 		end,
 		edge = function(thing: Instance, d: number)
+			local actor = actorOf[thing]
+			if actor and actor.down then
+				return -- a ragdoll has left its timeline: it keeps the fade it was hit at
+			end
 			edges[thing] = 1 - math.clamp((math.min(d, path.length - d) - 2) / EDGE_FADE, 0, 1)
 		end,
 		spots = spots,
+		hittable = function(kind: string, thing: any, canHit: (() -> boolean)?): Actor
+			local actor: Actor = {
+				kind = kind,
+				model = thing.model,
+				rig = if kind == "person" then thing else nil,
+				cow = if kind == "cow" then thing else nil,
+				canHit = canHit,
+				down = false,
+				gone = false,
+			}
+			table.insert(actors, actor)
+			actorOf[thing.model] = actor
+			return actor
+		end,
 	}
 	local built, handle = pcall(build, ctx)
 	if not built then
@@ -1189,6 +1347,7 @@ local function begin(slot: number, text: any)
 		unitOf = {}, -- [part] = the top-level thing it belongs to (what ctx.edge fades)
 		written = {}, -- [part] = the LocalTransparencyModifier last written
 		noted = false,
+		actors = actors, -- the people and animals cars can knock over
 	}
 	for _, root in { model, hidden } do
 		for _, item in root:GetDescendants() do
@@ -1247,6 +1406,7 @@ function RoadsideEventController.start()
 		RunService.Heartbeat:Connect(function(dt)
 			local now = workspace:GetServerTimeNow()
 			local from = camera.CFrame.Position
+			local cars = nil -- the moving player cars, looked up once a frame if an event needs them
 			noteClock += dt
 			local checkNotes = noteClock >= 0.5
 			if checkNotes then
@@ -1271,6 +1431,38 @@ function RoadsideEventController.start()
 						warn("[RoadRage] Roadside event failed: " .. tostring(err))
 						stop(slot)
 						continue
+					end
+					-- Did a car just drive into one of its people or animals? Not while the event
+					-- is fading in, nor so near its end that the fall and the poof wouldn't finish
+					-- before it fades out, nor an actor mostly faded at a stretch end.
+					local K = W.Knockdown
+					if #run.actors > 0 and t >= FADE_IN and t < run.seconds - FADE_OUT - K.DownSeconds - K.PoofSeconds and StreetKnockdown.enabled() then
+						cars = cars or StreetKnockdown.cars()
+						if #cars > 0 then
+							for _, actor in run.actors do
+								if actor.down or actor.model.Parent ~= run.model or (run.edges[actor.model] or 0) > 0.3 or (actor.canHit and not actor.canHit()) then
+									continue
+								end
+								local point = actorPoint(actor)
+								local car = point and StreetKnockdown.hitBy(point, cars)
+								if car then
+									local okKnock, knockErr = pcall(knockOver, actor, car, function()
+										actor.gone = true
+										if actor.model.Parent then -- (nil once the event has ended)
+											actor.model.Parent = run.hidden
+										end
+									end)
+									if not okKnock then
+										-- Half-thrown parts can't be posed again: take it out of the event.
+										warn("[RoadRage] Roadside knockdown failed: " .. tostring(knockErr))
+										actor.down, actor.gone = true, true
+										if actor.model.Parent then
+											actor.model.Parent = run.hidden
+										end
+									end
+								end
+							end
+						end
 					end
 				end
 				applyFade(run, t)
