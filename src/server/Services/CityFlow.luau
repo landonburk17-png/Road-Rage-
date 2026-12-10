@@ -287,8 +287,11 @@ end
 -- between two drivers bunched on it. A driver on the same highway who is near in a straight line but
 -- far along the road (the far side of a bend, a crossover) still counts. Streets never count: their
 -- blocks hide them, and the stretch round a driver there is the whole of their window. A highway only
--- counts where it meets a city (its junctions), so other maps spawn as they always did.
-function CityFlow.inSight(lane, s: number, tracks, sOf: (any) -> number, behind: number, ahead: number): boolean
+-- counts where it meets a city (its junctions), so other maps spawn as they always did. `strict` is a
+-- junction's own stretch: it never adds a car inside the jam round a driver at all (that driver's own
+-- window fills it), because a junction stretch reaching into it used to put cars right beside the
+-- driver (Studio 2026-12-10: a driver 220 studs before an exit saw ~68 cars appear in 30 s).
+function CityFlow.inSight(lane, s: number, tracks, sOf: (any) -> number, behind: number, ahead: number, strict: boolean?): boolean
 	local radius = CITY.HiddenSpawnRadius or 0
 	local road = lane.road
 	local highway = road.kind == "highway"
@@ -306,6 +309,9 @@ function CityFlow.inSight(lane, s: number, tracks, sOf: (any) -> number, behind:
 					break
 				end
 			end
+		end
+		if inJam and strict then
+			return true
 		end
 	end
 	local position = (LaneMath.sample(lane.path, s))

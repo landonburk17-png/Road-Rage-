@@ -2525,10 +2525,11 @@ local function pickSpawn(request, now: number): number?
 				break
 			end
 		end
-		-- (And never where a driver beside it would watch it appear: CityFlow.inSight.)
+		-- (And never where a driver beside it would watch it appear: CityFlow.inSight. A junction's
+		-- stretch never adds cars inside a driver's jam window either: that window fills itself.)
 		if
 			farFromPlayers
-			and not CityFlow.inSight(request.lane, s, tracks, sOf, BEHIND_WINDOW, AHEAD_WINDOW)
+			and not CityFlow.inSight(request.lane, s, tracks, sOf, BEHIND_WINDOW, AHEAD_WINDOW, request.upstream)
 			and spotClear(request.lane, s, SPAWN_RADIUS, now)
 		then
 			return s
