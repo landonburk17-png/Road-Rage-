@@ -294,14 +294,22 @@ function RageService.start()
 	-- all the time, so it fills slower there (Config.Jam.StuckRageMultiplier).
 	local stuckRate = RC.FromStuckPerSecond * (if TrafficService.isJam() then Config.Jam.StuckRageMultiplier else 1)
 	task.spawn(function()
+		local lastError = nil
 		while true do
 			local dt = task.wait(0.5)
 			for _, player in Players:GetPlayers() do
-				local track = TrafficService.getTrack(player)
-				if track and math.abs(track.v) < RC.StuckSpeed then
-					RageService.add(player, stuckRate * dt, "stuck")
-				elseif not ready[player] and (rage[player] or 0) > 0 then
-					rage[player] = math.max(0, rage[player] - RC.DecayPerSecond * dt)
+				-- One player's error skips them for this tick instead of ending rage for everyone.
+				local ok, err = pcall(function()
+					local track = TrafficService.getTrack(player)
+					if track and math.abs(track.v) < RC.StuckSpeed then
+						RageService.add(player, stuckRate * dt, "stuck")
+					elseif not ready[player] and (rage[player] or 0) > 0 then
+						rage[player] = math.max(0, rage[player] - RC.DecayPerSecond * dt)
+					end
+				end)
+				if not ok and tostring(err) ~= lastError then
+					lastError = tostring(err)
+					warn("[RoadRage] RageService: stuck rage failed: " .. lastError)
 				end
 			end
 		end

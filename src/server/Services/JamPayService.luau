@@ -191,9 +191,15 @@ function JamPayService.start()
 		players[player] = nil
 		lobbyActive[player] = nil
 	end)
+	-- An error in one tick must not end jam pay for the whole server (it would stop silently).
+	local lastError = nil
 	while true do
 		task.wait(1)
-		tick(os.clock())
+		local ok, err = pcall(tick, os.clock())
+		if not ok and tostring(err) ~= lastError then
+			lastError = tostring(err)
+			warn("[RoadRage] JamPayService tick failed: " .. lastError)
+		end
 	end
 end
 

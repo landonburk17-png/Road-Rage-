@@ -898,8 +898,14 @@ function RideService.start()
 		end
 	end)
 
+	-- An error in one tick must not end ride-along for the whole server.
+	local lastError = nil
 	while true do
-		tick(os.clock())
+		local ok, err = pcall(tick, os.clock())
+		if not ok and tostring(err) ~= lastError then
+			lastError = tostring(err)
+			warn("[RoadRage] RideService tick failed: " .. lastError)
+		end
 		task.wait(0.5)
 	end
 end

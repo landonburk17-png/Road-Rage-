@@ -942,7 +942,9 @@ function LobbyService.start()
 		end
 	end
 
-	while true do
+	-- One pass: park everyone in the lobby, expire invites. Run in a pcall below, so one error
+	-- (a player half gone, a car mid-respawn) can't stop the lobby for the whole server.
+	local function lobbyTick()
 		local now = os.clock()
 		for player in inLobby do
 			if player.Parent ~= Players then
@@ -966,6 +968,15 @@ function LobbyService.start()
 			if next(pending) == nil then
 				invites[target] = nil
 			end
+		end
+	end
+
+	local lastError = nil
+	while true do
+		local ok, err = pcall(lobbyTick)
+		if not ok and tostring(err) ~= lastError then
+			lastError = tostring(err)
+			warn("[RoadRage] LobbyService tick failed: " .. lastError)
 		end
 		task.wait(0.1)
 	end
