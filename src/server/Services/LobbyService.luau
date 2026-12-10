@@ -194,11 +194,17 @@ local function buildBay(index: number)
 	model.Name = "Bay" .. index
 	local base = bayCFrame(index)
 	if LC.Showroom then
-		-- The indoor showroom garage (LobbyGarage); false brings back the plain bay below.
-		LobbyGarage.build(model, base, { index = index, slots = LC.MaxParty, slotGap = LC.SlotGap })
-		model.Parent = bayFolder
-		builtBays[index] = model
-		return
+		-- The indoor showroom garage (LobbyGarage); false brings back the plain bay below. The bay is
+		-- where every player starts, so a builder error falls back to the plain bay instead of
+		-- leaving a party with no floor.
+		local ok, err = pcall(LobbyGarage.build, model, base, { index = index, slots = LC.MaxParty, slotGap = LC.SlotGap })
+		if ok then
+			model.Parent = bayFolder
+			builtBays[index] = model
+			return
+		end
+		warn("[RoadRage] LobbyGarage failed, using the plain bay: " .. tostring(err))
+		model:ClearAllChildren()
 	end
 	local width = LC.MaxParty * LC.SlotGap + 20
 	local depth = 60
