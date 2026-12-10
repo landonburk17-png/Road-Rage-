@@ -101,9 +101,10 @@ end
 --   mesh    false: always the part-built body, even when a mesh model is ready
 --   props   false: leaves out a mesh model's props (parts named "_Prop_": the taxi's roof sign, racing
 --           stripes; CarModels.isProp), as `keep` does for blueprint parts
--- ⚡ A power (CarCatalog `power`) is drawn as its item, not a car: the Laser Blaster is a chunky
--- toy ray gun about as long as a small car, nose (the emitter) toward -Z, in the row's colours.
--- Only the book, the crate reveal and other views build it: a power is never driven.
+-- ⚡ A power (CarCatalog `power`) is drawn as its item, not a car, in the row's colours: the Laser
+-- Blaster is a chunky toy ray gun about as long as a small car, nose (the emitter) toward -Z; the
+-- Bomb is a cartoon bomb (a round body, a cap and a lit fuse). Only the book, the crate reveal and
+-- other views build them: a power is never driven.
 local function buildPower(model, spec, root, opts)
 	local scale = (opts and opts.scale) or 1
 	local origin = if root then root.CFrame else CFrame.identity
@@ -136,6 +137,16 @@ local function buildPower(model, spec, root, opts)
 	end
 	local BLOCK, BALL, CYL = Enum.PartType.Block, Enum.PartType.Ball, Enum.PartType.Cylinder
 	local along = CFrame.Angles(0, math.rad(90), 0) -- a cylinder's axis is X: turn it to Z
+	if spec.power == "Bomb" then
+		local up = CFrame.Angles(0, 0, math.rad(90)) -- a cylinder standing up
+		piece("Body", BALL, Vector3.new(4.6, 4.6, 4.6), CFrame.new(0, 1.6, 0), paint, Enum.Material.SmoothPlastic)
+		piece("Shine", BALL, Vector3.new(1, 1, 1), CFrame.new(-1, 2.9, -1.3), Color3.fromRGB(235, 235, 245), Enum.Material.Neon)
+		piece("Cap", CYL, Vector3.new(0.7, 1.7, 1.7), CFrame.new(0, 4, 0) * up, ROLE_COLORS.chrome, Enum.Material.Metal)
+		piece("Fuse", CYL, Vector3.new(1.4, 0.3, 0.3), CFrame.new(0.35, 4.9, 0) * CFrame.Angles(0, 0, math.rad(60)), Color3.fromRGB(196, 160, 110))
+		piece("Spark", BALL, Vector3.new(0.8, 0.8, 0.8), CFrame.new(0.75, 5.5, 0), glow, Enum.Material.Neon)
+		piece("Band", CYL, Vector3.new(0.35, 4.95, 4.95), CFrame.new(0, 1.6, 0) * up, glow, Enum.Material.Neon)
+		return
+	end
 	-- Body, a bulb at the back, and the barrel with glowing rings out to the emitter.
 	piece("Body", CYL, Vector3.new(3.6, 1.7, 1.7), CFrame.new(0, 0.9, 0.4) * along, paint, Enum.Material.Metal)
 	piece("Bulb", BALL, Vector3.new(2.3, 2.3, 2.3), CFrame.new(0, 0.9, 2.3), paint, Enum.Material.Metal)

@@ -4,13 +4,10 @@
 
 	While Config.Sabotage.ItemsEnabled is off (2026-12-10) the sabotage items aren't built: the SHOP
 	is the ⚡ POWERS shop instead (Landon: "add the laser to the shop"), one card per power in
-	CarCatalog (`power` rows, only the 🔫 Laser Blaster today). A power with a Bolts price
-	(Config.Powers.<power>.BoltsPrice; the Laser: 500,000, Landon 2026-12-10) is bought with 🔩 Bolts
-	through its own remote (POWER_REMOTE, LaserService "buy"); one without is the dealership's own
-	purchase, the host's "buyCar" action (Garage.priceFor, the cash, Garage.purchased). Two taps either
-	way, like the book. The card says OWNED once the garage holds a
-	copy (Player attribute RoadRageLaserOwned, set by LaserService). The host menu's SHOP tile and the
-	B key open it.
+	CarCatalog (`power` rows: the 🔫 Laser Blaster and the 💣 Bomb), drawn like the collection book
+	by PowersShopView (Landon 2026-12-10), which also does the buying (🔩 Bolts through each power's
+	own remote when Config.Powers.<power>.BoltsPrice is set, else the host's cash "buyCar"). The host
+	menu's SHOP tile and the B key open it.
 ]]
 
 local MarketplaceService = game:GetService("MarketplaceService")
@@ -507,209 +504,23 @@ local function loadPrices()
 	end)
 end
 
--- ⚡ The powers shop (sabotage items off) ---------------------------------------------------------
+-- ⚡ The powers shop (sabotage items off): PowersShopView, drawn like the collection book.
 local CarCatalog = require(Shared:WaitForChild("CarCatalog"))
-local CarBody = require(Shared:WaitForChild("CarBody"))
-local POWER_TEXT = {
-	Laser = "Point at any car in range, NPC or player, and blow it up. No ammo, just a short cooldown. Also drops from crates as a Legendary, and you can trade it.",
-}
-local POWER_OWNED = { Laser = "RoadRageLaserOwned" } -- the Player attribute LaserService keeps
-local POWER_REMOTE = { Laser = "Laser" } -- the remote whose ("buy") sells a power for Bolts
-local powerCards = {} -- { { car, buy, status } }
-local confirming: string? = nil
-local confirmAt = 0
-
-local function hostCash(): number
-	local cash = player:GetAttribute("RoadRageHostCash")
-	return if typeof(cash) == "number" then cash else 0
-end
-
-local function commas(n: number): string
-	local text = tostring(math.floor(n))
-	local changed = 1
-	while changed > 0 do
-		text, changed = text:gsub("^(%d+)(%d%d%d)", "%1,%2")
-	end
-	return text
-end
-
-local function money(n: number): string
-	return "$" .. commas(n)
-end
-
--- 🔩 Bolts: the HUD's state packet carries them (StateService `bolts`).
-local function boltsBalance(): number
-	local state = hud() and hud().state
-	local value = state and state.bolts
-	return if typeof(value) == "number" then value else 0
-end
-
--- How a power is paid for: its Bolts price (Config.Powers) or the dealership's cash price.
--- Returns (price or nil, "bolts" | "cash").
-local function powerPrice(car): (number?, string)
-	local settings = Config.Powers[car.power]
-	local bolts = settings and settings.BoltsPrice
-	if typeof(bolts) == "number" and bolts > 0 and POWER_REMOTE[car.power] then
-		return bolts, "bolts"
-	end
-	return car.price, "cash"
-end
-
-local function anyBoltsPower(): boolean
-	for _, card in powerCards do
-		local _, currency = powerPrice(card.car)
-		if currency == "bolts" then
-			return true
-		end
-	end
-	return false
-end
-
-local function refreshPowers()
-	if balanceLabel then
-		local inBolts = anyBoltsPower()
-		balanceLabel.Text = if inBolts then BOLTS_ICON .. " " .. commas(boltsBalance()) else money(hostCash())
-		balanceLabel.TextColor3 = if inBolts then C.Text else C.Cash
-	end
-	for _, card in powerCards do
-		local car = card.car
-		local owned = player:GetAttribute(POWER_OWNED[car.power] or "") == true
-		local price, currency = powerPrice(car)
-		local wallet = if currency == "bolts" then boltsBalance() else hostCash()
-		local function show(n: number): string
-			return if currency == "bolts" then BOLTS_ICON .. " " .. commas(n) else money(n)
-		end
-		if owned then
-			card.buy.Text = "✅ OWNED"
-			card.buy.BackgroundColor3 = C.PanelLight
-			card.buy.AutoButtonColor = false
-			card.status.Text = if UI.isTouch then "Tap 🔫 LASER on the road to use it" else "Press " .. Config.Powers.Laser.Key.Name .. " or 🔫 LASER on the road to use it"
-		elseif not price then
-			card.buy.Text = "CRATES ONLY"
-			card.buy.BackgroundColor3 = C.PanelLight
-			card.status.Text = ""
-		else
-			local short = wallet < price
-			local asking = not short and confirming == car.id and os.clock() < confirmAt
-			card.buy.Text = if short then "NEED " .. show(price - wallet) .. " MORE" elseif asking then "TAP AGAIN: " .. show(price) else "BUY  " .. show(price)
-			card.buy.BackgroundColor3 = if short then C.PanelLight elseif asking then C.Rage else UI.darken(if currency == "bolts" then C.Steel else C.Cash, 0.3)
-			card.buy.AutoButtonColor = not short
-			card.status.Text = if currency == "bolts" then BOLTS_ICON .. " Bolts from driving. Yours for good." else "💵 Cash. Yours for good."
-		end
-	end
-end
+local PowersShopView = require(script.Parent:WaitForChild("PowersShopView"))
+local powersView = nil
 
 local function buildPowers()
-	local gui = UI.new("ScreenGui", { Name = "RoadRageShop", ResetOnSpawn = false, IgnoreGuiInset = true, ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 25, Parent = player:WaitForChild("PlayerGui") })
-	local root = UI.canvas(gui)
-	backdrop = UI.backdrop(root, function()
-		Shop.close()
-	end)
-	local touch = UI.isTouch
-	local cardH = if touch then 150 else 176
-	local powers = {}
-	for _, car in CarCatalog.order do
-		if car.power then
-			table.insert(powers, car)
-		end
-	end
-	local headH = if touch then 54 else 66
-	panel = UI.glass({
-		Name = "Shop",
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.fromScale(0.5, 0.5),
-		Size = UDim2.fromOffset(if touch then 460 else 560, headH + math.max(1, #powers) * (cardH + 10) + 12),
-		Visible = false,
-		Active = true,
-		Parent = root,
-	}, C.Purple)
-	title = UI.label({ Text = "⚡ POWERS", Position = UDim2.fromOffset(18, if touch then 10 else 14), Size = UDim2.new(1, -200, 0, if touch then 30 else 38), TextScaled = false, TextSize = if touch then 24 else 32, Font = UI.DisplayFont, TextXAlignment = Enum.TextXAlignment.Left, Parent = panel })
-	UI.textStroke(title, 2.5, 0)
-	balanceLabel = UI.chip({ Text = "$0", AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -62, 0, if touch then 12 else 18), Size = UDim2.fromOffset(0, 30), TextSize = 17, TextColor3 = C.Cash, BackgroundColor3 = C.Ink, BackgroundTransparency = 0.3, Parent = panel })
-	UI.stroke(C.Cash, 1.5, 0.5).Parent = balanceLabel
-	local close = UI.button({ Text = "X", AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -14, 0, if touch then 10 else 14), Size = UDim2.fromOffset(36, 36), TextScaled = false, TextSize = 19, Font = UI.DisplayFont, BackgroundColor3 = C.Rage, Parent = panel })
-	close:FindFirstChildOfClass("UICorner").CornerRadius = UDim.new(1, 0)
-	close.Activated:Connect(function()
-		Shop.close()
-	end)
-	for index, car in powers do
-		local rarity = CarCatalog.rarities[car.rarity]
-		local tint = if rarity then rarity.color else C.Accent
-		local card = UI.new("Frame", { Position = UDim2.fromOffset(12, headH + (index - 1) * (cardH + 10)), Size = UDim2.new(1, -24, 0, cardH), BackgroundColor3 = C.PanelLight, BackgroundTransparency = 0.25, Parent = panel }, { UI.corner(UI.Radius.M), UI.stroke(tint, 1.5, 0.35) })
-		-- The item itself, slowly turning (CarBody draws a power as its item).
-		local viewSize = cardH - 16
-		local view = UI.new("ViewportFrame", { Position = UDim2.fromOffset(8, 8), Size = UDim2.fromOffset(viewSize, viewSize), BackgroundColor3 = UI.darken(tint, 0.82), BorderSizePixel = 0, Ambient = Color3.fromRGB(190, 196, 220), LightColor = Color3.fromRGB(255, 245, 224), LightDirection = Vector3.new(-1, -1, -0.6), Parent = card }, { UI.corner(10) })
-		local camera = Instance.new("Camera")
-		camera.FieldOfView = 30
-		camera.Parent = view
-		view.CurrentCamera = camera
-		local model = Instance.new("Model")
-		CarBody.build(model, car)
-		model.Parent = view
-		task.spawn(function()
-			local angle = 0.6
-			while view.Parent do
-				if panel.Visible then
-					angle += 0.02
-					camera.CFrame = CFrame.lookAt(Vector3.new(math.sin(angle) * 15, 5, -math.cos(angle) * 15), Vector3.new(0, 0.9, -0.2))
-				end
-				task.wait(1 / 30)
-			end
-		end)
-		camera.CFrame = CFrame.lookAt(Vector3.new(math.sin(0.6) * 15, 5, -math.cos(0.6) * 15), Vector3.new(0, 0.9, -0.2))
-		local x = viewSize + 20
-		local name = UI.label({ Text = "🔫 " .. string.upper(car.label), Position = UDim2.fromOffset(x, 10), Size = UDim2.new(1, -x - 10, 0, if touch then 22 else 26), TextScaled = false, TextSize = if touch then 18 else 22, Font = UI.DisplayFont, TextXAlignment = Enum.TextXAlignment.Left, Parent = card })
-		UI.textStroke(name, 2, 0.2)
-		UI.label({ Text = string.upper(car.rarity) .. "  ·  POWER", Position = UDim2.fromOffset(x, if touch then 32 else 38), Size = UDim2.new(1, -x - 10, 0, 14), TextScaled = false, TextSize = if touch then 11 else 13, Font = UI.Font, TextColor3 = tint, TextXAlignment = Enum.TextXAlignment.Left, Parent = card })
-		UI.label({ Text = POWER_TEXT[car.power] or "", Position = UDim2.fromOffset(x, if touch then 48 else 56), Size = UDim2.new(1, -x - 10, 0, if touch then 46 else 56), TextScaled = false, TextSize = if touch then 11 else 13, TextWrapped = true, Font = UI.BodyFont, TextColor3 = C.Muted, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, Parent = card })
-		local status = UI.label({ Text = "", Position = UDim2.new(0, x, 1, if touch then -54 else -62), Size = UDim2.new(1, -x - 10, 0, 14), TextScaled = false, TextSize = if touch then 10 else 12, Font = UI.BodyFont, TextColor3 = C.Text, TextXAlignment = Enum.TextXAlignment.Left, Parent = card })
-		local buy = UI.button({ Text = "", AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(0, x, 1, -10), Size = UDim2.new(1, -x - 10, 0, if touch then 34 else 40), TextScaled = false, TextSize = if touch then 15 else 18, Font = UI.Font, BackgroundColor3 = C.Cash, Parent = card })
-		buy:FindFirstChildOfClass("UICorner").CornerRadius = UDim.new(1, 0)
-		buy.Activated:Connect(function()
-			local price, currency = powerPrice(car)
-			local wallet = if currency == "bolts" then boltsBalance() else hostCash()
-			if player:GetAttribute(POWER_OWNED[car.power] or "") == true or not price or wallet < price then
-				return
-			end
-			-- A big spend takes two taps, as in the book. The server re-checks the price and wallet.
-			if confirming == car.id and os.clock() < confirmAt then
-				confirming = nil
-				if currency == "bolts" then
-					Remotes.event(POWER_REMOTE[car.power]):FireServer("buy")
-				else
-					local remote = ReplicatedStorage:FindFirstChild("RoadRageEvent")
-					if remote and remote:IsA("RemoteEvent") then
-						remote:FireServer("buyCar", car.id)
-					end
-				end
-			else
-				confirming, confirmAt = car.id, os.clock() + 4
-			end
-			refreshPowers()
-		end)
-		table.insert(powerCards, { car = car, buy = buy, status = status })
-		local attribute = POWER_OWNED[car.power]
-		if attribute then
-			player:GetAttributeChangedSignal(attribute):Connect(refreshPowers)
-		end
-	end
-	player:GetAttributeChangedSignal("RoadRageHostCash"):Connect(refreshPowers)
-	-- The Bolts balance arrives in the HUD's state packet.
-	Remotes.event("State").OnClientEvent:Connect(function()
-		if panel and panel.Visible then
-			refreshPowers()
-		end
-	end)
-	-- The "tap again" window runs out on its own.
-	task.spawn(function()
-		while panel.Parent do
-			task.wait(0.5)
-			if confirming and os.clock() >= confirmAt and panel.Visible then
-				confirming = nil
-				refreshPowers()
-			end
-		end
-	end)
+	powersView = PowersShopView.new({
+		parent = player:WaitForChild("PlayerGui"),
+		state = function()
+			local h = hud()
+			return h and h.state
+		end,
+		close = function()
+			Shop.close()
+		end,
+	})
+	panel, backdrop = powersView.panel, powersView.backdrop
 end
 
 -- `startCategory` ("Boost", "Sabotage"...) opens on that tab; the tutorial opens on Boost so the
@@ -719,9 +530,10 @@ function Shop.open(newMode: string?, startCategory: string?)
 		return
 	end
 	if not Config.Sabotage.ItemsEnabled then
-		confirming = nil
 		UI.openModal(panel, backdrop)
-		refreshPowers()
+		if powersView then
+			powersView.opened()
+		end
 		return
 	end
 	mode = newMode or "normal"
@@ -734,6 +546,16 @@ function Shop.open(newMode: string?, startCategory: string?)
 	UI.openModal(panel, backdrop)
 	loadPrices()
 	refresh()
+end
+
+-- ⚡ Opens the POWERS shop on one power's card (the BOMB / LASER button of a power you don't own).
+function Shop.openPower(powerName: string)
+	if Config.Sabotage.ItemsEnabled or not panel or not powersView then
+		Shop.open()
+		return
+	end
+	UI.openModal(panel, backdrop)
+	powersView.opened(powerName)
 end
 
 function Shop.close()

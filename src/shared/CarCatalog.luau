@@ -204,6 +204,9 @@ local rows: { any } = {
 	-- tradeable like a car (Landon 2026-12-10). speed / hp 0: it is never driven.
 	{ id = "LaserBlaster", label = "Laser Blaster", body = "Kei", set = "Powers", rarity = "Legendary", power = "Laser",
 		speed = 0, hp = 0, color = rgb(232, 44, 60), accent = rgb(90, 240, 255) },
+	-- 💣 The Bomb (BombService, Landon 2026-12-10): an Epic power, thrown where you click.
+	{ id = "Bomb", label = "Bomb", body = "Kei", set = "Powers", rarity = "Epic", power = "Bomb",
+		speed = 0, hp = 0, color = rgb(34, 34, 42), accent = rgb(255, 60, 40) },
 
 	-- Green Light: season 1's limited cars, signal-green liveries on bodies the book already has
 	-- (like a skin: the paint is what is rare). Only the Green Light Crate gives them.

@@ -670,6 +670,12 @@ local function buildLayout()
 		laser = if touch
 			then { size = small, anchor = centre, position = UDim2.new(1, cx - radius * 2, 1, cy) }
 			else { size = small, anchor = centre, position = UDim2.new(1, cx, 1, cy - radius * 2) },
+		-- 💣 The Bomb (BombController). Computers: on the outer ring round RAGE, low and to the left
+		-- of LASER (22.5 degrees up from RAGE's row, twice HONK's distance), above AUTO and clear of
+		-- CHAT and the neighbours panel's lower half. Phones: one more step left on RAGE's row.
+		bomb = if touch
+			then { size = small, anchor = centre, position = UDim2.new(1, cx - radius * 3, 1, cy) }
+			else { size = small, anchor = centre, position = UDim2.new(1, math.floor(cx - radius * 2 * 0.924), 1, math.floor(cy - radius * 2 * 0.383)) },
 		-- The 👥 button opens and closes the neighbours panel. Computers: halfway down the right edge
 		-- (Landon: mirrors the menu tab on the left), with the panel opening beside it. Phones: top
 		-- right, with the panel just left of the driving buttons (the right edge of a phone is theirs).

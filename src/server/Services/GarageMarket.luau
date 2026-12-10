@@ -344,6 +344,9 @@ local function list(player, s, uid, wanted)
 	local now = os.time()
 	local hold = Trading.holdLeft(item.h, now)
 	if hold > 0 then
+		if item.o == "bolts" then
+			return string.format("That %s is on hold for %s more. Powers bought with Bolts can be sold a week after you buy them.", label, Trading.spanText(hold))
+		end
 		return string.format("That %s is on hold for %s more. It arrived in a trade or from the market.", label, Trading.spanText(hold))
 	end
 	if ctx.offered(player, uid) then return "That car is in your trade offer. Take it out first." end
@@ -355,6 +358,17 @@ local function list(player, s, uid, wanted)
 		local low, high = Rules.limits(item.c, item.s == true)
 		if not low then return "That car can't be sold." end
 		return string.format("Price it between %s and %s.", ctx.money(low), ctx.money(high))
+	end
+	-- 🔩 A power bought with Bolts asks at most its dealership price (Config.Powers.BoltsBought), so
+	-- Bolts never turn into more cash than the car costs.
+	if item.o == "bolts" then
+		local car = Catalog.byId[item.c]
+		local share = (Config.Powers and Config.Powers.BoltsBought and Config.Powers.BoltsBought.MaxPriceShare) or 1
+		local dealer = car and (car.price or Config.Collection.Dealership.Price[car.rarity])
+		local cap = dealer and math.floor(dealer * share)
+		if cap and price > cap then
+			return string.format("Powers bought with Bolts sell for at most %s.", ctx.money(cap))
+		end
 	end
 	if #t.mine >= Rules.maxListings then
 		return string.format("You have %d cars listed. Take one down first.", #t.mine)

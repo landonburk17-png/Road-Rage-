@@ -2112,7 +2112,9 @@ function GarageView.new(gui, legacy, request, onClose)
 		if not state then
 			how.Text = "Loading your garage…"
 		elseif has and car.power then
-			how.Text = "Yours! Use it on the road with the 🔫 LASER button" .. (if UI.isTouch then "" else " (" .. Config.Powers.Laser.Key.Name .. ")")
+			local use = Config.Powers[car.power]
+			local button = if car.power == "Bomb" then "💣 BOMB" else "🔫 LASER"
+			how.Text = "Yours! Use it on the road with the " .. button .. " button" .. (if UI.isTouch or not (use and use.Key) then "" else " (" .. use.Key.Name .. ")")
 		elseif has then
 			how.Text = if active then "Your current ride" else "In your collection"
 			-- The copy you drive is your best one: say what it is.

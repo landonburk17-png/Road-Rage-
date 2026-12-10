@@ -664,11 +664,20 @@ local function save(player, s)
 	write(player, s, nil)
 end
 
-local function grant(player, s, id)
+local function grant(player, s, id, how)
 	if sessions[player] == s and s.ready and not s.leftAt and not s.owned[id] then
 		-- A dealership car: one new copy, handed to the save as a mint (Ledger.mint adds it once).
-		-- Nothing about it is random: a fixed wear, never a Signature.
-		s.mints[newUid()] = { c = id, w = Copies.round(CP.DealerWear), o = "dealer", p = true, t = os.time() }
+		-- Nothing about it is random: a fixed wear, never a Signature. A power bought with 🔩 Bolts
+		-- (how = "bolts") is marked so and starts on hold (Config.Powers.BoltsBought): that keeps
+		-- turning Bolts into cash on the market slow.
+		local now = os.time()
+		local mint = { c = id, w = Copies.round(CP.DealerWear), o = "dealer", p = true, t = now }
+		if how == "bolts" then
+			local rules = (Config.Powers and Config.Powers.BoltsBought) or {}
+			mint.o = "bolts"
+			mint.h = now + math.max(0, rules.HoldDays or 7) * 86400
+		end
+		s.mints[newUid()] = mint
 		recount(s)
 		s.dirty = true
 		table.insert(s.fresh, id)
@@ -1002,9 +1011,10 @@ function Garage.priceFor(player, id)
 	return dailyDeals()[id] or car.price
 end
 
-function Garage.purchased(player, id)
+-- how: nil for the dealership (cash), "bolts" for a power the POWERS shop sold for Bolts.
+function Garage.purchased(player, id, how)
 	local s = sessions[player]
-	if s and Catalog.byId[id] then grant(player, s, id) end
+	if s and Catalog.byId[id] then grant(player, s, id, if how == "bolts" then "bolts" else nil) end
 end
 
 -- Counts something the player did (see STAT_KEYS). Called by the add-on services, server side only.
