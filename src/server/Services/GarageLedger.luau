@@ -69,6 +69,9 @@ local function copyOf(value)
 	item.p = if value.p == true or value.o == "legacy" then true else nil
 	-- h = on hold until this time (os.time): it arrived in a trade and can't be traded on yet.
 	item.h = if type(value.h) == "number" and value.h == value.h then value.h else nil
+	-- b = bound to this garage for good (the game owner's free copies, Config.Collection.OwnerGrant):
+	-- it can be driven and shown, never traded, listed, scrapped or put into a trade-up.
+	item.b = if value.b == true then true else nil
 	return item
 end
 
@@ -632,7 +635,7 @@ function Ledger.scrap(record, uids, valueOf)
 	local out = { cash = 0, count = 0, cars = {} }
 	for _, uid in uids do
 		local item = if type(uid) == "string" then record.items[uid] else nil
-		if item and not (record.selected == item.c and Ledger.copyCount(record, item.c) <= 1) then
+		if item and not item.b and not (record.selected == item.c and Ledger.copyCount(record, item.c) <= 1) then
 			record.items[uid] = nil
 			out.cash += count(valueOf(item))
 			out.count += 1
@@ -674,7 +677,7 @@ function Ledger.tradeUp(record, uids, outUid, resolve)
 	local inputs, seen = {}, {}
 	for _, uid in uids do
 		local item = if type(uid) == "string" then record.items[uid] else nil
-		if not item or seen[uid] then
+		if not item or seen[uid] or item.b then
 			return { ok = false }
 		end
 		seen[uid] = true
@@ -778,7 +781,7 @@ end
 		limits = { cap, daily, minSeconds }  all optional
 	}
 	Returns { ok } or { ok = false, why }: "pending" (an earlier trade isn't finished), "playtime",
-	"daily", "gone", "hold" (a copy on hold), "driving" (the equipped car's last copy), "full", "empty". ]]
+	"daily", "gone", "hold" (a copy on hold), "bound" (an owner copy), "driving" (the equipped car's last copy), "full", "empty". ]]
 function Ledger.tradeHold(record, id, deal)
 	local existing = record.trades[id]
 	if existing then
@@ -807,6 +810,9 @@ function Ledger.tradeHold(record, id, deal)
 		end
 		if item.h and item.h > deal.t then
 			return { ok = false, why = "hold" }
+		end
+		if item.b then
+			return { ok = false, why = "bound" }
 		end
 		giving += 1
 		perCar[item.c] = (perCar[item.c] or 0) + 1
@@ -1026,6 +1032,9 @@ function Ledger.marketList(record, id, uid, expected, opts)
 	end
 	if item.h and item.h > opts.now then
 		return { ok = false, why = "hold" }
+	end
+	if item.b then
+		return { ok = false, why = "bound" }
 	end
 	if record.selected == item.c and Ledger.copyCount(record, item.c) <= 1 then
 		return { ok = false, why = "driving" }

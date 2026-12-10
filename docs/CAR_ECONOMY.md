@@ -199,6 +199,15 @@ It has **no end date yet**: the game hasn't launched. Put `retires = "YYYY-MM-DD
 - Then set `retires = "2020-01-01"` on the tier in Config and press Play again: the card says RETIRED and has no GET, OPEN still works on a crate you hold, DETAILS says retired and has no BUY, the Green Light cars say RETIRED where the price was and can't be bought, and the set header says RETIRED. Take the date out again afterwards.
 - TRADE UP: five Green Light Uncommons list only the two Green Light Rares; five regular Uncommons never list a Green Light car.
 
+## The owner's bound copies (built 2026-12-10)
+
+`Config.Collection.OwnerGrant` gives the game's owner one free copy of every car (on live servers, not
+only Studio). Those copies carry `b = true` in the save: GarageLedger refuses them in `scrap`,
+`tradeUp`, `tradeHold` and `marketList` (why `"bound"`), and the services say so first. So dev copies
+never reach another garage, the market or the wallet. Every set is marked paid at the grant, and
+bound copies never count toward set cash. Anything new that takes a copy out of a garage must refuse
+`item.b` too.
+
 ## What to check in Studio (stage 2)
 
 1. The book has a fourth tab, TRADE UP. Its rarity buttons show how many copies you have of each.

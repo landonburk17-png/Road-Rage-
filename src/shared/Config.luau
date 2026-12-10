@@ -1123,6 +1123,21 @@ Config.Collection = {
 	SetDriveBonus = 0.05, -- +5% driving cash per completed set
 	MaxDriveBonus = 0.60, -- every crate set counts: 12 x 5% since the Day One set (2026-12-07). Raise it with each new set,
 	-- or the book and the set notice promise a bonus the cap swallows.
+	--[[ The game owner's full garage (Landon 2026-12-10: "give me every car in the published game").
+		When the owner's save loads (live servers too, not only Studio), every car they don't have a
+		copy of yet gets one free copy, Factory Fresh. Those copies are BOUND (`b` in the save): they
+		can be driven, painted and shown, but never traded, listed on the market, scrapped or put into
+		a trade-up, so dev copies can't reach anyone else's garage or turn into cash. Every set is
+		marked paid at the same time, so the grant pays no set cash. Game-pass cars are skipped: their
+		pass unlocks them. The owner is the place's creator (the user, or the group's owner) plus
+		anyone in UserIds. Nothing a client sends can trigger it. Enabled = false stops new grants;
+		copies already given stay. ]]
+	OwnerGrant = {
+		Enabled = true,
+		Creator = true, -- the user who owns the game (or the owner of the group that does)
+		UserIds = {} :: { number }, -- extra Roblox UserIds to grant, e.g. a co-owner's
+		Wear = 0, -- condition of the free copies (0 = the best Factory Fresh)
+	},
 	--[[ Copies (docs/CAR_ECONOMY.md): the base of the car economy. You can hold several copies of a car,
 		and every copy has its own condition (`wear`, 0 = perfect, 1 = wrecked) and may be a Signature
 		edition. Two copies of one car are therefore worth different amounts, which is what trade-ups,

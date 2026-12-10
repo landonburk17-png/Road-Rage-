@@ -49,6 +49,7 @@ local Players = game:GetService("Players")
 local PolicyService = game:GetService("PolicyService")
 local RS = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local GroupService = game:GetService("GroupService")
 local CarBody = require(RS.RoadRage.CarBody)
 local Catalog = require(RS.RoadRage.CarCatalog)
 local Config = require(RS.RoadRage.Config)
@@ -426,7 +427,7 @@ local function evaluate(player, s)
 		local own = {}
 		for _, item in eachCopy(s) do
 			-- (A car bought on the market counts like a traded one.)
-			if item.o ~= "trade" and item.o ~= "market" then own[item.c] = true end
+			if item.o ~= "trade" and item.o ~= "market" and not item.b then own[item.c] = true end
 		end
 		for id, kind in s.pass do
 			if kind == "owned" then own[id] = true end
@@ -771,6 +772,68 @@ local function fillStudioGarage(record)
 	end
 end
 
+-- Config.Collection.OwnerGrant: whether this player is the game's owner. Worked out on the server
+-- from the place's creator (or the creating group's owner) and the config list, never from anything
+-- a client sends. The group lookup is asked once per server.
+local OG = CC.OwnerGrant
+local groupOwner -- nil = not asked yet, false = unknown or not a group game
+local function isOwner(player)
+	if not (OG and OG.Enabled) then return false end
+	for _, id in OG.UserIds or {} do
+		if id == player.UserId then return true end
+	end
+	if not OG.Creator or game.CreatorId <= 0 then return false end
+	if game.CreatorType == Enum.CreatorType.User then
+		return player.UserId == game.CreatorId
+	end
+	if game.CreatorType == Enum.CreatorType.Group then
+		if groupOwner == nil then
+			local ok, info = retry(function() return GroupService:GetGroupInfoAsync(game.CreatorId) end)
+			local owner = ok and type(info) == "table" and type(info.Owner) == "table" and info.Owner.Id
+			groupOwner = if type(owner) == "number" then owner else false
+		end
+		return groupOwner ~= false and player.UserId == groupOwner
+	end
+	return false
+end
+
+-- The owner's full garage: one bound copy (`b`, see GarageLedger's copyOf) of every car they own no
+-- copy of, handed to the save as mints like a dealership car, so Ledger.mint adds each one once.
+-- Every set is marked paid first, so no set cash comes of it. A later visit only fills gaps (a car
+-- added to the catalog since), and bound copies can't leave, so it never grows past one per car.
+local function grantOwnerGarage(player, s)
+	if not (COPIES and usable(s) and isOwner(player)) then return end
+	if sessions[player] ~= s or s.leftAt then return end
+	local room = CP.MaxCopies
+	for _ in eachCopy(s) do room -= 1 end
+	local now, given, skipped = os.time(), 0, 0
+	for _, set in Catalog.sets do
+		s.setsPaid[set.id] = true
+	end
+	for _, car in Catalog.order do
+		if not car.passOnly and not s.owned[car.id] then -- game-pass cars: their pass unlocks them
+			if room <= 0 then
+				skipped += 1
+			else
+				s.mints[newUid()] = { c = car.id, w = Copies.round(OG.Wear or 0), o = "owner", b = true, t = now }
+				s.owned[car.id] = true
+				room -= 1
+				given += 1
+			end
+		end
+	end
+	if skipped > 0 then
+		warn(string.format("[RoadRage] Owner garage: %d cars not given, the garage is full (%d copies). Scrap some and rejoin.", skipped, CP.MaxCopies))
+	end
+	if given > 0 then
+		recount(s)
+		s.dirty = true
+		s.lastSave = os.clock()
+		task.spawn(save, player, s)
+		pay(player, 0, string.format("🔑 Owner garage: %d cars added. They stay in your garage (no trading, selling or scrapping).", given))
+	end
+end
+
 -- walletOk = false: the host's wallet didn't load, so cash paid this visit would be thrown away.
 -- The garage then loads read-only: nothing is counted, paid or saved, and the player keeps their cars.
 function Garage.load(player, joinedAt, walletOk)
@@ -880,6 +943,7 @@ function Garage.load(player, joinedAt, walletOk)
 		s.lastSave = os.clock()
 		task.spawn(save, player, s)
 	end
+	grantOwnerGarage(player, s)
 	evaluate(player, s)
 	Trades.roster() -- the others' lists of players to trade with gain this one
 	-- The first join of a new server can beat the car models: give them a moment, so the car the
@@ -1415,6 +1479,7 @@ local function scrapCopy(player, s, uid)
 	end
 	local car = Catalog.byId[item.c]
 	if Trades.offered(player, uid) then return "That car is in your trade offer. Take it out first." end
+	if item.b then return "That car was a gift from the game and stays in your garage: it can't be traded, sold or scrapped." end -- the owner's free copies (OwnerGrant)
 	if s.selected == item.c and copiesOf(s, item.c) <= 1 then
 		return string.format("You're driving your only %s. Switch cars first.", if car then car.label else "copy")
 	end
@@ -1444,6 +1509,7 @@ local function tradeUp(player, s, uids)
 		local item = s.items[uid]
 		if not item then return "You don't have one of those copies any more." end
 		if Trades.offered(player, uid) then return "One of those cars is in your trade offer. Take it out first." end
+		if item.b then return "That car was a gift from the game and stays in your garage: it can't be traded, sold or scrapped." end -- the owner's free copies (OwnerGrant)
 		table.insert(inputs, { car = item.c, wear = item.w, signature = item.s == true })
 		paid = paid or item.p == true
 		perCar[item.c] = (perCar[item.c] or 0) + 1
