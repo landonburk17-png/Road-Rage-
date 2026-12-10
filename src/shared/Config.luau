@@ -499,6 +499,7 @@ Config.CarRig = {
 	FullSteerSpeed = 15, -- studs/s: steering is scaled down below this (no turning on the spot)
 	YawResponse = 10,
 	MaxYawAccel = 40, -- rad/s²
+	WipeoutYaw = 9, -- rad/s a car on oil spins at its fastest (CarRig.wipeout)
 	GroundTilt = 25, -- on the ground the car follows the slope under its wheels; it is never held level
 	GroundTiltDamping = 6,
 	AirTilt = 10, -- in the air it turns back upright
@@ -1097,10 +1098,44 @@ Config.Powers = {
 		Lifetime = 20, -- seconds a puddle stays on the road
 		Cooldown = 12, -- seconds between puddles
 		MaxLive = 2, -- puddles one player can have on the road at once
-		SpinDuration = 1.4, -- seconds a player's car spins (VehicleService "spin")
-		NpcSpinTime = 1.6, -- seconds an NPC car spins round once and stops (TrafficService.spinOut)
-		PlayerTargetGrace = 10, -- a player just spun by oil can't be spun by oil again for this long
+		-- 🌀 The wipeout (Landon 2026-12-10: "I want the cars to lose control and like crash around
+		-- and potentially blow up if they hit the oil spill spot on ... they should crash around
+		-- before blowing up, just make it funny").
+		-- A car whose path runs within DirectHit studs of the puddle's centre hit it spot on: it
+		-- crashes around like the others, then blows up. 0 = nobody blows up.
+		DirectHit = 4,
+		-- NPC cars (TrafficService.spinOut): a scripted wipeout along their lane.
+		Npc = {
+			Time = 3.2, -- seconds out of control
+			Turns = { 2, 3 }, -- whole spins, picked at random between these
+			Slide = 7, -- studs it zigzags left and right of its lane (under a lane's width)
+			Hop = 2.2, -- studs it bounces off the road
+			Roll = 26, -- degrees it rocks from side to side
+			Wreck = 4, -- seconds it then sits stopped with its hazards on (traffic piles up behind)
+			BlowChance = 0.6, -- of the NPC cars that hit it spot on, this share blows up (players: always)
+			-- The pile-up: the nearest cars within ChainRadius get knocked into a smaller wipeout
+			-- of their own, ChainDelay seconds apart. They never blow up and never knock on further.
+			ChainCars = 2,
+			ChainRadius = 18,
+			ChainDelay = 0.35,
+			ChainScale = 0.55, -- how big a knocked car's wipeout is next to the first one's
+		},
+		-- Player cars (CarRig.wipeout): no grip and no engine for Time seconds, a shove sideways and
+		-- a hop to start, spinning all the way, so they pinball off whatever is around them.
+		Player = {
+			Time = 2.8,
+			-- Kick + Forward stay under 22 studs/s together: the host game takes HP off BOTH cars when
+			-- two player cars meet faster than that, and the bystander never chose to be part of this.
+			Kick = 16, -- studs/s sideways (left or right at random)
+			Forward = 5, -- studs/s on top of the speed they had
+			Hop = 9, -- studs/s upward
+			Drag = 0.5, -- how fast the slide bleeds off its speed (per second)
+			YawWobble = 5, -- how fast the spin surges and eases (rad/s of the pulse)
+		},
+		PlayerTargetGrace = 25, -- a player who just wiped out on oil can't be wiped out by oil again for this long (anyone's)
+		BlowUpGrace = 45, -- a spot-on hit never blows up a player who was blasted in the last this many seconds (they still slide)
 		RageForVictim = 10, -- 🤬 rage for a player who slid
+		RageForBlownUp = 20, -- 🤬 and for one whose car then blew up
 		DropsPerSecond = 2, -- remote rate limit (the cooldown is the real limit)
 	},
 	-- 🛡️ The Force Field (Landon 2026-12-10: "the only common power ... a sort of passive mode that

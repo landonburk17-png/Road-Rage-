@@ -12,18 +12,31 @@
 	behind YOUR car on the server, on the ground there (PowerGuard.groundUnder), after checking
 	ownership, a car of your own (not in the lobby, no passengers aboard), the cooldown and MaxLive.
 	Everyone gets ("dropped", { id, at, radius, untilTime, owner }) and draws it; it stays Lifetime
-	seconds. Ten times a second the server looks for cars on each puddle (within Radius, Height):
-	  * an NPC car spins round once and stops (TrafficService.spinOut, which never takes another
-	    player's front or rear wall car; your own are fair game: they're the cars right behind you)
-	  * a player's car spins (VehicleService "spin" for the host's server-run cars, EffectsController
-	    "Spinout" for the shake, the toast and a client-owned car), unless PowerGuard.blockReason says
-	    no (lobby, passengers, Force Field, new player, just spawned, the per-target caps) or oil spun
-	    them within PlayerTargetGrace. A slide gives them rage but is NOT a recorded sabotage hit
-	    (that would shield them from Laser and Bomb hits), and earns no free revenge shot: it is a
-	    nuisance, not a kill. A puddle spins players only while its owner could be hit back (here,
-	    not in the lobby, no passengers, no Force Field of their own); NPCs slide regardless.
-	Each car slides at most once per puddle, and never the owner's own car. Everyone gets ("slip",
-	{ id, at }) for a splash.
+	seconds. Ten times a second the server looks for cars on each puddle (within Radius, Height).
+	A car on the oil WIPES OUT (Landon 2026-12-10: "lose control and like crash around and
+	potentially blow up if they hit the oil spill spot on ... crash around before blowing up, just
+	make it funny"):
+	  * an NPC car spins two or three times while it zigzags across its lane, bounces and rocks
+	    (TrafficService.spinOut, scripted along its lane and non-solid, so it never shoves a
+	    player; never another player's front or rear wall car, your own are fair game), then sits
+	    wrecked with its hazards on. The nearest cars get knocked into smaller wipeouts of their
+	    own, one after the other (the pile-up, OC.Npc.Chain*).
+	  * a player's car loses all grip and its engine for OC.Player.Time seconds, gets shoved
+	    sideways with a hop and spins the whole way, so it pinballs off the traffic round it
+	    (VehicleService "wipeout" -> CarRig.wipeout; EffectsController "Spinout" for the shake and
+	    the toast), unless PowerGuard.blockReason says no (lobby, passengers, Force Field, new
+	    player, just spawned, the per-target caps) or oil spun them within PlayerTargetGrace. A slide
+	    gives them rage but is NOT a recorded sabotage hit (that would shield them from Laser and
+	    Bomb hits) and earns no revenge shot.
+	  * SPOT ON (the car's path runs within DirectHit studs of the middle): after crashing around
+	    like the others, the car blows up. NPCs through TrafficService.blowUp. Players through the
+	    host's destroyCar, only if every PowerGuard rule still says yes at that moment (BlowUpGrace
+	    is the shared just-blasted grace; a Force Field raised mid-slide saves you), and that one
+	    is a real hit: PowerGuard.hit, rage, the free 😈 shot back.
+	A puddle hurts players only while its owner could be hit back (here, not in the lobby, no
+	passengers, no Force Field of their own); NPCs slide regardless. Each car slides at most once
+	per puddle, and never the owner's own car. Everyone gets ("slip", { id, at, car, time, blow })
+	and draws the smoke, the splash and the screech.
 
 	Pillars: 1 (traffic is the villain: the tailgater behind you finally gets his), 2 (frenemies: the
 	rival chasing you hits your slick), 4 (the clip: look back with 👀 and watch three cars pirouette).
@@ -44,8 +57,11 @@ local TrafficService = require(script.Parent:WaitForChild("TrafficService"))
 local RageService = require(script.Parent:WaitForChild("RageService"))
 local LobbyService = require(script.Parent:WaitForChild("LobbyService"))
 local PowerGuard = require(script.Parent:WaitForChild("PowerGuard"))
+local HostBridge = require(script.Parent.Parent:WaitForChild("HostBridge"))
 
 local OC = Config.Powers.Oil
+local NPC = OC.Npc
+local PLAYER = OC.Player
 local POWER_ID = "OilSlick"
 local IS_STUDIO = RunService:IsStudio()
 local CHECK_EVERY = 0.1
@@ -140,8 +156,81 @@ local function onDrop(player: Player)
 	})
 end
 
+-- Spot on? A car "hits the oil spot on" when the line it is driving along runs within DirectHit
+-- studs of the puddle's centre (it is first seen at the puddle's edge, so where it is now says
+-- little). A car that is barely moving, or already past the middle, goes by where it is.
+local function spotOn(puddle, position: Vector3, velocity: Vector3, heading: Vector3): boolean
+	local direct = OC.DirectHit or 0
+	if direct <= 0 then
+		return false
+	end
+	local to = Vector3.new(puddle.at.X - position.X, 0, puddle.at.Z - position.Z)
+	local flat = Vector3.new(velocity.X, 0, velocity.Z)
+	if flat.Magnitude < 2 then
+		-- Crawling in the jam: the way it points is the way it is going.
+		flat = Vector3.new(heading.X, 0, heading.Z)
+		if flat.Magnitude < 0.01 then
+			return to.Magnitude <= direct
+		end
+	end
+	local along = to:Dot(flat.Unit)
+	if along <= 0 then
+		return to.Magnitude <= direct
+	end
+	return (to - flat.Unit * along).Magnitude <= direct
+end
+
+local function motionOf(model: Model): (Vector3, Vector3)
+	local root = model.PrimaryPart
+	if root then
+		return root.AssemblyLinearVelocity, root.CFrame.LookVector
+	end
+	return Vector3.zero, Vector3.zero
+end
+
+-- May this puddle still hurt player cars? Not once its owner is gone, in the lobby, carrying
+-- passengers or inside their own Force Field: nobody hurts others from somewhere they can't be hit
+-- (the Bomb's `present` rule). NPCs still slide.
+local function armed(owner: Player): boolean
+	return owner.Parent ~= nil
+		and VehicleService.getVehicle(owner) ~= nil -- still driving (a passenger has no car of their own)
+		and not PowerGuard.shielded(owner)
+		and not LobbyService.isInLobby(owner)
+		and not PowerGuard.hasPassengers(owner)
+end
+
+-- 💥 The end of a spot-on wipeout: the car that crashed around blows up.
+local function blowNpc(car: Model, owner: Player)
+	if car.Parent then
+		-- (From its own middle: it goes straight up.)
+		TrafficService.blowUp(car, centreOf(car), Config.Powers.Laser.NpcRespawnDelay or 0.95, if owner.Parent then owner else nil)
+	end
+end
+
+-- Every rule is asked again now, at the end of the slide: a victim who got a Force Field up in
+-- time, went to the lobby or already lost that car is spared, and so is everyone once the owner
+-- can no longer be hit back.
+local function blowPlayer(owner: Player, victim: Player, car: Model)
+	if not victim.Parent or not armed(owner) or VehicleService.getVehicle(victim) ~= car then
+		return
+	end
+	if PowerGuard.blockReason(victim, OC.BlowUpGrace) then
+		return
+	end
+	local destroyCar = HostBridge.getHook("destroyCar")
+	if not destroyCar then
+		return
+	end
+	local ok, result = pcall(destroyCar, victim)
+	if not ok then
+		warn("[RoadRage] Oil destroyCar failed: " .. tostring(result))
+	elseif result ~= false then
+		PowerGuard.hit(owner, victim, { rage = OC.RageForBlownUp, icon = "🛢️", verb = "wiped out" })
+	end
+end
+
 -- A player's car slid into a puddle. Returns true if it did (false: protected or spun just now).
-local function slidePlayer(puddle, victim: Player): boolean
+local function slidePlayer(puddle, victim: Player, car: Model): boolean
 	local owner = puddle.owner
 	if os.clock() - (spunAt[victim] or -math.huge) < OC.PlayerTargetGrace then
 		return false
@@ -151,19 +240,98 @@ local function slidePlayer(puddle, victim: Player): boolean
 		return false
 	end
 	spunAt[victim] = os.clock()
-	local serverPhysics = VehicleService.applyServerPhysics(victim, "spin", { spinDuration = OC.SpinDuration })
+	-- Spot on, and nothing shields them from a blow-up (the shared just-blasted grace counts here)?
+	local velocity, heading = motionOf(car)
+	local doomed = spotOn(puddle, centreOf(car), velocity, heading) and not PowerGuard.blockReason(victim, OC.BlowUpGrace)
+	local serverPhysics = VehicleService.applyServerPhysics(victim, "wipeout", {
+		duration = PLAYER.Time,
+		kick = PLAYER.Kick,
+		forward = PLAYER.Forward,
+		hop = PLAYER.Hop,
+		drag = PLAYER.Drag,
+		wobble = PLAYER.YawWobble,
+	})
 	local name = if owner.Parent then owner.DisplayName else "someone"
-	Remotes.event("Effect"):FireClient(victim, "Spinout", { from = name, serverPhysics = serverPhysics })
+	Remotes.event("Effect"):FireClient(victim, "Spinout", { from = name, serverPhysics = serverPhysics, duration = PLAYER.Time, blow = doomed })
 	-- Not SabotageService.recordHit: that would make the victim "still recovering" from Laser and
 	-- Bomb hits too, so driving through puddles (even a friend's) would buy immunity and dodge the
 	-- free shot back. Oil keeps its own per-victim grace (spunAt), as water balloons do.
 	RageService.add(victim, OC.RageForVictim or 0, "oiled")
 	if owner.Parent then
-		toast(owner, "🛢️ " .. victim.DisplayName .. " slid on your oil!")
+		toast(owner, if doomed then "🛢️ " .. victim.DisplayName .. " hit your oil dead centre!" else "🛢️ " .. victim.DisplayName .. " slid on your oil!")
 	end
-	local car = VehicleService.getVehicle(victim)
-	remote:FireAllClients("slip", { id = puddle.id, at = if car then centreOf(car) else puddle.at })
+	remote:FireAllClients("slip", { id = puddle.id, at = centreOf(car), car = car, time = PLAYER.Time, blow = doomed })
+	if doomed then
+		task.delay(PLAYER.Time, function()
+			local ok, err = pcall(blowPlayer, owner, victim, car)
+			if not ok then
+				warn("[RoadRage] Oil blow-up failed: " .. tostring(err))
+			end
+		end)
+	end
 	return true
+end
+
+-- An NPC car wipes out on a puddle: the big one (`scale` 1) or a knocked-on smaller one.
+-- Returns what TrafficService.spinOut returns.
+local function wipeNpc(puddle, car: Model, scale: number, blow: boolean): (boolean, string?)
+	local owner = puddle.owner
+	local turns = NPC.Turns
+	local time = NPC.Time * scale
+	local spun, why = TrafficService.spinOut(car, time, if owner.Parent then owner else nil, {
+		turns = if scale < 1 then 1 else math.random(turns[1], turns[2]),
+		slide = NPC.Slide * scale,
+		hop = NPC.Hop * scale,
+		roll = NPC.Roll * scale,
+		wreck = if blow then 0 else NPC.Wreck * scale,
+	})
+	if spun then
+		puddle.hit[car] = true
+		remote:FireAllClients("slip", { id = puddle.id, at = centreOf(car), car = car, time = time, blow = blow })
+		if blow then
+			task.delay(math.max(0.2, time - 0.1), function()
+				local ok, err = pcall(blowNpc, car, owner)
+				if not ok then
+					warn("[RoadRage] Oil NPC blow-up failed: " .. tostring(err))
+				end
+			end)
+		end
+	end
+	return spun, why
+end
+
+-- The pile-up: the cars nearest a wipeout get knocked into a smaller one of their own, one after
+-- the other. They never blow up and never knock on further.
+local function knockOn(puddle, first: Model, npcs: { Instance })
+	local count = NPC.ChainCars or 0
+	if count <= 0 then
+		return
+	end
+	local from = centreOf(first)
+	local near = {}
+	for _, other in npcs do
+		if other ~= first and other:IsA("Model") and not puddle.hit[other] then
+			local offset = centreOf(other) - from
+			if math.abs(offset.Y) <= OC.Height and offset.Magnitude <= NPC.ChainRadius then
+				table.insert(near, { car = other, distance = offset.Magnitude })
+			end
+		end
+	end
+	table.sort(near, function(a, b)
+		return a.distance < b.distance
+	end)
+	for i = 1, math.min(count, #near) do
+		local other = near[i].car
+		puddle.hit[other] = true -- claimed: the puddle itself leaves it alone
+		task.delay(i * (NPC.ChainDelay or 0.35), function()
+			if other.Parent then
+				local ok, err = pcall(wipeNpc, puddle, other, NPC.ChainScale or 0.55, false)
+				if not ok then
+					warn("[RoadRage] Oil pile-up failed: " .. tostring(err))
+				end
+			end
+		end)
+	end
 end
 
 -- Puddles are filed in a grid of CELL-stud squares (every square a puddle's circle touches), so each
@@ -193,15 +361,6 @@ local function fileByCell(live): { [number]: { any } }
 	return cells
 end
 
--- May this puddle still spin player cars? Not once its owner is gone, in the lobby, carrying
--- passengers or inside their own Force Field: nobody hurts others from somewhere they can't be hit
--- (the Bomb's `present` rule). NPCs still slide.
-local function armed(owner: Player): boolean
-	return owner.Parent ~= nil
-		and not PowerGuard.shielded(owner)
-		and not LobbyService.isInLobby(owner)
-		and not PowerGuard.hasPassengers(owner)
-end
 
 local function check()
 	local now = os.clock()
@@ -222,19 +381,22 @@ local function check()
 	local root = workspace:FindFirstChild(Config.Map.RootFolderName)
 	local npcs = root and root:FindFirstChild("TrafficCars")
 	if npcs then
-		for _, car in npcs:GetChildren() do
+		local all = npcs:GetChildren()
+		for _, car in all do
 			if car:IsA("Model") then
 				local position = centreOf(car)
 				local list = cells[cellKey(position.X, position.Z)]
 				if list then
 					for _, puddle in list do
 						if not puddle.hit[car] and onPuddle(puddle, position) then
-							local owner = puddle.owner
-							local spun, why = TrafficService.spinOut(car, OC.NpcSpinTime, if owner.Parent then owner else nil)
+							-- NPCs drive the lane's middle, where the puddle is: BlowChance keeps some of
+							-- them as wrecks, so not every car in your lane goes up.
+							local velocity, heading = motionOf(car)
+							local blow = spotOn(puddle, position, velocity, heading) and math.random() < (NPC.BlowChance or 1)
+							local spun, why = wipeNpc(puddle, car, 1, blow)
 							if spun then
-								puddle.hit[car] = true
-								remote:FireAllClients("slip", { id = puddle.id, at = position })
-								break -- one spin at a time
+								knockOn(puddle, car, all)
+								break -- one wipeout at a time
 							elseif why ~= "spinning" then
 								puddle.hit[car] = true -- another player's wall car (or gone): leave it be
 							end
@@ -261,7 +423,7 @@ local function check()
 							else
 								-- Marked only once it really slid: a car that was protected a moment ago
 								-- (just spawned, oil grace) can still slide on this puddle later.
-								local ok, slid = pcall(slidePlayer, puddle, victim)
+								local ok, slid = pcall(slidePlayer, puddle, victim, car)
 								if not ok then
 									puddle.hit[car] = true
 									warn("[RoadRage] Oil slide failed: " .. tostring(slid))

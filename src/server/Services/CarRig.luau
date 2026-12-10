@@ -203,6 +203,12 @@ function CarRig.step(root: BasePart, throttle: number, steer: number, topSpeed: 
 		gain = if throttle == 0 then RC.CoastBrake else RC.Accel * (rig.tuneAccel or 1)
 	end
 	local accel = forward * ((target - forwardSpeed) * gain) - right * (planar:Dot(right) * RC.LateralGrip * (rig.tuneGrip or 1))
+	local sliding = now < (rig.slideUntil or 0)
+	if sliding then
+		-- 🛢️ On oil (CarRig.wipeout): no engine, no brakes, no grip. The car keeps whatever speed it
+		-- has, in whatever direction, and only slowly loses it.
+		accel = -planar * rig.slideDrag
+	end
 	accel = clampMagnitude(accel, RC.MaxAccel)
 	if grounded and normal.Y >= HOLD_Y then
 		-- Cancel gravity's pull along the slope: the "tyres" hold the car on a ramp.
@@ -212,7 +218,10 @@ function CarRig.step(root: BasePart, throttle: number, steer: number, topSpeed: 
 
 	-- Steering: a yaw rate around the car's own up axis.
 	local yawTarget
-	if now < rig.spinUntil then
+	if sliding then
+		-- The spin surges and eases, so the slide looks out of control rather than like a turntable.
+		yawTarget = rig.spinYaw * (0.45 + 0.55 * math.abs(math.sin((now - rig.slideFrom) * rig.slideWobble)))
+	elseif now < rig.spinUntil then
 		yawTarget = rig.spinYaw
 	elseif auto and not boosting then
 		yawTarget = rig.autoYaw * math.clamp(math.abs(forwardSpeed) / RC.FullSteerSpeed, rig.autoMinSteer, 1)
@@ -300,6 +309,26 @@ function CarRig.spin(root: BasePart, duration: number, yawRate: number): boolean
 	return true
 end
 
+-- 🛢️ A wipeout: for `duration` seconds the car has no grip and no engine and spins at up to
+-- yawRate rad/s (positive = left), after a shove of `kick` studs/s (world space; nil = none).
+-- It slides wherever its speed takes it and bounces off what it meets. opts: { drag, wobble }.
+function CarRig.wipeout(root: BasePart, duration: number, yawRate: number, kick: Vector3?, opts): boolean
+	local rig = rigs[root]
+	if not rig then
+		return false
+	end
+	local now = os.clock()
+	rig.slideFrom = now
+	rig.slideUntil = math.max(rig.slideUntil or 0, now + duration)
+	rig.slideDrag = math.clamp(opts and tonumber(opts.drag) or 0.5, 0, 5)
+	rig.slideWobble = math.clamp(opts and tonumber(opts.wobble) or 5, 0, 20)
+	rig.spinYaw = yawRate
+	if kick and kick == kick then
+		root:ApplyImpulse(clampMagnitude(kick, 80) * root.AssemblyMass)
+	end
+	return true
+end
+
 -- Auto Drive: drive at `speed` studs/s, turning at `yaw` rad/s (scaled by speed, never below
 -- minSteer). Lasts AutopilotHold seconds unless refreshed.
 function CarRig.setAutopilot(root: BasePart, speed: number, yaw: number, minSteer: number)
@@ -321,7 +350,7 @@ end
 -- Until when a boost or spin is steering this car (0 if neither ever has).
 function CarRig.overriddenUntil(root: BasePart): number
 	local rig = rigs[root]
-	return if rig then math.max(rig.boostUntil, rig.spinUntil) else 0
+	return if rig then math.max(rig.boostUntil, rig.spinUntil, rig.slideUntil or 0) else 0
 end
 
 -- Called (in its own thread) with the car model when a car is beached. TrafficService sets this.

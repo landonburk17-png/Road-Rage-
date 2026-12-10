@@ -218,7 +218,9 @@ local function ensurePhysicsLoop()
 	end)
 end
 
--- Applies a physics effect to a server-simulated car: "spin" | "speedCap" | "push" | "launch".
+-- Applies a physics effect to a server-simulated car: "spin" | "wipeout" | "speedCap" | "push" |
+-- "launch". "wipeout" (the 🛢️ Oil Slick) is a spin with no grip: params { duration, kick, forward,
+-- hop, drag, wobble }; a car that isn't on the CarRig gets the plain spin.
 -- Returns false and does nothing when the driver's client owns the car (EffectsController
 -- handles those cars).
 function VehicleService.applyServerPhysics(player: Player, kind: string, params): boolean
@@ -237,10 +239,24 @@ function VehicleService.applyServerPhysics(player: Player, kind: string, params)
 			root.AssemblyLinearVelocity *= 0.6
 			local yawRate = Config.CarRig.SpinYaw * (if math.random() < 0.5 then -1 else 1)
 			return CarRig.spin(root, params.spinDuration or 1.2, yawRate)
+		elseif kind == "wipeout" then
+			local side = if math.random() < 0.5 then -1 else 1
+			local look = root.CFrame.LookVector
+			local forward = Vector3.new(look.X, 0, look.Z)
+			forward = if forward.Magnitude > 0.01 then forward.Unit else Vector3.new(0, 0, -1)
+			local right = forward:Cross(Vector3.yAxis)
+			local kick = right * (side * (params.kick or 16)) + forward * (params.forward or 5) + Vector3.yAxis * (params.hop or 9)
+			-- It spins toward the side it was shoved to.
+			local yawRate = (Config.CarRig.WipeoutYaw or Config.CarRig.SpinYaw) * -side
+			return CarRig.wipeout(root, params.duration or 2.8, yawRate, kick, { drag = params.drag, wobble = params.wobble })
 		elseif kind == "speedCap" and (params.maxSpeed or 30) <= 5 then
 			-- EMP (a near-stop): the rig brakes instead of fighting a velocity clamp every frame.
 			return CarRig.brake(root, params.duration or 4)
 		end
+	end
+	if kind == "wipeout" then
+		kind = "spin"
+		params = { spinDuration = params.duration or 2.8 }
 	end
 	if kind == "spin" then
 		pauseConstraints(model, { "AngularVelocity" }, params.spinDuration or 1.2)
