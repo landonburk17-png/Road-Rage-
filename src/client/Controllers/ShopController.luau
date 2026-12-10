@@ -4,9 +4,11 @@
 
 	While Config.Sabotage.ItemsEnabled is off (2026-12-10) the sabotage items aren't built: the SHOP
 	is the ⚡ POWERS shop instead (Landon: "add the laser to the shop"), one card per power in
-	CarCatalog (`power` rows, only the 🔫 Laser Blaster today). A power is a collection item, so
-	buying it is the dealership's own purchase: the host's "buyCar" action (Garage.priceFor, the
-	cash, Garage.purchased), two taps like the book. The card says OWNED once the garage holds a
+	CarCatalog (`power` rows, only the 🔫 Laser Blaster today). A power with a Bolts price
+	(Config.Powers.<power>.BoltsPrice; the Laser: 500,000, Landon 2026-12-10) is bought with 🔩 Bolts
+	through its own remote (POWER_REMOTE, LaserService "buy"); one without is the dealership's own
+	purchase, the host's "buyCar" action (Garage.priceFor, the cash, Garage.purchased). Two taps either
+	way, like the book. The card says OWNED once the garage holds a
 	copy (Player attribute RoadRageLaserOwned, set by LaserService). The host menu's SHOP tile and the
 	B key open it.
 ]]
@@ -512,6 +514,7 @@ local POWER_TEXT = {
 	Laser = "Point at any car in range, NPC or player, and blow it up. No ammo, just a short cooldown. Also drops from crates as a Legendary, and you can trade it.",
 }
 local POWER_OWNED = { Laser = "RoadRageLaserOwned" } -- the Player attribute LaserService keeps
+local POWER_REMOTE = { Laser = "Laser" } -- the remote whose ("buy") sells a power for Bolts
 local powerCards = {} -- { { car, buy, status } }
 local confirming: string? = nil
 local confirmAt = 0
@@ -521,23 +524,61 @@ local function hostCash(): number
 	return if typeof(cash) == "number" then cash else 0
 end
 
-local function money(n: number): string
+local function commas(n: number): string
 	local text = tostring(math.floor(n))
 	local changed = 1
 	while changed > 0 do
 		text, changed = text:gsub("^(%d+)(%d%d%d)", "%1,%2")
 	end
-	return "$" .. text
+	return text
+end
+
+local function money(n: number): string
+	return "$" .. commas(n)
+end
+
+-- 🔩 Bolts: the HUD's state packet carries them (StateService `bolts`).
+local function boltsBalance(): number
+	local state = hud() and hud().state
+	local value = state and state.bolts
+	return if typeof(value) == "number" then value else 0
+end
+
+-- How a power is paid for: its Bolts price (Config.Powers) or the dealership's cash price.
+-- Returns (price or nil, "bolts" | "cash").
+local function powerPrice(car): (number?, string)
+	local settings = Config.Powers[car.power]
+	local bolts = settings and settings.BoltsPrice
+	if typeof(bolts) == "number" and bolts > 0 and POWER_REMOTE[car.power] then
+		return bolts, "bolts"
+	end
+	return car.price, "cash"
+end
+
+local function anyBoltsPower(): boolean
+	for _, card in powerCards do
+		local _, currency = powerPrice(card.car)
+		if currency == "bolts" then
+			return true
+		end
+	end
+	return false
 end
 
 local function refreshPowers()
 	if balanceLabel then
-		balanceLabel.Text = money(hostCash())
+		local inBolts = anyBoltsPower()
+		balanceLabel.Text = if inBolts then BOLTS_ICON .. " " .. commas(boltsBalance()) else money(hostCash())
+		balanceLabel.TextColor3 = if inBolts then C.Text else C.Cash
 	end
 	for _, card in powerCards do
 		local car = card.car
 		local owned = player:GetAttribute(POWER_OWNED[car.power] or "") == true
-		local price = car.price
+		local price, currency = powerPrice(car)
+		local wallet = if currency == "bolts" then boltsBalance() else hostCash()
+		local function show(n: number): string
+			return if currency == "bolts" then BOLTS_ICON .. " " .. commas(n) else money(n)
+		end
 		if owned then
 			card.buy.Text = "✅ OWNED"
 			card.buy.BackgroundColor3 = C.PanelLight
@@ -548,12 +589,12 @@ local function refreshPowers()
 			card.buy.BackgroundColor3 = C.PanelLight
 			card.status.Text = ""
 		else
-			local short = hostCash() < price
+			local short = wallet < price
 			local asking = not short and confirming == car.id and os.clock() < confirmAt
-			card.buy.Text = if short then "NEED " .. money(price - hostCash()) .. " MORE" elseif asking then "TAP AGAIN: " .. money(price) else "BUY  " .. money(price)
-			card.buy.BackgroundColor3 = if short then C.PanelLight elseif asking then C.Rage else UI.darken(C.Cash, 0.3)
+			card.buy.Text = if short then "NEED " .. show(price - wallet) .. " MORE" elseif asking then "TAP AGAIN: " .. show(price) else "BUY  " .. show(price)
+			card.buy.BackgroundColor3 = if short then C.PanelLight elseif asking then C.Rage else UI.darken(if currency == "bolts" then C.Steel else C.Cash, 0.3)
 			card.buy.AutoButtonColor = not short
-			card.status.Text = "💵 Cash. Yours for good."
+			card.status.Text = if currency == "bolts" then BOLTS_ICON .. " Bolts from driving. Yours for good." else "💵 Cash. Yours for good."
 		end
 	end
 end
@@ -625,15 +666,21 @@ local function buildPowers()
 		local buy = UI.button({ Text = "", AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(0, x, 1, -10), Size = UDim2.new(1, -x - 10, 0, if touch then 34 else 40), TextScaled = false, TextSize = if touch then 15 else 18, Font = UI.Font, BackgroundColor3 = C.Cash, Parent = card })
 		buy:FindFirstChildOfClass("UICorner").CornerRadius = UDim.new(1, 0)
 		buy.Activated:Connect(function()
-			if player:GetAttribute(POWER_OWNED[car.power] or "") == true or not car.price or hostCash() < car.price then
+			local price, currency = powerPrice(car)
+			local wallet = if currency == "bolts" then boltsBalance() else hostCash()
+			if player:GetAttribute(POWER_OWNED[car.power] or "") == true or not price or wallet < price then
 				return
 			end
-			-- Spending $15,000 takes two taps, as in the book.
+			-- A big spend takes two taps, as in the book. The server re-checks the price and wallet.
 			if confirming == car.id and os.clock() < confirmAt then
 				confirming = nil
-				local remote = ReplicatedStorage:FindFirstChild("RoadRageEvent")
-				if remote and remote:IsA("RemoteEvent") then
-					remote:FireServer("buyCar", car.id)
+				if currency == "bolts" then
+					Remotes.event(POWER_REMOTE[car.power]):FireServer("buy")
+				else
+					local remote = ReplicatedStorage:FindFirstChild("RoadRageEvent")
+					if remote and remote:IsA("RemoteEvent") then
+						remote:FireServer("buyCar", car.id)
+					end
 				end
 			else
 				confirming, confirmAt = car.id, os.clock() + 4
@@ -647,6 +694,12 @@ local function buildPowers()
 		end
 	end
 	player:GetAttributeChangedSignal("RoadRageHostCash"):Connect(refreshPowers)
+	-- The Bolts balance arrives in the HUD's state packet.
+	Remotes.event("State").OnClientEvent:Connect(function()
+		if panel and panel.Visible then
+			refreshPowers()
+		end
+	end)
 	-- The "tap again" window runs out on its own.
 	task.spawn(function()
 		while panel.Parent do

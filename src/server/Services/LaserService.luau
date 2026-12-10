@@ -10,11 +10,13 @@
 
 	Owning it: the Laser Blaster is a CarCatalog row (`power = "Laser"`, Legendary), so it is a copy in
 	the garage like a car: it drops from crates, is sold at the dealership for 💵 cash, and is traded,
-	sold on the market and traded up like any car (Landon 2026-12-10). You can use it while
+	sold on the market and traded up like any car (Landon 2026-12-10). The ⚡ POWERS shop sells it
+	for 🔩 Bolts (LC.BoltsPrice, 500,000; Landon 2026-12-10), the one collection item with a Bolts
+	price: ("buy") below takes the Bolts, then hands over a dealership copy (Garage.purchased). You can use it while
 	GarageService.owns says you have one. Everyone has it in Studio (EveryoneInStudio).
 	The Player attribute `RoadRageLaser` tells the client whether to show the blaster (display only).
 
-	Remote `Laser` (client -> server): ("fire", model). The server
+	Remote `Laser` (client -> server): ("buy") buys one for LC.BoltsPrice Bolts; ("fire", model). The server
 	re-checks everything: ownership, a car of your own, the cooldown, the range from YOUR car on the
 	server, a clear line (buildings and hills block a shot; other cars don't), never another player's
 	wall right in front of or behind them (TrafficService.blowUp), and for player targets the
@@ -45,6 +47,7 @@ local TrafficService = require(script.Parent:WaitForChild("TrafficService"))
 local RageService = require(script.Parent:WaitForChild("RageService"))
 local SabotageService = require(script.Parent:WaitForChild("SabotageService"))
 local LobbyService = require(script.Parent:WaitForChild("LobbyService"))
+local DataService = require(script.Parent:WaitForChild("DataService"))
 
 local LC = Config.Powers.Laser
 local POWER_ID = "LaserBlaster"
@@ -54,6 +57,7 @@ local LaserService = {}
 
 local remote: RemoteEvent
 local fireLimit = RateLimiter.new(math.max(1, LC.ShotsPerSecond or 2), 1)
+local buyLimit = RateLimiter.new(1, 2)
 local readyAt = {} -- [Player] = os.clock() when they may shoot again
 local blastedAt = {} -- [Player] = os.clock() when their car was last blasted (PlayerTargetGrace)
 local revenge = {} -- [victim] = { attacker = UserId, untilTime = os.clock() }
@@ -75,6 +79,43 @@ local function refreshOwned(player: Player)
 		-- Really holds a copy (not Studio's everyone-has-it): the POWERS shop's OWNED.
 		player:SetAttribute("RoadRageLaserOwned", GarageService.owns(player, POWER_ID))
 	end
+end
+
+-- 🔩 The POWERS shop's purchase: LC.BoltsPrice Bolts for one copy, the same copy the dealership
+-- gives (fixed wear, never a Signature, so nothing about it is random). Garage.priceFor is the gate,
+-- so everything the dealership refuses is refused here too: already owned, a garage that didn't
+-- load, a full garage. Nothing here yields between the check, the spend and the grant.
+local function onBuy(player: Player)
+	if not buyLimit:allow(player) then
+		return
+	end
+	local price = LC.BoltsPrice
+	if not LC.Enabled or typeof(price) ~= "number" or price ~= price or price <= 0 then
+		return
+	end
+	price = math.floor(price)
+	if GarageService.owns(player, POWER_ID) then
+		refreshOwned(player)
+		toast(player, "🔫 You already own the Laser Blaster")
+		return
+	end
+	if GarageService.priceFor(player, POWER_ID) == nil then
+		toast(player, "🔫 Can't buy it right now. Is your garage full?")
+		return
+	end
+	if not DataService.spendBolts(player, price) then
+		toast(player, "🔩 Not enough Bolts yet")
+		return
+	end
+	GarageService.purchased(player, POWER_ID)
+	if GarageService.owns(player, POWER_ID) then
+		DataService.saveAsync(player) -- the Bolts are gone; GarageService already saves the copy
+		toast(player, "🔫 The Laser Blaster is yours! Press " .. LC.Key.Name .. " or LASER on the road")
+	else
+		DataService.addBolts(player, price) -- a refund, so not earnBolts (no VIP x2)
+		toast(player, "🔫 That didn't go through. Your Bolts are back.")
+	end
+	refreshOwned(player)
 end
 
 -- The NPC car model a part belongs to (a direct child of TrafficCars), or nil.
@@ -291,11 +332,12 @@ function LaserService.start()
 	remote.OnServerEvent:Connect(function(player: Player, action: any, arg: any)
 		if action == "fire" then
 			onFire(player, arg)
+		elseif action == "buy" then
+			onBuy(player)
 		end
 	end)
 	local function joined(player: Player)
 		refreshOwned(player)
-
 	end
 	Players.PlayerAdded:Connect(joined)
 	for _, player in Players:GetPlayers() do

@@ -1026,6 +1026,10 @@ Config.Powers = {
 		Enabled = true,
 		-- How to own it: it is a Legendary item in the collection (CarCatalog "LaserBlaster", power =
 		-- "Laser"): crates, the dealership's Legendary cash price, trades, the market, trade-ups.
+		-- The ⚡ POWERS shop sells it for 🔩 Bolts (Landon 2026-12-10: "make the laser 500,000 bolts").
+		-- The one collection item with a Bolts price, on purpose: everything else in the collection is
+		-- cash only. nil = the shop sells it for the dealership's cash price instead.
+		BoltsPrice = 500000,
 		EveryoneInStudio = true, -- Studio play tests: everyone has it, so it can be tried before buying
 		Key = Enum.KeyCode.L, -- arms / disarms the blaster on keyboards
 		Range = 260, -- studs from your car to the target's centre
