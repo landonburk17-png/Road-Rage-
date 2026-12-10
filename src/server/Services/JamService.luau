@@ -1560,13 +1560,14 @@ local function autoJoin(player: Player, model: Model?, now: number)
 	if seenCar[player] ~= model then
 		seenCar[player] = model
 		-- Auto-join the first car of the session, and respawns of players who were in the jam just
-		-- now (exploded, reset). A garage swap out in RageCity leaves you where you are.
+		-- now (exploded, reset). With Jam.RejoinEveryRespawn every later car joins too (a garage swap
+		-- included): RageCity free-roam is no longer a place players are meant to stay.
 		local recent = lastTracked[player] ~= nil and now - lastTracked[player].at < JC.RejoinMemory
 		-- Every respawn after the first car goes back on the road too (a RESET after a long time
 		-- stuck sideways used to leave you alone in the RageCity field: playtest 2026-12-10).
 		local respawn = hadCar[player] == true and JC.RejoinEveryRespawn == true
 		if JC.AutoJoinOnSpawn and (not hadCar[player] or recent or respawn) then
-			joinAt[player] = now + (if respawn or recent then JC.RespawnJoinDelay or JC.AutoJoinDelay else JC.AutoJoinDelay)
+			joinAt[player] = now + (if respawn and not recent then JC.RespawnJoinDelay or JC.AutoJoinDelay else JC.AutoJoinDelay)
 			retryJoin[player] = respawn or nil
 		end
 		hadCar[player] = true

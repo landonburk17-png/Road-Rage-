@@ -164,6 +164,7 @@ local function onAction(player: Player, action: any, arg: any)
 
 	if action == "begin" then
 		session.begun = true
+		session.begunAt = session.begunAt or os.clock()
 		logFunnel(player, 1)
 	elseif not session.begun then
 		return
@@ -208,11 +209,18 @@ function TutorialService.getState(player: Player)
 	}
 end
 
--- True while this player has the coach cards up (began, not finished): JamService holds the
+-- True while this player has the coach cards up (began, not finished, at most TutorialHoldMax s): JamService holds the
 -- fender bender back until it's done, so a brand-new player's first minute isn't a pile-up of banners.
 function TutorialService.isRunning(player: Player): boolean
 	local session = sessions[player]
-	return session ~= nil and session.begun == true and not session.finished and eligible(player)
+	-- Never for longer than Standstill.TutorialHoldMax: an idle new player mustn't stop fender
+	-- benders for the whole server.
+	local holdMax = (Config.Standstill and Config.Standstill.TutorialHoldMax) or 150
+	return session ~= nil
+		and session.begun == true
+		and not session.finished
+		and os.clock() - (session.begunAt or 0) < holdMax
+		and eligible(player)
 end
 
 -- Shows the tutorial to a player again this session (testing). From outside this module's own

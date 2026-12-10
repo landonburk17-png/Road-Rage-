@@ -694,7 +694,7 @@ Config.Jam = {
 	RejoinEveryRespawn = true,
 	RespawnJoinDelay = 0.6, -- seconds a respawned car sits on the host's spawn slot before it's put back
 	-- Fell or drove off the jam road? After this many seconds you're put back, but only if you were in
-	-- the jam within RejoinMemory seconds and are still near the road (RageCity free-roam is left alone).
+	-- the jam within RejoinMemory seconds and are still near the road (RageCity free-roam is left alone; a respawn still rejoins, see RejoinEveryRespawn).
 	AutoRejoinAfterOffRoad = 8, -- 0 = off
 	RejoinMemory = 20,
 	RejoinMaxDistance = 60, -- studs from the nearest lane
@@ -987,6 +987,7 @@ Config.Standstill = {
 	MinPlayersOnRoad = 1, -- players in traffic needed to trigger one
 	RetryDelay = 20, -- not enough players on the road: try again after this many seconds
 	WaitForTutorial = true, -- never start one while a player on the road has the new-player coach cards up
+	TutorialHoldMax = 150, -- ...but never wait on one player's cards longer than this (an idle new player)
 	ChorusOpensAfter = 6, -- honks before this don't count (let people take in the moment)
 	ChorusWindow = 3, -- seconds: honks from this many different players inside the window clear it
 	ChorusMaxHonkers = 3, -- needed = min(this, players in traffic)
