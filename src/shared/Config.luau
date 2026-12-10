@@ -912,6 +912,45 @@ Config.JamPay = {
 	HardCash = 0,
 }
 
+Config.Miles = {
+	-- 🏁 Miles driven (MilesService, client MilesBoardView; Landon 2026-12-10: "like Neighbors' playtime
+	-- leaderboard, but miles"). The server measures how far each player's own car really moves (never
+	-- anything the client says), saves a lifetime and a weekly total, shows "Miles" in the Roblox player
+	-- list (sorted first) and keeps global all-time and weekly top boards (OrderedDataStore) that the
+	-- lobby's 🏆 TOP DRIVERS button opens.
+	-- Pillars: 4 (a number worth posting: "#3 in the world this week") and 5 (no voice needed).
+	Enabled = true,
+	-- The fun scale: 500 studs = 1 mile. A lap of the City loop (about 7,320 studs) is about 15 miles,
+	-- and an hour of stop-and-go jam (about 12 studs/s on average) is about 85 miles.
+	StudsPerMile = 500,
+	SampleSeconds = 0.5, -- how often each car's position is read
+	MaxSpeed = 150, -- studs/s, the most one sample can count (fastest pass car 108, plus Rage Mode / Nitro)
+	JumpSpeed = 300, -- a move faster than this between two samples is a teleport or a reset: none of it counts
+	TeleportGrace = 2, -- seconds after any server teleport (placeOnLane: shuffles, Airlift, lobby, unsticks) that count nothing
+	InputWindow = 2, -- only counts while the driver held gas, brake or steering this recently (host input)
+	InputDeadzone = 0.05, -- host drive input smaller than this is a resting stick
+	-- Auto Drive moving the car counts this share (0 = not at all, 0.5 = half). 0, like jam pay: the
+	-- board is for driving, and nobody should top it by idling.
+	AutoDriveShare = 0,
+	-- Global boards. Writes are a player's totals, at most once per BoardWriteEvery seconds and when
+	-- they leave (an ordered write costs a read and a write: budget 30 + 5 per player a minute, we use
+	-- under 1 per player). Reads: both boards every BoardRefresh seconds (budget 5 + 2 per player).
+	BoardSize = 10,
+	BoardRefresh = 120,
+	BoardWriteEvery = 300,
+	MinMilesForBoard = 1, -- nobody joins a global board with less than this
+	StoreName = "RoadRage_Miles_v1", -- all time; keys "u_<UserId>", values in studs
+	WeekStorePrefix = "RoadRage_MilesWeek_v1_", -- + the week number; weeks start Monday 00:00 UTC
+	PublishSeconds = 5, -- how often the merged boards (global + this server's live totals) go to clients
+	CloseSeconds = 5, -- the most a server shutdown waits for its last board writes
+	UiRefreshSeconds = 3, -- how often an open board redraws
+	-- UserIds never shown on the global boards (a score from a bug or an exploit). The stores keep
+	-- the number; it's only hidden. Clear the key in the DataStore editor to remove it for good.
+	Blocked = {} :: { number },
+	Leaderstat = true, -- "Miles" in the Roblox player list, made the primary (sorting) stat
+	Milestones = { 10, 50, 100, 250, 500, 1000, 2500, 5000, 10000 }, -- lifetime miles that get a toast
+}
+
 Config.Sabotage = {
 	TargetGraceSeconds = 10, -- after a sabotage lands, that player is immune for this long
 	TargetMaxPerMinute = 4, -- anti-bullying cap per target
@@ -1033,6 +1072,10 @@ Config.Collection = {
 		-- Copies one player can hold, all cars together. A crate can't be opened with a full garage
 		-- (scrap or trade up first). It also keeps the save far below DataStore's 4 MB.
 		MaxCopies = 250,
+		-- Studio only, with Studio's API access off (Game Settings > Security), so nothing in the
+		-- session can be saved: the in-memory test garage starts with two or three copies of every
+		-- car in mixed conditions, to try the INVENTORY tab. Live servers never use it. false = empty.
+		StudioFullGarage = true,
 		-- Best first. `max` is the top of the band (a copy's wear is below it); `odds` is the percent
 		-- chance a crate copy lands in the band and must add up to 100. Inside a band every wear
 		-- value is equally likely. `id` is saved nowhere (the wear number is), so labels may change.
@@ -1213,7 +1256,13 @@ Config.Collection = {
 		  retiredGives = "<tier>" what a streak day or challenge that names this tier hands out
 		                        once it has retired, so those rewards don't have to be edited that
 		                        day. It must be a tier players already earn and that never retires
-		                        (GarageService warns at startup otherwise). ]]
+		                        (GarageService warns at startup otherwise).
+		  paused = true         a temporary off switch (Landon 2026-12-10, "remove the greenlight case
+		                        for right now"): the tier's card leaves the CRATES tab, it can't be
+		                        bought or opened, a reward that names it gives its `retiredGives`, and
+		                        its exclusive cars leave the dealership. Crates players already hold
+		                        stay in their save, untouched, and open again once this is removed.
+		                        Unlike `retires` it can be turned back on at any time. ]]
 	Crates = {
 		Order = { "GreenLight", "Commuter", "RushHour", "Turbo", "Gold" }, -- the season's crate is the first card
 		Tiers = {
@@ -1233,9 +1282,10 @@ Config.Collection = {
 			-- season's tier and cars.
 			GreenLight = { label = "Green Light Crate", color = Color3.fromRGB(60, 220, 110), cashPrice = 750,
 				exclusive = true, retiredGives = "RushHour",
+				paused = true, -- off for now (Landon 2026-12-10); delete this line to bring it back
 				odds = { Uncommon = 50, Rare = 34, Epic = 12, Legendary = 4 } },
 		} :: { [string]: { label: string, color: Color3, productId: number?, cashPrice: number?, odds: { [string]: number },
-			exclusive: boolean?, retires: string?, retiredGives: string? } },
+			exclusive: boolean?, retires: string?, retiredGives: string?, paused: boolean? } },
 		-- What scrapping a copy pays (Config.Collection.Copies), by rarity: a twentieth of its
 		-- dealership price. (With Copies off: what a crate pays for a car you already own.)
 		-- Kept well under every cash crate's price (GarageService warns at startup otherwise), so buying

@@ -53,6 +53,9 @@ local TradeView = require(script.Parent.GarageTradeView) -- the TRADE tab
 local Market = require(RS.RoadRage.CarMarket) -- the Cash market's rules (is it on, price limits)
 local MarketView = require(script.Parent.GarageMarketView) -- the MARKET tab
 local CarReveal = require(script.Parent.CarReveal) -- the full-screen delivery for one new car
+local CrateArt = require(script.Parent.GarageCrateArt) -- each crate tier's own 3D crate
+local CarFilter = require(script.Parent.GarageCarFilter) -- the CARS tab's search, sort and filters
+local InventoryView = require(script.Parent.GarageInventoryView) -- the INVENTORY tab: every copy as an item
 local Customize = require(script.Parent.CustomizeController) -- the paint shop, opened from an owned car
 local C = UI.Colors
 local CC = Config.Collection
@@ -75,7 +78,7 @@ local MAX_DEAL_BUTTONS = 3 -- what fits in the deals bar
 -- window instead of sitting small in the middle (it was 1.1, which left everything tiny).
 local MAX_SCALE = 1.5
 -- What each tab says. The icons are Emoji 5.0 or older, which Roblox draws.
-local TAB_LABELS = { cars = "🚗 CARS", crates = "📦 CRATES", challenges = "🎯 CHALLENGES", tradeup = "🔁 TRADE UP", trade = "🤝 TRADE", market = "💰 MARKET" }
+local TAB_LABELS = { cars = "🚗 CARS", inventory = "🎒 INVENTORY", crates = "📦 CRATES", challenges = "🎯 CHALLENGES", tradeup = "🔁 TRADE UP", trade = "🤝 TRADE", market = "💰 MARKET" }
 local MAX_REVEAL_CARDS = 10 -- two rows of five result cards
 
 -- Rarity names, lowest rank first: the order the odds are listed in.
@@ -130,12 +133,12 @@ local function tierShort(tier)
 	return (tier.label:gsub(" Crate$", ""))
 end
 
--- "Rare 48%  ·  Epic 39%  ·  Legendary 13%"
-local function oddsSummary(tier)
+-- "Rare 48%  ·  Epic 39%  ·  Legendary 13%", each rarity name in its colour (for a label with RichText on).
+local function oddsRich(tier)
 	local parts = {}
 	for _, rarity in RARITY_ORDER do
 		if tier.odds[rarity] then
-			table.insert(parts, string.format("%s %s", rarity, percent(tier.odds[rarity])))
+			table.insert(parts, string.format("<font color=\"%s\">%s</font> %s", UI.hex(Catalog.rarities[rarity].color), rarity, percent(tier.odds[rarity])))
 		end
 	end
 	return table.concat(parts, "  ·  ")
@@ -145,7 +148,9 @@ end
 -- is in one crate only ("Only in the Green Light Crate: 25%"), and the limited crates are left out
 -- of every other car's line.
 local function crateLine(car)
-	if car.crate then
+	if car.crate and Seasons.paused(car.crate) then
+		return "Not in any crate right now"
+	elseif car.crate then
 		for _, item in Catalog.cratePool(car.crate) do
 			if item.car.id == car.id then
 				return string.format("Only in the %s: %s", TIERS[car.crate].label, percent(item.chance))
@@ -235,33 +240,14 @@ end
 
 local viewportIn
 
--- A crate in a tier's colour, for the CRATES tab: a box, a lid, corner posts and a bright badge.
--- A handful of parts in a ViewportFrame, built once and never animated.
-local function crateArt(parent, x, y, w, h, color)
+-- A tier's crate for the CRATES tab (designs in GarageCrateArt), in a see-through viewport.
+local function crateArt(parent, x, y, w, h, tierId, color)
 	local viewport, camera = viewportIn(parent, x, y, w, h)
 	viewport.BackgroundTransparency = 1
-	local model = Instance.new("Model")
-	local function part(size, position, tint, material)
-		local p = Instance.new("Part")
-		p.Anchored, p.CanCollide, p.CastShadow = true, false, false
-		p.Size, p.Position, p.Color = size, position, tint
-		p.Material = material or Enum.Material.SmoothPlastic
-		p.TopSurface, p.BottomSurface = Enum.SurfaceType.Smooth, Enum.SurfaceType.Smooth
-		p.Parent = model
-	end
-	part(Vector3.new(4, 3.2, 4), Vector3.new(0, 0, 0), UI.darken(color, 0.35))
-	part(Vector3.new(4.4, 0.7, 4.4), Vector3.new(0, 1.8, 0), color)
-	part(Vector3.new(4.3, 0.5, 4.3), Vector3.new(0, -1.65, 0), UI.darken(color, 0.55))
-	for _, sx in { -1, 1 } do
-		for _, sz in { -1, 1 } do
-			part(Vector3.new(0.55, 3.2, 0.55), Vector3.new(sx * 1.9, 0, sz * 1.9), UI.darken(color, 0.6))
-		end
-	end
-	part(Vector3.new(1.2, 1.2, 0.3), Vector3.new(0, 0.1, -2.05), UI.lighten(color, 0.55), Enum.Material.Neon)
-	part(Vector3.new(0.3, 1.2, 1.2), Vector3.new(-2.05, 0.1, 0), UI.lighten(color, 0.55), Enum.Material.Neon)
-	model.Parent = viewport
-	camera.CFrame = CFrame.lookAt(Vector3.new(-8.2, 5.4, -10.3), Vector3.new(0, -0.2, 0))
-	return viewport
+	viewport.Ambient = Color3.fromRGB(200, 205, 222)
+	CrateArt.build(viewport, tierId, color)
+	CrateArt.aim(camera, 0, 0)
+	return viewport, camera
 end
 
 function viewportIn(parent, x, y, w, h)
@@ -496,7 +482,10 @@ local function newOddsSheet(panel, request)
 		buy.Visible = false
 		status.TextColor3 = C.Muted
 		local cashPrice = if type(tier.cashPrice) == "number" and tier.cashPrice > 0 then tier.cashPrice else nil
-		if Seasons.retired(current, serverNow()) then
+		if Seasons.paused(current) then
+			status.Text = "Off for now: not sold or opened. Crates you have are kept safe."
+			status.TextColor3 = C.Warning
+		elseif Seasons.retired(current, serverNow()) then
 			-- Never sold again; the ones a player still holds open from the CRATES tab.
 			status.Text = "Retired: no longer sold or earned. Crates you still have can be opened."
 			status.TextColor3 = C.Warning
@@ -588,7 +577,12 @@ local function newCratesPage(panel, top, request, showOdds)
 	page.frame = frame
 	-- Two cards to a row: 3 + 2 x 316 + 8 = 643 of 652 px. Two rows (four tiers) are 294 px and need
 	-- no scrolling; more tiers scroll.
-	local rows = math.ceil(#CRATES.Order / 2)
+	-- A paused tier (Config `paused`) has no card; crates players hold of it stay in their save.
+	local shown = {}
+	for _, tierId in CRATES.Order do
+		if TIERS[tierId] and not Seasons.paused(tierId) then table.insert(shown, tierId) end
+	end
+	local rows = math.ceil(#shown / 2)
 	local list = UI.new("ScrollingFrame", { Name = "Tiers", Size = UDim2.fromOffset(PAGE_W, 296), BackgroundTransparency = 1,
 		BorderSizePixel = 0, ScrollBarThickness = 5, ScrollBarImageColor3 = C.Good,
 		CanvasSize = UDim2.fromOffset(0, math.max(0, rows * 148 - 2)), Parent = frame })
@@ -636,26 +630,42 @@ local function newCratesPage(panel, top, request, showOdds)
 		page.refresh(lastState)
 	end
 
-	for order, tierId in CRATES.Order do
+	for order, tierId in shown do
 		local tier = TIERS[tierId]
-		local card = { id = tierId, tier = tier, count = 0, many = 0, buttons = {} }
-		-- A wash of the tier's colour, and the crate itself on the right.
-		local box = UI.new("Frame", { Name = tierId, BackgroundColor3 = UI.darken(tier.color, 0.86), BorderSizePixel = 0, LayoutOrder = order, Parent = list },
-			{ UI.corner(10) })
-		UI.stroke(tier.color, 2).Parent = box
-		crateArt(box, 230, 40, 80, 56, tier.color)
-		fit(label(box, 10, 8, 216, 20, 16, tier.color), 16).Text = string.upper(tier.label)
+		local card = { id = tierId, tier = tier, count = 0, many = 0, buttons = {}, phase = order * 1.7 }
+		-- A wash of the tier's colour that brightens toward the crate, a pool of light under it, and
+		-- the crate itself (GarageCrateArt) swaying on the right.
+		local box = UI.new("Frame", { Name = tierId, BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0, LayoutOrder = order,
+			ClipsDescendants = true, Parent = list }, { UI.corner(10) })
+		UI.new("UIGradient", { Color = ColorSequence.new({ ColorSequenceKeypoint.new(0, UI.darken(tier.color, 0.9)),
+			ColorSequenceKeypoint.new(0.55, UI.darken(tier.color, 0.8)), ColorSequenceKeypoint.new(1, UI.darken(tier.color, 0.5)) }), Parent = box })
+		card.stroke = UI.stroke(tier.color, 2)
+		card.stroke.Parent = box
+		UI.new("Frame", { Name = "Floor", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(256, 80), Size = UDim2.fromOffset(112, 18),
+			BackgroundColor3 = UI.lighten(tier.color, 0.35), BackgroundTransparency = 0.35, BorderSizePixel = 0, Parent = box },
+			{ UI.round(), UI.new("UIGradient", { Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1),
+				NumberSequenceKeypoint.new(0.5, 0), NumberSequenceKeypoint.new(1, 1) }) }) })
+		local _, crateCamera = crateArt(box, 196, 0, 120, 96, tierId, tier.color)
+		card.camera = crateCamera
+		local title = fit(label(box, 12, 7, 184, 24, 18, UI.lighten(tier.color, 0.15), UI.DisplayFont), 18)
+		title.Text = string.upper(tier.label)
+		UI.textStroke(title, 1.5, 0.2)
 		-- How many are waiting, as a badge: amber when there is one to open.
-		card.have = label(box, 262, 7, 44, 20, 13, C.Text)
+		card.have = label(box, 266, 6, 44, 20, 13, C.Text)
 		card.have.TextXAlignment = Enum.TextXAlignment.Center
 		card.have.BackgroundColor3 = C.Accent
+		card.have.ZIndex = 3
 		UI.round().Parent = card.have
-		card.tag = label(box, 10, 30, 296, 14, 10, C.Muted, UI.BodyFont)
+		card.tag = label(box, 12, 32, 184, 26, 10, C.Muted, UI.BodyFont)
+		card.tag.TextWrapped = true
+		card.tag.TextYAlignment = Enum.TextYAlignment.Top
 		card.tag.TextTruncate = Enum.TextTruncate.AtEnd
-		local odds = label(box, 10, 48, 222, 42, 11, C.Text, UI.BodyFont)
+		local odds = label(box, 12, 60, 184, 34, 11, C.Text, UI.BodyFont)
 		odds.TextWrapped = true
 		odds.TextYAlignment = Enum.TextYAlignment.Top
-		odds.Text = oddsSummary(tier)
+		-- Each rarity in its own colour.
+		odds.RichText = true
+		odds.Text = oddsRich(tier)
 		-- Buttons: y 96..130 of the 140 px card; layoutRow places the visible ones.
 		card.open = button(box, "Open", "OPEN", 10, 96, 68, 34, C.Blue, function() send(card, 1) end)
 		card.openMany = button(box, "OpenMany", "OPEN x2", 84, 96, 68, 34, C.Blue, function() send(card, card.many) end)
@@ -688,6 +698,9 @@ local function newCratesPage(panel, top, request, showOdds)
 			card.have.Text = "x" .. count
 			card.have.TextColor3 = if count > 0 then C.Ink else C.Muted
 			card.have.BackgroundTransparency = if count > 0 then 0 else 1
+			-- A crate waiting to be opened gets a thicker, brighter outline.
+			card.stroke.Thickness = if count > 0 then 3 else 2
+			card.stroke.Color = if count > 0 then UI.lighten(card.tier.color, 0.3) else card.tier.color
 			card.tag.TextColor3 = C.Muted
 			-- A limited crate says so first: "RETIRED", or how long it has left.
 			local now = serverNow()
@@ -738,6 +751,21 @@ local function newCratesPage(panel, top, request, showOdds)
 			layoutRow(card.buttons, 10, 96, 296, 34, 6, 110)
 		end
 		return total
+	end
+
+	-- While the CRATES tab shows: each crate sways a little and bobs, each on its own beat. Moving a
+	-- camera redraws its viewport, so this runs 30 times a second on computers and 12 on phones.
+	local swayTime, swayWait = 0, 0
+	local SWAY_STEP = if UI.isTouch then 1 / 12 else 1 / 30
+	function page.step(dt)
+		swayTime += dt
+		swayWait -= dt
+		if swayWait > 0 then return end
+		swayWait = SWAY_STEP
+		for _, card in cards do
+			local t = swayTime + card.phase
+			CrateArt.aim(card.camera, 0.5 * math.sin(t * 0.6), (if card.count > 0 then 0.14 else 0.06) * math.sin(t * 1.9))
+		end
 	end
 
 	-- The server answered an open: the button can say OPEN again.
@@ -792,28 +820,51 @@ local function newCratesPage(panel, top, request, showOdds)
 	return page
 end
 
---[[ The CHALLENGES tab: the day's and the week's challenges. Rows are made once and reused, so a
-	state message only rewrites text. ]]
+--[[ The CHALLENGES tab: the daily reward calendar, then the day's and the week's challenges. Rows
+	are made once and reused, so a state message only rewrites text. Each row has an icon for what it
+	counts, a thick progress bar, and its reward as a ticket; a row close to done glows amber, a done
+	one turns green, and the "finish them all" row wears its crate's colour. ]]
+-- The icon for a challenge, from its id ("d_honk", "w_minutes", "d_all"). Emoji 1.0 only.
+local CHALLENGE_ICONS = { honk = "📢", rage = "😡", minutes = "⏱", chat = "💬", sabotage = "💣", spot = "🅿", all = "🏆" }
+local function challengeIcon(id)
+	local key = type(id) == "string" and string.match(id, "_(%a+)$")
+	return CHALLENGE_ICONS[key or ""] or "🎯"
+end
+
 local function newChallengesPage(panel, top)
 	local ROW_W = PAGE_W - 8 -- room for the scroll bar
 	local page = {}
-	-- Three daily and three weekly rows are 2 x (24 + 3 x 47) + 5 = 335 px of the 338: no scrolling
-	-- with today's Config; more challenges scroll.
 	local frame = UI.new("ScrollingFrame", { Name = "Challenges", Position = UDim2.fromOffset(14, top),
 		Size = UDim2.fromOffset(PAGE_W, H - top - 14), BackgroundTransparency = 1, BorderSizePixel = 0,
 		ScrollBarThickness = 5, ScrollBarImageColor3 = C.Good, AutomaticCanvasSize = Enum.AutomaticSize.Y,
 		CanvasSize = UDim2.new(), Visible = false, Parent = panel })
 	page.frame = frame
-	UI.new("UIListLayout", { Padding = UDim.new(0, 5), SortOrder = Enum.SortOrder.LayoutOrder, Parent = frame })
+	UI.new("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder, Parent = frame })
+	UI.new("UIPadding", { PaddingLeft = UDim.new(0, 2), PaddingTop = UDim.new(0, 2), Parent = frame })
+
+	-- A section header: a solid pill with the title, a line of detail beside it, a count on the right.
+	local function header(order, title, color)
+		local row = UI.new("Frame", { Size = UDim2.fromOffset(ROW_W, 28), BackgroundTransparency = 1, LayoutOrder = order, Parent = frame })
+		-- About 11 px a letter in the display font at this size, plus the pill's ends.
+		local pillW = #title * 11 + 26
+		local pill = centered(label(row, 0, 2, pillW, 24, 15, C.Ink, UI.DisplayFont))
+		pill.BackgroundTransparency = 0
+		pill.BackgroundColor3 = color
+		pill.Text = title
+		UI.round().Parent = pill
+		local detail = label(row, pillW + 10, 2, ROW_W - pillW - 180, 24, 12, C.Muted, UI.BodyFont)
+		detail.TextTruncate = Enum.TextTruncate.AtEnd
+		local count = label(row, ROW_W - 160, 2, 156, 24, 13, color)
+		count.TextXAlignment = Enum.TextXAlignment.Right
+		return { pill = pill, detail = detail, count = count }
+	end
 
 	local function group(key, title, ends, color, base)
-		local header = label(frame, 0, 0, ROW_W, 24, 13, color)
-		header.LayoutOrder = base
-		header.Text = title
+		local head = header(base, title, color)
 		local empty = label(frame, 0, 0, ROW_W, 20, 11, C.Muted, UI.BodyFont)
 		empty.LayoutOrder = base + 1
 		empty.Visible = false
-		return { key = key, title = title, ends = ends, header = header, empty = empty, base = base, rows = {} }
+		return { key = key, title = title, ends = ends, color = color, head = head, empty = empty, base = base, rows = {} }
 	end
 	local groups = {
 		group("daily", "DAILY", "dayEnds", C.Warning, 0),
@@ -821,68 +872,93 @@ local function newChallengesPage(panel, top)
 	}
 
 	-- The daily reward calendar (Config.Collection.Streak): seven days of rewards, cash every day, a
-	-- free crate on some and a free shop item on others (day 1: Insurance). The first join of each UTC day claims that day's reward (the server pays
-	-- it); this strip only shows where you are in the week.
-	local calendarHeader = label(frame, 0, 0, ROW_W, 24, 13, C.Rage)
-	calendarHeader.LayoutOrder = -2
-	calendarHeader.Text = "DAILY REWARDS"
-	local strip = UI.new("Frame", { Size = UDim2.fromOffset(ROW_W, 54), BackgroundTransparency = 1, LayoutOrder = -1, Parent = frame })
+	-- free crate on some and a free shop item on others (day 1: Insurance). The first join of each UTC
+	-- day claims that day's reward (the server pays it); this strip only shows where you are in the week.
+	local calendarHead = header(-2, "DAILY REWARDS", C.Rage)
+	local strip = UI.new("Frame", { Size = UDim2.fromOffset(ROW_W, 64), BackgroundTransparency = 1, LayoutOrder = -1, Parent = frame })
 	local TILE_W = math.floor((ROW_W - 6 * 6) / 7)
 	local tiles = {}
 	for d = 1, 7 do
-		local tile = UI.new("Frame", { Position = UDim2.fromOffset((d - 1) * (TILE_W + 6), 0), Size = UDim2.fromOffset(TILE_W, 54),
-			BackgroundColor3 = C.Panel, BorderSizePixel = 0, Parent = strip }, { UI.corner(8) })
+		local tile = UI.new("Frame", { Position = UDim2.fromOffset((d - 1) * (TILE_W + 6), 2), Size = UDim2.fromOffset(TILE_W, 60),
+			BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0, Parent = strip }, { UI.corner(10) })
+		local wash = UI.gradient(C.PanelLight, C.Panel)
+		wash.Parent = tile
 		local stroke = UI.stroke(C.PanelLight, 2)
 		stroke.Parent = tile
-		local dayLabel = centered(label(tile, 0, 3, TILE_W, 14, 10, C.Muted, UI.BodyFont))
+		local dayLabel = centered(label(tile, 0, 4, TILE_W, 14, 10, C.Muted, UI.BodyFont))
 		dayLabel.Text = "DAY " .. d
 		-- (Worked out when the book is built: a crate that retires mid-visit shows its stand-in next visit.)
 		local crate = Seasons.grants(CC.Streak.Crates[d], serverNow())
 		local tier = crate and TIERS[crate]
 		local cash = CC.Streak.Cash[d]
-		local reward = centered(fit(label(tile, 2, 18, TILE_W - 4, 18, 12, if tier then tier.color else C.Cash), 12))
+		local reward = centered(fit(label(tile, 2, 19, TILE_W - 4, 20, 13, if tier then tier.color else C.Cash), 13))
 		reward.Text = if tier then "📦 " .. string.upper((string.gsub(tier.label, " Crate", ""))) elseif cash then money(cash) else ""
-		local extra = centered(fit(label(tile, 2, 36, TILE_W - 4, 14, 10, C.Cash, UI.BodyFont), 10))
+		UI.textStroke(reward, 1, 0.4)
+		local extra = centered(fit(label(tile, 2, 40, TILE_W - 4, 14, 10, C.Cash, UI.BodyFont), 10))
 		-- A free shop item that day (Config.Collection.Streak.Items): day 1's Insurance.
 		local item = CC.Streak.Items and CC.Streak.Items[d]
 		extra.Text = if item then "+ " .. (item.label or item.id) elseif tier and cash then "+ " .. money(cash) else ""
-		tiles[d] = { tile = tile, stroke = stroke, day = dayLabel }
+		tiles[d] = { tile = tile, wash = wash, stroke = stroke, day = dayLabel, color = if tier then tier.color else C.Cash }
 	end
 	local function paintCalendar(state)
 		local streak = math.max(0, math.floor(num(state and state.streak, 0)))
 		local today = if streak > 0 then (streak - 1) % 7 + 1 else 0
-		calendarHeader.Text = if streak > 0
-			then string.format("DAILY REWARDS   ·   🔥 %d-day streak   ·   come back tomorrow for day %d", streak, today % 7 + 1)
-			else "DAILY REWARDS   ·   join every day to climb the week"
+		calendarHead.detail.Text = if streak > 0
+			then string.format("come back tomorrow for day %d", today % 7 + 1)
+			else "join every day to climb the week"
+		calendarHead.count.Text = if streak > 0 then string.format("🔥 %d-DAY STREAK", streak) else ""
 		for d, t in tiles do
 			local claimed, isToday = d <= today, d == today
-			t.tile.BackgroundColor3 = if isToday then UI.darken(C.Cash, 0.55) elseif claimed then C.PanelLight else C.Panel
-			t.stroke.Color = if isToday then C.Cash else C.PanelLight
+			t.wash.Color = if isToday then ColorSequence.new(UI.darken(C.Cash, 0.35), UI.darken(C.Cash, 0.75))
+				elseif claimed then ColorSequence.new(C.Panel, C.Ink)
+				else ColorSequence.new(UI.darken(t.color, 0.72), UI.darken(t.color, 0.88))
+			t.stroke.Color = if isToday then UI.lighten(C.Cash, 0.3) elseif claimed then C.PanelLight else UI.darken(t.color, 0.45)
+			t.stroke.Thickness = if isToday then 3 else 2
 			t.day.Text = if isToday then "TODAY ✅" elseif claimed then "DAY " .. d .. " ✅" else "DAY " .. d
 			t.day.TextColor3 = if isToday then C.Text else C.Muted
 		end
 	end
 
+	-- The text column, the count and the reward ticket sit side by side with a gap, so a long count
+	-- ("120 / 120!") never slides under the ticket's outline.
+	local TEXT_W = 320
 	local function newRow(g, position)
-		local box = UI.new("Frame", { Size = UDim2.fromOffset(ROW_W, 42), BackgroundColor3 = C.Panel, BorderSizePixel = 0,
-			LayoutOrder = g.base + 1 + position, Parent = frame }, { UI.corner(8) })
-		local text = label(box, 12, 4, 356, 18, 13, C.Text)
+		local box = UI.new("Frame", { Size = UDim2.fromOffset(ROW_W - 4, 52), BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0,
+			LayoutOrder = g.base + 1 + position, Parent = frame }, { UI.corner(10) })
+		local wash = UI.new("UIGradient", { Rotation = 0 })
+		wash.Parent = box
+		local stroke = UI.stroke(C.PanelLight, 2)
+		stroke.Parent = box
+		-- The icon in a round badge.
+		local badge = UI.new("Frame", { Position = UDim2.fromOffset(9, 8), Size = UDim2.fromOffset(36, 36), BackgroundColor3 = C.Panel,
+			BorderSizePixel = 0, Parent = box }, { UI.round() })
+		local badgeStroke = UI.stroke(g.color, 2)
+		badgeStroke.Parent = badge
+		local icon = centered(label(badge, 0, 0, 36, 36, 19, C.Text))
+		local text = label(box, 56, 6, TEXT_W, 20, 14, C.Text)
 		text.TextTruncate = Enum.TextTruncate.AtEnd
-		local track = UI.new("Frame", { Position = UDim2.fromOffset(12, 27), Size = UDim2.fromOffset(356, 8),
-			BackgroundColor3 = C.PanelLight, BorderSizePixel = 0, Parent = box }, { UI.corner(4) })
-		local fill = UI.new("Frame", { Size = UDim2.fromScale(0, 1), BackgroundColor3 = C.Good, BorderSizePixel = 0, Parent = track },
-			{ UI.corner(4) })
-		local count = label(box, 376, 0, 92, 42, 12, C.Muted)
+		local track = UI.new("Frame", { Position = UDim2.fromOffset(56, 31), Size = UDim2.fromOffset(TEXT_W, 12),
+			BackgroundColor3 = C.Ink, BorderSizePixel = 0, Parent = box }, { UI.round() })
+		local fill = UI.new("Frame", { Size = UDim2.fromScale(0, 1), BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0, Parent = track },
+			{ UI.round() })
+		local fillShade = UI.gradient(C.Good, C.Good, 0)
+		fillShade.Parent = fill
+		local count = label(box, 56 + TEXT_W + 6, 0, 84, 52, 13, C.Muted)
 		count.TextXAlignment = Enum.TextXAlignment.Right
-		local chip = UI.new("Frame", { Position = UDim2.fromOffset(478, 7), Size = UDim2.fromOffset(158, 28),
-			BackgroundColor3 = C.PanelLight, BorderSizePixel = 0, Parent = box }, { UI.corner(6) })
-		local reward = centered(fit(label(chip, 6, 0, 146, 28, 11, C.Cash), 11))
-		return { box = box, text = text, fill = fill, count = count, reward = reward }
+		-- The reward as a ticket on the right.
+		local ticket = UI.new("Frame", { Position = UDim2.fromOffset(ROW_W - 4 - 162, 9), Size = UDim2.fromOffset(152, 34),
+			BackgroundColor3 = C.PanelLight, BorderSizePixel = 0, Parent = box }, { UI.corner(8) })
+		local ticketStroke = UI.stroke(C.Cash, 2)
+		ticketStroke.Parent = ticket
+		local reward = centered(fit(label(ticket, 6, 0, 140, 34, 14, C.Cash), 14))
+		UI.textStroke(reward, 1, 0.5)
+		return { box = box, wash = wash, stroke = stroke, badge = badge, badgeStroke = badgeStroke, icon = icon, text = text,
+			fill = fill, fillShade = fillShade, count = count, ticket = ticket, ticketStroke = ticketStroke, reward = reward }
 	end
 
 	-- Returns how many of the group's challenges are still open.
 	local function paint(g, list, loading)
-		local shown, open = 0, 0
+		local shown, open, finished = 0, 0, 0
 		if type(list) == "table" then
 			for i = 1, #list do
 				local item = list[i]
@@ -896,25 +972,40 @@ local function newChallengesPage(panel, top)
 					local goal = math.max(1, math.floor(num(item.goal, 1)))
 					local progress = math.clamp(math.floor(num(item.progress, 0)), 0, goal)
 					local done = item.done == true
-					if not done then open += 1 end
+					local share = if done then 1 else progress / goal
+					local almost = not done and share >= 0.75
+					local tier = TIERS[item.crate]
+					local isBonus = type(item.id) == "string" and string.match(item.id, "_all$") ~= nil
+					if done then finished += 1 else open += 1 end
+					-- What the row is coloured by: green once done, the crate's colour for the bonus row,
+					-- amber when nearly there, else the group's colour.
+					local tint = if done then C.Cash elseif isBonus and tier then tier.color elseif almost then C.Accent else g.color
 					row.box.Visible = true
+					row.wash.Color = ColorSequence.new(UI.darken(tint, if done or isBonus or almost then 0.72 else 0.86), UI.darken(tint, 0.92))
+					row.stroke.Color = if done or isBonus or almost then tint else C.PanelLight
+					row.stroke.Thickness = if almost or isBonus then 3 else 2
+					row.icon.Text = if done then "✅" else challengeIcon(item.id)
+					row.badge.BackgroundColor3 = UI.darken(tint, 0.6)
+					row.badgeStroke.Color = tint
 					row.text.Text = if type(item.text) == "string" then item.text else ""
 					row.text.TextColor3 = if done then C.Muted else C.Text
-					row.fill.Size = UDim2.fromScale(if done then 1 else progress / goal, 1)
-					row.fill.BackgroundColor3 = if done then C.Cash else C.Good
-					row.count.Text = if done then "✅ DONE" else string.format("%d / %d", progress, goal)
-					row.count.TextColor3 = if done then C.Cash else C.Muted
-					local tier = TIERS[item.crate]
+					row.fill.Size = UDim2.fromScale(math.max(share, if share > 0 then 0.03 else 0), 1)
+					row.fillShade.Color = ColorSequence.new(UI.darken(tint, 0.15), UI.lighten(tint, 0.35))
+					row.count.Text = if done then "DONE" elseif almost then string.format("%d / %d!", progress, goal) else string.format("%d / %d", progress, goal)
+					row.count.TextColor3 = if done then C.Cash elseif almost then C.Accent else C.Muted
+					local rewardColor = if type(item.cash) == "number" then C.Cash elseif tier then tier.color else C.Muted
 					if type(item.cash) == "number" then
 						row.reward.Text = "+" .. money(item.cash)
-						row.reward.TextColor3 = C.Cash
 					elseif tier then
-						row.reward.Text = "+1 " .. tier.label
-						row.reward.TextColor3 = tier.color
+						row.reward.Text = "📦 +1 " .. tierShort(tier)
 					else
 						row.reward.Text = ""
 					end
-					row.reward.TextTransparency = if done then 0.4 else 0
+					row.reward.TextColor3 = rewardColor
+					row.ticket.BackgroundColor3 = UI.darken(rewardColor, if done then 0.85 else 0.7)
+					row.ticketStroke.Color = rewardColor
+					row.ticketStroke.Transparency = if done then 0.6 else 0
+					row.reward.TextTransparency = if done then 0.45 else 0
 				end
 			end
 		end
@@ -923,6 +1014,7 @@ local function newChallengesPage(panel, top)
 		end
 		g.empty.Visible = shown == 0
 		g.empty.Text = if loading then "Loading your garage…" else "No challenges right now."
+		g.head.count.Text = if shown > 0 then string.format("%d / %d DONE", finished, shown) else ""
 		return open
 	end
 
@@ -940,10 +1032,10 @@ local function newChallengesPage(panel, top)
 		for _, g in groups do
 			local ends = state and num(state[g.ends], nil)
 			if not ends then
-				g.header.Text = g.title
+				g.head.detail.Text = ""
 			else
 				local left = ends - (os.clock() - received)
-				g.header.Text = g.title .. (if left > 0 then "   ·   resets in " .. spanLabel(left) else "   ·   new challenges any moment")
+				g.head.detail.Text = if left > 0 then "resets in " .. spanLabel(left) else "new challenges any moment"
 			end
 		end
 	end
@@ -1708,6 +1800,14 @@ function GarageView.new(gui, legacy, request, onClose)
 		BackgroundColor3 = C.Ink, Visible = false, Active = true, Parent = layer }, { UI.corner(16) })
 	UI.panel(panel, C.Good)
 	local scale = UI.new("UIScale", { Parent = panel })
+	-- Showroom lights: a warm amber wash down from the header and a cool blue one up from the floor,
+	-- drawn under everything else in the book (ZIndex 0).
+	for _, glow in { { C.Accent, 0, 0.78, 0 }, { C.Blue, H - 150, 0.85, 180 } } do
+		UI.new("Frame", { Name = "Glow", Position = UDim2.fromOffset(0, glow[2]), Size = UDim2.fromOffset(W, 150),
+			BackgroundColor3 = glow[1], BorderSizePixel = 0, ZIndex = 0, Parent = panel }, { UI.corner(16),
+			UI.new("UIGradient", { Rotation = 90 + glow[4], Transparency = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, glow[3]), NumberSequenceKeypoint.new(1, 1) }) }) })
+	end
 
 	-- Where things sit down the book. With the collection on, the tabs take 32 px under the header
 	-- and the detail side also carries the "In crates" line, so it is packed a little tighter.
@@ -1811,6 +1911,7 @@ function GarageView.new(gui, legacy, request, onClose)
 	local cratesPage, challengesPage, tradePage, sheet, reveal
 	local swapPage -- the TRADE tab (player trading); `tradePage` is the TRADE UP tab
 	local marketPage -- the MARKET tab (cars for cash, GarageMarketView)
+	local inventoryPage -- the INVENTORY tab (every copy as an item, GarageInventoryView)
 	local thumbQueue, thumbsRunning = {}, false -- car pictures the TRADE tab is waiting for
 	local tradeSeen, pendingTrade = nil, nil
 	local crateTotal, challengesOpen = 0, 0
@@ -1973,6 +2074,8 @@ function GarageView.new(gui, legacy, request, onClose)
 		card.count.Visible = held > 1
 		card.count.Text = "x" .. held
 		card.thumb.ImageColor3 = if not shown then MYSTERY elseif has then Color3.new(1, 1, 1) else LOCKED
+		card.glow.BackgroundColor3 = rarityColor(entry)
+		card.glow.BackgroundTransparency = if has then 0.35 elseif shown then 0.82 else 1
 		card.thumb.BackgroundTransparency = if shown then 1 else 0
 	end
 
@@ -2131,7 +2234,7 @@ function GarageView.new(gui, legacy, request, onClose)
 			AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, Parent = frame })
 		UI.new("UIGridLayout", { CellSize = UDim2.fromOffset(122, 96), CellPadding = UDim2.fromOffset(6, 6),
 			SortOrder = Enum.SortOrder.LayoutOrder, Parent = grid })
-		local s = { header = header, bonus = bonus, grid = grid, title = title, entries = {} }
+		local s = { frame = frame, header = header, bonus = bonus, grid = grid, title = title, entries = {} }
 		table.insert(sections, s)
 		return s
 	end
@@ -2140,6 +2243,10 @@ function GarageView.new(gui, legacy, request, onClose)
 			BorderSizePixel = 0, LayoutOrder = position, Parent = s.grid }, { UI.corner(8) })
 		local stroke = UI.stroke(C.PanelLight, 2)
 		stroke.Parent = b
+		-- A glow of the car's rarity rising behind it (strong once it's yours, faint before).
+		local glow = UI.new("Frame", { Name = "Glow", Size = UDim2.fromOffset(122, 62), BackgroundColor3 = C.Panel,
+			BackgroundTransparency = 1, BorderSizePixel = 0, Parent = b }, { UI.corner(8), UI.new("UIGradient", {
+				Rotation = 90, Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(1, 0) }) }) })
 		local thumb, thumbCamera = viewportIn(b, 0, 0, 122, 60)
 		thumb.BackgroundTransparency = 1
 		thumb.BackgroundColor3 = MYSTERY_BACK
@@ -2158,7 +2265,7 @@ function GarageView.new(gui, legacy, request, onClose)
 		count.Visible = false
 		UI.round().Parent = count
 		entry.card = { button = b, stroke = stroke, thumb = thumb, camera = thumbCamera, name = nameLabel, status = status,
-			strip = strip, count = count }
+			strip = strip, count = count, glow = glow, home = s.grid }
 		table.insert(s.entries, entry)
 		b.Activated:Connect(function() choose(position) end)
 	end
@@ -2173,6 +2280,110 @@ function GarageView.new(gui, legacy, request, onClose)
 	for position, entry in entries do
 		local s = if not entry.collection then originals else sectionBySet[entry.spec.set] or loose
 		if s then card(s, entry, position) end
+	end
+
+	-- Search, sort and filters (GarageCarFilter, collection only). Any sort but SET shows one flat
+	-- grid instead of the set sections, and filters hide cards in either. Cards only move between
+	-- grids, so no thumbnail is ever rebuilt. Kept in one table: this function is near Luau's limit
+	-- of 200 locals.
+	local browse = {}
+	if enabled then
+		browse.flat = UI.new("Frame", { Name = "Sorted", Size = UDim2.new(1, -8, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+			BackgroundTransparency = 1, LayoutOrder = 0, Visible = false, Parent = scroll })
+		browse.header = label(browse.flat, 2, 0, LEFT_W - 12, 20, 12, C.Text)
+		browse.grid = UI.new("Frame", { Position = UDim2.fromOffset(3, 22), Size = UDim2.new(1, -3, 0, 0),
+			AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, Parent = browse.flat })
+		UI.new("UIGridLayout", { CellSize = UDim2.fromOffset(122, 96), CellPadding = UDim2.fromOffset(6, 6),
+			SortOrder = Enum.SortOrder.LayoutOrder, Parent = browse.grid })
+		browse.empty = UI.new("Frame", { Name = "NoMatch", Size = UDim2.new(1, -8, 0, 96), BackgroundColor3 = C.Panel,
+			BorderSizePixel = 0, LayoutOrder = -1, Visible = false, Parent = scroll }, { UI.corner(10) })
+		centered(label(browse.empty, 0, 14, LEFT_W - 8, 22, 15, C.Text)).Text = "No cars match"
+		centered(label(browse.empty, 0, 36, LEFT_W - 8, 16, 11, C.Muted, UI.BodyFont)).Text = "Try other words, or clear the filters."
+		button(browse.empty, "ClearFilters", "CLEAR FILTERS", math.floor((LEFT_W - 8 - 150) / 2), 58, 150, 28, C.Blue, function()
+			browse.filter.reset()
+		end).TextSize = 12
+		local setList, rarityList = {}, {}
+		for _, set in Catalog.sets do
+			if sectionBySet[set.id] and #sectionBySet[set.id].entries > 0 then table.insert(setList, set) end
+		end
+		if #originals.entries > 0 then table.insert(setList, { id = "Originals", label = "Originals" }) end
+		for _, rarity in RARITY_ORDER do
+			table.insert(rarityList, { id = rarity, color = rarityColorOf(rarity) })
+		end
+		browse.sets, browse.rarities = setList, rarityList
+		-- One car as the filter rules see it (GarageCarFilter's `info`).
+		function browse.info(entry, position)
+			local car = entry.spec
+			local held = copiesOf(entry)
+			local conditions, signature = {}, false
+			for _, copy in held do
+				conditions[Copies.condition(copy.wear).id] = true
+				if copy.signature then signature = true end
+			end
+			local has = owned(entry)
+			local price = if has or not state then nil else priceNow(entry)
+			local set = entry.collection and Catalog.setById[car.set]
+			local rarity = if entry.collection then car.rarity else nil
+			return { position = position, shown = revealed(entry), name = car.label,
+				setId = if entry.collection then car.set else "Originals", setLabel = if set then set.label else "Originals",
+				rarity = rarity, rank = if rarity and Catalog.rarities[rarity] then Catalog.rarities[rarity].rank else 0,
+				owned = has, price = price,
+				tags = { owned = has, missing = not has, buy = price ~= nil and cash >= price,
+					deal = not has and entry.collection and state ~= nil and type(state.deals) == "table" and type(state.deals[entry.id]) == "number",
+					limited = car.crate ~= nil, pass = car.passOnly == true or (type(car.passId) == "number" and car.passId > 0),
+					dupes = #held > 1 },
+				-- CarCatalog lists sets in the order they came out, so later in the book is newer.
+				newest = if entry.collection then position else -1,
+				speed = num(car.speed, 0), hp = num(car.hp, 0), copies = #held,
+				bestWear = if held[1] then num(held[1].wear, nil) else nil,
+				conditions = conditions, signature = signature }
+		end
+		-- Shows, hides and orders the cards for the current search, sort and filters.
+		function browse.apply()
+			local f = browse.filter
+			if not f then return end
+			local rules = f.state
+			local flatMode = rules.sort ~= "set"
+			local matched = {}
+			for position, entry in entries do
+				local c = entry.card
+				if c then
+					local info = browse.info(entry, position)
+					local ok = CarFilter.matches(rules, info)
+					c.button.Visible = ok
+					if ok then table.insert(matched, info) end
+					local home = if flatMode then browse.grid else c.home
+					if c.button.Parent ~= home then c.button.Parent = home end
+					if not flatMode then c.button.LayoutOrder = position end
+				end
+			end
+			if flatMode then
+				table.sort(matched, function(a, b) return CarFilter.less(rules.sort, a, b) end)
+				for rank, info in matched do
+					entries[info.position].card.button.LayoutOrder = rank
+				end
+			end
+			for _, s in sections do
+				local any = false
+				for _, e in s.entries do
+					if e.card.button.Visible then any = true; break end
+				end
+				s.frame.Visible = not flatMode and any
+			end
+			browse.flat.Visible = flatMode and #matched > 0
+			browse.header.Text = string.format("SORTED BY %s   ·   %d %s", f.sortLabel(), #matched, if #matched == 1 then "CAR" else "CARS")
+			browse.empty.Visible = #matched == 0
+			f.setCount(#matched)
+		end
+		browse.filter = CarFilter.new(carsPage, { x = 14, y = TOP, w = LEFT_W,
+			panel = { x = 14, y = TOP, w = PAGE_W, h = H - TOP - 14 },
+			sets = setList, rarities = rarityList, conditions = if COPIES then Copies.conditions else nil,
+			signatureLabel = CP.SignatureLabel, kit = { UI = UI, label = label, button = button, fit = fit },
+			onChange = function()
+				browse.apply()
+				scroll.CanvasPosition = Vector2.zero
+			end })
+		browse.apply()
 	end
 
 	local thumbsBuilt = false
@@ -2196,6 +2407,8 @@ function GarageView.new(gui, legacy, request, onClose)
 		for id, b in tabs do
 			b.BackgroundColor3 = if id == tab then C.Blue else C.Panel
 			b.TextColor3 = if id == tab then C.Text else C.Muted
+			local under = b:FindFirstChild("Under")
+			if under then under.Visible = id == tab end
 		end
 		-- Counts ride on the tab's corner as a badge, so the name keeps its size. Unopened crates are
 		-- the one thing worth pulling the eye to another tab for: theirs is amber.
@@ -2231,12 +2444,29 @@ function GarageView.new(gui, legacy, request, onClose)
 				marketPage.opened()
 			end
 		end
+		if inventoryPage then
+			inventoryPage.frame.Visible = id == "inventory"
+			if id == "inventory" then inventoryPage.refresh(copiesByCar, selected) end
+		end
 		paintTabs()
 	end
 	if enabled then
 		cratesPage = newCratesPage(panel, TOP, request, function(tierId) sheet.show(tierId, state) end)
 		challengesPage = newChallengesPage(panel, TOP)
 		local tabIds = { "cars", "crates", "challenges" }
+		if COPIES then
+			inventoryPage = InventoryView.new(panel, TOP, { UI = UI, label = label, button = button, fit = fit, centered = centered,
+				money = money, rarityColorOf = rarityColorOf, viewportIn = viewportIn, buildModel = buildModel, aim = aim,
+				Filter = CarFilter, entries = entries, sets = browse.sets or {}, rarities = browse.rarities or {},
+				H = H, PAGE_W = PAGE_W,
+				drive = function(carId) request("buyCar", carId) end,
+				scrap = function(uid) request("garage", "scrap", uid) end,
+				offered = function(uid) return swapPage ~= nil and swapPage.offered(uid) end,
+				hasTab = function(id) return tabs[id] ~= nil end,
+				goTab = function(id) if tabs[id] then showTab(id) end end,
+				notify = function(text) noticeNow(text) end })
+			table.insert(tabIds, 2, "inventory")
+		end
 		if TradeUp.enabled then
 			tradePage = newTradeUpPage(panel, TOP, request, function(text) noticeNow(text) end)
 			table.insert(tabIds, "tradeup")
@@ -2287,8 +2517,12 @@ function GarageView.new(gui, legacy, request, onClose)
 			tabW, tabStep = 158, 164
 		elseif #tabIds == 5 then
 			tabW, tabStep = 126, 131
-		elseif #tabIds > 5 then
+		elseif #tabIds == 6 then
 			tabW, tabStep = 105, 109
+		elseif #tabIds > 6 then
+			-- Seven (with INVENTORY): 89 with 4 between (7 x 89 + 6 x 4 = 647).
+			tabW = math.floor((650 - 4 * (#tabIds - 1)) / #tabIds)
+			tabStep = tabW + 4
 		end
 		for position, id in tabIds do
 			local b = button(panel, "Tab" .. id, TAB_LABELS[id] or string.upper(id),
@@ -2298,6 +2532,9 @@ function GarageView.new(gui, legacy, request, onClose)
 			b.TextSize = 13
 			fit(b, 13) -- "CHALLENGES" with its icon in the narrower tab
 			tabs[id] = b
+			-- The open tab has an amber bar under it.
+			UI.new("Frame", { Name = "Under", AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, 3),
+				Size = UDim2.new(0.62, 0, 0, 3), BackgroundColor3 = C.Accent, BorderSizePixel = 0, Visible = false, Parent = b }, { UI.round() })
 			if id == "crates" or id == "challenges" then
 				local badge = centered(label(b, tabW - 20, -6, 24, 15, 10, if id == "crates" then C.Ink else C.Text))
 				badge.Name = "Count"
@@ -2345,7 +2582,10 @@ function GarageView.new(gui, legacy, request, onClose)
 			end
 		end
 		dealsBar.Visible = #shown > 0
-		local y = TOP + (if dealsBar.Visible then 36 else 0)
+		-- Under the search / sort / filter toolbar when there is one.
+		local base = TOP + (if browse.filter then 34 else 0)
+		dealsBar.Position = UDim2.fromOffset(14, base)
+		local y = base + (if dealsBar.Visible then 36 else 0)
 		scroll.Position = UDim2.fromOffset(14, y)
 		scroll.Size = UDim2.fromOffset(LEFT_W, H - 14 - y)
 	end
@@ -2362,6 +2602,7 @@ function GarageView.new(gui, legacy, request, onClose)
 		if tradePage then tradePage.tick() end
 		if swapPage then swapPage.tick() end
 		if marketPage then marketPage.tick() end
+		if inventoryPage then inventoryPage.tick() end
 	end
 
 	local function refreshAll()
@@ -2387,7 +2628,8 @@ function GarageView.new(gui, legacy, request, onClose)
 				-- A limited set: no reward to miss out on, only the cars themselves.
 				local now = serverNow()
 				local left = Seasons.left(limitedTier, now)
-				s.bonus.Text = if Seasons.retired(limitedTier, now) then "RETIRED  ·  trade or trade up to get them"
+				s.bonus.Text = if Seasons.paused(limitedTier) then "LIMITED  ·  not available right now"
+					elseif Seasons.retired(limitedTier, now) then "RETIRED  ·  trade or trade up to get them"
 					elseif left then string.format("LIMITED  ·  %s  ·  %s left", TIERS[limitedTier].label, Seasons.leftText(left))
 					else "LIMITED  ·  only from the " .. TIERS[limitedTier].label
 				s.bonus.TextColor3 = TIERS[limitedTier].color
@@ -2424,6 +2666,8 @@ function GarageView.new(gui, legacy, request, onClose)
 			if tradePage and tab == "tradeup" then tradePage.refresh(copiesByCar, selected, state) end
 			if swapPage then swapPage.refresh(copiesByCar, selected) end
 			if marketPage and tab == "market" then marketPage.refresh(copiesByCar, selected) end
+			if browse.apply then browse.apply() end
+			if inventoryPage and tab == "inventory" then inventoryPage.refresh(copiesByCar, selected) end
 			paintTabs()
 			tickTimers()
 		end
@@ -2480,6 +2724,10 @@ function GarageView.new(gui, legacy, request, onClose)
 				if tab == "cars" then
 					angle += dt * 0.35
 					aim(camera, entries[index], angle, 0.34)
+				elseif tab == "crates" and cratesPage then
+					cratesPage.step(dt)
+				elseif tab == "inventory" and inventoryPage then
+					inventoryPage.step(dt)
 				end
 				if reveal then reveal.step(dt) end
 				local tick = math.floor(os.clock())
@@ -2626,6 +2874,8 @@ function GarageView.new(gui, legacy, request, onClose)
 		if not visible then
 			noticeId += 1
 			noticeBar.Visible = false
+			if browse.filter then browse.filter.close() end
+			if inventoryPage then inventoryPage.close() end
 			if model then model:Destroy(); model = nil end
 			if enabled then
 				sheet.hide()

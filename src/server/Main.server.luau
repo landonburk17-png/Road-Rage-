@@ -33,6 +33,7 @@ local ORDER = {
 	"AutoDriveService",
 	"LobbyService",
 	"JamPayService",
+	"MilesService", -- 🏁 miles driven: measured from the server-simulated car, "Miles" leaderstat, global top boards (Config.Miles)
 	"RoadsideEventService",
 	"CyclistService",
 	"TutorialService", -- the new-player tutorial: who gets it, the honk check, the free first rage, the saved result
