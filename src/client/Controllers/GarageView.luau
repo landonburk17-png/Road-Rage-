@@ -2114,7 +2114,12 @@ function GarageView.new(gui, legacy, request, onClose)
 		elseif has and car.power then
 			local use = Config.Powers[car.power]
 			local button = ({ Bomb = "💣 BOMB", Oil = "🛢️ OIL", Shield = "🛡️ FIELD" })[car.power] or "🔫 LASER"
-			how.Text = "Yours! Use it on the road with the " .. button .. " button" .. (if UI.isTouch or not (use and use.Key) then "" else " (" .. use.Key.Name .. ")")
+			-- One power on the HUD at a time, chosen in the ⚡ POWERS shop (PowerLoadout).
+			if game:GetService("Players").LocalPlayer:GetAttribute("RoadRagePower") == car.power then
+				how.Text = "Equipped! Use it on the road with the " .. button .. " button" .. (if UI.isTouch or not (use and use.Key) then "" else " (" .. use.Key.Name .. ")")
+			else
+				how.Text = "Yours! EQUIP it in the ⚡ POWERS shop to put it on your HUD"
+			end
 		elseif has then
 			how.Text = if active then "Your current ride" else "In your collection"
 			-- The copy you drive is your best one: say what it is.

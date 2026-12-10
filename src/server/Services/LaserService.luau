@@ -45,7 +45,8 @@ local GarageService = require(script.Parent:WaitForChild("GarageService"))
 local VehicleService = require(script.Parent:WaitForChild("VehicleService"))
 local TrafficService = require(script.Parent:WaitForChild("TrafficService"))
 local LobbyService = require(script.Parent:WaitForChild("LobbyService"))
-local PowerGuard = require(script.Parent:WaitForChild("PowerGuard")) -- the player-target rules every power shares
+local PowerGuard = require(script.Parent:WaitForChild("PowerGuard"))
+local PowerLoadout = require(script.Parent:WaitForChild("PowerLoadout")) -- the one equipped power -- the player-target rules every power shares
 local DataService = require(script.Parent:WaitForChild("DataService"))
 
 local LC = Config.Powers.Laser
@@ -107,7 +108,7 @@ local function onBuy(player: Player)
 	GarageService.purchased(player, POWER_ID, "bolts") -- on hold for a while (Config.Powers.BoltsBought)
 	if GarageService.owns(player, POWER_ID) then
 		DataService.saveAsync(player) -- the Bolts are gone; GarageService already saves the copy
-		toast(player, "🔫 The Laser Blaster is yours! Press " .. LC.Key.Name .. " or LASER on the road")
+		toast(player, "🔫 The Laser Blaster is yours! Equip it here to put it on your HUD")
 	else
 		DataService.addBolts(player, price) -- a refund, so not earnBolts (no VIP x2)
 		toast(player, "🔫 That didn't go through. Your Bolts are back.")
@@ -148,7 +149,8 @@ local function onFire(player: Player, target: any)
 		return
 	end
 	local now = os.clock()
-	local isOwner = owns(player)
+	-- An owner who has another power equipped shoots only their free revenge shot (PowerLoadout).
+	local isOwner = owns(player) and PowerLoadout.is(player, "Laser")
 	local payback = PowerGuard.revengeOf(player) -- a free shot back (also after a 💣 Bomb)
 	if not isOwner and not payback then
 		return

@@ -1,40 +1,46 @@
 --[[
-	PowerSlot: the one ⚡ power slot on the HUD (Landon 2026-12-10, the Force Field "takes up your
-	current item slot"). A helper module, not a controller: each power's controller registers its
-	round button here, and only the EQUIPPED power's button shows, in one place (UI.Hud.power). A
-	small SWAP chip beside it steps through the powers you own; a power's own key (L, X, O, N)
-	equips it straight away. With no power owned, the first registered button shows (locked), and
-	pressing it opens the shop.
+	PowerSlot: the one ⚡ power slot on the HUD. A helper module, not a controller: each power's
+	controller registers its round button here, and only one button shows, in one place
+	(UI.Hud.power).
 
-	  PowerSlot.start(controllers)               once per controller start (idempotent)
-	  PowerSlot.register(name, order, button, owned)   a power's round button and "do I own it?"
-	  PowerSlot.equip(name) / PowerSlot.equipped()
-	  PowerSlot.onChange(fn(newName, oldName))   e.g. the Laser disarms when it leaves the slot
+	ONE power is equipped at a time, and the SERVER decides which (PowerLoadout, the Player attribute
+	RoadRagePower; Landon 2026-12-10: "you should only be able to use one at a time with having to
+	swap out what you have equipped through a menu"). There is no swap on the HUD: you change it with
+	EQUIP in the ⚡ POWERS shop (PowerSlot.equip asks the server). A power's key (L, X, O, N) works
+	only while that power is the one showing. With no power owned, the first registered button shows
+	(locked), and pressing it opens the shop.
+
+	One exception shows another button for a while: `forced` (the 😈 free Laser shot back after
+	someone blasted you shows the LASER button until it is used or runs out, whatever is equipped).
+
+	  PowerSlot.start(controllers)                         once per controller start (idempotent)
+	  PowerSlot.register(name, order, button, owned, forced?)   a power's round button, "may I use
+	                                                       it?" and "show it now anyway?"
+	  PowerSlot.equipped()      the server's choice (RoadRagePower), or nil
+	  PowerSlot.showing()       what the slot shows right now
+	  PowerSlot.active(name)    is this power's button the one showing (its key may act)?
+	  PowerSlot.equip(name)     ask the server to equip it (the shop's EQUIP button)
+	  PowerSlot.swapWait()      seconds before the server allows the next swap on the road (0 = now)
+	  PowerSlot.onChange(fn(newName, oldName))   the showing power changed (the Laser disarms)
 	  PowerSlot.refresh()                        after ownership changes
-	  PowerSlot.okToDropShield(): boolean        🛡️ while your Force Field is on, using another power
-	                                             drops it, so the first press only warns; a second
-	                                             press within a few seconds goes ahead
 	  PowerSlot.toast(text, color)
-	The slot only decides what shows; the server decides what each press does (and drops the Force
-	Field when a power is used, PowerGuard.usingPower).
+	The slot only decides what shows; the server decides what each press does.
 ]]
 
 local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
-local UI = require(script.Parent:WaitForChild("UI"))
+local Remotes = require(ReplicatedStorage:WaitForChild("RoadRage"):WaitForChild("Remotes"))
 
 local player = Players.LocalPlayer
-local C = UI.Colors
 
 local PowerSlot = {}
 
 local controllers = {}
 local started = false
-local entries = {} -- { { name, order, button, owned } } sorted by order
-local equippedName: string? = nil
+local entries = {} -- { { name, order, button, owned, forced } } sorted by order
+local shown: string? = nil
 local listeners = {}
-local swap: TextButton? = nil
-local dropAskedAt = 0
 
 function PowerSlot.toast(text: string, color: Color3?)
 	local hud = controllers.HudController
@@ -43,76 +49,71 @@ function PowerSlot.toast(text: string, color: Color3?)
 	end
 end
 
-local function ownedNames(): { string }
-	local out = {}
+function PowerSlot.equipped(): string?
+	local name = player:GetAttribute("RoadRagePower")
+	return if type(name) == "string" then name else nil
+end
+
+local function pick(): string?
 	for _, entry in entries do
-		if entry.owned() then
-			table.insert(out, entry.name)
+		if entry.forced and entry.forced() then
+			return entry.name
 		end
 	end
-	return out
+	local equipped = PowerSlot.equipped()
+	for _, entry in entries do
+		if entry.name == equipped and entry.owned() then
+			return entry.name
+		end
+	end
+	-- Nothing equipped that you own: the first button, locked (it opens the shop).
+	for _, entry in entries do
+		if entry.owned() then
+			return nil -- owned but not equipped yet: the server equips one in a moment
+		end
+	end
+	return entries[1] and entries[1].name
 end
 
 function PowerSlot.refresh()
-	local owned = ownedNames()
-	local has = false
-	for _, name in owned do
-		has = has or name == equippedName
+	local old = shown
+	shown = pick()
+	for _, entry in entries do
+		entry.button.Visible = entry.name == shown
 	end
-	if not has then
-		local old = equippedName
-		equippedName = owned[1]
-		if old ~= equippedName then
-			for _, fn in listeners do
-				task.spawn(fn, equippedName, old)
-			end
+	if old ~= shown then
+		for _, fn in listeners do
+			task.spawn(fn, shown, old)
 		end
 	end
-	local showing = equippedName or (entries[1] and entries[1].name)
-	for _, entry in entries do
-		entry.button.Visible = entry.name == showing
-	end
-	if swap then
-		swap.Visible = #owned >= 2
-	end
+end
+
+function PowerSlot.showing(): string?
+	return shown
+end
+
+function PowerSlot.active(name: string): boolean
+	return shown == name
 end
 
 function PowerSlot.equip(name: string)
-	if name == equippedName then
-		return
-	end
-	for _, entry in entries do
-		if entry.name == name and entry.owned() then
-			local old = equippedName
-			equippedName = name
-			for _, fn in listeners do
-				task.spawn(fn, name, old)
-			end
-			PowerSlot.refresh()
-			return
-		end
-	end
+	Remotes.event("PowerEquip"):FireServer("equip", name)
 end
 
-function PowerSlot.equipped(): string?
-	return equippedName
+function PowerSlot.swapWait(): number
+	local at = player:GetAttribute("RoadRagePowerSwapAt")
+	if typeof(at) ~= "number" then
+		return 0
+	end
+	return math.max(0, at - workspace:GetServerTimeNow())
 end
 
 function PowerSlot.onChange(fn)
 	table.insert(listeners, fn)
 end
 
-local function cycle()
-	local owned = ownedNames()
-	if #owned < 2 then
-		return
-	end
-	local at = table.find(owned, equippedName or "") or 0
-	PowerSlot.equip(owned[at % #owned + 1])
-end
-
-function PowerSlot.register(name: string, order: number, button: GuiObject, owned: () -> boolean)
-	table.insert(entries, { name = name, order = order, button = button, owned = owned })
+function PowerSlot.register(name: string, order: number, button: GuiObject, owned: () -> boolean, forced: (() -> boolean)?)
+	table.insert(entries, { name = name, order = order, button = button, owned = owned, forced = forced })
 	table.sort(entries, function(a, b)
 		return a.order < b.order
 	end)
@@ -124,19 +125,6 @@ function PowerSlot.shieldOn(): boolean
 	return typeof(untilTime) == "number" and untilTime > workspace:GetServerTimeNow()
 end
 
-function PowerSlot.okToDropShield(): boolean
-	if not PowerSlot.shieldOn() then
-		return true
-	end
-	if os.clock() - dropAskedAt < 3 then
-		dropAskedAt = 0
-		return true
-	end
-	dropAskedAt = os.clock()
-	PowerSlot.toast("🛡️ Your Force Field is on. Press again to drop it and use this power.", C.Warning)
-	return false
-end
-
 function PowerSlot.start(ctx)
 	if ctx then
 		controllers = ctx
@@ -145,34 +133,18 @@ function PowerSlot.start(ctx)
 		return
 	end
 	started = true
-	local gui = UI.new("ScreenGui", {
-		Name = "RoadRagePowerSlot",
-		ResetOnSpawn = false,
-		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
-		Parent = player:WaitForChild("PlayerGui"),
-	})
-	local root = UI.canvas(gui)
-	local slot = UI.Hud.power
-	-- SWAP sits on the slot's lower left, like the key chips on the other round buttons.
-	swap = UI.button({
-		Name = "Swap",
-		Text = "SWAP",
-		TextScaled = false,
-		TextSize = 11,
-		Font = UI.Font,
-		AnchorPoint = Vector2.new(1, 0.5),
-		Position = UDim2.new(slot.position.X.Scale, slot.position.X.Offset - slot.size / 2 + 4, slot.position.Y.Scale, slot.position.Y.Offset + slot.size / 2 - 6),
-		Size = UDim2.fromOffset(46, 22),
-		BackgroundColor3 = C.PanelLight,
-		Visible = false,
-		Parent = root,
-	})
-	local corner = swap:FindFirstChildOfClass("UICorner")
-	if corner then
-		corner.CornerRadius = UDim.new(1, 0)
-	end
-	swap.Activated:Connect(cycle)
+	player:GetAttributeChangedSignal("RoadRagePower"):Connect(PowerSlot.refresh)
 	PowerSlot.refresh()
+	-- A `forced` button can end with no attribute changing (the revenge window just runs out), so
+	-- check a few times a second whether the slot should show something else.
+	task.spawn(function()
+		while true do
+			task.wait(0.25)
+			if pick() ~= shown then
+				PowerSlot.refresh()
+			end
+		end
+	end)
 end
 
 return PowerSlot

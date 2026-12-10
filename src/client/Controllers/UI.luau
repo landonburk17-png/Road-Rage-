@@ -664,7 +664,7 @@ local function buildLayout()
 		away = { size = small, anchor = centre, position = UDim2.new(1, cx, 1, cy - radius) },
 		chat = { size = small, anchor = centre, position = UDim2.new(1, cx - diagonal, 1, cy - diagonal) },
 		-- ⚡ The power slot (PowerSlot): ONE round button for the power you have equipped (LASER, BOMB,
-		-- OIL or FIELD), with a SWAP chip beside it. Computers: straight above AWAY, so RAGE, AWAY and
+		-- OIL or FIELD; changed only in the POWERS shop). Computers: straight above AWAY, so RAGE, AWAY and
 		-- the slot stack up the right edge, under the 👥 button and clear of the neighbours panel
 		-- (left of HONK it met AUTO on 16:10 and 4:3 screens, and CHAT's diagonal ran into a full
 		-- panel). Phones: left of HONK on RAGE's row, above the speed pill (above AWAY would reach

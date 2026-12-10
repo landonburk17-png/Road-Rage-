@@ -2,8 +2,8 @@
 	BombController: the 💣 Bomb on this device (server half: BombService; numbers in
 	Config.Powers.Bomb).
 
-	The 💣 BOMB button, one of the powers in the ⚡ power slot (PowerSlot, UI.Hud.power; the X key on
-	keyboards equips and arms it):
+	The 💣 BOMB button, one of the powers in the ⚡ power slot (PowerSlot, UI.Hud.power): it shows
+	while the Bomb is the power you equipped in the ⚡ POWERS shop, and the X key arms it only then:
 	  * Not owned: opens the ⚡ POWERS shop (ShopController's RoadRageOpenShop), which sells it.
 	  * Owned: arms the throw. A red ring the size of the blast follows the cursor on the ground (grey
 	    when it is out of range); a click throws the bomb there. On phones a tap on the road throws it.
@@ -218,10 +218,6 @@ local function toggle()
 		end
 		return
 	end
-	if not armed and not PowerSlot.okToDropShield() then
-		return
-	end
-	PowerSlot.equip("Bomb")
 	setArmed(not armed)
 end
 
@@ -408,7 +404,9 @@ function Bomb.start(ctx)
 
 	UserInputService.InputBegan:Connect(function(input, processed)
 		if input.KeyCode == BC.Key and not processed then
-			toggle()
+			if PowerSlot.active("Bomb") then -- only the power in the slot answers its key
+				toggle()
+			end
 			return
 		end
 		if processed or not armed then

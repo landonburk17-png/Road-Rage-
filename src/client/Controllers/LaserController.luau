@@ -3,9 +3,9 @@
 	Config.Powers.Laser).
 
 	The 🔫 LASER button is one of the powers in the ⚡ power slot (PowerSlot, UI.Hud.power: above AWAY
-	on computers, left of HONK on phones): it shows while the Laser is equipped (SWAP, or the L key,
-	which equips it). Leaving the slot or arming the 💣 Bomb disarms it (both use the click). While
-	your 🛡️ Force Field is on, arming asks for a second press (firing drops the Force Field).
+	on computers, left of HONK on phones): it shows while the Laser is the power you equipped in the
+	⚡ POWERS shop (the server's choice, PowerLoadout), and the L key works only then. Leaving the
+	slot or arming the 💣 Bomb disarms it (both use the click).
 	  * Not owned: it opens a small card saying where to get it (the ⚡ POWERS shop, crates, trades)
 	    with a button that opens the shop (ShopController's RoadRageOpenShop).
 	  * 😈 Revenge: someone blasted you, so you get one free shot back at them (owner or not) until
@@ -72,8 +72,14 @@ local function revengeTarget(): number?
 	return nil
 end
 
+-- Owns it AND has it equipped (PowerLoadout): may shoot any car. An owner with another power
+-- equipped only gets the 😈 free shot back, like a player who doesn't own one.
+local function ready(): boolean
+	return owned() and PowerSlot.equipped() == "Laser"
+end
+
 local function canShoot(): boolean
-	return owned() or revengeTarget() ~= nil
+	return ready() or revengeTarget() ~= nil
 end
 
 local function myCar(): Model?
@@ -204,9 +210,9 @@ local function refreshButton()
 	end
 	local left = readyAt - os.clock()
 	local payback = revengeTarget()
-	if payback and (not owned() or left > 0) then
+	if payback and (not ready() or left > 0) then
 		action.set(if armed then "🎯" else "😈", "REVENGE", if armed then ARMED else C.Revenge)
-	elseif not owned() then
+	elseif not ready() then
 		action.set("🔫", "LASER", LOCKED)
 	elseif left > 0 then
 		action.set("🔫", string.format("%ds", math.ceil(left)), UI.darken(IDLE, 0.3))
@@ -241,7 +247,7 @@ local function fireAt(car: Model?)
 		return
 	end
 	local payback = revengeTarget()
-	local usingRevenge = payback ~= nil and (not owned() or readyAt > os.clock())
+	local usingRevenge = payback ~= nil and (not ready() or readyAt > os.clock())
 	if not usingRevenge and readyAt > os.clock() then
 		return
 	end
@@ -263,10 +269,6 @@ local function toggle()
 		return
 	end
 	offer.Visible = false
-	if not armed and not PowerSlot.okToDropShield() then
-		return
-	end
-	PowerSlot.equip("Laser")
 	setArmed(not armed)
 end
 
@@ -371,7 +373,12 @@ function Laser.start(ctx)
 	buildOffer(root)
 	refreshButton()
 	PowerSlot.start(ctx)
-	PowerSlot.register("Laser", 1, action.button, canShoot)
+	-- 😈 A free shot back shows the LASER button until it is used or runs out, whatever is equipped
+	-- except the 🛡️ Force Field: passive mode keeps FIELD on screen (the L key still takes the shot).
+	-- PowerSlot polls this, since the window just running out changes no attribute.
+	PowerSlot.register("Laser", 1, action.button, owned, function()
+		return revengeTarget() ~= nil and PowerSlot.equipped() ~= "Shield"
+	end)
 	PowerSlot.onChange(function(name)
 		if name ~= "Laser" then
 			Laser.disarm()
@@ -385,9 +392,6 @@ function Laser.start(ctx)
 			setArmed(false)
 		end
 		PowerSlot.refresh()
-		if revengeTarget() ~= nil then
-			PowerSlot.equip("Laser") -- 😈 the free shot back shows in the slot
-		end
 		refreshButton()
 	end
 	player:GetAttributeChangedSignal("RoadRageLaser"):Connect(access)
@@ -406,7 +410,10 @@ function Laser.start(ctx)
 
 	UserInputService.InputBegan:Connect(function(input, processed)
 		if input.KeyCode == LC.Key and not processed then
-			toggle()
+			-- Only the power in the slot answers its key (and a 😈 free shot back, whatever is equipped).
+			if PowerSlot.active("Laser") or revengeTarget() ~= nil then
+				toggle()
+			end
 			return
 		end
 		if processed or not armed then

@@ -62,6 +62,7 @@ local TrafficService = require(script.Parent:WaitForChild("TrafficService"))
 local RageService = require(script.Parent:WaitForChild("RageService"))
 local LobbyService = require(script.Parent:WaitForChild("LobbyService"))
 local PowerGuard = require(script.Parent:WaitForChild("PowerGuard"))
+local PowerLoadout = require(script.Parent:WaitForChild("PowerLoadout")) -- the one equipped power
 local HostBridge = require(script.Parent.Parent:WaitForChild("HostBridge"))
 
 local OC = Config.Powers.Oil
@@ -132,7 +133,7 @@ local function liveCount(player: Player): number
 end
 
 local function onDrop(player: Player)
-	if not dropLimit:allow(player) or not OC.Enabled or not owns(player) then
+	if not dropLimit:allow(player) or not OC.Enabled or not owns(player) or not PowerLoadout.is(player, "Oil") then
 		return
 	end
 	local now = os.clock()
@@ -628,7 +629,7 @@ local function onBuy(player: Player)
 	GarageService.purchased(player, POWER_ID, "bolts") -- on hold for a while (Config.Powers.BoltsBought)
 	if GarageService.owns(player, POWER_ID) then
 		DataService.saveAsync(player)
-		toast(player, "🛢️ The Oil Slick is yours! Press " .. OC.Key.Name .. " or OIL on the road")
+		toast(player, "🛢️ The Oil Slick is yours! Equip it here to put it on your HUD")
 	else
 		DataService.addBolts(player, price) -- a refund, so not earnBolts (no VIP x2)
 		toast(player, "🛢️ That didn't go through. Your Bolts are back.")
