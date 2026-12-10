@@ -279,7 +279,7 @@ local function loadRoad(roadInst: Instance)
 		nextLane = stringAttribute(roadInst, "NextLane"),
 		-- Which city a ramp or street serves: traffic budgets, shortcuts and scenery are per district.
 		-- A road without the attribute is downtown, as every road was before. A highway belongs to
-		-- none unless it says so (a city's own ring, Maps.CityFreeway), and even then only for
+		-- none unless it says so (a city's own ring, Maps.CityRing), and even then only for
 		-- scenery: its traffic is the jam's (TrafficService budgets every highway as the jam).
 		district = if (KINDS[kindText] or "highway") == "highway" then stringAttribute(roadInst, "District") else (stringAttribute(roadInst, "District") or "Downtown"),
 	}

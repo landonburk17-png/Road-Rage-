@@ -27,7 +27,7 @@
 	Uptown's grid sits inside the Uptown Loop, a second four-lane ring (a highway, so a jam road with
 	the jam's traffic, wall and matching) that runs clockwise round it like the loop round downtown.
 	Four one-lane ramps tie the ring to the grid exactly as downtown's tie the loop to its grid, and
-	three one-lane connectors tie the ring to the loop (see ringCity).
+	three one-lane connectors tie the ring to the loop (see ringUptown).
 
 	DemoMapBuilder turns a map into asphalt, barriers, bridges, tunnels and lane waypoints.
 	Traffic never reads this file: it only reads the lane waypoints the builder writes, so a
