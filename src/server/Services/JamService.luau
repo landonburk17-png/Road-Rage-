@@ -52,6 +52,7 @@ local DataService = require(script.Parent:WaitForChild("DataService"))
 local RageService = require(script.Parent:WaitForChild("RageService"))
 local SabotageService = require(script.Parent:WaitForChild("SabotageService"))
 local TrafficService = require(script.Parent:WaitForChild("TrafficService"))
+local TrafficRooms = require(script.Parent:WaitForChild("TrafficRooms")) -- sealed rooms (Config.Rooms): 🚪 LEAVE
 local VehicleService = require(script.Parent:WaitForChild("VehicleService"))
 
 local JC = Config.Jam
@@ -71,8 +72,10 @@ local lastAnnounced = {} -- [Player] = { [Player] = os.clock() } "X pulled up" t
 local tunedOut = {} -- [Player listener] = { [speaker UserId] = true }
 local escapeReadyAt = {} -- [Player] = os.clock() when the free Drive Away is back
 local lastEscape = {} -- [Player] = os.clock() of their last Drive Away
+local lastLeave = {} -- [Player] = os.clock() of their last 🚪 LEAVE from a traffic room
 local toldBoxed = setmetatable({}, { __mode = "k" }) -- [Player] = true once they've been told about the traffic wall
 local toldPocket = setmetatable({}, { __mode = "k" }) -- [Player] = true once they've been told what a pocket is for
+local toldRoom = setmetatable({}, { __mode = "k" }) -- [Player] = true once they've been told how a traffic room works
 local muteEscapes = setmetatable({}, { __mode = "k" }) -- [Player] = { [other UserId] = os.clock() }: see offerEscape
 local buddyCash = {} -- [Player] = { windowStart, earned } per-minute cap
 local seenCar = {} -- [Player] = the car Model we last saw them in (spawn detection)
@@ -338,12 +341,23 @@ local function pickJoinSpot(player: Player, road)
 			and (road.loop or (track.s > 80 and track.s < road.length - JC.JoinEndMargin)) -- a loop has no ends
 			and math.abs(track.v) <= JC.CrawlMax + 6
 			and not eitherTunedOut(other, player)
+			and not TrafficRooms.keptApart(other, player) -- never back beside people you just LEFT
 			and not TrafficService.isIdle(other)
 		then
 			table.insert(candidates, other)
 		end
 	end
-	for _, buddy in shuffled(candidates) do
+	-- Still in a traffic room (back in a new car after a crash or a RESET): beside the room first, so
+	-- it gets them back before they count as gone (Config.Rooms.LostGrace).
+	local order = shuffled(candidates)
+	for _, mate in TrafficRooms.mates(player) do
+		local at = table.find(order, mate)
+		if at then
+			table.remove(order, at)
+			table.insert(order, 1, mate)
+		end
+	end
+	for _, buddy in order do
 		local lane, s = spotBeside(player, buddy)
 		if lane and not pastObstacle(s) then
 			return lane, s, buddy
@@ -460,11 +474,109 @@ function JamService.placeBeside(player: Player, buddy: Player): boolean
 	return true
 end
 
+-- 🚪 LEAVE (Config.Rooms): drops `player` far behind where they are on the same jam road, well away
+-- from everyone in `awayFrom` (the room they just left), in full traffic. Behind, never ahead: a jump
+-- forward could be a free way past a paid obstacle. false if there's nowhere (a short road that isn't
+-- a loop, a city street): the caller falls back to an ordinary Drive Away.
+function JamService.sendAway(player: Player, awayFrom: { Player }): boolean
+	local track = TrafficService.getTrack(player)
+	if not JC.Enabled or held(player) or not VehicleService.getVehicle(player) or not track or not TrafficService.isJamRoad(track.road) then
+		return false
+	end
+	local road = track.road
+	local RC = Config.Rooms
+	local maxBack = if road.loop then math.min(RC.LeaveBehindMax, road.length * 0.45) else RC.LeaveBehindMax
+	local minBack = math.min(RC.LeaveBehindMin, maxBack * 0.8)
+	for _ = 1, 12 do
+		local raw = track.s - rng:NextNumber(minBack, maxBack)
+		if road.loop or raw > 150 then
+			local s = if road.loop then LaneMath.wrap(road, raw) else raw
+			local lane = road.lanes[rng:NextInteger(1, #road.lanes)]
+			local far = true
+			for _, other in awayFrom do
+				local otherTrack = TrafficService.getTrack(other)
+				if otherTrack and otherTrack.road == road and math.abs(LaneMath.delta(road, otherTrack.s, s)) < minBack * 0.75 then
+					far = false
+					break
+				end
+			end
+			-- Clear of every other player in any lane, so the landing never clears away someone's wall
+			-- cars or drops the leaver into another room.
+			for _, other in Players:GetPlayers() do
+				local otherTrack = if far and other ~= player then TrafficService.getTrack(other) else nil
+				if otherTrack and otherTrack.road == road and math.abs(LaneMath.delta(road, otherTrack.s, s)) < RC.LeaveClearance then
+					far = false
+				end
+			end
+			if far and TrafficService.canPlaceAt(lane, s, JC.JoinPocket) then
+				TrafficService.clearSpot(lane, s, JC.JoinPocket)
+				TrafficService.prefillAround(road, s, JC.PrefillRadius, lane, s, player)
+				if VehicleService.placeOnLane(player, LaneMath.cframeAt(lane.path, s)) then
+					joinAt[player] = nil -- no second teleport from a pending auto-join
+					offRoadSince[player] = nil
+					joinedJamAt[player] = os.clock()
+					return true
+				end
+				return false
+			end
+		end
+	end
+	return false
+end
+
+-- The Drive Away button inside a traffic room is 🚪 LEAVE (Landon 2026-12-10): free, never on the
+-- Drive Away charge (nobody is ever stuck beside someone), out of the room, kept apart from everyone
+-- in it for Config.Rooms.KeepApartSeconds, and dropped far behind it so they can't catch you up. A
+-- match with someone in it is skipped as well (you both go back in the queue).
+local function leaveRoom(player: Player)
+	local now = os.clock()
+	if now - (lastLeave[player] or -math.huge) < Config.Rooms.LeaveCooldown then
+		return
+	end
+	lastLeave[player] = now
+	lastEscape[player] = now
+	local mates = TrafficRooms.mates(player)
+	if skipHook ~= nil and skipHook(player, false) ~= nil then
+		skipHook(player, true)
+	end
+	TrafficRooms.leave(player, "left") -- before anything opens: a room member's wall never does
+	if JamService.sendAway(player, mates) then
+		Effect:FireClient(player, "Toast", { text = "🚪 You left the room. The traffic carried you far away." })
+		return
+	end
+	-- Nowhere behind them (a city street, a short road): anywhere else in the jam, like joining it, never
+	-- beside anyone they just left (pickJoinSpot skips them).
+	local road = TrafficService.getMainRoad()
+	local track = TrafficService.getTrack(player)
+	if road and track and track.road ~= road and not TrafficService.isJamRoad(track.road) then
+		local lane, s = pickJoinSpot(player, road)
+		if lane then
+			TrafficService.clearSpot(lane, s, JC.JoinPocket)
+			TrafficService.prefillAround(road, s, JC.PrefillRadius, lane, s, player)
+			if VehicleService.placeOnLane(player, LaneMath.cframeAt(lane.path, s)) then
+				joinAt[player] = nil
+				offRoadSince[player] = nil
+				joinedJamAt[player] = os.clock()
+				Effect:FireClient(player, "Toast", { text = "🚪 You left the room. The traffic carried you far away." })
+				return
+			end
+		end
+	end
+	-- Nowhere at all: they've left, and they're kept apart from the room all the same, so the next wall
+	-- pass gives them a box of their own. Nothing is parted: the room's front car in their lane is still
+	-- the wall of everyone in it.
+	Effect:FireClient(player, "Toast", { text = "🚪 You left the room. Hang back and let them roll on." })
+end
+
 --------------------------------------------------------------------------------------------------
 -- Drive Away
 --------------------------------------------------------------------------------------------------
 
 local function driveAway(player: Player)
+	if TrafficRooms.roomOf(player) then
+		leaveRoom(player) -- in a traffic room the button is 🚪 LEAVE
+		return
+	end
 	-- Matched through "looking to chat"? Then this is a SKIP, and MatchService puts both players back
 	-- in the queue. "free": side by side with your match, so the parting costs nothing. "plain": you
 	-- haven't met yet, so the match is skipped but the lane only parts on your normal free charge
@@ -1482,7 +1594,10 @@ local function scan()
 		-- First time the traffic wall closes around them: say what it is and how to get out (🔍 only
 		-- for someone who can chat: MatchService turns the others away). First pocket: what it's for.
 		local wall = TrafficService.getWall(player)
-		if wall == "box" and not toldBoxed[player] then
+		if wall == "room" and not toldRoom[player] then
+			toldRoom[player] = true
+			toast(player, "🔒 You're in a room! The traffic won't let anyone out. 🚪 LEAVE to move on")
+		elseif wall == "box" and not toldBoxed[player] then
 			toldBoxed[player] = true
 			if Config.Match.Enabled and JamService.canSocialise(player) ~= false then
 				toast(player, "🚧 The traffic has you boxed in! Flip 🔍 to find someone to chat with, or 💨 Drive Away")
@@ -1590,7 +1705,9 @@ function JamService.getState(player: Player)
 		escapeReady = now >= readyAt,
 		escapeIn = math.max(0, math.ceil(readyAt - now)),
 		escapeRageCost = JC.EscapeRageCost,
-		wall = TrafficService.getWall(player), -- "box", "pocket" or nil (the traffic wall, Config.Wall)
+		wall = TrafficService.getWall(player), -- "box", "pocket", "room" or nil (the traffic wall, Config.Wall / Config.Rooms)
+		room = TrafficRooms.size(TrafficRooms.roomOf(player)), -- players in your traffic room (0: none): the button is 🚪 LEAVE
+		leaveIn = math.max(0, math.ceil((lastLeave[player] or -math.huge) + Config.Rooms.LeaveCooldown - now)),
 		canJoin = TrafficService.getMainRoad() ~= nil
 			and not TrafficService.getTrack(player)
 			and VehicleService.getRideDriver(player) == nil, -- passengers ride; HOP OUT is theirs
@@ -1792,6 +1909,7 @@ function JamService.start()
 	Players.PlayerRemoving:Connect(function(player)
 		neighbors[player], pairings[player], lastAnnounced[player] = nil, nil, nil
 		escapeReadyAt[player], lastEscape[player], buddyCash[player] = nil, nil, nil
+		lastLeave[player] = nil
 		seenCar[player], joinAt[player], offRoadSince[player] = nil, nil, nil
 		lastTracked[player], hadCar[player] = nil, nil
 		windowUp[player], lastWindow[player], snackPairAt[player] = nil, nil, nil

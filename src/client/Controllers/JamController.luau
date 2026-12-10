@@ -647,7 +647,9 @@ local function refreshMatch(): (string?, Color3?)
 		seek.Text = "👋 Leave"
 		seek.BackgroundColor3 = IDLE
 		local hint
-		if m.gap == nil or not m.driveUp then
+		if Config.Match.TeleportOnMatch then
+			hint = "the traffic is putting you together"
+		elseif m.gap == nil or not m.driveUp then
 			hint = "the traffic is shuffling you together"
 		elseif m.gap > 0 then
 			hint = "the lane is parting: drive up"
@@ -826,7 +828,14 @@ function Jam.refresh()
 		local rage = hud().state and hud().state.rage or 0
 		-- (Not for a match with someone you blocked: the HUD shows no match, and the server treats your
 		-- press as an ordinary Drive Away while your pass ends it.)
-		if matchState and matchState.userId and not blockedIds[matchState.userId] and not matchState.passed and (matchState.skipIn or 0) <= 0 then
+		if (s.room or 0) > 0 then
+			-- In a sealed traffic room (Config.Rooms): the only way out, always free. It skips a match too.
+			if (s.leaveIn or 0) > 0 then
+				refs.away.set(string.format("%ds", s.leaveIn), "LEAVE", IDLE)
+			else
+				refs.away.set("🚪", "LEAVE", SKIP)
+			end
+		elseif matchState and matchState.userId and not blockedIds[matchState.userId] and not matchState.passed and (matchState.skipIn or 0) <= 0 then
 			-- Matched: Drive Away is a free skip (you both go back in the queue).
 			refs.away.set("⏭", "SKIP", SKIP)
 		elseif s.escapeReady then
@@ -1138,7 +1147,12 @@ function EVENTS.MatchFound(data)
 		return
 	end
 	hud().banner("💬 MATCH FOUND: " .. tostring(data.name), C.Good, 2.5)
-	hud().toast("🚦 The traffic is bringing you together. Look for the 💬 over their car", C.Good)
+	hud().toast(
+		if Config.Match.TeleportOnMatch
+			then "🚦 Hold tight: the traffic is putting you in a room together"
+			else "🚦 The traffic is bringing you together. Look for the 💬 over their car",
+		C.Good
+	)
 	if refs.people then
 		UI.pop(refs.people, 0.8)
 	end
