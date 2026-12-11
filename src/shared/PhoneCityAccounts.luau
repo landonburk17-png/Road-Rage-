@@ -9,8 +9,7 @@
 	inside Roblox's rules (no real people, nothing sexual, no stereotypes of a nationality, no
 	gambling) and CLAUDE.md's "no real brands":
 	  - Renamed: @RichardStrocher keeps his name (Landon 2026-12-11) but his slogan is "Fill the
-	    Potholes", @LestatB is
-	    @NightShiftVlad, @DrBonner keeps his name (Landon) but is an eye doctor, @JeffRE is @MaxMogulHomes
+	    Potholes", @DrBonner keeps his name (Landon) but is an eye doctor, @JeffRE is @MaxMogulHomes
 	    without the island,
 	    @GavinDoggins is @GavinGrinds, the white Bronco is a white SUV.
 	  - Kobe (Kendra's grandson) stays (Landon), but what he was arrested for is spelled out: he
@@ -126,9 +125,9 @@ City.Accounts = {
 			"If elected mayor, I promise the Potholes will win a game. (Fact check: they will not.)",
 		},
 	},
-	NightShiftVlad = {
-		handle = "NightShiftVlad",
-		name = "Vlad",
+	LestatB = {
+		handle = "LestatB",
+		name = "Lestat",
 		emoji = "🌙",
 		body = "Sedan",
 		weight = 3,
@@ -267,7 +266,7 @@ City.Accounts = {
 		weight = 3,
 		lines = {
 			"Just a normal guy with a normal job. Nothing to see here. Unrelated: @OnMyWayLOL, you texted \"omw\" 4,000 times this month.",
-			"Hey @NightShiftVlad, that is a LOT of pizza.",
+			"Hey @LestatB, that is a LOT of pizza.",
 			"To whoever keeps putting tape over their car's camera: we noticed.",
 			"I can neither confirm nor deny that the billboards have cameras. Nice hat today, Gladys.",
 			"My job is boring. I watch traffic cameras for 8 hours a day. Today I watched the Brake Checker brake check a parked car.",
@@ -282,7 +281,7 @@ City.Accounts = {
 			"Not saying I was at the UFO event. Not saying I wasn't. Saying \"no comment\" in a very official voice.",
 			"Vacation day. Stayed home. Watched traffic cameras for fun. I need help.",
 			"Had to file a report today. 40 pages. All about one goose. The goose is fine. The report is classified.",
-			"To @NightShiftVlad: we see you getting pizza every night at 3 AM. We're not judging. We're just watching.",
+			"To @LestatB: we see you getting pizza every night at 3 AM. We're not judging. We're just watching.",
 			"To @OnMyWayLOL: please stop texting and driving. We can see the typos from here.",
 			"My office has no windows. Ironic, considering my job.",
 			"Lunch break. Ate a sandwich. Watched someone else eat a sandwich. Mine was better.",
@@ -318,7 +317,7 @@ City.Accounts = {
 			"A buyer asked if the house has parking. I said \"you can afford a helicopter pad.\"",
 			"Open house this Sunday! Free cookies. If you arrive in a minivan, the cookies are $40.",
 			"Bought a car. Then the street it drives on. Then the dealership. I was bored.",
-			"Sold Vlad a house with no windows. Best sale I ever made. He was thrilled.",
+			"Sold Lestat a house with no windows. Best sale I ever made. He was thrilled.",
 			"My real estate license is framed in gold. On a yacht. Inside another yacht.",
 			"People ask how I got rich. Location, location, location. Also, I sell a lot of houses.",
 			"Listing: a \"cozy\" 1-bedroom apartment. \"Cozy\" means it's a closet. $3,000 a month.",
@@ -359,7 +358,7 @@ City.Accounts = {
 			"Our office is right next to the highway. We can't hear our own meetings.",
 			"Support update: we've received 900 complaints about the cow. The cow does not have an account. The cow now has an account.",
 			"Most-liked post this week: a goose standing in traffic. Your choices are interesting.",
-			"We added dark mode. Vlad says thank you.",
+			"We added dark mode. Lestat says thank you.",
 			"Honkgram now works on smart fridges. We don't know why. Somebody asked.",
 			"We do NOT sell your data. We don't even know how. We're very confused right now.",
 			"Checkmark update: checkmarks now cost $8, or one free pothole repair from Richard Strocher.",
@@ -373,7 +372,7 @@ City.Accounts = {
 			"New filter: \"Stuck In Traffic.\" It makes your picture gray and sad.",
 			"Max Mogul asked to buy Honkgram for the 12th time. We blocked his number. He bought a new number.",
 			"Honkgram does not endorse any candidate for mayor. Richard Strocher, stop tagging us.",
-			"Most-used emoji this month: 🚗💢. Second place: 🍕 (that's all Vlad).",
+			"Most-used emoji this month: 🚗💢. Second place: 🍕 (that's all Lestat).",
 			"We know the algorithm only shows you traffic posts. That's because you only post about traffic.",
 			"Thanks for using Honkgram. Please don't use it while driving. We mean it this time.",
 			"Reminder: Honkgram will never ask for your password. Also, please stop posting crash videos. The servers are on fire.",
@@ -452,7 +451,7 @@ City.Accounts = {
 			"Our hair donation bin fills up every single day. We're very generous with hair.",
 			"Botmon came in for a trim. His mask fits better now. He says he's not mad.",
 			"Dr. Bonner came in for a trim. He is now the shiniest doctor in town.",
-			"Vlad came in at 3 AM. We weren't open. We gave him our best anyway.",
+			"Lestat came in at 3 AM. We weren't open. We gave him our best anyway.",
 			"To the guy who said \"just a quarter inch\": we gave it our best. Your quarter inch is on the floor. With the rest.",
 			"Our clippers have one setting. It's \"zero.\"",
 			"New hair product: McGel. It's for your head. Your head will be very shiny.",
@@ -522,7 +521,7 @@ City.Accounts = {
 			"Delivered a package to a house with 14 \"NO SOLICITING\" signs. I'm not soliciting. I'm delivering. The dog didn't care.",
 			"Rang the doorbell. Nobody home. Left a note. Came back. Note gone. Package gone. Nobody's ever home. Who's taking the notes??",
 			"Package marked \"FRAGILE.\" It rattled. Not my fault. It rattled when I got it.",
-			"Delivered 14 pizzas to Vlad again. I work for a shipping company. Why does he order pizza through us? Vlad tipped me $50. Okay. I'll keep bringing the pizzas.",
+			"Delivered 14 pizzas to Lestat again. I work for a shipping company. Why does he order pizza through us? Lestat tipped me $50. Okay. I'll keep bringing the pizzas.",
 			"My van's GPS sent me to the same house 6 times. It's GoggleMaps. I should've known.",
 			"Stuck behind the City Bus for 40 minutes. The driver waved. I waved. We're friends now. Still stuck.",
 			"Weirdest delivery today: a single banana. Overnight shipping. $40. Who needed that banana so badly? Second weirdest delivery today: another single banana. Same house. I'm worried about them.",
@@ -746,7 +745,7 @@ City.Accounts = {
 			"Pickney dem ask mi fi autograph. Mi write \"Botmon\" an' draw a likkle bat. Dem seh it look like a bird. It a BAT.",
 			"Mi go McDobald's fi a trim. Dem gi mi dem best. Now mi mask fit better. Mi bald.",
 			"Mi nuh have superpower. Mi have patience, a cape, an' a very good playlist.",
-			"Night shift done. Sun a come up. Mi a go sleep. Vlad, mi see yuh a get pizza. Mi nuh judge.",
+			"Night shift done. Sun a come up. Mi a go sleep. Lestat, mi see yuh a get pizza. Mi nuh judge.",
 			"Remember, people: drive good, be nice, an' if yuh see trouble, honk three time. Mi might come.",
 			"Wah gwaan, city. Mi patrol di streets all night from mi Bot Cave, an' mi can tell yuh one ting: nobody inna dis town know how fi drive.",
 			"Di Brake Checker stop short pon mi Botmobile AGAIN. Mi nuh have nuh superpowers, mi jus' have patience. An' it a run out.",
@@ -777,7 +776,7 @@ City.Accounts = {
 			"Rager 3.0 is in testing. All of our testers have quit. Promising results.",
 			"Rager learned what a \"Sunday Driver\" is. It now honks at every Sunday.",
 			"We asked Rager to wish someone a happy birthday. It said \"HAPPY BIRTHDAY. NOW MOVE.\"",
-			"Rager can now order food for you! Rager ordered 400 pizzas for Vlad. We're issuing refunds. Vlad has declined the refunds.",
+			"Rager can now order food for you! Rager ordered 400 pizzas for Lestat. We're issuing refunds. Lestat has declined the refunds.",
 			"Rager is banned from Starbrakes' drive-thru speaker. We don't know what it said. We're scared to ask.",
 			"New: Rager Kids Mode. It says \"please move\" instead of \"MOVE.\" It still honks.",
 			"We're hiring! Must be calm, patient, and able to sit next to Rager for 8 hours.",
@@ -837,7 +836,7 @@ City.Accounts = {
 			"Halloween decorations had to come down November 1. It's December. Someone's skeleton is still out. The skeleton is tired.",
 			"The Sunday Driver took 40 minutes to pass my house. She waved the whole time. I fined her for \"loitering by car.\"",
 			"Lawyer Larry called to ask if I want to sue the HOA. I AM the HOA.",
-			"Somebody keeps putting pizza boxes in the recycling without flattening them. Vlad. It's always Vlad. Vlad says he doesn't even live on this street. Then why are the boxes here, Vlad?",
+			"Somebody keeps putting pizza boxes in the recycling without flattening them. Lestat. It's always Lestat. Lestat says he doesn't even live on this street. Then why are the boxes here, Lestat?",
 			"HOA year in review: 412 complaints filed. 409 by me. 3 by Gerald, all about me. Great year.",
 			"Filing my 12th complaint about whoever keeps driving across my lawn. You know who you are.",
 			"I would like to address the rumors. Yes, my grandson Kobe was arrested. He hacked the city's traffic lights so every light on Maple Street stayed green. I thought he was doing homework. He is 26.",
