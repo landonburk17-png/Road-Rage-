@@ -81,9 +81,10 @@ end
 -- The NPC personality a card is about: the author when it's an NPC account, else the post's NPC.
 local function personalityOf(post): (string?, any)
 	local author = authorOf(post)
-	local id = if type(author) == "table" and author.k == "n" then author.p else PhoneCatalog.captionKey(post)
-	local personality = type(id) == "string" and DriverPersonalities.ById[id] or nil
-	return (if personality then id else nil), personality
+	-- npcFace knows the drivers and the city accounts (which have no DriverPersonalities entry).
+	local actor = if type(author) == "table" and author.k == "n" then author else { k = "n", p = PhoneCatalog.captionKey(post) }
+	local personality = PhoneCatalog.npcFace(actor)
+	return (if personality then actor.p else nil), personality
 end
 
 local function newFrame(parent: Instance, props: { [string]: any }): Frame
@@ -229,8 +230,8 @@ function Formats.avatar(parent: Instance, actor, size: number): Frame
 	end
 	local emoji = "👤"
 	if type(actor) == "table" and actor.k == "n" then
-		local personality = DriverPersonalities.ById[actor.p]
-		emoji = if personality then personality.emoji else "🚗"
+		local face = PhoneCatalog.npcFace(actor)
+		emoji = if face then face.emoji else "🚗"
 		frame.BackgroundColor3 = C.PanelLight
 	elseif type(actor) == "table" and actor.k == "p" then
 		emoji = "🙂" -- a Studio test player (no real avatar)
@@ -639,7 +640,7 @@ function BUILDERS.honker(holder: Frame, post, look, w: number, h: number, opts)
 	end
 	local npc = type(author) == "table" and author.k == "n"
 	local name = if type(author) == "table" and author.k == "x" then "Someone" else PhoneCatalog.actorName(author)
-	local account = npc and PhoneCatalog.Accounts[author.p] or nil
+	local account = npc and PhoneCatalog.handleOf(author) or nil -- its "@handle" line, when it has one
 	local textLeft = pad * 2 + avatarSize
 	local nameWidth = UDim2.new(1, -(textLeft + pad + math.floor(cardH * headerH)), 0, 0)
 	newText(card, w, 11, {
@@ -658,7 +659,7 @@ function BUILDERS.honker(holder: Frame, post, look, w: number, h: number, opts)
 			Position = UDim2.new(0, textLeft, 0.03 + headerH * 0.55, 0),
 			Size = nameWidth + UDim2.fromScale(0, headerH * 0.4),
 			Font = Enum.Font.BuilderSansMedium,
-			Text = "@" .. account.handle,
+			Text = "@" .. account,
 			TextColor3 = rgb(120, 125, 135),
 			TextXAlignment = Enum.TextXAlignment.Left,
 			TextTruncate = Enum.TextTruncate.AtEnd,
@@ -769,7 +770,7 @@ function BUILDERS.quote(holder: Frame, post, look, w: number, h: number, opts)
 	outline(words, rgb(20, 20, 30), math.max(1, w / 160), 0.6)
 
 	if not opts.compact then
-		local author = personality and personality.displayName or PhoneCatalog.actorName(authorOf(post))
+		local author = personality and personality.name or PhoneCatalog.actorName(authorOf(post))
 		local byline = newText(frame, w, 9, {
 			Name = "Byline",
 			AnchorPoint = Vector2.new(0.5, 0),

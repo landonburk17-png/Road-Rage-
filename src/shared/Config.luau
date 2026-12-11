@@ -2133,6 +2133,13 @@ Config.Phone = {
 	EventDraftDelay = 6, -- seconds into the event (so you've seen it first)
 
 	-- NPC accounts (the DriverPersonalities cast). The feed is never empty on a quiet server.
+	-- The city's accounts (shared/PhoneCityAccounts: the mayor candidate, Lawyer Larry, Honk Sports,
+	-- the small random accounts...). They share the NPC timer below with the drivers' accounts.
+	CityAccounts = {
+		Enabled = true, -- false: only the drivers' accounts post, as before 2026-12-11
+		Share = 0.65, -- of the timer's posts that come from a city account
+		SeedPosts = 3, -- posted as the server starts, back-dated between the drivers' seed posts
+	},
 	NpcSeedPosts = 3, -- posted as the server starts...
 	NpcSeedSpacing = { 50, 90 }, -- ...back-dated this many seconds apart
 	NpcPostEvery = { 40, 80 }, -- seconds between NPC posts (random in this range)
