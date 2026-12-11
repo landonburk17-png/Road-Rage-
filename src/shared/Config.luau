@@ -1352,8 +1352,9 @@ Config.Boosts = {
 --     A start level is a floor: nobody is ever below it, whatever their save says.
 --   * An upgrade costs 🔩 Bolts (the earnable path) OR 💵 cash (the shortcut, about 1 cash per 33
 --     Bolts, the Laser's own rate: 500,000 Bolts vs its $15,000 dealership price). Prices below are
---     the cost of reaching level 2, 3 and 4, scaled to each item's own price (about a tenth, a
---     fifth and two fifths of it). No randomness: you always get the level you paid for.
+--     the cost of reaching level 2, 3 and 4, scaled to each item's own price (1%, 2% and 4% of
+--     it: Landon 2026-12-11 "make it way cheaper to upgrade them", a tenth of the first prices).
+--     No randomness: you always get the level you paid for.
 --   * You may upgrade what you may use (an item you own or borrow for the playtest, a free boost).
 --   (The one other thing besides cars and crates sold for cash: Landon's ask.)
 Config.ItemLevels = {
@@ -1366,11 +1367,11 @@ Config.ItemLevels = {
 	-- [name] = { Bolts = { to 2, to 3, to 4 }, Cash = { to 2, to 3, to 4 } }. nil in a list = not
 	-- sold for that currency.
 	Prices = {
-		Shield = { Bolts = { 1000, 2000, 4000 }, Cash = { 100, 200, 400 } }, -- Common, 5,000 Bolts (starts at level 3, so only "to 4" is used)
-		Siren = { Bolts = { 1000, 2000, 4000 }, Cash = { 100, 200, 400 } }, -- free boost: priced like a Common
-		Oil = { Bolts = { 10000, 20000, 40000 }, Cash = { 400, 800, 1600 } }, -- Rare, 100,000 Bolts
-		Bomb = { Bolts = { 25000, 50000, 100000 }, Cash = { 800, 1600, 3200 } }, -- Epic, 250,000 Bolts
-		Laser = { Bolts = { 50000, 100000, 200000 }, Cash = { 1500, 3000, 6000 } }, -- Legendary, 500,000 Bolts
+		Shield = { Bolts = { 100, 200, 400 }, Cash = { 10, 20, 40 } }, -- Common, 5,000 Bolts (starts at level 3, so only "to 4" is used)
+		Siren = { Bolts = { 100, 200, 400 }, Cash = { 10, 20, 40 } }, -- free boost: priced like a Common
+		Oil = { Bolts = { 1000, 2000, 4000 }, Cash = { 40, 80, 160 } }, -- Rare, 100,000 Bolts
+		Bomb = { Bolts = { 2500, 5000, 10000 }, Cash = { 80, 160, 320 } }, -- Epic, 250,000 Bolts
+		Laser = { Bolts = { 5000, 10000, 20000 }, Cash = { 150, 300, 600 } }, -- Legendary, 500,000 Bolts
 	} :: { [string]: { Bolts: { number }?, Cash: { number }? } },
 }
 
