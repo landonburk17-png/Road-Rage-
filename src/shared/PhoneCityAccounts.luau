@@ -13,7 +13,10 @@
 	    @NightShiftVlad, @DrBonner keeps his name (Landon) but is an eye doctor, @JeffRE is @MaxMogulHomes
 	    without the island,
 	    @GavinDoggins is @GavinGrinds, the white Bronco is a white SUV.
-	  - Left out: @Unaboner, the Kobe arrest storyline, the Montego Bay Mongooses, the football
+	  - Kobe (Kendra's grandson) stays (Landon), but what he was arrested for is spelled out: he
+	    hacked the traffic lights. The doc left it as "things he was doing online", which in a
+	    kids' game reads as something far worse.
+	  - Left out: @Unaboner, the Montego Bay Mongooses, the football
 	    player guesses, and the lines about illness, betting and a lottery ticket.
 	  - Not here yet because the feed has no place for them: replies and threads, posts that
 	    react to a roadside event, voicelines and billboards.
@@ -166,6 +169,7 @@ City.Accounts = {
 			"Tip of the day: tip your delivery drivers. They're out there at 4 AM. Like me.",
 			"Sunrise in 20 minutes. One last snack. Goodnight. Good morning. Whatever.",
 			"I only go out after dark. Traffic is SO much better.",
+			"I have been out every night for 300 years and I have never seen anything like Kobe.",
 		},
 	},
 	DrBonner = {
@@ -252,6 +256,7 @@ City.Accounts = {
 			"Tour's over. Thank you to every fan, every hater, and every single traffic cone.",
 			"Raced a city bus today. Lost to a city bus.",
 			"Just signed to do the Potholes halftime show. Biggest crowd they've had in years. That's all me.",
+			"I heard Kobe was selling fake concert tickets. Mine. They were MY concert tickets.",
 		},
 	},
 	WillRadford = {
@@ -329,6 +334,7 @@ City.Accounts = {
 			"Thinking about naming a street after myself. I already have 4. Number 5 will be \"Mogul Lane.\"",
 			"JUST LISTED: charming home on a quiet street! (Ignore the car in the photo. It's in the living room now.)",
 			"Thinking about buying the Mudville Potholes. They're cheap. Really cheap. They asked ME for money.",
+			"Home values on Maple Street dropped 40% today. Thanks, Kobe.",
 		},
 	},
 	HonkgramOfficial = {
@@ -625,6 +631,7 @@ City.Accounts = {
 			"Drove home after my shift. Stuck in traffic. Turned on my lights to get through. Felt bad. Turned them off. Stuck again.",
 			"Remember: buckle up, slow down, and if you see me eating a donut, no you didn't.",
 			"Reminder: rioting after a Rhinos win is illegal. Rioting after a Potholes loss is understandable, but still illegal.",
+			"Kobe update: every light on Maple Street was green for 3 weeks. Best traffic this city has ever had. Still illegal.",
 		},
 	},
 	BobTheMechanic = {
@@ -751,6 +758,8 @@ City.Accounts = {
 			"Mi Bot Signal bruk. If yuh need help now, jus' honk three time. ...Everybody, please STOP honking.",
 			"Some city have a supervillain. We have di Texting Driver. Mi nuh know which one worse.",
 			"Mi go a di Potholes game fi fight crime. Di only crime was di game.",
+			"Mi shine di Bot Signal pon di clouds fi Kendra, but she seh she nuh need no help. Seet deh.",
+			"Wah Kobe did a do pon dat computer? Mi a di world's greatest detective an' even mi cyaan figure it out.",
 		},
 	},
 	AnthrobbinAI = {
@@ -831,6 +840,11 @@ City.Accounts = {
 			"Somebody keeps putting pizza boxes in the recycling without flattening them. Vlad. It's always Vlad. Vlad says he doesn't even live on this street. Then why are the boxes here, Vlad?",
 			"HOA year in review: 412 complaints filed. 409 by me. 3 by Gerald, all about me. Great year.",
 			"Filing my 12th complaint about whoever keeps driving across my lawn. You know who you are.",
+			"I would like to address the rumors. Yes, my grandson Kobe was arrested. He hacked the city's traffic lights so every light on Maple Street stayed green. I thought he was doing homework. He is 26.",
+			"Update: the police took his computer, his phone, and for some reason my Wi-Fi router. I would like my router back.",
+			"Kobe called today. He says hi. He also asked for the Wi-Fi password. Still no.",
+			"The \"FREE KOBE\" signs on my lawn are now HOA violations. $50 each. Someone paid the $50. Then put up another sign. I respect the commitment.",
+			"Comments are now turned OFF. Whoever keeps putting \"FREE KOBE\" signs on my lawn, that is an HOA violation.",
 		},
 	},
 	GavinGrinds = {
@@ -1199,6 +1213,8 @@ City.Accounts = {
 			"Movie was 3 hours long. Should have been 30 minutes. 2 stars.",
 			"The new mall has 40 stores and 1 bathroom. Who planned this? 1 star.",
 			"My new shoes fell apart in a week. A WEEK. The box is still in better shape.",
+			"Kendra fined me $200 for leaving my trash can out. Her grandson got ARRESTED. Still waiting on her fine.",
+			"Kobe made every light on Maple Street green and they ARRESTED him? Give that man a medal.",
 		},
 	},
 	Fans = {
@@ -1321,6 +1337,7 @@ City.More = {
 		"Took a lovely scenic drive today. 12 mph. People honked at me 47 times. Such friendly folks!",
 		"My grandson says I should \"use the gas pedal.\" I don't know where he gets these ideas.",
 		"Left turn signal has been on since Tuesday. I'll get there.",
+		"I always knew that Kobe boy was trouble. He was ALWAYS on that computer.",
 	},
 	BrakeChecker = {
 		"Guy was tailgating so I taught him a lesson. The lesson was about my insurance deductible.",
@@ -1331,6 +1348,7 @@ City.More = {
 		"omw",
 		"just hit something. brb",
 		"my phone is at 2% and so is my awareness",
+		"wait who is kendra",
 	},
 	Truck = {
 		"11 hours on the road, 4 energy drinks, 1 sandwich I found under the seat. Living the dream.",
@@ -1341,6 +1359,7 @@ City.More = {
 		"First day driving! My instructor only screamed twice. New record.",
 		"Parallel parking test today. The car IS parallel. Just not to the curb.",
 		"Mom says I can't drive on the highway yet. I also can't drive in the driveway yet.",
+		"does anyone actually know what kobe did?? everyone is saying something different",
 	},
 	Bus = {
 		"Running 20 minutes late. That's actually early for us.",
