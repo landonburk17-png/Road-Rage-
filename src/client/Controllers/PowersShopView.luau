@@ -31,6 +31,14 @@
 	(Landon picked that on a card). EQUIP sends ("boost", name) on PowerEquip; the server (PowerLoadout)
 	checks it and sets the Player attribute RoadRageBoost. No swap wait for boosts yet.
 
+	⬆️ LEVELS (Config.ItemLevels, shared ItemLevels; Landon 2026-12-11): every item and boost has a
+	level, 1 to 4, and each level below 4 adds StepSeconds to its cooldown. The stage's top-right
+	corner shows "LV n/4"; tapping it opens the UPGRADE panel over the details (the level bar, the
+	cooldown now and at the next level, and two buttons: 🔩 Bolts or 💵 cash, two taps each), sent as
+	ItemUpgrade (name, currency). The cards' status lines start with the level, and every cooldown
+	in the numbers line is the one for your level. The levels are the Player attributes
+	RoadRageLevel<Name>, set by the server (ItemUpgrades).
+
 	Nothing here decides a purchase or an equip: the server re-checks everything.
 
 	ShopController makes it (PowersShopView.new) and opens / closes `panel` with its backdrop.
@@ -47,6 +55,7 @@ local CarCatalog = require(Shared:WaitForChild("CarCatalog"))
 local CarBody = require(Shared:WaitForChild("CarBody"))
 local UI = require(script.Parent:WaitForChild("UI"))
 local PowerSlot = require(script.Parent:WaitForChild("PowerSlot"))
+local ItemLevels = require(Shared:WaitForChild("ItemLevels"))
 
 local player = Players.LocalPlayer
 local C = UI.Colors
@@ -82,8 +91,8 @@ local POWERS = {
 		owned = "RoadRageLaserOwned",
 		remote = "Laser",
 		blurb = "Point at any car in range, NPC or player, and blow it up. No ammo, just a short cooldown.",
-		stats = function(s)
-			return string.format("RANGE %g studs  ·  COOLDOWN %g s", s.Range, s.Cooldown)
+		stats = function(s, cd)
+			return string.format("RANGE %g studs  ·  COOLDOWN %g s", s.Range, cd)
 		end,
 	},
 	Bomb = {
@@ -92,8 +101,8 @@ local POWERS = {
 		owned = "RoadRageBombOwned",
 		remote = "Bomb",
 		blurb = "Throw it anywhere you click. It ticks and flashes red, then blows up every car near it, NPC or player. Drivers see the ring and can floor it.",
-		stats = function(s)
-			return string.format("BLAST %g studs  ·  FUSE %g s  ·  COOLDOWN %g s", s.Radius, s.FuseTime, s.Cooldown)
+		stats = function(s, cd)
+			return string.format("BLAST %g studs  ·  FUSE %g s  ·  COOLDOWN %g s", s.Radius, s.FuseTime, cd)
 		end,
 	},
 	Oil = {
@@ -102,8 +111,8 @@ local POWERS = {
 		owned = "RoadRageOilOwned",
 		remote = "Oil",
 		blurb = "Drops a slick behind your car. Cars on the edge slide and carry on; cars that hit the black middle get flung and blow up. Tap 👀 LOOK to watch.",
-		stats = function(s)
-			return string.format("PUDDLE %g studs  ·  LASTS %g s  ·  COOLDOWN %g s", s.Radius, s.Lifetime, s.Cooldown)
+		stats = function(s, cd)
+			return string.format("PUDDLE %g studs  ·  LASTS %g s  ·  COOLDOWN %g s", s.Radius, s.Lifetime, cd)
 		end,
 	},
 	Shield = {
@@ -115,8 +124,8 @@ local POWERS = {
 			"While it's on, no item can touch you. A tap covers you for %g minutes and can't be topped up: tap again once it runs out. Equipping another item turns it off.",
 			(Config.Powers.Shield and Config.Powers.Shield.Duration or 300) / 60
 		),
-		stats = function(s)
-			return string.format("%g MIN OF COVER  ·  %g s LOCKOUT AFTER YOU ATTACK", s.Duration / 60, s.AttackLockout)
+		stats = function(s, cd)
+			return string.format("%g MIN OF COVER  ·  RECHARGE %g s  ·  %g s LOCKOUT AFTER YOU ATTACK", s.Duration / 60, cd, s.AttackLockout)
 		end,
 	},
 }
@@ -126,8 +135,8 @@ local POWERS = {
 local BOOST_INFO = {
 	Siren = {
 		blurb = "Somebody's old police lights. Hit it and the cars ahead pull over so you can boost past, then it recharges. Everyone nearby sees and hears it.",
-		stats = function()
-			return string.format("PARTS %d studs  ·  %d s  ·  OR %d RAGE", JAM.EscapeRange or 0, JAM.EscapeCooldown or 0, JAM.EscapeRageCost or 0)
+		stats = function(cd)
+			return string.format("PARTS %d studs  ·  RECHARGE %d s  ·  OR %d RAGE", JAM.EscapeRange or 0, cd, JAM.EscapeRageCost or 0)
 		end,
 	},
 }
@@ -384,6 +393,38 @@ function PowersShopView.new(opts)
 		Position = UDim2.fromOffset(RIGHT_X, H - 14 - 40), Size = UDim2.fromOffset(RIGHT_W, 40), BackgroundColor3 = C.Good,
 		Visible = false, Parent = panel })
 
+	-- ⬆️ The level chip on the stage's corner, and the UPGRADE panel it opens over the details.
+	local levelsOn = ItemLevels.enabled()
+	local levelButton = UI.button({ Name = "Level", Text = "", TextScaled = false, TextSize = 12, Font = UI.Font,
+		AnchorPoint = Vector2.new(1, 0), Position = UDim2.fromOffset(RIGHT_X + RIGHT_W - 6, RIGHT_TOP + 6),
+		Size = UDim2.fromOffset(96, 24), BackgroundColor3 = C.Accent, TextColor3 = C.Ink, ZIndex = 3, Visible = false, Parent = panel })
+	local UP_Y = y + 42
+	local UP_H = (H - 14 - 40 - 20) - UP_Y - 4
+	local upgradePanel = UI.new("Frame", { Name = "Upgrade", Position = UDim2.fromOffset(RIGHT_X, UP_Y), Size = UDim2.fromOffset(RIGHT_W, UP_H),
+		BackgroundColor3 = C.Ink, BorderSizePixel = 0, Visible = false, ZIndex = 4, Parent = panel }, { UI.corner(10) })
+	local upEdge = UI.stroke(C.Accent, 2, 0.2)
+	upEdge.Parent = upgradePanel
+	local upTitle = label(upgradePanel, 10, 5, RIGHT_W - 20, 18, 14, C.Accent, UI.DisplayFont)
+	upTitle.ZIndex = 5
+	local PIP_GAP = 6
+	local pipW = math.floor((RIGHT_W - 20 - PIP_GAP * (ItemLevels.max() - 1)) / ItemLevels.max())
+	local pips = {}
+	for i = 1, ItemLevels.max() do
+		pips[i] = UI.new("Frame", { Name = "Pip" .. i, Position = UDim2.fromOffset(10 + (i - 1) * (pipW + PIP_GAP), 26),
+			Size = UDim2.fromOffset(pipW, 6), BackgroundColor3 = C.PanelLight, BorderSizePixel = 0, ZIndex = 5, Parent = upgradePanel }, { UI.round() })
+	end
+	local upLine = label(upgradePanel, 10, 36, RIGHT_W - 20, 16, 11, C.Text)
+	upLine.ZIndex = 5
+	local UP_BTN_Y = UP_H - 8 - 32
+	local upHalf = (RIGHT_W - 20 - 8) / 2
+	local upBolts = UI.button({ Name = "UpgradeBolts", Text = "", TextScaled = true, Font = UI.Font, Position = UDim2.fromOffset(10, UP_BTN_Y),
+		Size = UDim2.fromOffset(upHalf, 32), BackgroundColor3 = C.Blue, ZIndex = 5, Parent = upgradePanel })
+	UI.new("UITextSizeConstraint", { MaxTextSize = 14, Parent = upBolts })
+	local upCash = UI.button({ Name = "UpgradeCash", Text = "", TextScaled = true, Font = UI.Font, Position = UDim2.fromOffset(10 + upHalf + 8, UP_BTN_Y),
+		Size = UDim2.fromOffset(upHalf, 32), BackgroundColor3 = C.Good, ZIndex = 5, Parent = upgradePanel })
+	UI.new("UITextSizeConstraint", { MaxTextSize = 14, Parent = upCash })
+	local upgradeOpen = false
+
 	local cards = { items = {}, boosts = {} }
 	local confirming, confirmAt = nil, 0
 	local angle = 0.6
@@ -471,6 +512,25 @@ function PowersShopView.new(opts)
 		end
 	end
 
+	-- ⬆️ Levels: the name ItemLevels knows it by, and its cooldown at the top level (Config).
+	local function levelName(entry): string
+		return if entry.kind == "item" then entry.car.power else entry.name
+	end
+	local function baseCooldown(entry): number
+		local nameOf = levelName(entry)
+		if entry.kind == "boost" then
+			return if nameOf == "Siren" then (JAM.EscapeCooldown or 0) else 0
+		end
+		local settings = Config.Powers[nameOf] or {}
+		return if nameOf == "Shield" then (settings.Recharge or 0) else (settings.Cooldown or 0)
+	end
+	local function levelOf(entry): number
+		return ItemLevels.level(player, levelName(entry))
+	end
+	local function cooldownOf(entry, level: number?): number
+		return ItemLevels.cooldownAt(level or levelOf(entry), baseCooldown(entry))
+	end
+
 	local function paintSlots()
 		for id, slot in slots do
 			local on = nil
@@ -508,6 +568,56 @@ function PowersShopView.new(opts)
 	end
 
 	local placeAlso -- set below
+
+	-- The level chip and the UPGRADE panel for the card on show.
+	local function paintUpgrade(entry)
+		levelButton.Visible = levelsOn
+		local open = levelsOn and upgradeOpen
+		upgradePanel.Visible = open
+		for _, piece in { statsLine, blurb } do
+			piece.Visible = not open
+		end
+		if not levelsOn then
+			return
+		end
+		local level, top = levelOf(entry), ItemLevels.max()
+		local maxed = level >= top
+		levelButton.Text = if open then "DONE" elseif maxed then string.format("⭐ LV %d MAX", level) else string.format("⬆️ LV %d/%d", level, top)
+		levelButton.BackgroundColor3 = if open or maxed then C.PanelLight else C.Accent
+		levelButton.TextColor3 = if open or maxed then C.Text else C.Ink
+		if not open then
+			return
+		end
+		local word = if levelName(entry) == "Shield" or entry.kind == "boost" then "RECHARGE" else "COOLDOWN"
+		for i, pip in pips do
+			pip.BackgroundColor3 = if i <= level then C.Accent elseif i == level + 1 then UI.darken(C.Accent, 0.5) else C.PanelLight
+		end
+		if maxed then
+			upTitle.Text = "⭐ MAX LEVEL"
+			upLine.Text = string.format("%s %g s: as short as it gets", word, cooldownOf(entry))
+			upBolts.Visible, upCash.Visible = false, false
+			return
+		end
+		upTitle.Text = string.format("⬆️ UPGRADE TO LEVEL %d", level + 1)
+		upLine.Text = string.format("%s %g s  ·  LEVEL %d: %g s", word, cooldownOf(entry), level + 1, cooldownOf(entry, level + 1))
+		local can = usable(entry)
+		local nameOf = levelName(entry)
+		for _, pair in { { upBolts, "bolts", boltsBalance() }, { upCash, "cash", cashBalance() } } do
+			local button, currency, wallet = pair[1], pair[2], pair[3]
+			local price = ItemLevels.price(nameOf, level + 1, currency)
+			button.Visible = price ~= nil
+			if price then
+				local short = wallet < price
+				local asking = can and not short and confirming == "up:" .. nameOf .. currency and os.clock() < confirmAt
+				button.Text = if not can then show(price, currency) elseif short then "NEED " .. show(price - wallet, currency) elseif asking then "TAP AGAIN" else show(price, currency)
+				button.BackgroundColor3 = if not can or short then C.PanelLight elseif asking then C.Rage elseif currency == "bolts" then C.Blue else C.Good
+				button.AutoButtonColor = can and not short
+			end
+		end
+		if not can then
+			upLine.Text = "Get it first, then upgrade it here"
+		end
+	end
 
 	local function refresh()
 		task.defer(function()
@@ -555,6 +665,9 @@ function PowersShopView.new(opts)
 			else
 				card.status.Text = if on then "On your " .. BOOST_KEY .. " key" elseif entry.look.Free then "Free" elseif has then "Owned" else "Locked"
 			end
+			if levelsOn then
+				card.status.Text = string.format("LV %d  ·  %s", levelOf(entry), card.status.Text)
+			end
 			card.status.TextColor3 = if on then C.Accent elseif has then C.Good else C.Muted
 			-- White = the card you're looking at; amber = what you have equipped.
 			card.stroke.Color = if i == selected[tab] then C.Text elseif on then C.Accent elseif has then tint else C.PanelLight
@@ -574,9 +687,10 @@ function PowersShopView.new(opts)
 			piece.Visible = entry ~= nil
 		end
 		if not entry then
-			buy.Visible, equip.Visible = false, false
+			buy.Visible, equip.Visible, levelButton.Visible, upgradePanel.Visible = false, false, false, false
 			return
 		end
+		paintUpgrade(entry)
 		local tint = rarityColor(entry.rarity)
 		stageGlow.Color = ColorSequence.new(UI.darken(tint, 0.45), UI.darken(tint, 0.9))
 		stageEdge.Color = tint
@@ -590,7 +704,7 @@ function PowersShopView.new(opts)
 		if entry.kind == "boost" then
 			local more = BOOST_INFO[entry.name]
 			rarityLine.Text = string.upper(entry.rarity) .. "  ·  BOOST  ·  " .. BOOST_KEY .. " KEY"
-			statsLine.Text = if more then more.stats() else ""
+			statsLine.Text = if more then more.stats(cooldownOf(entry)) else ""
 			blurb.Text = if more then more.blurb else ""
 			also.Text = if entry.look.Free then "Free for every driver. It stays on " .. BOOST_KEY .. " until you equip another boost." else ""
 			buy.Visible = not canEquip
@@ -624,7 +738,7 @@ function PowersShopView.new(opts)
 		local car = entry.car
 		local more, settings = POWERS[car.power], Config.Powers[car.power] or {}
 		rarityLine.Text = string.upper(car.rarity) .. "  ·  ITEM"
-		statsLine.Text = more.stats(settings)
+		statsLine.Text = more.stats(settings, cooldownOf(entry))
 		blurb.Text = more.blurb
 		local article = if string.find(car.rarity, "^[AEIOU]") then "an " else "a "
 		local ways = { "Drops from crates as " .. article .. car.rarity }
@@ -716,14 +830,14 @@ function PowersShopView.new(opts)
 		if not lists[id] or tab == id then
 			return
 		end
-		tab, confirming = id, nil
+		tab, confirming, upgradeOpen = id, nil, false
 		rebuildStage()
 		refresh()
 	end
 
 	function selectEntry(id: string, i: number)
 		if selected[id] ~= i or tab ~= id then
-			tab, selected[id], confirming = id, i, nil
+			tab, selected[id], confirming, upgradeOpen = id, i, nil, false
 			rebuildStage()
 		end
 		refresh()
@@ -820,6 +934,40 @@ function PowersShopView.new(opts)
 		end
 		refresh()
 	end)
+
+	-- ⬆️ The level chip opens / closes the UPGRADE panel; its buttons take two taps, like BUY.
+	levelButton.Activated:Connect(function()
+		upgradeOpen = not upgradeOpen
+		confirming = nil
+		refresh()
+	end)
+	for _, pair in { { upBolts, "bolts" }, { upCash, "cash" } } do
+		local button, currency = pair[1], pair[2]
+		button.Activated:Connect(function()
+			local entry = current()
+			if not entry or not upgradeOpen or not usable(entry) then
+				return
+			end
+			local nameOf = levelName(entry)
+			local level = levelOf(entry)
+			local price = ItemLevels.price(nameOf, level + 1, currency)
+			local wallet = if currency == "bolts" then boltsBalance() else cashBalance()
+			if level >= ItemLevels.max() or not price or wallet < price then
+				return
+			end
+			local key = "up:" .. nameOf .. currency
+			if confirming == key and os.clock() < confirmAt then
+				confirming = nil
+				Remotes.event("ItemUpgrade"):FireServer(nameOf, currency) -- the server re-checks level, price and wallet
+			else
+				confirming, confirmAt = key, os.clock() + 4
+			end
+			refresh()
+		end)
+	end
+	for _, nameOf in ItemLevels.NAMES do
+		player:GetAttributeChangedSignal(ItemLevels.attr(nameOf)):Connect(refresh)
+	end
 
 	player:GetAttributeChangedSignal("RoadRageHostCash"):Connect(refresh)
 	Remotes.event("State").OnClientEvent:Connect(function()

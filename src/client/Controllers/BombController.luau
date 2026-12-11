@@ -25,6 +25,7 @@ local UserInputService = game:GetService("UserInputService")
 
 local Shared = ReplicatedStorage:WaitForChild("RoadRage")
 local Config = require(Shared:WaitForChild("Config"))
+local ItemLevels = require(Shared:WaitForChild("ItemLevels")) -- ⬆️ the cooldown grows below the top level
 local Remotes = require(Shared:WaitForChild("Remotes"))
 local CarCatalog = require(Shared:WaitForChild("CarCatalog"))
 local CarBody = require(Shared:WaitForChild("CarBody"))
@@ -301,7 +302,7 @@ local function onThrown(data)
 		nextTick = 0,
 	}
 	if data.thrower == player.UserId then
-		readyAt = os.clock() + BC.Cooldown
+		readyAt = os.clock() + ItemLevels.cooldown(player, "Bomb", BC.Cooldown)
 		refreshButton()
 	end
 end

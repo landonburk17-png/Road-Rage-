@@ -24,6 +24,7 @@ local UserInputService = game:GetService("UserInputService")
 
 local Shared = ReplicatedStorage:WaitForChild("RoadRage")
 local Config = require(Shared:WaitForChild("Config"))
+local ItemLevels = require(Shared:WaitForChild("ItemLevels")) -- ⬆️ the cooldown grows below the top level
 local Remotes = require(Shared:WaitForChild("Remotes"))
 local Sfx = require(Shared:WaitForChild("Sfx"))
 local UI = require(script.Parent:WaitForChild("UI"))
@@ -145,7 +146,7 @@ local function onDropped(data)
 	live[data.id] = { model = model, untilTime = data.untilTime, at = data.at }
 	Sfx.play("OilDrop", parts[1], { pitch = 0.7 })
 	if data.owner == player.UserId then
-		readyAt = os.clock() + OC.Cooldown
+		readyAt = os.clock() + ItemLevels.cooldown(player, "Oil", OC.Cooldown)
 		refreshButton()
 	end
 end

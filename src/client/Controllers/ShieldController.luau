@@ -67,7 +67,14 @@ local function refreshButton()
 		local blink = warn and (os.clock() % 0.8) < 0.4
 		action.set("🛡️", text, if blink then C.Warning elseif warn then UI.darken(C.Warning, 0.3) else ON)
 	else
-		action.set("🛡️", "FIELD", OFF)
+		-- ⬆️ Below the top level it recharges after running out (ShieldService, Config.ItemLevels).
+		local readyAt = player:GetAttribute("RoadRageShieldReadyAt")
+		local wait = if typeof(readyAt) == "number" then readyAt - workspace:GetServerTimeNow() else 0
+		if wait > 0 then
+			action.set("🛡️", string.format("%ds", math.ceil(wait)), LOCKED)
+		else
+			action.set("🛡️", "FIELD", OFF)
+		end
 	end
 end
 

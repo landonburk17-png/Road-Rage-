@@ -50,6 +50,7 @@ local ORDER = {
 	"OilService", -- 🛢️ the Oil Slick power: a puddle behind your car that spins out NPC and player cars (Config.Powers.Oil)
 	"BombService", -- 💣 the Bomb power: thrown where you click, ticks, then blows up every car near it (Config.Powers.Bomb)
 	"PowerLoadout", -- ⚡ the one equipped power: EQUIP from the POWERS shop, saved, a swap cooldown (Config.Powers.Slot)
+	"ItemUpgrades", -- ⬆️ item and boost levels 1-4: each level below the top adds to the cooldown (Config.ItemLevels)
 	"SettingsService", -- 🔊 each player's sound volumes (saved in their profile) and the SoundGroups
 }
 

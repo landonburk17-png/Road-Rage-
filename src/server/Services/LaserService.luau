@@ -38,6 +38,7 @@ local RunService = game:GetService("RunService")
 
 local Shared = ReplicatedStorage:WaitForChild("RoadRage")
 local Config = require(Shared:WaitForChild("Config"))
+local ItemLevels = require(Shared:WaitForChild("ItemLevels")) -- ⬆️ the cooldown grows below the top level
 local Remotes = require(Shared:WaitForChild("Remotes"))
 local RateLimiter = require(script.Parent.Parent:WaitForChild("Util"):WaitForChild("RateLimiter"))
 local HostBridge = require(script.Parent.Parent:WaitForChild("HostBridge"))
@@ -219,7 +220,7 @@ local function onFire(player: Player, target: any)
 		if usingRevenge then
 			PowerGuard.useRevenge(player)
 		else
-			readyAt[player] = now + LC.Cooldown
+			readyAt[player] = now + ItemLevels.cooldown(player, "Laser", LC.Cooldown)
 		end
 		PowerGuard.usingPower(player) -- 🛡️ their own Force Field goes
 		remote:FireAllClients("shot", { from = from, to = aim, shooter = player.UserId })
@@ -241,7 +242,7 @@ local function onFire(player: Player, target: any)
 	end
 	local blown, why = TrafficService.blowUp(model, myRoot.Position, LC.NpcRespawnDelay or 0.95, player)
 	if blown then
-		readyAt[player] = now + LC.Cooldown
+		readyAt[player] = now + ItemLevels.cooldown(player, "Laser", LC.Cooldown)
 		PowerGuard.usingPower(player) -- 🛡️ their own Force Field goes
 		remote:FireAllClients("shot", { from = from, to = aim, shooter = player.UserId })
 	elseif why == "wall" then
