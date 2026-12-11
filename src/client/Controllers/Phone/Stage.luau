@@ -193,7 +193,7 @@ local function specFor(actor, seed: number, slot: number)
 		end
 		return DEFAULT_SPEC, nil
 	elseif actor.k == "n" then
-		local personality = DriverPersonalities.ById[actor.p]
+		local personality = PhoneCatalog.npcFace(actor) -- a driver, or a city account
 		if personality then
 			local paint = personality.color or PhoneCatalog.Paint[(seed + slot) % #PhoneCatalog.Paint + 1]
 			return {

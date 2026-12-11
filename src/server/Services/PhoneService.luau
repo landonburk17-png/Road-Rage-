@@ -983,6 +983,13 @@ local function npcPost(kind: string, personalityId: string, tagged: Player?, at:
 	if not cap then
 		return
 	end
+	-- A city entry that stands for many small accounts (PhoneCityAccounts' Anyone and Fans): the
+	-- actor says which handle posted. Paired entries keep each line with its own handle.
+	local account = PhoneCatalog.Accounts[personalityId]
+	if account.handles and #account.handles > 0 then
+		local line = cap - (#PhoneCatalog.captionPool(kind, personalityId) - #account.lines)
+		actors[1].h = if account.paired then math.clamp(line, 1, #account.handles) else rng:NextInteger(1, #account.handles)
+	end
 	local madeAt = at or workspace:GetServerTimeNow()
 	local look = PhoneService.pickLook(kind, personalityId, nil, captionTemplate(kind, personalityId, cap), madeAt)
 	publish(newPost(kind, { actors = actors, roles = roles, look = look }, nil, cap, pickTags(kind), rng:NextInteger(1, 1e6), madeAt))
@@ -1885,11 +1892,27 @@ local function watchRoadsideEvents()
 	end)
 end
 
+-- One of the city's accounts (PhoneCityAccounts), by its weight. nil when there are none.
+local function randomCityAccount(): string?
+	local list = {}
+	for _, id in PhoneCatalog.CityAccountIds do
+		table.insert(list, { id, PhoneCatalog.Accounts[id].weight or 1 })
+	end
+	return if #list > 0 then pickWeighted(list) else nil
+end
+
 -- NPC accounts post on a timer, picking the personalities that are actually on the road more often.
+-- Config.Phone.CityAccounts.Share of those posts come from the city's accounts instead.
 local function runNpcPoster()
 	while true do
 		task.wait(rng:NextNumber(PC.NpcPostEvery[1], PC.NpcPostEvery[2]))
-		if #Players:GetPlayers() > 0 then
+		local city = PC.CityAccounts
+		local cityId = if city and city.Enabled and rng:NextNumber() < city.Share then randomCityAccount() else nil
+		if cityId then
+			if #Players:GetPlayers() > 0 then
+				npcPost("npc", cityId)
+			end
+		elseif #Players:GetPlayers() > 0 then
 			local weights = {}
 			for _, model in trafficCars() do
 				local id = model:GetAttribute("Personality")
@@ -2032,6 +2055,15 @@ function PhoneService.start()
 
 	-- A few NPC posts from "earlier", so the first phone opened in a new server isn't empty.
 	local now = workspace:GetServerTimeNow()
+	if PC.CityAccounts and PC.CityAccounts.Enabled then
+		-- The city's seed posts are the older ones, so the feed stays in time order.
+		for index = PC.CityAccounts.SeedPosts, 1, -1 do
+			local id = randomCityAccount()
+			if id then
+				npcPost("npc", id, nil, now - (index + PC.NpcSeedPosts) * rng:NextNumber(PC.NpcSeedSpacing[1], PC.NpcSeedSpacing[2]))
+			end
+		end
+	end
 	local used = {}
 	for index = PC.NpcSeedPosts, 1, -1 do
 		local id = randomPersonality(used)

@@ -194,8 +194,8 @@ local function header(parent: Instance, post, order: number, rightText: string?)
 	end
 	local sub = nil
 	if author and author.k == "n" then
-		local account = PhoneCatalog.Accounts[author.p]
-		sub = (if account then "@" .. account.handle .. " · " else "") .. "NPC"
+		local handle = PhoneCatalog.handleOf(author)
+		sub = (if handle then "@" .. handle .. " · " else "") .. "NPC"
 	end
 	local left = height + 4
 	UI.label({

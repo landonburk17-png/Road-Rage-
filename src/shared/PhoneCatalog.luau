@@ -54,6 +54,7 @@ local Config = require(script.Parent:WaitForChild("Config"))
 local DriverPersonalities = require(script.Parent:WaitForChild("DriverPersonalities"))
 local SabotageCatalog = require(script.Parent:WaitForChild("SabotageCatalog"))
 local PhoneSnap = require(script.Parent:WaitForChild("PhoneSnap")) -- the 📷 Camera's snaps
+local PhoneCityAccounts = require(script.Parent:WaitForChild("PhoneCityAccounts")) -- the city's accounts and their posts
 
 local rgb = Color3.fromRGB
 
@@ -117,6 +118,14 @@ export type Account = {
 	memes: { Meme }?, -- the meme format on this account's own posts (first person is fine: it's a character)
 	expect: { Expect }?, -- the split format on this account's own posts
 	quoteFont: Enum.Font?, -- the quote format's font (default Merriweather)
+	-- City accounts only (PhoneCityAccounts): accounts with no DriverPersonalities entry, so the
+	-- account itself says who it is. See PhoneCatalog.npcFace.
+	name: string?, -- display name ("Lawyer Larry")
+	emoji: string?, -- its avatar
+	body: string?, -- the class of car its still shows (a key of NpcBodies)
+	weight: number?, -- how often it posts next to the other city accounts
+	handles: { string }?, -- many small accounts in one entry: the actor's `h` says which one posted
+	paired: boolean?, -- with handles: line i is always posted by handles[i]
 }
 -- A camera shot (see "Looks" below for the coordinates).
 export type Shot = {
@@ -698,6 +707,40 @@ PhoneCatalog.Accounts = {
 		flung = { "{them} sent me flying and now I REALLY don't know where I am. 🗺️" },
 	},
 } :: { [string]: Account }
+
+-- The city's accounts (shared/PhoneCityAccounts): characters who aren't drivers in the jam, the
+-- small random accounts and the basketball fans, plus more lines and the writers' handles for the
+-- cast above. They are ordinary Accounts entries whose key is not a DriverPersonalities id, and an
+-- NPC actor names one the same way ({ k = "n", p = id, h = which of its `handles` }).
+PhoneCatalog.CityAccountIds = {} :: { string }
+for id, city in PhoneCityAccounts.Accounts do
+	if not PhoneCatalog.Accounts[id] and not DriverPersonalities.ById[id] then
+		PhoneCatalog.Accounts[id] = {
+			handle = city.handle or "",
+			name = city.name,
+			emoji = city.emoji,
+			body = city.body,
+			weight = city.weight,
+			lines = city.lines,
+			handles = city.handles,
+			paired = city.paired,
+		}
+		table.insert(PhoneCatalog.CityAccountIds, id)
+	end
+end
+table.sort(PhoneCatalog.CityAccountIds)
+for id, lines in PhoneCityAccounts.More do
+	local account = PhoneCatalog.Accounts[id]
+	if account then
+		table.move(lines, 1, #lines, #account.lines + 1, account.lines)
+	end
+end
+for id, handle in PhoneCityAccounts.Handles do
+	local account = PhoneCatalog.Accounts[id]
+	if account then
+		account.handle = handle
+	end
+end
 
 --------------------------------------------------------------------------------------------------
 -- Stages: how each kind of post is staged in its ViewportFrame (Controllers/Phone/Stage).
@@ -1288,6 +1331,11 @@ PhoneCatalog.NpcLooks = {
 	Commuter = { f = { { "honker", 2 } }, t = { { "cctv", 1 } } },
 } :: { [string]: { f: { Weighted }?, s: { Weighted }?, t: { Weighted }?, thumb: boolean? } }
 
+-- City accounts mostly write text posts: a line short enough is usually drawn as a card.
+for _, id in PhoneCatalog.CityAccountIds do
+	PhoneCatalog.NpcLooks[id] = { f = { { "honker", 6 }, { "quote", 3 } } }
+end
+
 -- Where a picture says it was taken (news sub-strip, quote byline, the computer feed's header).
 PhoneCatalog.LocationNames = {
 	open = "Route 7 Northbound",
@@ -1386,6 +1434,27 @@ function PhoneCatalog.tagPool(kind: string): { string }
 	return pool
 end
 
+-- Who an NPC actor ({ k = "n", p = id, h = ? }) is: a DriverPersonalities driver, or a city
+-- account, which carries its own name, emoji and car. nil for anything else.
+function PhoneCatalog.npcFace(actor: any): { name: string, emoji: string, body: string, color: Color3? }?
+	if type(actor) ~= "table" or actor.k ~= "n" then
+		return nil
+	end
+	local personality = DriverPersonalities.ById[actor.p]
+	if personality then
+		return { name = personality.displayName, emoji = personality.emoji, body = personality.body, color = personality.color }
+	end
+	local account = PhoneCatalog.Accounts[actor.p]
+	if not account or not account.emoji then
+		return nil
+	end
+	local name = account.name
+	if account.handles then
+		name = if type(actor.h) == "number" then account.handles[actor.h] else nil
+	end
+	return { name = name or PhoneCatalog.Someone, emoji = account.emoji, body = account.body or "Sedan", color = nil }
+end
+
 -- The display name of a post's actor: a player's DisplayName, an NPC's character name, or
 -- "someone" once they've untagged themselves.
 function PhoneCatalog.actorName(actor: any): string
@@ -1395,10 +1464,23 @@ function PhoneCatalog.actorName(actor: any): string
 	if actor.k == "p" and type(actor.n) == "string" then
 		return actor.n
 	elseif actor.k == "n" then
-		local personality = DriverPersonalities.ById[actor.p]
-		return if personality then personality.displayName else PhoneCatalog.Someone
+		local face = PhoneCatalog.npcFace(actor)
+		return if face then face.name else PhoneCatalog.Someone
 	end
 	return PhoneCatalog.Someone
+end
+
+-- The "@handle" of an NPC actor's account, or nil when the name already is the handle (the small
+-- random accounts) or the actor isn't an NPC account.
+function PhoneCatalog.handleOf(actor: any): string?
+	if type(actor) ~= "table" or actor.k ~= "n" then
+		return nil
+	end
+	local account = PhoneCatalog.Accounts[actor.p]
+	if not account or account.handles or account.handle == "" then
+		return nil
+	end
+	return account.handle
 end
 
 -- Does the post name a player other than its author (or someone who untagged themselves)? Those
@@ -1441,10 +1523,10 @@ function PhoneCatalog.fields(post: any): { [string]: string }
 		eventEmoji = "👀",
 	}
 	local npcActor = roles.npc and actors[roles.npc]
-	local personality = npcActor and npcActor.k == "n" and DriverPersonalities.ById[npcActor.p]
-	if personality then
-		fields.npc = personality.displayName
-		fields.npcEmoji = personality.emoji
+	local face = PhoneCatalog.npcFace(npcActor)
+	if face then
+		fields.npc = face.name
+		fields.npcEmoji = face.emoji
 	end
 	local item = type(extra.item) == "string" and SabotageCatalog.ById[extra.item]
 	if item then
@@ -1868,6 +1950,11 @@ function PhoneCatalog.check(): { string }
 	end
 	for _, account in PhoneCatalog.Accounts do
 		look(account.handle)
+		look((account.name or "") .. (account.emoji or ""))
+		look(table.concat(account.handles or {}, " "))
+		if account.paired and #(account.handles or {}) ~= #account.lines then
+			table.insert(bad, "paired account with " .. #account.lines .. " lines but " .. #(account.handles or {}) .. " handles")
+		end
 		look(table.concat(account.lines, " "))
 		look(table.concat(account.brags or {}, " "))
 		look(table.concat(account.flung or {}, " "))
