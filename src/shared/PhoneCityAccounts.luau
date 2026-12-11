@@ -10,7 +10,7 @@
 	gambling) and CLAUDE.md's "no real brands":
 	  - Renamed: @RichardStrocher keeps his name (Landon 2026-12-11) but his slogan is "Fill the
 	    Potholes", @LestatB is
-	    @NightShiftVlad, @DrBonner is @DrBonnet and an eye doctor, @JeffRE is @MaxMogulHomes
+	    @NightShiftVlad, @DrBonner keeps his name (Landon) but is an eye doctor, @JeffRE is @MaxMogulHomes
 	    without the island, @KendraHugginsMaurer is @HOAKendra, @WillRadford is @AgentWill,
 	    @GavinDoggins is @GavinGrinds, the white Bronco is a white SUV.
 	  - Left out: @Unaboner, the Kobe arrest storyline, the Montego Bay Mongooses, the football
@@ -168,9 +168,9 @@ City.Accounts = {
 			"I only go out after dark. Traffic is SO much better.",
 		},
 	},
-	DrBonnet = {
-		handle = "DrBonnet",
-		name = "Dr. Bonnet",
+	DrBonner = {
+		handle = "DrBonner",
+		name = "Dr. Bonner",
 		emoji = "👓",
 		body = "Sedan",
 		weight = 3,
@@ -445,7 +445,7 @@ City.Accounts = {
 			"Our Kids Meal Haircut now comes with a free toy comb. You won't need it.",
 			"Our hair donation bin fills up every single day. We're very generous with hair.",
 			"Botmon came in for a trim. His mask fits better now. He says he's not mad.",
-			"Dr. Bonnet came in for a trim. He is now the shiniest doctor in town.",
+			"Dr. Bonner came in for a trim. He is now the shiniest doctor in town.",
 			"Vlad came in at 3 AM. We weren't open. We gave him our best anyway.",
 			"To the guy who said \"just a quarter inch\": we gave it our best. Your quarter inch is on the floor. With the rest.",
 			"Our clippers have one setting. It's \"zero.\"",
