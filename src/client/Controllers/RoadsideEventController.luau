@@ -778,7 +778,7 @@ EVENTS.SlowChase = function(ctx: Ctx)
 		for _, extra in { 0, 3, 6 } do
 			local road = ctx.at(d, ctx.side * (ctx.half + (S.FanOut or 4.5) + extra), 0)
 			local hit = workspace:Raycast(road.Position + Vector3.new(0, 12, 0), Vector3.new(0, -24, 0), params)
-			if hit then
+			if hit and hit.Material ~= Enum.Material.Water then
 				local dy = hit.Position.Y - road.Position.Y
 				if dy > -4 and dy < 1.5 then
 					return road, hit.Position
@@ -793,6 +793,9 @@ EVENTS.SlowChase = function(ctx: Ctx)
 		local text = if #signs > 0 then signs[ctx.rng:NextInteger(1, #signs)] else "GO!"
 		local skin = SKIN[ctx.rng:NextInteger(1, #SKIN)]
 		local shirt = PAINT[ctx.rng:NextInteger(1, #PAINT)]
+		-- Every draw from the shared rng happens before the ground test, so a device that finds no
+		-- ground for one fan still gives the next fans the same spots and looks as everyone else.
+		local phase = ctx.rng:NextNumber(0, 6)
 		if road and feet then
 			local rig = person(ctx.model, shirt, Color3.fromRGB(50, 60, 90), skin)
 			local board = newModel("Sign", ctx.model)
@@ -808,10 +811,24 @@ EVENTS.SlowChase = function(ctx: Ctx)
 				board = board,
 				d = d,
 				stand = stand,
-				phase = ctx.rng:NextNumber(0, 6),
+				phase = phase,
 				actor = ctx.hittable("person", rig),
 			})
 		end
+	end
+
+	-- Where the chopper has open sky (every 40 studs along the stretch, worked out once): the server
+	-- only checks the event's centre, and the chopper travels the whole stretch, so it hides wherever
+	-- something (a hill over a tunnel) reaches its height. Tested from just under it, so streetlights
+	-- and overpasses below it don't count.
+	local skyStep = 40
+	local skyClear = {}
+	for k = 0, math.ceil(roadEnd / skyStep) do
+		local over = ctx.at(math.min(k * skyStep, roadEnd), laneLat + chopperOut, chopperHeight - 10).Position
+		skyClear[k] = workspace:Raycast(over, Vector3.new(0, 400, 0), params) == nil
+	end
+	local function openSkyAt(d: number): boolean
+		return skyClear[math.clamp(math.floor(d / skyStep + 0.5), 0, #skyClear)] ~= false
 	end
 
 	local siren = nil
@@ -847,7 +864,7 @@ EVENTS.SlowChase = function(ctx: Ctx)
 			local cd = math.clamp(head + chopperLead, 0, roadEnd)
 			local hover = ctx.at(cd, laneLat + chopperOut + math.sin(t * 0.4) * 6, chopperHeight + math.sin(t * 0.7) * 3)
 			local pose0 = hover * CFrame.Angles(math.rad(-6), math.rad(math.sin(t * 0.3) * 12), math.rad(math.sin(t * 0.5) * 4))
-			ctx.show(chopper, head > 0 and head < roadEnd - 2)
+			ctx.show(chopper, head > 0 and head < roadEnd - 2 and openSkyAt(cd))
 			ctx.edge(chopper, head)
 			chopper:PivotTo(pose0)
 			local spin = CFrame.Angles(0, t * 14, 0)
@@ -877,7 +894,12 @@ EVENTS.SlowChase = function(ctx: Ctx)
 				return first
 			end
 			-- Before the convoy rolls in, the fans waiting by the road are the thing to look at.
-			return if fans[1] then fans[1].stand.Position else nil
+			for _, fan in fans do
+				if fan.rig.model.Parent == ctx.model then
+					return fan.stand.Position
+				end
+			end
+			return nil
 		end,
 	}
 end

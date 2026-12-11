@@ -467,7 +467,7 @@ Moments.roadside = {
 			"A police chase went by. The only cars on the road doing the speed limit. 🚨",
 		},
 		SlowChase = {
-			"A white SUV, 8 police cars and a news chopper just crawled past {me}. Same speed as the jam. 📺",
+			"A white SUV, a line of police cars and a news chopper just crawled past {me}. Same speed as the jam. 📺",
 			"{me} is officially part of a slow chase. Nobody is catching anybody today. 🚓",
 			"The slowest chase in history and {me} had a front-row seat. 📺",
 		},

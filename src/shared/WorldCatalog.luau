@@ -323,7 +323,7 @@ WorldCatalog.ParadeBanners = {
 WorldCatalog.SlowChaseSigns = {
 	"GO SUV GO!",
 	"HONK IF YOU'RE SLOW",
-	"FREE THE SUV",
+	"SLOW AND STEADY!",
 	"5 MPH OF FAME",
 	"WE ❤️ THE SHOULDER",
 	"FASTER THAN MY LANE",
