@@ -734,7 +734,7 @@ EVENTS.SlowChase = function(ctx: Ctx)
 	-- The news chopper, hovering just ahead of the SUV and out over its side of the road.
 	local chopper = newModel("NewsChopper", ctx.model)
 	local blue = Color3.fromRGB(30, 90, 170)
-	newPart(chopper, "Cabin", Vector3.new(6, 5.5, 11), CFrame.new(), blue).CastShadow = true
+	newPart(chopper, "Cabin", Vector3.new(6, 5.5, 11), CFrame.new(), blue) -- no shadow: from 70 up it's a big dark blob on the road
 	newPart(chopper, "Glass", Vector3.new(5.6, 3.6, 3), CFrame.new(0, 0.6, -5), GLASS, Enum.Material.Glass)
 	newPart(chopper, "Boom", Vector3.new(1.4, 1.4, 14), CFrame.new(0, 1, 12), blue)
 	newPart(chopper, "TailFin", Vector3.new(0.5, 4, 2.5), CFrame.new(0.6, 2.6, 18.5), WHITE)
@@ -766,21 +766,34 @@ EVENTS.SlowChase = function(ctx: Ctx)
 	-- The fans: beside the road on the SUV's side, standing on whatever ground is there (none on a
 	-- bridge: then that fan stays home). Each holds up a sign and goes wild as the SUV goes by.
 	local fans = {}
-	local signs = WorldCatalog.SlowChaseSigns
+	local signs = WorldCatalog.SlowChaseSigns or { "GO!" }
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
 	params.FilterDescendantsInstances = { ctx.model, ctx.hidden }
 	params.IgnoreWater = false
 	local fanCount = math.clamp(math.floor(S.Fans or 6), 0, 12)
-	local fanLat = ctx.side * (ctx.half + (S.FanOut or 4.5))
+	-- Ground a fan can stand on beside the road at `d`: tried at FanOut past the edge, then a little
+	-- further out, so nobody ends up standing on top of the barrier (it's 2.5 studs up) or a wall.
+	local function groundAt(d: number): (CFrame?, Vector3?)
+		for _, extra in { 0, 3, 6 } do
+			local road = ctx.at(d, ctx.side * (ctx.half + (S.FanOut or 4.5) + extra), 0)
+			local hit = workspace:Raycast(road.Position + Vector3.new(0, 12, 0), Vector3.new(0, -24, 0), params)
+			if hit then
+				local dy = hit.Position.Y - road.Position.Y
+				if dy > -4 and dy < 1.5 then
+					return road, hit.Position
+				end
+			end
+		end
+		return nil, nil
+	end
 	for i = 1, fanCount do
 		local d = math.clamp(ctx.centre + (i - (fanCount + 1) / 2) * (S.FanSpacing or 14) + ctx.rng:NextNumber(-3, 3), 40, roadEnd - 40)
-		local road = ctx.at(d, fanLat, 0)
-		local hit = workspace:Raycast(road.Position + Vector3.new(0, 12, 0), Vector3.new(0, -24, 0), params)
+		local road, feet = groundAt(d)
 		local text = if #signs > 0 then signs[ctx.rng:NextInteger(1, #signs)] else "GO!"
 		local skin = SKIN[ctx.rng:NextInteger(1, #SKIN)]
 		local shirt = PAINT[ctx.rng:NextInteger(1, #PAINT)]
-		if hit and math.abs(hit.Position.Y - road.Position.Y) < 5 then
+		if road and feet then
 			local rig = person(ctx.model, shirt, Color3.fromRGB(50, 60, 90), skin)
 			local board = newModel("Sign", ctx.model)
 			local card = newPart(board, "Card", Vector3.new(5, 2.6, 0.2), CFrame.new(), WHITE)
@@ -789,7 +802,7 @@ EVENTS.SlowChase = function(ctx: Ctx)
 			signText(card, Enum.NormalId.Back, text, Color3.fromRGB(200, 30, 40), WHITE)
 			finish(board)
 			-- Facing the road (turned a quarter round from along it, towards the traffic).
-			local stand = CFrame.new(hit.Position) * road.Rotation * CFrame.Angles(0, ctx.side * math.pi / 2, 0)
+			local stand = CFrame.new(feet) * road.Rotation * CFrame.Angles(0, ctx.side * math.pi / 2, 0)
 			table.insert(fans, {
 				rig = rig,
 				board = board,
