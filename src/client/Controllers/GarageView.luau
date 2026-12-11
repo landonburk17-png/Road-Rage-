@@ -960,6 +960,9 @@ local function newChallengesPage(panel, top)
 	-- Returns how many of the group's challenges are still open.
 	local function paint(g, list, loading)
 		local shown, open, finished = 0, 0, 0
+		-- The "finish them all" bonus row is a reward, not one more challenge: the header counts
+		-- without it, so it agrees with the CRATES tab ("finish all 4 daily challenges", not "0 / 5").
+		local counted, countedDone = 0, 0
 		if type(list) == "table" then
 			for i = 1, #list do
 				local item = list[i]
@@ -978,6 +981,10 @@ local function newChallengesPage(panel, top)
 					local tier = TIERS[item.crate]
 					local isBonus = type(item.id) == "string" and string.match(item.id, "_all$") ~= nil
 					if done then finished += 1 else open += 1 end
+					if not isBonus then
+						counted += 1
+						countedDone += if done then 1 else 0
+					end
 					-- What the row is coloured by: green once done, the crate's colour for the bonus row,
 					-- amber when nearly there, else the group's colour.
 					local tint = if done then C.Cash elseif isBonus and tier then tier.color elseif almost then C.Accent else g.color
@@ -1015,7 +1022,7 @@ local function newChallengesPage(panel, top)
 		end
 		g.empty.Visible = shown == 0
 		g.empty.Text = if loading then "Loading your garage…" else "No challenges right now."
-		g.head.count.Text = if shown > 0 then string.format("%d / %d DONE", finished, shown) else ""
+		g.head.count.Text = if shown > 0 then string.format("%d / %d DONE", if counted > 0 then countedDone else finished, if counted > 0 then counted else shown) else ""
 		return open
 	end
 

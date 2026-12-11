@@ -724,7 +724,7 @@ end
 
 local function drawClock()
 	local late = clockMinutes > 9 * 60
-	clock.Text = (if late then "⏰ " else "🕘 ") .. formatClock(clockMinutes) .. (if late then "  LATE" else "  clock in by 9:00")
+	clock.Text = (if late then "⏰ " else "🕘 ") .. formatClock(clockMinutes) .. (if late then "  LATE" else "  work starts at 9:00")
 	clock.TextColor3 = if late then C.Rage else C.Text
 end
 drawClock()

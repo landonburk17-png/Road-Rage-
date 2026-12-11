@@ -93,6 +93,13 @@ local refreshVisible -- defined below (cards ask for it when they're made, or a 
 -- Helpers
 --------------------------------------------------------------------------------------------------
 
+-- Is the player on a gamepad right now? A pad that is only plugged in doesn't count: keyboard players
+-- with a controller on the desk were told to press "POST (L1)".
+local function lastInputIsGamepad(): boolean
+	local last = UserInputService:GetLastInputType()
+	return last.Name:sub(1, 7) == "Gamepad"
+end
+
 local function escape(text: string): string
 	text = string.gsub(text, "&", "&amp;")
 	text = string.gsub(text, "<", "&lt;")
@@ -983,7 +990,7 @@ local function buildDraftCard(parent: Instance, width: number, popup: boolean): 
 		Parent = frame,
 	}, { UI.list(Enum.FillDirection.Horizontal, 6) })
 	-- On a gamepad the popup's buttons are out of reach, so its button posts it (PhoneController).
-	local label = if popup and UserInputService.GamepadEnabled then "POST (" .. (string.gsub(PC.GamepadKey.Name, "^Button", "")) .. ")" else "POST"
+	local label = if popup and lastInputIsGamepad() then "POST (" .. (string.gsub(PC.GamepadKey.Name, "^Button", "")) .. ")" else "POST"
 	local post = UI.button({
 		Name = "Post",
 		Text = if draft.sending then "POSTING..." else label,

@@ -823,7 +823,8 @@ function Jam.refresh()
 	if s then
 		local down = s.windowDown ~= false
 		-- The icon shows the window's state: ⬇️ rolled down (snacks and balloons can pass), 🔒 up.
-		refs.windowButton.Text = if isTouch then (if down then "⬇️ Window" else "🔒 Window") elseif down then "⬇️ Window down" else "🔒 Window up"
+		-- "is" because a tester read "Window up" as the thing the button would do.
+		refs.windowButton.Text = if isTouch then (if down then "⬇️ Window" else "🔒 Window") elseif down then "⬇️ Window is down" else "🔒 Window is up"
 		refs.windowButton.BackgroundColor3 = if down then WINDOW_DOWN else IDLE
 	end
 	-- One footer button left: it takes the whole width.

@@ -609,6 +609,48 @@ local function removeHostShopTile()
 	end
 end
 
+-- Items on the menu, "SHOP" on its button: the host HUD's tile still said 💢 SHOP after the menu
+-- became 🎒 ITEMS, so a new player went looking for a shop. Only the icon and caption change: the
+-- tile keeps its name (the tutorial and the host script find it by "SHOP") and its key chip.
+local function relabelHostShopTile()
+	local playerGui = player:WaitForChild("PlayerGui")
+	local function dress(tile: Instance)
+		if tile.Name ~= "SHOP" or not tile:IsA("GuiObject") then
+			return
+		end
+		-- The host dresses the tile just after making it (UI.dressTile), so its labels may not be there yet.
+		local icon = tile:WaitForChild("Icon", 30)
+		local caption = tile:WaitForChild("Caption", 30)
+		if icon and icon:IsA("TextLabel") then
+			icon.Text = "🎒"
+		end
+		if caption and caption:IsA("TextLabel") then
+			caption.Text = "ITEMS"
+		end
+	end
+	local function fromHud(hud: Instance)
+		if hud.Name ~= "RoadRageHUD" then
+			return
+		end
+		local dock = hud:WaitForChild("Dock", 30)
+		if not dock then
+			return
+		end
+		dock.ChildAdded:Connect(function(child)
+			task.spawn(dress, child)
+		end)
+		for _, child in dock:GetChildren() do
+			task.spawn(dress, child)
+		end
+	end
+	playerGui.ChildAdded:Connect(function(child)
+		task.spawn(fromHud, child)
+	end)
+	for _, child in playerGui:GetChildren() do
+		task.spawn(fromHud, child)
+	end
+end
+
 function Shop.start(ctx)
 	controllers = ctx
 	if not Config.Sabotage.ItemsEnabled then
@@ -623,6 +665,7 @@ function Shop.start(ctx)
 			return
 		end
 		buildPowers()
+		task.spawn(relabelHostShopTile)
 		local openEvent = Instance.new("BindableEvent")
 		openEvent.Name = "RoadRageOpenShop"
 		openEvent.Event:Connect(function()
