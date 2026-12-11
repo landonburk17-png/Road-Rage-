@@ -51,6 +51,7 @@ local ORDER = {
 	"BombService", -- 💣 the Bomb power: thrown where you click, ticks, then blows up every car near it (Config.Powers.Bomb)
 	"RampageService", -- 🤬 what Rage Mode does to the cars around you: NPC cars blow up and spin out, players spin out (Config.Rage.Rampage)
 	"PowerLoadout", -- ⚡ the one equipped power: EQUIP from the POWERS shop, saved, a swap cooldown (Config.Powers.Slot)
+	"ItemUpgrades", -- ⬆️ item and boost levels 1-4: each level below the top adds to the cooldown (Config.ItemLevels)
 	"SettingsService", -- 🔊 each player's sound volumes (saved in their profile) and the SoundGroups
 }
 

@@ -44,6 +44,7 @@ local TextService = game:GetService("TextService")
 
 local Shared = ReplicatedStorage:WaitForChild("RoadRage")
 local Config = require(Shared:WaitForChild("Config"))
+local ItemLevels = require(Shared:WaitForChild("ItemLevels")) -- ⬆️ the Siren's recharge by level (Config.ItemLevels)
 local LaneMath = require(Shared:WaitForChild("LaneMath"))
 local QuickChat = require(Shared:WaitForChild("QuickChat"))
 local Remotes = require(Shared:WaitForChild("Remotes"))
@@ -650,7 +651,7 @@ local function driveAway(player: Player)
 		return
 	end
 	if free then
-		escapeReadyAt[player] = now + JC.EscapeCooldown
+		escapeReadyAt[player] = now + ItemLevels.cooldown(player, "Siren", JC.EscapeCooldown) -- ⬆️ longer below the top level
 	end
 	lastEscape[player] = now
 

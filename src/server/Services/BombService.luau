@@ -35,6 +35,7 @@ local RunService = game:GetService("RunService")
 
 local Shared = ReplicatedStorage:WaitForChild("RoadRage")
 local Config = require(Shared:WaitForChild("Config"))
+local ItemLevels = require(Shared:WaitForChild("ItemLevels")) -- ⬆️ the cooldown grows below the top level
 local Remotes = require(Shared:WaitForChild("Remotes"))
 local RateLimiter = require(script.Parent.Parent:WaitForChild("Util"):WaitForChild("RateLimiter"))
 local HostBridge = require(script.Parent.Parent:WaitForChild("HostBridge"))
@@ -213,7 +214,7 @@ local function onThrow(player: Player, spot: any)
 		toast(player, "💣 Can't throw it there")
 		return
 	end
-	readyAt[player] = now + BC.Cooldown
+	readyAt[player] = now + ItemLevels.cooldown(player, "Bomb", BC.Cooldown)
 	nextId += 1
 	local id = nextId
 	local serverNow = workspace:GetServerTimeNow()

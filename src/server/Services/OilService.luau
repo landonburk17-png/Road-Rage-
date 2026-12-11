@@ -53,6 +53,7 @@ local RunService = game:GetService("RunService")
 
 local Shared = ReplicatedStorage:WaitForChild("RoadRage")
 local Config = require(Shared:WaitForChild("Config"))
+local ItemLevels = require(Shared:WaitForChild("ItemLevels")) -- ⬆️ the cooldown grows below the top level
 local Remotes = require(Shared:WaitForChild("Remotes"))
 local RateLimiter = require(script.Parent.Parent:WaitForChild("Util"):WaitForChild("RateLimiter"))
 local GarageService = require(script.Parent:WaitForChild("GarageService"))
@@ -160,7 +161,7 @@ local function onDrop(player: Player)
 		toast(player, "🛢️ No road to spill it on here")
 		return
 	end
-	readyAt[player] = now + OC.Cooldown
+	readyAt[player] = now + ItemLevels.cooldown(player, "Oil", OC.Cooldown)
 	PowerGuard.usingPower(player) -- 🛡️ their own Force Field goes
 	nextId += 1
 	local puddle = { id = nextId, owner = player, at = spot, untilTime = now + OC.Lifetime, hit = {}, slid = {} }

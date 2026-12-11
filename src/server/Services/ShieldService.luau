@@ -19,6 +19,9 @@
 	Refused for AttackLockout seconds after the player used a power, and while anyone they hit still
 	holds a free 😈 shot back at them (PowerGuard.shieldWait), so nobody blasts someone and hides.
 	A loop once a second toasts WarnBefore seconds ahead and clears it when it runs out.
+	⬆️ Item levels (Config.ItemLevels): when it runs out by itself it can't go on again for its
+	Recharge plus StepSeconds per level below the top (0 at level 4, 45 s at level 1). The Player
+	attribute `RoadRageShieldReadyAt` (server time) holds that, set only here, for the HUD's countdown.
 
 	Pillars: 5 (fun without voice, and without being a target: the opt-out for players who only want
 	to drive and talk), 2 (frenemies: you choose when to drop it and join the chaos).
@@ -30,6 +33,7 @@ local RunService = game:GetService("RunService")
 
 local Shared = ReplicatedStorage:WaitForChild("RoadRage")
 local Config = require(Shared:WaitForChild("Config"))
+local ItemLevels = require(Shared:WaitForChild("ItemLevels")) -- ⬆️ the recharge by level (Config.ItemLevels)
 local Remotes = require(Shared:WaitForChild("Remotes"))
 local RateLimiter = require(script.Parent.Parent:WaitForChild("Util"):WaitForChild("RateLimiter"))
 local GarageService = require(script.Parent:WaitForChild("GarageService"))
@@ -78,6 +82,11 @@ local function onPress(player: Player)
 	if left > 0 then
 		local text = if why == "revenge" then "🛡️ Someone you hit can still shoot back: Force Field in %ds" else "🛡️ You just used an item: Force Field in %ds"
 		toast(player, string.format(text, math.ceil(left)))
+		return
+	end
+	local readyAt = player:GetAttribute("RoadRageShieldReadyAt")
+	if typeof(readyAt) == "number" and readyAt > workspace:GetServerTimeNow() then
+		toast(player, string.format("🛡️ Force Field recharging: %ds. Upgrade it in 🎒 ITEMS to wait less.", math.ceil(readyAt - workspace:GetServerTimeNow())))
 		return
 	end
 	local untilTime = player:GetAttribute("RoadRageShieldUntil")
@@ -157,7 +166,13 @@ function ShieldService.start()
 					if untilTime <= now then
 						player:SetAttribute("RoadRageShieldUntil", nil)
 						warned[player] = nil
-						toast(player, "🛡️ Your Force Field ran out. Tap FIELD to turn it back on.")
+						local recharge = ItemLevels.cooldown(player, "Shield", SC.Recharge or 0)
+						if recharge > 0 then
+							player:SetAttribute("RoadRageShieldReadyAt", untilTime + recharge)
+							toast(player, string.format("🛡️ Your Force Field ran out. It recharges for %ds, then tap FIELD.", math.ceil(untilTime + recharge - now)))
+						else
+							toast(player, "🛡️ Your Force Field ran out. Tap FIELD to turn it back on.")
+						end
 					elseif untilTime - now <= SC.WarnBefore and warned[player] ~= untilTime then
 						warned[player] = untilTime
 						toast(player, string.format("🛡️ Force Field ends in %ds", math.ceil(untilTime - now)))

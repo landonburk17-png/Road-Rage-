@@ -66,6 +66,9 @@ table.insert(EVENTS, "Shield")
 -- RoadRagePowerSwapAt (server time), both set by the server. ("boost", boostName) equips the F slot's
 -- boost (Config.Boosts), the Player attribute RoadRageBoost.
 table.insert(EVENTS, "PowerEquip")
+-- ⬆️ Item and boost levels (ItemUpgrades, Config.ItemLevels). Client -> server (name, "bolts" | "cash")
+-- buys the next level. The levels are the server-set Player attributes RoadRageLevel<Name>.
+table.insert(EVENTS, "ItemUpgrade")
 -- 🕹️ The phone's Arcade (ArcadeService). Client -> server ("state"), ("start", gameId, nonce) and
 -- ("finish", roundId, endTick, taps, claimedScore); server -> client ("state", data), ("round",
 -- { id, game, seed, nonce }), ("result", data) and ("refused", text, roundId?). The server replays

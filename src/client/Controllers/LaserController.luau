@@ -30,6 +30,7 @@ local UserInputService = game:GetService("UserInputService")
 
 local Shared = ReplicatedStorage:WaitForChild("RoadRage")
 local Config = require(Shared:WaitForChild("Config"))
+local ItemLevels = require(Shared:WaitForChild("ItemLevels")) -- ⬆️ the cooldown grows below the top level
 local Remotes = require(Shared:WaitForChild("Remotes"))
 local UI = require(script.Parent:WaitForChild("UI"))
 local PowerSlot = require(script.Parent:WaitForChild("PowerSlot")) -- the one power slot on the HUD
@@ -401,7 +402,7 @@ function Laser.start(ctx)
 		if kind == "shot" and type(data) == "table" and typeof(data.from) == "Vector3" and typeof(data.to) == "Vector3" then
 			beam(data.from, data.to)
 			if data.shooter == player.UserId then
-				readyAt = os.clock() + LC.Cooldown
+				readyAt = os.clock() + ItemLevels.cooldown(player, "Laser", LC.Cooldown)
 				setHovered(nil)
 				refreshButton()
 			end

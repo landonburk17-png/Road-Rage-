@@ -1370,6 +1370,10 @@ Config.Powers = {
 		Duration = 300, -- seconds it stays on after a press; it can't be topped up, only turned on again once it runs out (Landon 2026-12-10)
 		WarnBefore = 30, -- seconds before it runs out that the toast and the button warn you
 		AttackLockout = 15, -- seconds after you used a power before it can come on
+		-- Its cooldown for the upgrade levels (Config.ItemLevels): seconds after it RUNS OUT before it
+		-- can go on again. 0 at the top level (today's rule: tap again as soon as it runs out), so a
+		-- level 1 Field waits 45 s, a gap where you can be hit.
+		Recharge = 0,
 		BubbleColor = Color3.fromRGB(110, 200, 255),
 		PressesPerSecond = 2, -- remote rate limit
 	},
@@ -1400,6 +1404,45 @@ Config.Boosts = {
 		LightsTime = 4, -- seconds the light bar flashes and the siren wails on your car (every device)
 		HearRadius = 180, -- studs; the siren's 3D sound fades out by here
 	},
+}
+
+-- ⬆️ ITEM LEVELS (Landon 2026-12-11: "an upgrade system to the items, it will effect the cooldown of
+-- it. It will cost bolts or cash, and the max level for all will be 4. Right now the current
+-- cooldowns are for the max level. Add 15 seconds for every level degraded"). Shared rules in
+-- shared/ItemLevels, the server in Services/ItemUpgrades, the UPGRADE panel in PowersShopView.
+--   * Every item and boost has a level, 1 to Max, per player (not per copy: trading or selling a
+--     copy never moves a level, and buying one back keeps yours), saved as profile.itemLevels and
+--     shown to everyone's devices as the server-set Player attribute RoadRageLevel<Name>.
+--   * The cooldown at level L is the item's own number (the top level's) + (Max - L) x StepSeconds:
+--     Laser Cooldown, Bomb Cooldown, Oil Cooldown, the Force Field's Recharge (after it runs out)
+--     and the Siren's free recharge (Config.Jam.EscapeCooldown).
+--   * Everyone starts at Start (level 1), including the playtest's borrowed items
+--     (Powers.EveryoneForPlaytest), so upgrading is felt from the first day; StartAt gives one
+--     item a higher starting level (Landon 2026-12-11: "have every force field start at level 3").
+--     A start level is a floor: nobody is ever below it, whatever their save says.
+--   * An upgrade costs 🔩 Bolts (the earnable path) OR 💵 cash (the shortcut, about 1 cash per 33
+--     Bolts, the Laser's own rate: 500,000 Bolts vs its $15,000 dealership price). Prices below are
+--     the cost of reaching level 2, 3 and 4, scaled to each item's own price (1%, 2% and 4% of
+--     it: Landon 2026-12-11 "make it way cheaper to upgrade them", a tenth of the first prices).
+--     No randomness: you always get the level you paid for.
+--   * You may upgrade what you may use (an item you own or borrow for the playtest, a free boost).
+--   (The one other thing besides cars and crates sold for cash: Landon's ask.)
+Config.ItemLevels = {
+	Enabled = true, -- false = every item at the top level's cooldown, the UPGRADE panel hidden
+	Max = 4,
+	Start = 1,
+	StartAt = { Shield = 3 } :: { [string]: number }, -- per item, overrides Start (the Field: 15 s recharge, one upgrade to go)
+	StepSeconds = 15, -- added to the cooldown per level below Max
+	UpgradesPerSecond = 1, -- remote rate limit
+	-- [name] = { Bolts = { to 2, to 3, to 4 }, Cash = { to 2, to 3, to 4 } }. nil in a list = not
+	-- sold for that currency.
+	Prices = {
+		Shield = { Bolts = { 100, 200, 400 }, Cash = { 10, 20, 40 } }, -- Common, 5,000 Bolts (starts at level 3, so only "to 4" is used)
+		Siren = { Bolts = { 100, 200, 400 }, Cash = { 10, 20, 40 } }, -- free boost: priced like a Common
+		Oil = { Bolts = { 1000, 2000, 4000 }, Cash = { 40, 80, 160 } }, -- Rare, 100,000 Bolts
+		Bomb = { Bolts = { 2500, 5000, 10000 }, Cash = { 80, 160, 320 } }, -- Epic, 250,000 Bolts
+		Laser = { Bolts = { 5000, 10000, 20000 }, Cash = { 150, 300, 600 } }, -- Legendary, 500,000 Bolts
+	} :: { [string]: { Bolts: { number }?, Cash: { number }? } },
 }
 
 Config.FreeLook = {
