@@ -115,6 +115,17 @@ local POWERS = {
 			return string.format("PUDDLE %g studs  ·  LASTS %g s  ·  COOLDOWN %g s", s.Radius, s.Lifetime, cd)
 		end,
 	},
+	OilCannon = {
+		icon = "🛢️",
+		button = "CANNON",
+		owned = "RoadRageOilCannonOwned",
+		remote = "OilCannon",
+		blurb = "Aim it like the Bomb and fire a glob of oil anywhere in range. It leaves an Oil Slick right there: cars on the edge slide, cars in the black middle get flung and blow up.",
+		stats = function(s, cd)
+			local oil = Config.Powers.Oil
+			return string.format("RANGE %g studs  ·  PUDDLE %g studs  ·  COOLDOWN %g s", s.Range, oil.SlickRadius or oil.Radius, cd)
+		end,
+	},
 	Shield = {
 		icon = "🛡️",
 		button = "FIELD",

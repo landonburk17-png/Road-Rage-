@@ -4,7 +4,7 @@
 	at a time with having to swap out what you have equipped through a menu").
 
 	The server decides. The equipped power is the Player attribute `RoadRagePower` ("Shield",
-	"Laser", "Bomb", "Oil" or nil), set only here, saved in the profile (`powerSlot`) so it comes back
+	"Laser", "Bomb", "Oil", "OilCannon" or nil), set only here, saved in the profile (`powerSlot`) so it comes back
 	next session. Every power service refuses a use unless `PowerLoadout.is(player, name)` (the free
 	😈 Laser revenge shot is the one exception: it isn't a power you chose, so it works whatever is
 	equipped). A power counts as yours when its own service's "may use" attribute is true
@@ -47,7 +47,7 @@ local LobbyService = require(script.Parent:WaitForChild("LobbyService"))
 local SLOT = Config.Powers.Slot
 local ATTR = "RoadRagePower"
 local SWAP_ATTR = "RoadRagePowerSwapAt"
-local LABELS = { Shield = "🛡️ Force Field", Laser = "🔫 Laser Blaster", Bomb = "💣 Bomb", Oil = "🛢️ Oil Slick" }
+local LABELS = { Shield = "🛡️ Force Field", Laser = "🔫 Laser Blaster", Bomb = "💣 Bomb", Oil = "🛢️ Oil Slick", OilCannon = "🛢️ Oil Cannon" }
 local BOOSTS = Config.Boosts
 local BOOST_ATTR = "RoadRageBoost"
 

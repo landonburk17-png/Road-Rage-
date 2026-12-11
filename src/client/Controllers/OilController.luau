@@ -8,7 +8,8 @@
 	  * Owned: drops a puddle behind your car straight away (no aiming: it always lands behind you).
 	    The button counts the cooldown down. 👀 LOOK (LookController) swings the camera round to see
 	    who slides into it.
-	Everyone sees every puddle ("dropped"): a glossy black pool with a rainbow sheen that spreads out,
+	Everyone sees every puddle ("dropped"), the 🛢️ Oil Cannon's too (kind "cannon", OilCannonController
+	draws the shot flying there): a glossy black pool with a rainbow sheen that spreads out,
 	sits on the road for its lifetime and fades. A car wiping out on it ("slip") throws up a splash,
 	screeches and trails tyre smoke for as long as it is out of control; one that hit the oil spot
 	on (blow) catches fire halfway through, so everyone sees the bang coming.
@@ -145,7 +146,8 @@ local function onDropped(data)
 	model.Parent = folder
 	live[data.id] = { model = model, untilTime = data.untilTime, at = data.at }
 	Sfx.play("OilDrop", parts[1], { pitch = 0.7 })
-	if data.owner == player.UserId then
+	-- (An 🛢️ Oil Cannon shot lands as a puddle too, kind "cannon": OilCannonController counts that one.)
+	if data.owner == player.UserId and data.kind ~= "cannon" then
 		readyAt = os.clock() + ItemLevels.cooldown(player, "Oil", OC.Cooldown)
 		refreshButton()
 	end

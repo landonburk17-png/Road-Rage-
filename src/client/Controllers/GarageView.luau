@@ -2113,7 +2113,7 @@ function GarageView.new(gui, legacy, request, onClose)
 			how.Text = "Loading your garage…"
 		elseif has and car.power then
 			local use = Config.Powers[car.power]
-			local button = ({ Bomb = "💣 BOMB", Oil = "🛢️ OIL", Shield = "🛡️ FIELD" })[car.power] or "🔫 LASER"
+			local button = ({ Bomb = "💣 BOMB", Oil = "🛢️ OIL", OilCannon = "🛢️ CANNON", Shield = "🛡️ FIELD" })[car.power] or "🔫 LASER"
 			-- One power on the HUD at a time, chosen in the ⚡ POWERS shop (PowerLoadout).
 			if game:GetService("Players").LocalPlayer:GetAttribute("RoadRagePower") == car.power then
 				how.Text = "Equipped! Use it on the road with the " .. button .. " button" .. (if UI.isTouch or not (use and use.Key) then "" else " (" .. use.Key.Name .. ")")

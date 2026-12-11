@@ -35,7 +35,7 @@ local DataService = require(script.Parent:WaitForChild("DataService"))
 
 local IL = Config.ItemLevels
 local BOOSTS = Config.Boosts or { Order = {} }
-local LABELS = { Shield = "🛡️ Force Field", Laser = "🔫 Laser Blaster", Bomb = "💣 Bomb", Oil = "🛢️ Oil Slick", Siren = "🚨 Used Police Siren" }
+local LABELS = { Shield = "🛡️ Force Field", Laser = "🔫 Laser Blaster", Bomb = "💣 Bomb", Oil = "🛢️ Oil Slick", OilCannon = "🛢️ Oil Cannon", Siren = "🚨 Used Police Siren" }
 
 local ItemUpgrades = {}
 

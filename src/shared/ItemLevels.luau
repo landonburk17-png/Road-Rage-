@@ -13,7 +13,7 @@
 	  * ItemLevels.price(name, toLevel, currency): the cost of reaching toLevel ("bolts" | "cash"),
 	    or nil when it isn't sold that way.
 
-	Names: the code names of items ("Shield", "Laser", "Bomb", "Oil") and boosts ("Siren").
+	Names: the code names of items ("Shield", "Laser", "Bomb", "Oil", "OilCannon") and boosts ("Siren").
 ]]
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -23,7 +23,7 @@ local IL = Config.ItemLevels
 
 local ItemLevels = {}
 
-ItemLevels.NAMES = { "Shield", "Laser", "Bomb", "Oil", "Siren" }
+ItemLevels.NAMES = { "Shield", "Laser", "Bomb", "Oil", "OilCannon", "Siren" }
 
 function ItemLevels.enabled(): boolean
 	return IL ~= nil and IL.Enabled == true
