@@ -37,6 +37,7 @@ local ORDER = {
 	"SirenController", -- 🚨 the Used Police Siren boost: light bar and siren on any car whose F boost just went off (Config.Boosts)
 	"LookController", -- 👀 free look: swing the chase camera round to look behind (Config.FreeLook)
 	"BombController", -- 💣 the Bomb power: aim ring, throw where you click / tap, the ticking bomb everyone sees (Config.Powers.Bomb)
+	"OilCannonController", -- 🛢️ the Oil Cannon item: aim ring, fire where you click / tap, the glob of oil everyone sees fly (Config.Powers.OilCannon)
 	"TutorialController", -- new-player coach cards; last, so every HUD piece it points at already exists
 }
 

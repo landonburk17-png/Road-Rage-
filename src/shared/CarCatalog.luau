@@ -210,6 +210,11 @@ local rows: { any } = {
 	-- 🛢️ The Oil Slick (OilService, Landon 2026-12-10): a Rare power, a puddle dropped behind you.
 	{ id = "OilSlick", label = "Oil Slick", body = "Kei", set = "Powers", rarity = "Rare", power = "Oil",
 		speed = 0, hp = 0, color = rgb(40, 44, 52), accent = rgb(120, 220, 255) },
+	-- 🛢️ The Oil Cannon (OilCannonService, Landon 2026-12-11): an Epic power, aimed and fired like the
+	-- Bomb, that leaves an Oil Slick puddle where it lands. Its dealership price sits between Rare and
+	-- Epic (Config.Powers.OilCannon), since it is weaker than the Bomb.
+	{ id = "OilCannon", label = "Oil Cannon", body = "Kei", set = "Powers", rarity = "Epic", power = "OilCannon",
+		price = 6000, speed = 0, hp = 0, color = rgb(70, 76, 92), accent = rgb(150, 110, 255) },
 	-- 🛡️ The Force Field (ShieldService, Landon 2026-12-10): the only Common power, immunity to all
 	-- the others while you keep pressing it.
 	{ id = "ForceField", label = "Force Field", body = "Kei", set = "Powers", rarity = "Common", power = "Shield",

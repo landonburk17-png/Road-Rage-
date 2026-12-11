@@ -1190,9 +1190,9 @@ end
 -- per use, and they hit NPC cars and player cars alike. They replace the sabotage items
 -- (Sabotage.ItemsEnabled). The first is the Laser Blaster (LaserService, client LaserController).
 Config.Powers = {
-	-- ⚠️ PLAYTEST ONLY: TURN OFF (false) BEFORE LAUNCH. Every player may equip and use all four
-	-- powers on live servers too, like Studio's EveryoneInStudio, so the Dec 11-12 testers try the
-	-- Laser, Bomb and Oil Slick (the Force Field alone took about 2 hours of Bolts). Nobody is given
+	-- ⚠️ PLAYTEST ONLY: TURN OFF (false) BEFORE LAUNCH. Every player may equip and use every item
+	-- on live servers too, like Studio's EveryoneInStudio, so the Dec 11-12 testers try the Laser,
+	-- Bomb, Oil Slick and Oil Cannon (the Force Field alone took about 2 hours of Bolts). Nobody is given
 	-- a copy: the POWERS shop still shows BUY, and nothing is saved, so switching it off takes
 	-- every borrowed power away again.
 	EveryoneForPlaytest = true,
@@ -1201,7 +1201,7 @@ Config.Powers = {
 	-- keeps the equipped one in the Player attribute RoadRagePower and saves it; only it may be used
 	-- (the 😈 Laser revenge shot excepted). It changes only from the POWERS shop's EQUIP button.
 	Slot = {
-		Order = { "Shield", "Laser", "Bomb", "Oil" }, -- the default when nothing is saved: first one you own
+		Order = { "Shield", "Laser", "Bomb", "Oil", "OilCannon" }, -- the default when nothing is saved: first one you own
 		SwapCooldown = 15, -- seconds before a swap on the road, after the last swap AND after every use of a power (free in the lobby; Landon 2026-12-10)
 		SwapsPerSecond = 2, -- remote rate limit
 	},
@@ -1348,6 +1348,37 @@ Config.Powers = {
 		RageForBlownUp = 20, -- 🤬 and for one whose car then blew up
 		DropsPerSecond = 2, -- remote rate limit (the cooldown is the real limit)
 	},
+	-- 🛢️ The Oil Cannon (Landon 2026-12-11: "an oil cannon item. I want it to be shot exactly like the
+	-- bomb, but instead of blowing up it just puts an oil spill wherever you shoot"): OilCannonService,
+	-- client OilCannonController. An Epic collection item (CarCatalog "OilCannon", power =
+	-- "OilCannon"), owned like the others. Aimed and fired like the 💣 Bomb: arm it, a ring the size
+	-- of the spill follows the cursor, click or tap within Range and the same lob carries a glob of oil
+	-- there. Where it lands it leaves an ordinary 🛢️ Oil Slick puddle (OilService.spill): its sizes,
+	-- lifetime, slide, fling and blow-up rules are all Config.Powers.Oil's above, so tuning the Oil
+	-- Slick tunes both. It sits between the two: it goes where you aim (the Slick only drops behind
+	-- you), but it only spills oil (the Bomb blows up everything round it).
+	OilCannon = {
+		Enabled = true, -- its puddles are the Oil Slick's, so it also needs Oil.Enabled
+		EveryoneInStudio = true, -- Studio play tests: everyone has it
+		-- the ⚡ ITEMS menu's price, between the Oil Slick (100,000) and the Bomb (250,000). Its dealership
+		-- price is its CarCatalog row's own $6,000 (between Rare and Epic), so a Bolts-bought copy sells
+		-- for at most that (BoltsBought): about the Bomb's rate of Bolts to cash.
+		BoltsPrice = 175000,
+		Key = Enum.KeyCode.J, -- arms / disarms it on keyboards (the free key nearest the others)
+		Range = 160, -- studs from your car to where it lands (the Bomb's)
+		LandHeight = 14, -- the spot may sit at most Range + this far from your car, up or down (the Bomb's)
+		FlightTime = 0.6, -- seconds in the air (the Bomb's)
+		Arc = 18, -- studs the lob rises over the straight line at its middle (the Bomb's)
+		Cooldown = 16, -- seconds between shots, counted from the shot (between the Oil Slick's 12 and the Bomb's 20)
+		MaxLive = 2, -- spills of yours (on the road or in the air) at once; the cooldown and Oil.Lifetime keep it at 2 anyway
+		-- A player's car the shot lands right on (its middle within Oil.Radius) wipes out but never
+		-- blows up: it had 0.6 s of warning and no way out, where the Bomb gives 3 s to floor it. Lead
+		-- your target instead: a car that drives into the middle afterwards blows up as on any Oil
+		-- Slick. NPC cars are flung and blow up either way. false = a direct hit on a player blows up.
+		SpareLandedOn = true,
+		RingColor = Color3.fromRGB(150, 110, 255), -- the aim ring (the puddle's sheen)
+		FiresPerSecond = 2, -- remote rate limit (the cooldown is the real limit)
+	},
 	-- 🛡️ The Force Field (Landon 2026-12-10: "the only common power ... a sort of passive mode that
 	-- protects players who don't wanna die by other players ... it takes up your current item slot
 	-- but it makes you invulnerable ... you have to use it every 5 minutes or it goes away, and using
@@ -1414,7 +1445,7 @@ Config.Boosts = {
 --     copy never moves a level, and buying one back keeps yours), saved as profile.itemLevels and
 --     shown to everyone's devices as the server-set Player attribute RoadRageLevel<Name>.
 --   * The cooldown at level L is the item's own number (the top level's) + (Max - L) x StepSeconds:
---     Laser Cooldown, Bomb Cooldown, Oil Cooldown, the Force Field's Recharge (after it runs out)
+--     Laser Cooldown, Bomb Cooldown, Oil Cooldown, OilCannon Cooldown, the Force Field's Recharge (after it runs out)
 --     and the Siren's free recharge (Config.Jam.EscapeCooldown).
 --   * Everyone starts at Start (level 1), including the playtest's borrowed items
 --     (Powers.EveryoneForPlaytest), so upgrading is felt from the first day; StartAt gives one
@@ -1441,6 +1472,7 @@ Config.ItemLevels = {
 		Siren = { Bolts = { 100, 200, 400 }, Cash = { 10, 20, 40 } }, -- free boost: priced like a Common
 		Oil = { Bolts = { 1000, 2000, 4000 }, Cash = { 40, 80, 160 } }, -- Rare, 100,000 Bolts
 		Bomb = { Bolts = { 2500, 5000, 10000 }, Cash = { 80, 160, 320 } }, -- Epic, 250,000 Bolts
+		OilCannon = { Bolts = { 1750, 3500, 7000 }, Cash = { 60, 120, 240 } }, -- Epic, 175,000 Bolts
 		Laser = { Bolts = { 5000, 10000, 20000 }, Cash = { 150, 300, 600 } }, -- Legendary, 500,000 Bolts
 	} :: { [string]: { Bolts: { number }?, Cash: { number }? } },
 }
@@ -2671,6 +2703,7 @@ Config.Sounds = {
 	Error = "rbxassetid://9113085665", -- a buy that didn't go through
 	BombTick = "rbxassetid://9119717529", -- 💣 each tick of a lit bomb (the button click, pitched up; swap for a real tick)
 	OilDrop = "rbxassetid://9120497292", -- 🛢️ a puddle hits the road (the water balloon splash)
+	OilCannon = "rbxassetid://9118592471", -- 🛢️ the Oil Cannon fires (the Launch sound for now; swap for a real cannon thump)
 	-- The 📱 phone coming up (P, the button, a text notification) and going down: a real phone's side
 	-- button. These recordings are quiet, so Config.Audio.Volume plays them above 1.
 	PhoneOpen = "rbxassetid://9125434359", -- Cell Phone Volume Button Pressing Double Click

@@ -43,6 +43,11 @@
 	per puddle, and never the owner's own car. Everyone gets ("slip", { id, at, car, time, blow })
 	and draws the smoke, the splash and the screech.
 
+	🛢️ The Oil Cannon (OilCannonService) lands its shot here too: OilService.spill(owner, spot,
+	"cannon") puts down the same puddle, so every rule above holds for it. A puddle's `kind`
+	("drop" | "cannon") keeps each item's MaxLive apart and rides along in "dropped", so a device
+	starts the right button's cooldown.
+
 	Pillars: 1 (traffic is the villain: the tailgater behind you finally gets his), 2 (frenemies: the
 	rival chasing you hits your slick), 4 (the clip: look back with 👀 and watch three cars pirouette).
 ]]
@@ -123,14 +128,46 @@ local function onPuddle(puddle, position: Vector3): string?
 	return nil
 end
 
-local function liveCount(player: Player): number
+-- How many of `player`'s puddles of one kind ("drop" | "cannon") are on the road.
+local function liveCount(player: Player, kind: string): number
 	local count = 0
 	for _, puddle in puddles do
-		if puddle.owner == player then
+		if puddle.owner == player and puddle.kind == kind then
 			count += 1
 		end
 	end
 	return count
+end
+OilService.liveCount = liveCount
+
+-- Puts a puddle down at `spot` (already on the ground: PowerGuard.groundUnder) for `owner`. The Oil
+-- Slick's own drop and the 🛢️ Oil Cannon's shot (OilCannonService) both land here, so a puddle is
+-- the same whichever item made it. Checks nothing: the caller already did. Returns its id.
+-- opts.spareUnder: the player cars whose middle it lands right on (within Radius) still wipe out but
+-- never blow up: a car that was already there never "hit it spot on", it had it dropped on it with
+-- no warning and no way out (the Oil Cannon). A car that drives into the middle later still can.
+function OilService.spill(owner: Player, spot: Vector3, kind: string, opts: { spareUnder: boolean? }?): number
+	nextId += 1
+	local puddle = { id = nextId, owner = owner, kind = kind, at = spot, untilTime = os.clock() + OC.Lifetime, hit = {}, slid = {}, under = {} }
+	if opts and opts.spareUnder then
+		local rageCars = workspace:FindFirstChild("RageCars")
+		for _, car in if rageCars then rageCars:GetChildren() else {} do
+			if car:IsA("Model") and onPuddle(puddle, centreOf(car)) == "core" then
+				puddle.under[car] = true
+			end
+		end
+	end
+	puddles[puddle.id] = puddle
+	remote:FireAllClients("dropped", {
+		id = puddle.id,
+		at = spot,
+		radius = OC.Radius,
+		slick = OC.SlickRadius,
+		untilTime = workspace:GetServerTimeNow() + OC.Lifetime,
+		owner = owner.UserId,
+		kind = kind,
+	})
+	return puddle.id
 end
 
 local function onDrop(player: Player)
@@ -150,7 +187,7 @@ local function onDrop(player: Player)
 		toast(player, "🛢️ Not while you have passengers aboard")
 		return
 	end
-	if liveCount(player) >= OC.MaxLive then
+	if liveCount(player, "drop") >= OC.MaxLive then
 		return
 	end
 	local back = myRoot.CFrame.LookVector
@@ -163,17 +200,7 @@ local function onDrop(player: Player)
 	end
 	readyAt[player] = now + ItemLevels.cooldown(player, "Oil", OC.Cooldown)
 	PowerGuard.usingPower(player) -- 🛡️ their own Force Field goes
-	nextId += 1
-	local puddle = { id = nextId, owner = player, at = spot, untilTime = now + OC.Lifetime, hit = {}, slid = {} }
-	puddles[puddle.id] = puddle
-	remote:FireAllClients("dropped", {
-		id = puddle.id,
-		at = spot,
-		radius = OC.Radius,
-		slick = OC.SlickRadius,
-		untilTime = workspace:GetServerTimeNow() + OC.Lifetime,
-		owner = player.UserId,
-	})
+	OilService.spill(player, spot, "drop")
 end
 
 -- Spot on? A car "hits the oil spot on" when the line it is driving along runs within DirectHit
@@ -262,7 +289,9 @@ local function slidePlayer(puddle, victim: Player, car: Model): boolean
 	spunAt[victim] = os.clock()
 	-- Spot on, and nothing shields them from a blow-up (the shared just-blasted grace counts here)?
 	local velocity, heading = motionOf(car)
-	local doomed = spotOn(puddle, centreOf(car), velocity, heading) and not PowerGuard.blockReason(victim, OC.BlowUpGrace)
+	local doomed = not puddle.under[car] -- (it landed right on them: a wipeout, never a blow-up)
+		and spotOn(puddle, centreOf(car), velocity, heading)
+		and not PowerGuard.blockReason(victim, OC.BlowUpGrace)
 	local serverPhysics = VehicleService.applyServerPhysics(victim, "wipeout", {
 		duration = PLAYER.Time,
 		kick = PLAYER.Kick,
@@ -508,11 +537,16 @@ end
 local function check()
 	local now = os.clock()
 	local live = {}
+	local armedOf = {} -- [owner] = armed(owner), asked once per check (it loops over every player)
 	for id, puddle in puddles do
 		if now >= puddle.untilTime then
 			puddles[id] = nil
 		else
-			puddle.armed = armed(puddle.owner)
+			local owner = puddle.owner
+			if armedOf[owner] == nil then
+				armedOf[owner] = armed(owner)
+			end
+			puddle.armed = armedOf[owner]
 			puddle.ownCar = if puddle.owner.Parent then VehicleService.getVehicle(puddle.owner) else nil
 			table.insert(live, puddle)
 		end

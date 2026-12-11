@@ -103,7 +103,8 @@ end
 --           stripes; CarModels.isProp), as `keep` does for blueprint parts
 -- ⚡ A power (CarCatalog `power`) is drawn as its item, not a car, in the row's colours: the Laser
 -- Blaster is a chunky toy ray gun about as long as a small car, nose (the emitter) toward -Z; the
--- Bomb is a cartoon bomb (a round body, a cap and a lit fuse). Only the book, the crate reveal and
+-- Bomb is a cartoon bomb (a round body, a cap and a lit fuse); the Oil Cannon a stubby cannon on two
+-- wheels with an oil drum on the back, dripping from the muzzle. Only the book, the crate reveal and
 -- other views build them: a power is never driven.
 local function buildPower(model, spec, root, opts)
 	local scale = (opts and opts.scale) or 1
@@ -157,6 +158,30 @@ local function buildPower(model, spec, root, opts)
 			piece("Rib", CYL, Vector3.new(0.25, 2.95, 2.95), CFrame.new(-1.2, 1.4, -0.4) * CFrame.Angles(0, math.rad(25), 0) * CFrame.new(x + 1.2, 0, 0), glow, Enum.Material.Neon)
 		end
 		piece("Spill", BALL, Vector3.new(1.4, 0.6, 1.4), CFrame.new(0.9, 0.3, 0.6), Color3.fromRGB(16, 16, 22), Enum.Material.Glass)
+		return
+	end
+	if spec.power == "OilCannon" then
+		-- A stubby cannon on a carriage, muzzle (toward -Z) tipped up, an oil drum feeding it from the
+		-- back, and a drip hanging off the muzzle over a little puddle.
+		local up = CFrame.Angles(0, 0, math.rad(90)) -- a cylinder standing up
+		local barrel = CFrame.new(0, 2.3, -0.7) * CFrame.Angles(math.rad(22), 0, 0) -- the barrel's middle, tipped up
+		piece("Carriage", BLOCK, Vector3.new(2.4, 0.9, 3.8), CFrame.new(0, 1.05, 0.5), dark)
+		for _, x in { -1.55, 1.55 } do
+			piece("Wheel", CYL, Vector3.new(0.6, 2.3, 2.3), CFrame.new(x, 1.15, 0.7), dark)
+			piece("Hub", CYL, Vector3.new(0.66, 0.9, 0.9), CFrame.new(x, 1.15, 0.7), ROLE_COLORS.chrome, Enum.Material.Metal)
+		end
+		piece("Barrel", CYL, Vector3.new(5, 1.5, 1.5), barrel * along, paint, Enum.Material.Metal)
+		piece("Breech", BALL, Vector3.new(1.9, 1.9, 1.9), barrel * CFrame.new(0, 0, 2.5), paint, Enum.Material.Metal)
+		for i = 0, 1 do
+			piece("Band", CYL, Vector3.new(0.3, 1.7, 1.7), barrel * CFrame.new(0, 0, 0.9 - i * 1.6) * along, glow, Enum.Material.Neon)
+		end
+		piece("Muzzle", CYL, Vector3.new(0.5, 2, 2), barrel * CFrame.new(0, 0, -2.4) * along, ROLE_COLORS.chrome, Enum.Material.Metal)
+		piece("Oil", CYL, Vector3.new(0.52, 1.3, 1.3), barrel * CFrame.new(0, 0, -2.42) * along, Color3.fromRGB(16, 16, 22), Enum.Material.Glass)
+		piece("Drum", CYL, Vector3.new(1.9, 1.7, 1.7), CFrame.new(0, 2.45, 2.0) * up, Color3.fromRGB(40, 44, 52), Enum.Material.Metal)
+		piece("Rib", CYL, Vector3.new(0.25, 1.8, 1.8), CFrame.new(0, 2.45, 2.0) * up, glow, Enum.Material.Neon)
+		piece("Pipe", CYL, Vector3.new(1.1, 0.35, 0.35), CFrame.new(0, 2.8, 0.7) * along, ROLE_COLORS.chrome, Enum.Material.Metal)
+		piece("Drip", BALL, Vector3.new(0.55, 0.9, 0.55), barrel * CFrame.new(0, -0.95, -2.3), Color3.fromRGB(16, 16, 22), Enum.Material.Glass)
+		piece("Puddle", CYL, Vector3.new(0.15, 3.2, 3.2), CFrame.new(0.2, 0.08, -3.4) * up, Color3.fromRGB(16, 16, 22), Enum.Material.Glass)
 		return
 	end
 	if spec.power == "Bomb" then

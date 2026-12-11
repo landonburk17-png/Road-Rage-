@@ -56,8 +56,13 @@ table.insert(EVENTS, "Laser")
 -- client ("thrown", { id, from, to, landAt, boomAt, radius, thrower }) and ("boom", { id, at }).
 table.insert(EVENTS, "Bomb")
 -- 🛢️ The Oil Slick (OilService). Client -> server ("drop") / ("buy") for Bolts; server -> client
--- ("dropped", { id, at, radius, untilTime, owner }) and ("slip", { id, at }) when a car slides on it.
+-- ("dropped", { id, at, radius, slick, untilTime, owner, kind }) and ("slip", { id, at }) when a car
+-- slides on it. kind is "drop" (the Oil Slick) or "cannon" (an Oil Cannon shot that landed).
 table.insert(EVENTS, "Oil")
+-- 🛢️ The Oil Cannon (OilCannonService). Client -> server ("fire", Vector3 spot) / ("buy") for Bolts;
+-- server -> client ("fired", { id, from, to, landAt, arc, shooter }). Where it lands, the Oil remote
+-- sends the puddle ("dropped" with kind "cannon").
+table.insert(EVENTS, "OilCannon")
 -- 🛡️ The Force Field (ShieldService). Client -> server ("press") turns it on / keeps it on, ("buy")
 -- for Bolts. Its state is the Player attribute RoadRageShieldUntil (server time), set by the server.
 table.insert(EVENTS, "Shield")
