@@ -670,6 +670,28 @@ function RoadNetwork.project(position: Vector3)
 	return best
 end
 
+-- The nearest lane of any road within `reach` studs (measured like project(), height included), for a
+-- car that was in a lane a moment ago (TrafficService's tracks): where two roads split or join (an
+-- exit's gore, a fork, a ramp's end) the asphalt between their lanes is more than 0.75 lane widths
+-- from every lane centre, and a car driving through it must not drop out of traffic. Ends count, so
+-- the gap past one road's end and before the next one's start is covered too; s stays half a stud
+-- inside an open lane, as project() keeps it.
+function RoadNetwork.nearest(position: Vector3, reach: number)
+	local best, bestDist = nil, reach
+	for _, road in roads do
+		for _, lane in road.lanes do
+			local s, dist = LaneMath.project(lane.path, position)
+			if dist < bestDist then
+				if not lane.path.loop then
+					s = math.clamp(s, math.min(0.5, lane.path.length / 2), math.max(lane.path.length - 0.5, lane.path.length / 2))
+				end
+				best, bestDist = { road = road, lane = lane, s = s, distance = dist }, dist
+			end
+		end
+	end
+	return best
+end
+
 -- What kind of stretch distance s of a road is on ("bridge", "tunnel", ...), or nil.
 -- On a loop any s is taken round the ring first (callers pass s + an offset).
 function RoadNetwork.featureAt(road, s: number): string?
