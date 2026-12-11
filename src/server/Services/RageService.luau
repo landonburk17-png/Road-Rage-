@@ -1,10 +1,23 @@
 --[[
 	RageService: the rage meter, honking, mic rage and RAGE MODE.
 
-	Rage fills from honking, yelling into the mic (VoiceRage), being sabotaged, getting
-	brake-checked, and crawling in traffic. At 100 the player can trigger RAGE MODE:
-	a few seconds of boost where NPC cars around you get launched out of the way.
-	It's the release valve for the frustration - and the moment people clip.
+	Since the rage rework (Landon 2026-12-10, numbers and his words in Config.Rage) Rage Mode is
+	rare: the meter fills in three ways, slowest first.
+
+	  1. Playing: by itself while you are on the road and really playing, one Rage Mode per
+	     Config.Rage.BaseMinutes (25). This is the path everyone has, voice or not (pillar 5).
+	  2. Events (RageService.add): honking, a brake check, being honked at, splashed, lasered,
+	     oiled... Each caller's number is multiplied by EventScale and all of them together are
+	     capped per minute, so they shave a few minutes off, no more.
+	  3. Really yelling into the mic ("Yelling" below): much faster, about 5 minutes. The loudness
+	     comes from the client, so the server only pays for what looks like yelling (bursts with
+	     pauses, not a steady noise) and never more than VoiceCapPerMinute.
+
+	The meter never drains and is kept in the save (profile.rage). At 100 the player can trigger RAGE
+	MODE: a long boost that parts the lane, and RampageService blows up and spins out the cars
+	around them. It's the release valve for the frustration - and the moment people clip.
+
+	Never record or send audio: the only thing a client ever sends is one loudness number.
 ]]
 
 local Debris = game:GetService("Debris")
@@ -17,6 +30,7 @@ local CarMods = require(Shared:WaitForChild("CarMods")) -- customized horns (the
 local Remotes = require(Shared:WaitForChild("Remotes"))
 local Sfx = require(Shared:WaitForChild("Sfx")) -- every sound goes through one module and one set of SoundGroups
 local RateLimiter = require(script.Parent.Parent:WaitForChild("Util"):WaitForChild("RateLimiter"))
+local DataService = require(script.Parent:WaitForChild("DataService")) -- the meter is kept in the save (Config.Rage.Save)
 local GarageService = require(script.Parent:WaitForChild("GarageService")) -- collection challenge counters
 local TrafficService = require(script.Parent:WaitForChild("TrafficService"))
 local VehicleService = require(script.Parent:WaitForChild("VehicleService"))
@@ -41,6 +55,33 @@ local ready = {} -- [Player] = true when Rage Mode can be triggered
 local ragingUntil = {} -- [Player] = os.clock() time
 local clownUntil = {} -- [Player] = os.clock() time (Clown Horn sabotage)
 local sharedRage = {} -- [Player passenger] = { start, given } rage given to their driver this minute
+local eventWindow = {} -- [Player] = { start, given }: event rage this minute (EventCapPerMinute)
+local voiceWindow = {} -- [Player] = { start, given }: mic rage this minute (VoiceCapPerMinute)
+local yells = {} -- [Player] = { startedAt, lastAt, pending, lockedUntil }: the yell being heard now
+local yellingUntil = {} -- [Player] = os.clock() until which the HUD shows the mic filling the meter
+local loaded = {} -- [Player] = true once their saved meter has been read
+-- Is this player really playing right now? JamPayService sets it (its anti-AFK test, and not in the
+-- party lobby). Without one, everybody on the road counts.
+local activeCheck: ((Player) -> boolean)? = nil
+-- Is this player held off the road (the party lobby)? Also JamPayService's (JamService.isHeld):
+-- no mic rage and no Rage Mode from the garage bay.
+local heldCheck: ((Player) -> boolean)? = nil
+
+-- On a road and not in the lobby: where the mic may fill the meter and Rage Mode may start.
+local function onTheRoad(player: Player): boolean
+	return TrafficService.getTrack(player) ~= nil and not (heldCheck ~= nil and heldCheck(player))
+end
+
+-- The meter is kept in the save (Config.Rage.Save). Written at once whenever it drops, so leaving
+-- right after spending it never brings a full meter back.
+local function remember(player: Player)
+	if RC.Save and loaded[player] then
+		local profile = DataService.get(player)
+		if profile then
+			profile.rage = rage[player] or 0
+		end
+	end
+end
 
 local honkLimit = RateLimiter.new(4, 1)
 local voiceLimit = RateLimiter.new(RC.VoiceReportsPerSecond, 1)
@@ -50,30 +91,71 @@ local passengerHonkLimit = RateLimiter.new(Config.Ride.PassengerHonksPerSecond, 
 local Effect = Remotes.event("Effect")
 local Announce = Remotes.event("Announce")
 
-function RageService.add(player: Player, amount: number, _reason: string?)
-	if amount <= 0 or ready[player] then
-		return
+-- Rage that really goes into the meter. Returns how much went in.
+local function gain(player: Player, amount: number): number
+	if amount ~= amount or amount <= 0 or ready[player] or not player.Parent then
+		return 0
 	end
 	if (ragingUntil[player] or 0) > os.clock() then
-		return
+		return 0
 	end
-	local value = math.min(RC.Max, (rage[player] or 0) + amount)
+	local before = rage[player] or 0
+	local value = math.min(RC.Max, before + amount)
 	rage[player] = value
 	if value >= RC.Max then
 		ready[player] = true
 		Effect:FireClient(player, "RageReady", {})
 	end
+	return value - before
 end
 
--- Spends rage on something (DRIVE AWAY). Returns false if there isn't enough, or during Rage Mode.
--- Spending from a full meter also clears "ready", so Rage Mode has to be earned again.
+-- How much of `amount` still fits under `cap` this minute, and counts it. One table per player.
+local function underCap(windows, player: Player, amount: number, cap: number): number
+	local now = os.clock()
+	local window = windows[player]
+	if not window or now - window.start >= 60 then
+		window = { start = now, given = 0 }
+		windows[player] = window
+	end
+	local give = math.clamp(amount, 0, math.max(0, cap - window.given))
+	window.given += give
+	return give
+end
+
+-- An EVENT's rage (a honk, a brake check, a hit...). `amount` is on the old scale every caller was
+-- tuned for; it is multiplied by EventScale, and all events together are capped per minute.
+function RageService.add(player: Player, amount: number, _reason: string?)
+	if typeof(amount) ~= "number" or amount ~= amount or amount <= 0 or ready[player] or not player.Parent then
+		return -- (a delayed hit on someone who left must not leave a cap entry behind)
+	end
+	if (ragingUntil[player] or 0) > os.clock() then
+		return
+	end
+	gain(player, underCap(eventWindow, player, amount * RC.EventScale, RC.EventCapPerMinute))
+end
+
+-- A whole meter at once, past every cap: the tutorial's free first Rage Mode. Nothing else calls it.
+function RageService.fill(player: Player)
+	gain(player, RC.Max)
+end
+
+-- JamPayService's "is this player really playing" test (see activeCheck).
+-- `held` (optional): true while they are kept off the road (the party lobby).
+function RageService.setActiveCheck(check: (Player) -> boolean, held: ((Player) -> boolean)?)
+	activeCheck = check
+	heldCheck = held
+end
+
+-- Spends rage on something (forcing the Siren, a water balloon). Returns false if there isn't
+-- enough, during Rage Mode, or while the meter is FULL: a full meter took 25 minutes and is only
+-- ever spent on Rage Mode, never by a stray tap of another button.
 function RageService.spend(player: Player, amount: number): boolean
 	local value = rage[player] or 0
-	if amount <= 0 or value < amount or (ragingUntil[player] or 0) > os.clock() then
+	if amount <= 0 or value < amount or ready[player] or (ragingUntil[player] or 0) > os.clock() then
 		return false
 	end
 	rage[player] = value - amount
-	ready[player] = nil
+	remember(player)
 	return true
 end
 
@@ -86,6 +168,7 @@ function RageService.calm(player: Player, amount: number): number
 	end
 	local before = rage[player] or 0
 	rage[player] = math.max(0, before - amount)
+	remember(player)
 	return before - rage[player]
 end
 
@@ -99,6 +182,7 @@ function RageService.getState(player: Player)
 		value = rage[player] or 0,
 		ready = ready[player] == true,
 		raging = (ragingUntil[player] or 0) > os.clock(),
+		yelling = (yellingUntil[player] or 0) > os.clock(), -- the mic is filling the meter right now
 	}
 end
 
@@ -195,6 +279,59 @@ local function onHonk(player: Player)
 	RageService.Honked:Fire(player)
 end
 
+--------------------------------------------------------------------------------------------------
+-- Yelling (Config.Rage, point 3 of the header)
+--------------------------------------------------------------------------------------------------
+
+-- Mic rage for `target`'s meter, under their own per-minute cap (a driver and their yelling
+-- passengers share the driver's cap, so a full car can't out-yell it). Only on the road: party
+-- voice chat in the lobby fills nothing.
+local function voiceGain(target: Player, amount: number)
+	if not onTheRoad(target) then
+		return
+	end
+	if gain(target, underCap(voiceWindow, target, amount, RC.VoiceCapPerMinute)) > 0 then
+		yellingUntil[target] = os.clock() + 1
+	end
+end
+
+-- One loudness report (0..1). Returns the rage it is worth: 0 for anything that isn't shaped like a
+-- yell. The client's number is never trusted for more than "it was loud just now": how long, how
+-- often and how much it pays are all decided here, from the server's own clock.
+local function hearYell(player: Player, intensity: number): number
+	local now = os.clock()
+	local y = yells[player]
+	if not y then
+		y = { startedAt = now, lastAt = -math.huge, pending = 0, lockedUntil = 0 }
+		yells[player] = y
+	end
+	local dt = 1 / RC.VoiceReportsPerSecond
+	if now - y.lastAt > RC.YellGap then
+		y.startedAt, y.pending = now, 0 -- a new yell
+	else
+		dt = math.min(now - y.lastAt, dt * 1.2) -- reports sent faster earn no more; a lost one isn't made up
+	end
+	y.lastAt = now
+	local lasted = now - y.startedAt
+	if lasted > RC.NoiseSeconds then
+		-- It never paused: music, a fan, a mic held to a speaker. Nothing now, and nothing for a
+		-- while after it stops (each report pushes the end back).
+		y.lockedUntil = now + RC.NoiseLockout
+		return 0
+	end
+	if now < y.lockedUntil or lasted > RC.YellMaxSeconds then
+		return 0
+	end
+	local amount = intensity * RC.VoiceFullPerSecond * dt
+	if lasted < RC.YellMinSeconds then
+		y.pending += amount -- too short to be a yell yet: paid once it lasts
+		return 0
+	end
+	amount += y.pending
+	y.pending = 0
+	return amount
+end
+
 -- level = how loud the player is yelling, 0..1, measured on their own device.
 local function onVoice(player: Player, level: any)
 	if typeof(level) ~= "number" or level ~= level then
@@ -203,18 +340,25 @@ local function onVoice(player: Player, level: any)
 	if not voiceLimit:allow(player) then
 		return
 	end
-	local amount = math.clamp(level, 0, 1) * RC.FromVoicePerReport
+	local intensity = math.clamp(level, 0, 1)
+	if intensity < RC.VoiceMinIntensity then
+		return
+	end
+	local amount = hearYell(player, intensity)
 	if not VehicleService.getVehicle(player) then
 		local driver = VehicleService.getRideDriver(player)
 		if driver then
-			shareRage(player, driver, amount) -- yelling from the back seat
-			if level >= 0.2 then
-				RageService.PassengerActive:Fire(player)
+			-- Yelling from the back seat goes into the driver's meter at Config.Ride.RageShare.
+			if amount > 0 then
+				voiceGain(driver, amount * Config.Ride.RageShare)
 			end
+			RageService.PassengerActive:Fire(player)
 		end
 		return
 	end
-	RageService.add(player, amount, "voice")
+	if amount > 0 then
+		voiceGain(player, amount)
+	end
 end
 
 local function onActivate(player: Player)
@@ -225,8 +369,14 @@ local function onActivate(player: Player)
 	if not model then
 		return
 	end
+	if not onTheRoad(player) then
+		-- A saved full meter comes back in the garage bay: it is for the road.
+		Effect:FireClient(player, "Toast", { text = "🤬 Save it for the traffic! Rage Mode starts on the road." })
+		return
+	end
 	ready[player] = nil
 	rage[player] = 0
+	remember(player) -- at once: leaving mid-rage must not bring the full meter back
 	GarageService.addStat(player, "rages", 1) -- counts for the collection's "Go into Rage Mode" challenges
 	local untilTime = os.clock() + RC.RageModeDuration
 	ragingUntil[player] = untilTime
@@ -254,12 +404,21 @@ local function onActivate(player: Player)
 		TrafficService.openEscape(player, RC.RageModeDuration)
 	end
 
-	task.spawn(function()
-		while os.clock() < untilTime and player.Parent do
-			TrafficService.flingNear(player, RC.RageModeFlingRadius)
-			task.wait(0.2)
-		end
-	end)
+	-- What happens to the cars around them is RampageService's (it listens to RageMode above):
+	-- blown up and spun out. With Config.Rage.Rampage off, the old launch-everything.
+	if not RC.Rampage.Enabled then
+		task.spawn(function()
+			while os.clock() < untilTime and player.Parent do
+				TrafficService.flingNear(player, RC.RageModeFlingRadius)
+				task.wait(0.2)
+			end
+		end)
+	end
+end
+
+-- True while `player` is in Rage Mode (RampageService's loop runs for as long).
+function RageService.isRaging(player: Player): boolean
+	return (ragingUntil[player] or 0) > os.clock()
 end
 
 function RageService.start()
@@ -289,27 +448,42 @@ function RageService.start()
 
 	Players.PlayerRemoving:Connect(function(player)
 		rage[player], ready[player], ragingUntil[player], clownUntil[player] = nil, nil, nil, nil
-		sharedRage[player] = nil
+		sharedRage[player], eventWindow[player], voiceWindow[player] = nil, nil, nil
+		yells[player], yellingUntil[player], loaded[player] = nil, nil, nil
 	end)
 
-	-- Passive rage from crawling in traffic, and slow decay otherwise. In the jam everyone crawls
-	-- all the time, so it fills slower there (Config.Jam.StuckRageMultiplier).
-	local stuckRate = RC.FromStuckPerSecond * (if TrafficService.isJam() then Config.Jam.StuckRageMultiplier else 1)
+	-- The meter fills by itself while you play (Config.Rage.BaseMinutes), and is kept in the save.
+	local baseRate = RC.Max / (math.max(1, RC.BaseMinutes) * 60)
 	task.spawn(function()
 		while true do
 			local dt = task.wait(0.5)
 			for _, player in Players:GetPlayers() do
 				-- One player's error skips them for this tick instead of ending rage for everyone.
 				local ok, err = pcall(function()
-					local track = TrafficService.getTrack(player)
-					if track and math.abs(track.v) < RC.StuckSpeed then
-						RageService.add(player, stuckRate * dt, "stuck")
-					elseif not ready[player] and (rage[player] or 0) > 0 then
+					local profile = if RC.Save then DataService.get(player) else nil
+					if profile and not loaded[player] then
+						-- Their meter from last time (a full one comes back ready). Whatever this visit
+						-- already added (the tutorial's free meter can land first) is kept.
+						loaded[player] = true
+						local saved = profile.rage
+						if typeof(saved) == "number" and saved == saved and saved > (rage[player] or 0) then
+							rage[player] = 0
+							gain(player, math.clamp(saved, 0, RC.Max))
+						end
+					end
+					-- On the road and really playing (a passenger has no track; neither has anyone in
+					-- the lobby, and the check refuses the lobby and Auto Drive idling as well).
+					if TrafficService.getTrack(player) and (activeCheck == nil or activeCheck(player)) then
+						gain(player, baseRate * dt)
+					elseif RC.DecayPerSecond > 0 and not ready[player] and (rage[player] or 0) > 0 then
 						rage[player] = math.max(0, rage[player] - RC.DecayPerSecond * dt)
+					end
+					if profile and loaded[player] then
+						profile.rage = rage[player] or 0
 					end
 				end)
 				if not ok then
-					local message = "[RoadRage] RageService: stuck rage failed: " .. tostring(err)
+					local message = "[RoadRage] RageService: the rage tick failed: " .. tostring(err)
 					if not warnedErrors[message] then
 						warnedErrors[message] = true
 						warn(message)

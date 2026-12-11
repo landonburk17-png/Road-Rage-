@@ -49,6 +49,7 @@ local ORDER = {
 	"ShieldService", -- 🛡️ the Force Field power: immune to every power while you keep pressing it (Config.Powers.Shield)
 	"OilService", -- 🛢️ the Oil Slick power: a puddle behind your car that spins out NPC and player cars (Config.Powers.Oil)
 	"BombService", -- 💣 the Bomb power: thrown where you click, ticks, then blows up every car near it (Config.Powers.Bomb)
+	"RampageService", -- 🤬 what Rage Mode does to the cars around you: NPC cars blow up and spin out, players spin out (Config.Rage.Rampage)
 	"PowerLoadout", -- ⚡ the one equipped power: EQUIP from the POWERS shop, saved, a swap cooldown (Config.Powers.Slot)
 	"SettingsService", -- 🔊 each player's sound volumes (saved in their profile) and the SoundGroups
 }

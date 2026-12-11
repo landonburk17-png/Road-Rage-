@@ -637,6 +637,11 @@ local function driveAway(player: Player)
 		return
 	end
 	if not free and not freeSkip and not RageService.spend(player, JC.EscapeRageCost) then
+		if RageService.getState(player).ready then
+			-- A full meter is Rage Mode's (RageService.spend never takes from it).
+			toast(player, string.format("🚨 Siren recharging (%ds). Your full meter is for RAGE MODE!", math.ceil(escapeReadyAt[player] - now)))
+			return
+		end
 		toast(player, string.format(
 			"🚨 Siren recharging (%ds), or build %d rage to force it",
 			math.ceil(escapeReadyAt[player] - now),
@@ -1149,7 +1154,9 @@ local function throwBalloon(player: Player, target: Player, now: number)
 		return
 	end
 	if not free and not RageService.spend(player, WC.BalloonRageCost) then
-		toast(player, string.format("💦 Water balloons cost %d rage. Get angrier.", WC.BalloonRageCost))
+		toast(player, if RageService.getState(player).ready
+			then "💦 Your full meter is for RAGE MODE! Use it first."
+			else string.format("💦 Water balloons cost %d rage. Get angrier.", WC.BalloonRageCost))
 		return
 	end
 	if free then

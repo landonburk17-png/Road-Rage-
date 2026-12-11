@@ -4154,18 +4154,41 @@ function TrafficService.flingNear(player: Player, radius: number): number
 	return count
 end
 
+-- 🤬 Rage Mode's rampage (RampageService): the models of the live NPC cars within `radius` of a
+-- point, nearest first, each with its distance. Same height rule as flingNear; what may be done to
+-- each (walls, rooms) is decided by blowUp / spinOut when RampageService asks for it.
+function TrafficService.carsNear(origin: Vector3, radius: number): { { model: Instance, distance: number } }
+	local found = {}
+	for _, car in cars do
+		if not car.dead and not car.flung then
+			local offset = car.root.Position - origin
+			if offset.Magnitude < radius and math.abs(offset.Y) <= JC.NeighborMaxHeightGap then
+				table.insert(found, { model = car.model, distance = offset.Magnitude })
+			end
+		end
+	end
+	table.sort(found, function(a, b)
+		return a.distance < b.distance
+	end)
+	return found
+end
+
 -- 🔫 The Laser Blaster (LaserService): blows up one NPC car. It is thrown up and tumbles like a
 -- Rage Mode fling (a cartoon blast that pushes nothing around it), then is cleared after
 -- `clearAfter` seconds and the traffic refills as for any car that leaves. The wreck stops colliding
 -- at once, so it can never land on a player's car (the host's impact damage would skip every laser
 -- rule). Never another player's wall right in front of or behind them (otherWall): the shooter's own
--- box and side columns are fair game. Returns (true) or (false, "wall" | nil).
-function TrafficService.blowUp(model: Instance, from: Vector3, clearAfter: number, shooter: Player?): (boolean, string?)
+-- box and side columns are fair game. `strict` (Rage Mode's rampage, which blows up many cars a
+-- second): no car of another player's live wall at all, side columns included, as spinOut.
+-- Returns (true) or (false, "wall" | nil).
+function TrafficService.blowUp(model: Instance, from: Vector3, clearAfter: number, shooter: Player?, strict: boolean?): (boolean, string?)
 	local now = os.clock()
 	local ownBox = if shooter then walled[shooter] else nil
 	for _, car in cars do
 		if car.model == model and not car.dead and not car.flung then
-			if otherWall(car, ownBox, now) or TrafficRooms.holds(car, now) then
+			local escort = car.escort
+			if otherWall(car, ownBox, now) or TrafficRooms.holds(car, now)
+				or (strict and escort ~= nil and escort.box ~= ownBox and now < escort.box.aliveUntil) then
 				return false, "wall" -- (a room's walls, its own members' shots included: Config.Rooms)
 			end
 			car.flung = true

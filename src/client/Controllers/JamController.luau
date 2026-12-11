@@ -766,7 +766,8 @@ function Jam.refresh()
 			local revenge = s.balloonRevengeUserId ~= nil and s.balloonRevengeUserId == n.userId
 			local balloonReady = reach
 				and (s.balloonIn or 0) <= 0
-				and (revenge or rage >= (s.balloonRageCost or WC.BalloonRageCost))
+				-- (A full meter is kept for Rage Mode: the server never spends from it.)
+				and (revenge or (rage >= (s.balloonRageCost or WC.BalloonRageCost) and not (hud().state and hud().state.rageReady)))
 			entry.snack.BackgroundTransparency = if snackReady then 0 else 0.6
 			entry.balloon.BackgroundTransparency = if balloonReady then 0 else 0.6
 			-- After they splash you, your balloon back at them is free for a little while.
@@ -852,7 +853,7 @@ function Jam.refresh()
 			local look = boostLook()
 			refs.away.set(look.Icon or "🚨", look.Button or "SIREN", AWAY)
 		else
-			refs.away.set(string.format("%ds", s.escapeIn), string.format("or %d💢", s.escapeRageCost), if rage >= s.escapeRageCost then UI.darken(AWAY, 0.25) else IDLE)
+			refs.away.set(string.format("%ds", s.escapeIn), string.format("or %d💢", s.escapeRageCost), if rage >= s.escapeRageCost and not (hud().state and hud().state.rageReady) then UI.darken(AWAY, 0.25) else IDLE)
 		end
 	end
 end

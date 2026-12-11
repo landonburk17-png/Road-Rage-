@@ -111,17 +111,19 @@ Every crate car also has a cash price (`Config.Collection.Dealership.Price`, or 
 
 ## Challenges
 
-`Config.Collection.Challenges`. Four dailies per UTC day: three fixed ones you can always do alone (honk 25, Rage Mode, play 20 minutes) plus one picked from the pool, which needs another player. Three weeklies per week (Monday to Sunday): play 2 hours plus two picked from the pool. The picks are the same for everyone. Each challenge pays cash the moment its goal is reached; finishing all of them pays the period's bonus crate (the last row on the CHALLENGES tab, and the CRATES tab says how many of today's are done).
+`Config.Collection.Challenges`. Three dailies per UTC day: two fixed ones you can always do alone (honk 25, play 20 minutes) plus one picked from the pool, which needs another player. Three weeklies per week (Monday to Sunday): play 2 hours plus two picked from the pool. The picks are the same for everyone. Each challenge pays cash the moment its goal is reached; finishing all of them pays the period's bonus crate (the last row on the CHALLENGES tab, and the CRATES tab says how many of today's are done).
 
 | Daily | Reward | Weekly | Reward |
 |---|---|---|---|
 | Honk 25 times (every day) | $40 | Play for 2 hours (every week) | $200 |
-| Go into Rage Mode (every day) | $40 | Honk 300 times | $200 |
-| Play for 20 minutes (every day) | $40 | Meet 10 chat partners | $300 |
-| Meet 2 chat partners | $60 | Go into Rage Mode 8 times | $250 |
+| Play for 20 minutes (every day) | $80 | Honk 300 times | $200 |
+| Meet 2 chat partners | $60 | Meet 10 chat partners | $300 |
+| | | Go into Rage Mode 2 times | $250 |
 | Land 2 sabotages | $60 | Land 15 sabotages | $250 |
 | Park next to 2 players' cars | $60 | Park next to 10 players' cars | $250 |
-| **All 4 of today's** | **Commuter crate** | **All 3 of this week's** | **Rush Hour crate** |
+| **All 3 of today's** | **Commuter crate** | **All 3 of this week's** | **Rush Hour crate** |
+
+"Go into Rage Mode" left the dailies with the rage rework (2026-12-10): a Rage Mode takes about 25 minutes of play now, and less with a mic, which must not decide who gets the daily crate. Its $40 moved to "Play for 20 minutes". The weekly one went from 8 times to 2.
 
 No challenge needs a purchase ("open N crates" is gone), because the free crate only comes after all of them. Retired ids: `d_hour`, `d_crates`, `w_crates` (never reuse them).
 

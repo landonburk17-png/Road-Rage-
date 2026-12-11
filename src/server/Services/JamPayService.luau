@@ -28,6 +28,7 @@ local AutoDriveService = require(script.Parent:WaitForChild("AutoDriveService"))
 local DataService = require(script.Parent:WaitForChild("DataService"))
 local GarageService = require(script.Parent:WaitForChild("GarageService")) -- free playtime crates use our anti-AFK test
 local JamService = require(script.Parent:WaitForChild("JamService"))
+local RageService = require(script.Parent:WaitForChild("RageService")) -- the rage meter only fills while you really play
 local RideService = require(script.Parent:WaitForChild("RideService")) -- passengers have no car of their own
 local TrafficService = require(script.Parent:WaitForChild("TrafficService"))
 local VehicleService = require(script.Parent:WaitForChild("VehicleService"))
@@ -188,6 +189,11 @@ end
 
 function JamPayService.init()
 	if PC.Enabled then
+		-- The rage meter's slow fill (Config.Rage.BaseMinutes) uses the same anti-AFK test, and
+		-- never runs in the party lobby.
+		RageService.setActiveCheck(function(player)
+			return JamPayService.isActive(player) and not JamService.isHeld(player)
+		end, JamService.isHeld)
 		-- Gathering a party in the lobby is playing too, for crates only: it never earns jam pay.
 		Remotes.event("LobbyAction").OnServerEvent:Connect(function(player)
 			lobbyActive[player] = os.clock()
