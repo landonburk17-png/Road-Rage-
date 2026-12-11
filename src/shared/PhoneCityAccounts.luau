@@ -11,7 +11,7 @@
 	  - Renamed: @RichardStrocher keeps his name (Landon 2026-12-11) but his slogan is "Fill the
 	    Potholes", @LestatB is
 	    @NightShiftVlad, @DrBonner keeps his name (Landon) but is an eye doctor, @JeffRE is @MaxMogulHomes
-	    without the island, @KendraHugginsMaurer is @HOAKendra, @WillRadford is @AgentWill,
+	    without the island,
 	    @GavinDoggins is @GavinGrinds, the white Bronco is a white SUV.
 	  - Left out: @Unaboner, the Kobe arrest storyline, the Montego Bay Mongooses, the football
 	    player guesses, and the lines about illness, betting and a lottery ticket.
@@ -155,7 +155,7 @@ City.Accounts = {
 			"Ordered a whole cake for no reason. That is the reason.",
 			"Left my porch light on. Three moths and a delivery driver showed up. Only one had my food.",
 			"The restaurant wrote \"Have a great DAY!\" on my bag. Bold of them.",
-			"Every delivery driver in this city knows my address by heart. So does Agent Will, apparently.",
+			"Every delivery driver in this city knows my address by heart. So does Will Radford, apparently.",
 			"Ordered steak, rare. They asked \"how rare?\" I said \"just let it say hi to the stove.\"",
 			"McDobald's showed up at my door at 3 AM offering a haircut. I did not order a haircut. I am bald now.",
 			"There's a new place called \"Sunrise Breakfast.\" Not ordering from there. Too risky.",
@@ -254,9 +254,9 @@ City.Accounts = {
 			"Just signed to do the Potholes halftime show. Biggest crowd they've had in years. That's all me.",
 		},
 	},
-	AgentWill = {
-		handle = "AgentWill",
-		name = "Agent Will",
+	WillRadford = {
+		handle = "WillRadford",
+		name = "Will Radford",
 		emoji = "🕶️",
 		body = "Sedan",
 		weight = 3,
@@ -361,7 +361,7 @@ City.Accounts = {
 			"Reminder: don't post your phone number. Lawyer Larry, this is the 40th reminder.",
 			"Today is Honkgram's 5th birthday! That's 35 in internet years. To celebrate: free honks for everyone. They were always free. This is just a nice reminder.",
 			"We know about the bug that turned everyone's profile picture into a traffic cone. We like it. It stays.",
-			"Agent Will asked for \"access.\" We said no. He said \"I already have it.\" We're looking into this.",
+			"Will Radford asked for \"access.\" We said no. He said \"I already have it.\" We're looking into this.",
 			"Trending now: #FillThePotholes, #WhoWasInTheSUV, #FreeMrMolar. You are a strange city.",
 			"We hired 40 new moderators just for Rhinos vs. Geese arguments.",
 			"New filter: \"Stuck In Traffic.\" It makes your picture gray and sad.",
@@ -612,7 +612,7 @@ City.Accounts = {
 			"Lawyer Larry called the station 40 times today. He doesn't have a case. He just likes the hold music.",
 			"Noise complaint at 4 AM: it was Drager, rapping into the Starbrakes drive-thru speaker. Told Drager to keep it down. He made a song about me called \"Rhonda Block (Get Out My Way).\" It's kind of catchy.",
 			"Parade duty again. I'm not supposed to dance. I danced.",
-			"Got a call about someone suspicious in a bush downtown. It was Agent Will. With binoculars. \"Work,\" he said.",
+			"Got a call about someone suspicious in a bush downtown. It was Will Radford. With binoculars. \"Work,\" he said.",
 			"New speed trap on Elm Street. Nobody's been caught. Traffic is too slow for anyone to speed.",
 			"Talked to an elementary school about road safety. A kid asked if I've seen a UFO. Yes. Next question.",
 			"White SUV update: I'm still not allowed to say who it was. I REALLY want to. I'm not going to.",
@@ -733,7 +733,7 @@ City.Accounts = {
 			"Patrol report: no crime tonight. Jus' one man inna traffic a sing very bad. Mi let him go.",
 			"Somebody tek mi parking spot outside di Bot Cave. Mi nuh angry. Mi jus' disappointed.",
 			"Lawyer Larry call mi fi ask if any car hit mi. Mi seh, \"Every day, Larry.\"",
-			"Mi tell Agent Will fi stop watch mi. Him seh him nuh watch mi. Den him seh \"nice cape.\"",
+			"Mi tell Will Radford fi stop watch mi. Him seh him nuh watch mi. Den him seh \"nice cape.\"",
 			"Di Bot Signal work again! Mi fix it wid tape. Strong tape. Di Bot Signal bruk again. Di tape nuh strong.",
 			"Mi tek a day off. Mi sit pon di beach. Even di seagull dem a honk.",
 			"Pickney dem ask mi fi autograph. Mi write \"Botmon\" an' draw a likkle bat. Dem seh it look like a bird. It a BAT.",
@@ -801,9 +801,9 @@ City.Accounts = {
 			"We asked Rager to write a calming poem. It wrote \"MOVE.\" We are proud of its growth.",
 		},
 	},
-	HOAKendra = {
-		handle = "HOAKendra",
-		name = "Kendra",
+	KendraHugginsMaurer = {
+		handle = "KendraHugginsMaurer",
+		name = "Kendra Huggins-Maurer",
 		emoji = "📋",
 		body = "Sedan",
 		weight = 3,
