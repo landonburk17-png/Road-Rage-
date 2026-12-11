@@ -16,6 +16,9 @@
 	  - Breakdown: a car on the shoulder, hood up, steaming, hazards on, its driver waving. A tow
 	    truck rolls up the shoulder, hooks it and drives off past the whole jam.
 	  - PoliceChase: a sports car and two police cars, lights flashing, tear down the shoulder.
+	  - SlowChase: a white boxy SUV crawls down the shoulder at jam speed, a long line of police cars
+	    behind it, a news chopper over it and fans with signs cheering by the road (a parody of the
+	    famous slow TV chase; Config.World.SlowChase).
 	  - Cow: a cow wanders the shoulder saying MOO!, its farmer running after it.
 	  - Parade: a marching band and two floats (a giant duck, a giant cone) on the shoulder, moving
 	    faster than your lane.
@@ -676,6 +679,192 @@ EVENTS.PoliceChase = function(ctx: Ctx)
 		end,
 		anchor = function(): Vector3?
 			return firstShowing(ctx, { suspect, cops[1].model, cops[2].model })
+		end,
+	}
+end
+
+-- The Slow Chase (Config.World.SlowChase, Landon 2026-12-11): a parody of the famous slow-speed TV
+-- chase. A plain white boxy SUV crawls down the shoulder at jam speed with a long line of police
+-- cars behind it, every light bar flashing, a news chopper hanging over it (spotlight on it at
+-- night) and fans beside the road holding up signs and cheering as it passes. The joke is that the
+-- "chase" is no faster than the jam: players crawl along beside it the whole way. No real names,
+-- people or car brands anywhere. Nothing in it collides; only the fans can be knocked over.
+EVENTS.SlowChase = function(ctx: Ctx)
+	local S = W.SlowChase or {}
+	local copCount = math.clamp(math.floor(S.Cops or 8), 1, 14)
+	local copGap = S.CopGap or 21
+	local firstGap = S.SuspectGap or 30
+	local roadEnd = ctx.path.length
+	-- Whole convoy in at the start of the stretch, out off the far end just before the event ends.
+	local TAIL = firstGap + (copCount - 1) * copGap + 20
+	local SPEED = (roadEnd + TAIL) / math.max(10, ctx.seconds - 6)
+	local laneLat = ctx.lane - ctx.side * 0.5
+
+	-- The SUV: tall, square and white, dark windows all round, a spare wheel on the back door.
+	local suv = newModel("WhiteSUV", ctx.model)
+	local L, Wd = 16, 7
+	local body = newPart(suv, "Body", Vector3.new(Wd, 3.2, L), CFrame.new(0, 1.5 + 1.6, 0), WHITE)
+	body.CastShadow = true
+	newPart(suv, "Cabin", Vector3.new(Wd - 0.2, 3, L * 0.66), CFrame.new(0, 4.7 + 1.5, 1.6), WHITE).CastShadow = true
+	newPart(suv, "SideGlass", Vector3.new(Wd, 2.1, L * 0.6), CFrame.new(0, 6.3, 1.6), GLASS, Enum.Material.Glass)
+	newPart(suv, "Windshield", Vector3.new(Wd - 0.8, 2.1, 0.2), CFrame.new(0, 6.3, 1.6 - L * 0.33 - 0.05), GLASS, Enum.Material.Glass)
+	newPart(suv, "Grille", Vector3.new(Wd - 1.6, 1.2, 0.2), CFrame.new(0, 3.2, -L / 2 - 0.08), DARK)
+	newPart(suv, "Bumper", Vector3.new(Wd + 0.2, 0.7, 0.8), CFrame.new(0, 1.8, -L / 2 - 0.2), DARK)
+	newPart(suv, "RearBumper", Vector3.new(Wd + 0.2, 0.7, 0.8), CFrame.new(0, 1.8, L / 2 + 0.2), DARK)
+	newPart(suv, "Spare", Vector3.new(1, 3, 3), CFrame.new(0, 4.4, L / 2 + 0.6) * CFrame.Angles(0, math.rad(90), 0), TIRE, nil, Enum.PartType.Cylinder)
+	newPart(suv, "RoofRack", Vector3.new(Wd - 1.4, 0.3, L * 0.5), CFrame.new(0, 7.95, 1.6), DARK)
+	for _, z in { -1, 1 } do
+		for _, x in { -1, 1 } do
+			newPart(suv, "Wheel", Vector3.new(1.4, 3, 3), CFrame.new(x * (Wd / 2 - 0.4), 1.5, z * (L / 2 - 2.8)), TIRE, nil, Enum.PartType.Cylinder)
+		end
+	end
+	for _, x in { -1, 1 } do
+		newPart(suv, "Headlight", Vector3.new(1.2, 0.7, 0.2), CFrame.new(x * (Wd / 2 - 0.9), 3.2, -L / 2 - 0.1), Color3.fromRGB(255, 248, 220), Enum.Material.Neon)
+		newPart(suv, "Taillight", Vector3.new(0.6, 1.4, 0.2), CFrame.new(x * (Wd / 2 - 0.4), 3.4, L / 2 + 0.1), RED, Enum.Material.Neon)
+	end
+	finish(suv)
+
+	local cops = {}
+	for i = 1, copCount do
+		local m, red, blue, glow = policeCar(ctx.model)
+		-- Only the first three light up the road at night: plenty for the look, and cheap.
+		cops[i] = { model = m, red = red, blue = blue, glow = glow, gap = firstGap + (i - 1) * copGap, lit = i <= 3 }
+	end
+
+	-- The news chopper, hovering just ahead of the SUV and out over its side of the road.
+	local chopper = newModel("NewsChopper", ctx.model)
+	local blue = Color3.fromRGB(30, 90, 170)
+	newPart(chopper, "Cabin", Vector3.new(6, 5.5, 11), CFrame.new(), blue).CastShadow = true
+	newPart(chopper, "Glass", Vector3.new(5.6, 3.6, 3), CFrame.new(0, 0.6, -5), GLASS, Enum.Material.Glass)
+	newPart(chopper, "Boom", Vector3.new(1.4, 1.4, 14), CFrame.new(0, 1, 12), blue)
+	newPart(chopper, "TailFin", Vector3.new(0.5, 4, 2.5), CFrame.new(0.6, 2.6, 18.5), WHITE)
+	for _, x in { -2.6, 2.6 } do
+		newPart(chopper, "Skid", Vector3.new(0.5, 0.5, 11), CFrame.new(x, -3.6, 0), DARK)
+	end
+	local label = newPart(chopper, "Label", Vector3.new(6.2, 2, 6), CFrame.new(0, 0, 1), blue)
+	signText(label, Enum.NormalId.Left, "LIVE", WHITE, RED)
+	signText(label, Enum.NormalId.Right, "LIVE", WHITE, RED)
+	local rotor = newPart(chopper, "Rotor", Vector3.new(30, 0.25, 1.4), CFrame.new(0, 3.6, 0), DARK)
+	local rotor2 = newPart(chopper, "Rotor2", Vector3.new(1.4, 0.25, 30), CFrame.new(0, 3.6, 0), DARK)
+	local tailRotor = newPart(chopper, "TailRotor", Vector3.new(0.25, 5, 0.8), CFrame.new(1, 2.6, 19), DARK)
+	finish(chopper)
+	-- Its spotlight rides on an invisible part 40 studs over the SUV (lights reach 120 at most).
+	local carrier = newPart(ctx.model, "SpotCarrier", Vector3.new(0.2, 0.2, 0.2), CFrame.new(), DARK)
+	carrier.Transparency = 1
+	local spot = Instance.new("SpotLight")
+	spot.Face = Enum.NormalId.Bottom
+	spot.Angle = 40
+	spot.Range = 60
+	spot.Brightness = 5
+	spot.Color = Color3.fromRGB(240, 245, 255)
+	spot.Shadows = false
+	spot.Parent = carrier
+	local chopperHeight = S.ChopperHeight or 70
+	local chopperLead = S.ChopperLead or 14
+	local chopperOut = ctx.side * (S.ChopperOut or 22)
+
+	-- The fans: beside the road on the SUV's side, standing on whatever ground is there (none on a
+	-- bridge: then that fan stays home). Each holds up a sign and goes wild as the SUV goes by.
+	local fans = {}
+	local signs = WorldCatalog.SlowChaseSigns
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = { ctx.model, ctx.hidden }
+	params.IgnoreWater = false
+	local fanCount = math.clamp(math.floor(S.Fans or 6), 0, 12)
+	local fanLat = ctx.side * (ctx.half + (S.FanOut or 4.5))
+	for i = 1, fanCount do
+		local d = math.clamp(ctx.centre + (i - (fanCount + 1) / 2) * (S.FanSpacing or 14) + ctx.rng:NextNumber(-3, 3), 40, roadEnd - 40)
+		local road = ctx.at(d, fanLat, 0)
+		local hit = workspace:Raycast(road.Position + Vector3.new(0, 12, 0), Vector3.new(0, -24, 0), params)
+		local text = if #signs > 0 then signs[ctx.rng:NextInteger(1, #signs)] else "GO!"
+		local skin = SKIN[ctx.rng:NextInteger(1, #SKIN)]
+		local shirt = PAINT[ctx.rng:NextInteger(1, #PAINT)]
+		if hit and math.abs(hit.Position.Y - road.Position.Y) < 5 then
+			local rig = person(ctx.model, shirt, Color3.fromRGB(50, 60, 90), skin)
+			local board = newModel("Sign", ctx.model)
+			local card = newPart(board, "Card", Vector3.new(5, 2.6, 0.2), CFrame.new(), WHITE)
+			newPart(board, "Stick", Vector3.new(0.25, 2.4, 0.25), CFrame.new(0, -2.4, 0.15), Color3.fromRGB(150, 110, 70))
+			signText(card, Enum.NormalId.Front, text, Color3.fromRGB(200, 30, 40), WHITE)
+			signText(card, Enum.NormalId.Back, text, Color3.fromRGB(200, 30, 40), WHITE)
+			finish(board)
+			-- Facing the road (turned a quarter round from along it, towards the traffic).
+			local stand = CFrame.new(hit.Position) * road.Rotation * CFrame.Angles(0, ctx.side * math.pi / 2, 0)
+			table.insert(fans, {
+				rig = rig,
+				board = board,
+				d = d,
+				stand = stand,
+				phase = ctx.rng:NextNumber(0, 6),
+				actor = ctx.hittable("person", rig),
+			})
+		end
+	end
+
+	local siren = nil
+	local cheer = S.CheerRange or 70
+	return {
+		update = function(t: number)
+			local head = SPEED * math.max(0, t - 1)
+			local bob = math.sin(t * 3) * 0.04
+			ctx.show(suv, head > 0 and head < roadEnd - 2)
+			ctx.edge(suv, head)
+			suv:PivotTo(ctx.at(head, laneLat, bob))
+
+			local flash = (t * 5) % 1 < 0.5
+			for i, cop in cops do
+				local cd = head - cop.gap
+				ctx.show(cop.model, cd > 0 and cd < roadEnd - 2)
+				ctx.edge(cop.model, cd)
+				cop.model:PivotTo(ctx.at(cd, laneLat + (if i % 2 == 0 then 0.5 else -0.5) * ctx.side, 0))
+				local on = if i % 2 == 1 then flash else not flash
+				setLit(cop.red, on, RED, LIGHT_OFF)
+				setLit(cop.blue, not on, BLUE, LIGHT_OFF)
+				cop.glow.Color = if on then RED else BLUE
+				cop.glow.Enabled = cop.lit and night() and math.min(cd, roadEnd - cd) > 32
+			end
+			if not siren and t >= 1 and Config.Sounds.Siren ~= "" then
+				local copBody = cops[1].model:FindFirstChild("Body")
+				if copBody then
+					siren = playSound(Config.Sounds.Siren, copBody, 0.4, true)
+				end
+			end
+
+			-- The chopper: a slow drift and sway over the SUV, nose down a touch, rotor spinning.
+			local cd = math.clamp(head + chopperLead, 0, roadEnd)
+			local hover = ctx.at(cd, laneLat + chopperOut + math.sin(t * 0.4) * 6, chopperHeight + math.sin(t * 0.7) * 3)
+			local pose0 = hover * CFrame.Angles(math.rad(-6), math.rad(math.sin(t * 0.3) * 12), math.rad(math.sin(t * 0.5) * 4))
+			ctx.show(chopper, head > 0 and head < roadEnd - 2)
+			ctx.edge(chopper, head)
+			chopper:PivotTo(pose0)
+			local spin = CFrame.Angles(0, t * 14, 0)
+			rotor.CFrame = pose0 * CFrame.new(0, 3.6, 0) * spin
+			rotor2.CFrame = pose0 * CFrame.new(0, 3.6, 0) * spin
+			tailRotor.CFrame = pose0 * CFrame.new(1, 2.6, 19) * CFrame.Angles(t * 20, 0, 0)
+			carrier.CFrame = ctx.at(head, laneLat, 40)
+			spot.Enabled = night() and head > 0 and math.min(head, roadEnd - head) > 32
+
+			for _, fan in fans do
+				ctx.show(fan.board, not fan.actor.down)
+				if fan.actor.down then
+					continue
+				end
+				-- Cheering while the SUV or its cops are close (from just before it until the last cop).
+				local near = fan.d - head < cheer and head - fan.d < TAIL
+				local beat = t * (if near then 9 else 3) + fan.phase
+				local hop = if near then math.abs(math.sin(beat)) * 0.9 else 0
+				local lift = if near then math.pi * 0.95 else math.pi * 0.75 + math.sin(beat) * 0.15
+				pose(fan.rig, fan.stand, 0, lift, hop)
+				fan.board:PivotTo(fan.stand * CFrame.new(math.sin(beat) * (if near then 0.6 else 0.2), 7.4 + hop, -0.3))
+			end
+		end,
+		anchor = function(): Vector3?
+			local first = firstShowing(ctx, { suv, cops[1].model, cops[#cops].model })
+			if first then
+				return first
+			end
+			-- Before the convoy rolls in, the fans waiting by the road are the thing to look at.
+			return if fans[1] then fans[1].stand.Position else nil
 		end,
 	}
 end
