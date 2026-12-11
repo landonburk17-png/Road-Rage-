@@ -2387,6 +2387,18 @@ local function updateTracks(now: number)
 					best = { road = last.road, lane = last.lane, s = s, distance = distance, shoulder = true }
 				end
 			end
+			if not best and WALL and last and now - last.at <= WC.ShoulderTrackSeconds and (WC.GapReach or 0) > 0 then
+				-- Between two roads (an exit's gore, a fork, the gap past a ramp's end): farther than
+				-- 0.75 lane widths from every lane, and not beside the lane you left either. Still in
+				-- traffic, in the nearest lane of any road, so the wall keeps you boxed (playtest
+				-- 2026-12-11: a spot on every ramp showed JOIN THE JAM with no cars around). Only as a
+				-- chain from a track a moment ago, like the shoulder: nobody is tracked off in a field.
+				local near = RoadNetwork.nearest(root.Position, WC.GapReach)
+				if near and (not WC.MainRoadOnly or near.road == mainRoad) then
+					near.shoulder = true -- counted in the lane only while walled in there (buildOccupancy)
+					best = near
+				end
+			end
 			if best then
 				local centre, forward = LaneMath.sample(best.lane.path, best.s)
 				best.v = root.AssemblyLinearVelocity:Dot(forward)

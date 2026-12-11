@@ -866,6 +866,8 @@ Config.Wall = {
 	ShoulderMargin = 0.5, -- studs kept between a wall car and the side barrier
 	ShoulderTrackSeconds = 0.5, -- a player who drives onto the shoulder stays tracked in the edge lane,
 	-- whatever their wall is doing, so it closes again round them there
+	GapReach = 24, -- ...and one between two roads (an exit's gore, a fork, past a ramp's end) stays tracked
+	-- in the nearest lane of any road within this many studs (0 = off; the old dead spots on every ramp)
 
 	-- How wall cars hold their spot. Each one has a slot relative to you and drives to stay in it.
 	Band = 1.5, -- studs of slack around a slot before the car corrects
