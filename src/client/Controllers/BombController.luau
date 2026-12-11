@@ -157,6 +157,10 @@ local function setAim(spot: Vector3?)
 	end
 	if not aimRing then
 		aimRing = ringPart("BombAim", BC.Radius, BC.RingColor)
+		-- Neon draws as a solid red disc however transparent it is set, and hid the road and the cars
+		-- you were aiming at. Plain plastic really is see-through.
+		aimRing.Material = Enum.Material.SmoothPlastic
+		aimRing.Transparency = 0.55
 	end
 	local ring = aimRing :: BasePart
 	ring.CFrame = CFrame.new(spot + Vector3.new(0, 0.15, 0)) * FLAT

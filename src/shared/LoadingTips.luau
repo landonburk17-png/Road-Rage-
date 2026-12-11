@@ -23,13 +23,24 @@ LoadingTips.Tips = {
 	"Fender-bender blocking everyone? Honk together and the road clears.",
 	"No mic? Quick chat says it for you.",
 	"Driving pays 🔩 Bolts. Spend them on paint and mods for your cars.",
-	"Every exit is open. Take a ramp downtown and go find your friends.",
 	"Crates, trade-ups and the dealership fill your GARAGE book. Collect every set.",
 	"The Sunday Driver in the fast lane has never once used a blinker.",
 	"Student Drivers stall. A lot. Give them room. Or don't.",
 	"Brake Checkers can sense fear.",
 	"The Merge Monster thinks your lane is a suggestion.",
 }
+
+-- The exits: open to everyone, or locked behind the City Pass (Config.CityPass, live while the pass
+-- has an id). The old line promised open exits to players who then met the CITY CLOSED pile.
+local cityPass = Config.Passes and Config.Passes.CityPass
+local cityLocked = Config.CityPass ~= nil and Config.CityPass.Enabled and cityPass ~= nil and (cityPass.id or 0) ~= 0
+table.insert(
+	LoadingTips.Tips,
+	10,
+	if cityLocked
+		then "The loop is free for everyone. Downtown and Uptown open with the 🔓 City Pass."
+		else "Every exit is open. Take a ramp downtown and go find your friends."
+)
 
 -- Only while riding along is on (Config.Ride.Enabled, off for the 20-player playtest).
 if Config.Ride.Enabled then

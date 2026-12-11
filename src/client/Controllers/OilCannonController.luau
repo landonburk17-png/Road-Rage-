@@ -160,7 +160,7 @@ local function setAim(spot: Vector3?)
 		return
 	end
 	if not aimFilm then
-		aimFilm = ringPart("OilCannonAim", OC.SlickRadius or OC.Radius, CC.RingColor, Enum.Material.Neon, 0.75)
+		aimFilm = ringPart("OilCannonAim", OC.SlickRadius or OC.Radius, CC.RingColor, Enum.Material.SmoothPlastic, 0.6) -- not Neon: it draws solid and hides the road
 	end
 	if not aimCore then
 		aimCore = ringPart("OilCannonAimCore", OC.Radius, OIL, Enum.Material.Glass, 0.35)
