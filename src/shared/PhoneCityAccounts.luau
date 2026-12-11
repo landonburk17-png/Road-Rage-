@@ -8,7 +8,8 @@
 	there. That doc is the source; this file differs from it on purpose in a few places, to stay
 	inside Roblox's rules (no real people, nothing sexual, no stereotypes of a nationality, no
 	gambling) and CLAUDE.md's "no real brands":
-	  - Renamed: @RichardStrocher is @RichardGravel ("Fill the Potholes"), @LestatB is
+	  - Renamed: @RichardStrocher keeps his name (Landon 2026-12-11) but his slogan is "Fill the
+	    Potholes", @LestatB is
 	    @NightShiftVlad, @DrBonner is @DrBonnet and an eye doctor, @JeffRE is @MaxMogulHomes
 	    without the island, @KendraHugginsMaurer is @HOAKendra, @WillRadford is @AgentWill,
 	    @GavinDoggins is @GavinGrinds, the white Bronco is a white SUV.
@@ -77,14 +78,14 @@ City.Accounts = {
 			"Got hit by a car again. Fourth time this week. Thinking about moving onto the sidewalk full time.",
 		},
 	},
-	RichardGravel = {
-		handle = "RichardGravel",
-		name = "Richard Gravel",
+	RichardStrocher = {
+		handle = "RichardStrocher",
+		name = "Richard Strocher",
 		emoji = "🗳️",
 		body = "Sedan",
 		weight = 3,
 		lines = {
-			"My name is Richard Gravel, and I have one promise: I will fill every pothole in this city. Vote Gravel. Fill the Potholes.",
+			"My name is Richard Strocher, and I have one promise: I will fill every pothole in this city. Vote Strocher. Fill the Potholes.",
 			"Visited the pothole on 5th Street today. It's big enough to have its own zip code. It is now my nemesis.",
 			"Fell into a pothole in the middle of my campaign speech. Kept talking. Polls are up 6%.",
 			"My opponent has filled ZERO potholes. I have filled one. With my own car. It's still in there.",
@@ -109,11 +110,11 @@ City.Accounts = {
 			"I'm not saying my opponent likes potholes. I'm just saying I've never seen them fill one.",
 			"We have a campaign song! It's a dump truck backing up. BEEP. BEEP. BEEP.",
 			"To the kid who asked me to fill the pothole on his bike path: yes. Personally. Saturday. With a shovel. Filled the kid's pothole. He cried happy tears. I also cried. Hot asphalt.",
-			"Rejected campaign slogans: \"Pave the Way,\" \"Gravel Rocks,\" \"Asphalt and Proud.\"",
+			"Rejected campaign slogans: \"Pave the Way,\" \"Strocher Rocks,\" \"Asphalt and Proud.\"",
 			"Asked Officer Rhonda Block to endorse me. She said she's not allowed. She gave me a donut. I think that's a yes.",
 			"Saw the UFO while campaigning late. Asked if they have potholes on their planet. They left.",
 			"I have personally fallen into 9 potholes during this campaign. I am the people's candidate.",
-			"Campaign merch is here! Hats, shirts, and a small bag of gravel. The gravel bags sold out. People are using them as paperweights. That's fine. Vote Gravel.",
+			"Campaign merch is here! Hats, shirts, and a small bag of gravel. The gravel bags sold out. People are using them as paperweights. That's fine. Vote Strocher.",
 			"My opponent called me a \"one-issue candidate.\" Yes. And the issue is POTHOLES.",
 			"Election day is coming. Don't let the potholes win.",
 			"The mayor's debate moved because the old building had a pothole in the parking lot. You're welcome.",
@@ -303,7 +304,7 @@ City.Accounts = {
 		weight = 3,
 		lines = {
 			"JUST LISTED: 12-bedroom mansion with a 6-car garage. Serious buyers only. If you drove here in a minivan, keep driving.",
-			"Sold a house to @RichardGravel today. He asked for a driveway with no potholes. I said that's $2 million extra.",
+			"Sold a house to @RichardStrocher today. He asked for a driveway with no potholes. I said that's $2 million extra.",
 			"Bought Kendra's house. She doesn't know yet.",
 			"Thinking about buying Honkgram so I can be the only one with a checkmark.",
 			"JUST LISTED: 5-bedroom home with a highway view. Perfect for people who love brake lights.",
@@ -355,7 +356,7 @@ City.Accounts = {
 			"We added dark mode. Vlad says thank you.",
 			"Honkgram now works on smart fridges. We don't know why. Somebody asked.",
 			"We do NOT sell your data. We don't even know how. We're very confused right now.",
-			"Checkmark update: checkmarks now cost $8, or one free pothole repair from Richard Gravel.",
+			"Checkmark update: checkmarks now cost $8, or one free pothole repair from Richard Strocher.",
 			"New feature: a Rage Meter on your profile. The higher it is, the more we worry about you.",
 			"Reminder: don't post your phone number. Lawyer Larry, this is the 40th reminder.",
 			"Today is Honkgram's 5th birthday! That's 35 in internet years. To celebrate: free honks for everyone. They were always free. This is just a nice reminder.",
@@ -365,7 +366,7 @@ City.Accounts = {
 			"We hired 40 new moderators just for Rhinos vs. Geese arguments.",
 			"New filter: \"Stuck In Traffic.\" It makes your picture gray and sad.",
 			"Max Mogul asked to buy Honkgram for the 12th time. We blocked his number. He bought a new number.",
-			"Honkgram does not endorse any candidate for mayor. Richard Gravel, stop tagging us.",
+			"Honkgram does not endorse any candidate for mayor. Richard Strocher, stop tagging us.",
 			"Most-used emoji this month: 🚗💢. Second place: 🍕 (that's all Vlad).",
 			"We know the algorithm only shows you traffic posts. That's because you only post about traffic.",
 			"Thanks for using Honkgram. Please don't use it while driving. We mean it this time.",
@@ -643,7 +644,7 @@ City.Accounts = {
 			"14 cars today. 9 got rear-ended. 5 did the rear-ending. It's the same 14 people every week.",
 			"A guy asked me to \"make the dent look cool.\" I put a flame sticker on it. He loved the flame sticker.",
 			"The Student Driver came in again. His car looks like a crushed soda can. He says \"the curb moved.\"",
-			"Someone brought in a car with a dent shaped exactly like a pothole. Saving the photo for Richard Gravel.",
+			"Someone brought in a car with a dent shaped exactly like a pothole. Saving the photo for Richard Strocher.",
 			"My kid wants to be a mechanic. I said \"only if you love cold coffee and 400 phone calls.\"",
 			"Customer asked how much to fix a scratch. I said $40. He said \"too much,\" drove away, and scratched it again pulling out. That'll be $80.",
 			"Fixed the City Bus today. It was 2 hours late to its appointment. Bus things.",
@@ -785,7 +786,7 @@ City.Accounts = {
 			"Rager does not have feelings. It does have opinions. All of them are about merging.",
 			"Fun fact: Rager has honked 9 million times this year. It was told to stop 8.9 million times.",
 			"We installed a \"calm down\" button. Rager unplugged it.",
-			"Rager endorsed Richard Gravel for mayor. Richard did not ask. Rager just said \"FILL THEM.\"",
+			"Rager endorsed Richard Strocher for mayor. Richard did not ask. Rager just said \"FILL THEM.\"",
 			"Rager wishes everyone happy holidays. It also wishes everyone would drive faster.",
 			"AnthrobbinAI: building the future. The future is very loud.",
 			"We asked Rager to plan your commute. It said \"have you considered not leaving the house.\" We are calling this a feature.",
