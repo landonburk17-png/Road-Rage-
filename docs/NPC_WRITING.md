@@ -2075,19 +2075,19 @@ Each one builds over several posts, the way the Kendra storyline does. Post them
 - **@GavinDoggins:** Rager pushes you to be better. Rise and Rager.
 - **@RichardStrocher:** Rager said I had the energy of a parking meter. Maybe. I am still not voting for it.
 - **@GavinDoggins:** Rager just told me my form was trash. My form is incredible. Rager has never lifted anything but a grudge.
-- **@GavinDoggins:** I bought a hog. Not a motorcycle. A hog. Rager named him Brakes. Already has better manners than the Lestat driver.
-- **@GavinDoggins:** Took my hog out on Hollis to rise. Rager said the hog was in the wrong lane. The hog said nothing. That is discipline.
-- **@RoadRageNews:** Gavin Doggins has partnered with AnthrobbinAI on a Rager-powered hog. Sales are open. Gavin is the spokesman.
-- **@AnthrobbinAI:** Rager now supports hog mode. Rager describes the hog as "the most honest vehicle on the road." Rager is correct.
+- **@GavinDoggins:** Rager, I am not a motivational liability. I am a motivational resource. Look it up. Rise.
+- **@GavinDoggins:** Rager keeps screaming at me to merge. I merge with purpose. Then I rise. Simple.
+- **@GavinDoggins:** Set my alarm for 4:30 AM. Rager set his for 4:29. He is a competitor. I respect that.
+- **@RoadRageNews:** Gavin Doggins has announced a Rise and Honk meetup at the Hollis Avenue cone site. Attendance so far: four cones and one Gavin.
 - **@GavinDoggins:** Rager and me are in a partnership. Rager pushes. I push harder. Rise and Rager, brother.
-- **@MiddleLaneMike:** Gavin's hog just passed me on the shoulder while Rager screamed at it. Both were wrong. Both were loud.
-- **@GavinDoggins:** Rager called my hog a motivational liability. My hog has a five-star review from a lawn. Respect the hog.
-- **@OnMyWayLOL:** did gavin doggins buy a hog or is that a fitness metaphor
-- **@GavinDoggins:** Not a metaphor. It is a hog. It is in my garage. Rager is in my dash. Mindset: complete.
-- **@OfficerRhondaBlock:** A hog was reported in the middle lane doing a rise. Owner was Gavin Doggins. Owner did not stop. Owner cited for motivation.
-- **@RoadRageNews:** Rager has been added to Gavin Doggins' Rise and Honk program as an official motivational coach. Rager's first assignment: the hog.
-- **@GavinDoggins:** Day one with Rager in the hog. Day one is every day. Rise.
-- **@KendraHugginsMaurer:** A hog is not a permitted vehicle under HOA rules. It is also not a lawn. Gavin, please move the hog.
+- **@AnthrobbinAI:** Rager is proud to partner with Gavin Doggins' Rise and Honk program. Rager does not know what the program is. Rager is still proud.
+- **@OfficerRhondaBlock:** Gavin Doggins cited for leading a group stretch in the bus lane. Group size: one. Stretch length: forty minutes.
+- **@MiddleLaneMike:** Gavin Doggins yelled RISE at me in the Lestat line. I rose. Then I had to leave the Lestat line. Gavin, I hate you a little.
+- **@GavinDoggins:** Some people say motivation is fake. I say motivation is a parking space, and I parked. Rise.
+- **@KendraHugginsMaurer:** Gavin Doggins' yoga mats have been left on my lawn. Yoga is not a lawn activity. Filing.
+- **@GavinDoggins:** Rager said I rise too loud. I said loud is the point. Rager said fine, but keep it off Section 9. Respect the boundary.
+- **@LeftShoeOnly:** gavin doggins motivational speech at 6am under the overpass. 14 people came. 13 were lost. The fourteenth was a cone.
+- **@GavinDoggins:** Day 4 of the 72-hour challenge. The van is back on the road, and this time the city gave permission. Rise.
 - **@GavinDoggins:** Rager just said the best thing anyone has ever said to me: "You are loud, but you are on time." I am loud. I am on time. Rise.
 
 ### Storyline: The Blue Check Scandal
