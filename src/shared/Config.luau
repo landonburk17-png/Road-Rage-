@@ -1347,7 +1347,9 @@ Config.Boosts = {
 --     Laser Cooldown, Bomb Cooldown, Oil Cooldown, the Force Field's Recharge (after it runs out)
 --     and the Siren's free recharge (Config.Jam.EscapeCooldown).
 --   * Everyone starts at Start (level 1), including the playtest's borrowed items
---     (Powers.EveryoneForPlaytest), so upgrading is felt from the first day.
+--     (Powers.EveryoneForPlaytest), so upgrading is felt from the first day; StartAt gives one
+--     item a higher starting level (Landon 2026-12-11: "have every force field start at level 3").
+--     A start level is a floor: nobody is ever below it, whatever their save says.
 --   * An upgrade costs 🔩 Bolts (the earnable path) OR 💵 cash (the shortcut, about 1 cash per 33
 --     Bolts, the Laser's own rate: 500,000 Bolts vs its $15,000 dealership price). Prices below are
 --     the cost of reaching level 2, 3 and 4, scaled to each item's own price (about a tenth, a
@@ -1358,12 +1360,13 @@ Config.ItemLevels = {
 	Enabled = true, -- false = every item at the top level's cooldown, the UPGRADE panel hidden
 	Max = 4,
 	Start = 1,
+	StartAt = { Shield = 3 } :: { [string]: number }, -- per item, overrides Start (the Field: 15 s recharge, one upgrade to go)
 	StepSeconds = 15, -- added to the cooldown per level below Max
 	UpgradesPerSecond = 1, -- remote rate limit
 	-- [name] = { Bolts = { to 2, to 3, to 4 }, Cash = { to 2, to 3, to 4 } }. nil in a list = not
 	-- sold for that currency.
 	Prices = {
-		Shield = { Bolts = { 1000, 2000, 4000 }, Cash = { 100, 200, 400 } }, -- Common, 5,000 Bolts
+		Shield = { Bolts = { 1000, 2000, 4000 }, Cash = { 100, 200, 400 } }, -- Common, 5,000 Bolts (starts at level 3, so only "to 4" is used)
 		Siren = { Bolts = { 1000, 2000, 4000 }, Cash = { 100, 200, 400 } }, -- free boost: priced like a Common
 		Oil = { Bolts = { 10000, 20000, 40000 }, Cash = { 400, 800, 1600 } }, -- Rare, 100,000 Bolts
 		Bomb = { Bolts = { 25000, 50000, 100000 }, Cash = { 800, 1600, 3200 } }, -- Epic, 250,000 Bolts

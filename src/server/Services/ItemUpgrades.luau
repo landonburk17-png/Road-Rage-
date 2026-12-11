@@ -4,7 +4,7 @@
 	or cash, and the max level for all will be 4").
 
 	The server decides. Each player's levels live in the save as `profile.itemLevels` ([name] = 2..4;
-	a missing name is Start) and are mirrored to the server-set Player attributes RoadRageLevel<Name>,
+	a missing name is its start level: Start, or StartAt for the Force Field's 3) and are mirrored to the server-set Player attributes RoadRageLevel<Name>,
 	which every power service, JamService's Siren and the client read through ItemLevels.cooldown.
 	The table is not in DataService's defaultProfile on purpose: reconcile keeps unknown keys as
 	they were saved, so it rides along untouched; this module cleans it on load.
@@ -76,7 +76,7 @@ local function levelsOf(profile): { [string]: number }
 	local clean = {}
 	for name, value in profile.itemLevels do
 		if ItemLevels.known(name) and type(value) == "number" and value == value then
-			clean[name] = ItemLevels.clamp(value)
+			clean[name] = ItemLevels.clamp(value, name)
 		end
 	end
 	profile.itemLevels = clean
@@ -90,7 +90,7 @@ local function publish(player: Player)
 	end
 	local levels = levelsOf(profile)
 	for _, name in ItemLevels.NAMES do
-		player:SetAttribute(ItemLevels.attr(name), ItemLevels.clamp(levels[name]))
+		player:SetAttribute(ItemLevels.attr(name), ItemLevels.clamp(levels[name], name))
 	end
 end
 
@@ -113,7 +113,7 @@ local function onUpgrade(player: Player, name: any, currency: any)
 		return
 	end
 	local levels = levelsOf(profile)
-	local now = ItemLevels.clamp(levels[name])
+	local now = ItemLevels.clamp(levels[name], name)
 	if now >= ItemLevels.max() then
 		toast(player, label .. " is already max level")
 		publish(player)

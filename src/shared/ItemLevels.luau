@@ -6,7 +6,7 @@
 
 	Used by both sides, so the server's cooldown and the number a device shows are always the same:
 	  * ItemLevels.level(player, name): 1..Max, read from the server-set Player attribute
-	    RoadRageLevel<Name> (ItemUpgrades keeps it in step with the save). Missing = Start, so a
+	    RoadRageLevel<Name> (ItemUpgrades keeps it in step with the save). Missing = its start level, so a
 	    player whose save hasn't loaded yet gets the longer cooldown, never a free shorter one.
 	  * ItemLevels.cooldown(player, name, base): base is the item's own Config number (the top
 	    level's); each level below Max adds StepSeconds.
@@ -41,21 +41,32 @@ function ItemLevels.attr(name: string): string
 	return "RoadRageLevel" .. name
 end
 
--- A saved or attribute value made safe: a whole number from 1 to Max, else Start.
-function ItemLevels.clamp(value: any): number
+-- The level everyone starts at: the item's own StartAt (the Force Field: 3), else Start.
+function ItemLevels.start(name: string?): number
 	local top = ItemLevels.max()
-	local start = if IL then math.clamp(math.floor(IL.Start or 1), 1, top) else top
+	if not IL then
+		return top
+	end
+	local own = if name and IL.StartAt then IL.StartAt[name] else nil
+	return math.clamp(math.floor(own or IL.Start or 1), 1, top)
+end
+
+-- A saved or attribute value made safe: a whole number from the start level to Max, else the start
+-- level (a start level is a floor, so raising one later lifts everyone below it).
+function ItemLevels.clamp(value: any, name: string?): number
+	local top = ItemLevels.max()
+	local start = ItemLevels.start(name)
 	if type(value) ~= "number" or value ~= value then
 		return start
 	end
-	return math.clamp(math.floor(value), 1, top)
+	return math.clamp(math.floor(value), start, top)
 end
 
 function ItemLevels.level(player: Player, name: string): number
 	if not ItemLevels.enabled() then
 		return ItemLevels.max()
 	end
-	return ItemLevels.clamp(player:GetAttribute(ItemLevels.attr(name)))
+	return ItemLevels.clamp(player:GetAttribute(ItemLevels.attr(name)), name)
 end
 
 -- The cooldown in seconds at a given level, from the item's own (top level) number.
