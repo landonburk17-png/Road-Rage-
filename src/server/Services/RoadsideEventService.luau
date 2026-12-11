@@ -87,7 +87,9 @@ local function pickEvent()
 	for _, event in WorldCatalog.Events do
 		local timeOk = event.phases == nil or listHas(event.phases, phaseName)
 		local weatherOk = not listHas(event.noWeather, weather)
-		if timeOk and weatherOk and event.name ~= lastName then
+		local switch = event.switch and W[event.switch]
+		local switchOk = not (typeof(switch) == "table" and switch.Enabled == false)
+		if timeOk and weatherOk and switchOk and event.name ~= lastName then
 			table.insert(options, event)
 			total += event.weight
 		end

@@ -245,6 +245,7 @@ PhoneCatalog.Text = {
 PhoneCatalog.Events = {
 	Breakdown = { label = "a breakdown", emoji = "🔧" },
 	PoliceChase = { label = "a police chase", emoji = "🚓" },
+	SlowChase = { label = "the slow chase", emoji = "📺" },
 	Cow = { label = "a cow", emoji = "🐄" },
 	Parade = { label = "a parade", emoji = "🎉" },
 	UFO = { label = "a UFO", emoji = "🛸" },
@@ -464,6 +465,11 @@ Moments.roadside = {
 		PoliceChase = {
 			"A police chase is going faster than the entire highway. Must be nice to MOVE. 🚓",
 			"A police chase went by. The only cars on the road doing the speed limit. 🚨",
+		},
+		SlowChase = {
+			"A white SUV, a line of police cars and a news chopper just crawled past {me}. Same speed as the jam. 📺",
+			"{me} is officially part of a slow chase. Nobody is catching anybody today. 🚓",
+			"The slowest chase in history and {me} had a front-row seat. 📺",
 		},
 		Cow = {
 			"There is a cow on the highway and it is moving faster than {me}. 🐄",
@@ -1030,6 +1036,11 @@ Moments.roadside.headlineVariants = {
 	PoliceChase = {
 		"POLICE CHASE: ONLY CARS DOING THE SPEED LIMIT 🚓",
 		"HIGH-SPEED CHASE PASSES LOW-SPEED JAM 🚓",
+	},
+	SlowChase = {
+		"LIVE: SLOW CHASE ENTERS HOUR THREE 📺",
+		"WHITE SUV LEADS POLICE ON CHASE AT 5 MPH 🚓",
+		"CHASE STUCK IN SAME JAM AS EVERYONE ELSE 📺",
 	},
 	Breakdown = {
 		"BROKEN-DOWN CAR NO SLOWER THAN THE REST OF THE JAM 🔧",

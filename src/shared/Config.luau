@@ -479,6 +479,24 @@ Config.World = {
 	EventApart = 880, -- studs of jam between two events running at once (at least 2 x EventReach + 40, so their stretches never share road)
 	EventHintRadius = 480, -- players this close get a note saying where to look
 
+	-- The Slow Chase (Landon 2026-12-11): a parody of the famous slow-speed TV chase. A white boxy SUV
+	-- crawls down the shoulder at jam speed with a line of police cars behind it, a news chopper over
+	-- it and fans with signs cheering beside the road. No real names, people or car brands.
+	-- Enabled = false keeps it out of the random picks (EventNow "SlowChase" still runs it in Studio).
+	SlowChase = {
+		Enabled = true,
+		Cops = 8, -- police cars in the line behind the SUV
+		SuspectGap = 30, -- studs from the SUV's middle to the first police car's
+		CopGap = 21, -- studs between police cars
+		ChopperHeight = 70, -- studs over the road
+		ChopperLead = 14, -- studs ahead of the SUV
+		ChopperOut = 22, -- studs out to the SUV's side of the road
+		Fans = 6, -- people with signs beside the road (only where there's ground: none on a bridge)
+		FanOut = 4.5, -- studs past the road's edge
+		FanSpacing = 14, -- studs between fans
+		CheerRange = 70, -- studs ahead of the SUV a fan starts cheering
+	},
+
 	-- Hitting the people and animals in roadside events (StreetKnockdown, Landon 2026-12-10): the
 	-- stranded driver, the cow and its farmer, the parade's band, the UFO's cow before it's beamed up.
 	-- A player car driving into one throws it in a cartoon ragdoll, like the NPC cyclists, then it

@@ -38,6 +38,7 @@ export type RoadsideEvent = {
 	noWeather: { string }?, -- weathers it never happens in
 	onShoulder: boolean?, -- uses the shoulder on one side: the server picks a side clear of other roads
 	openSky: boolean?, -- needs open sky above the road (not under an overpass)
+	switch: string?, -- a Config.World table whose Enabled = false keeps it out of the random picks
 }
 
 local WorldCatalog = {}
@@ -288,6 +289,16 @@ WorldCatalog.Events = {
 		openSky = true,
 	},
 	{
+		-- A parody of the famous slow-speed TV chase (no real names, people or brands).
+		name = "SlowChase",
+		title = "📺 LIVE: THE SLOW CHASE!",
+		weight = 3,
+		seconds = 80,
+		onShoulder = true,
+		openSky = true, -- the news chopper hangs over it
+		switch = "SlowChase",
+	},
+	{
 		name = "Balloons",
 		title = "🎈 HOT-AIR BALLOONS",
 		weight = 3,
@@ -306,6 +317,18 @@ WorldCatalog.ParadeBanners = {
 	"SLOW AND STEADY PARADE",
 	"FESTIVAL OF BRAKE LIGHTS",
 	"CONE DAY 🚧",
+}
+
+-- The signs the Slow Chase's fans hold up (one each). Emoji 12.0 or older only.
+WorldCatalog.SlowChaseSigns = {
+	"GO SUV GO!",
+	"HONK IF YOU'RE SLOW",
+	"SLOW AND STEADY!",
+	"5 MPH OF FAME",
+	"WE ❤️ THE SHOULDER",
+	"FASTER THAN MY LANE",
+	"WORTH THE WAIT",
+	"KEEP ON CRAWLING",
 }
 
 -- The zone at a share of the main road's length. `zones` is the list to look in (LoopZones for a

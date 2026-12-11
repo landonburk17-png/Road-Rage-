@@ -283,6 +283,21 @@ function PROPS.PoliceChase(model: Model)
 	part(model, Vector3.new(1.4, 0.4, 0.8), CFrame.new(0.8, GROUND + 2.7, 0.5), rgb(40, 90, 255), NEON)
 end
 
+-- The Slow Chase: a white boxy SUV with a police car on its tail.
+function PROPS.SlowChase(model: Model)
+	part(model, Vector3.new(5.2, 2.4, 10), CFrame.new(0, GROUND + 2, -6), rgb(240, 240, 238))
+	part(model, Vector3.new(5, 2, 6.4), CFrame.new(0, GROUND + 4.1, -5), rgb(40, 50, 65))
+	for _, z in { -9.5, -2.5 } do
+		for _, x in { -2.5, 2.5 } do
+			part(model, Vector3.new(0.6, 1.8, 1.8), CFrame.new(x, GROUND + 0.9, z), rgb(25, 25, 25))
+		end
+	end
+	Scenery.lod(model, CFrame.new(0, 0, 7), rgb(20, 24, 40))
+	part(model, Vector3.new(5.3, 0.5, 9.5), CFrame.new(0, GROUND + 1.2, 7), rgb(240, 240, 240))
+	part(model, Vector3.new(1.4, 0.4, 0.8), CFrame.new(-0.8, GROUND + 2.7, 7.5), rgb(255, 40, 40), NEON)
+	part(model, Vector3.new(1.4, 0.4, 0.8), CFrame.new(0.8, GROUND + 2.7, 7.5), rgb(40, 90, 255), NEON)
+end
+
 function PROPS.Breakdown(model: Model)
 	local car = Scenery.lod(model, CFrame.identity, rgb(99, 95, 98))
 	local body = car:FindFirstChild("Body")
@@ -329,6 +344,7 @@ Scenery.PROP_FOCUS = {
 	Cow = Vector3.new(0, 2.5, 0),
 	UFO = Vector3.new(0, 9, 0),
 	PoliceChase = Vector3.new(0, 1.2, 0),
+	SlowChase = Vector3.new(0, 2, -2),
 	Breakdown = Vector3.new(0, 1.5, 0),
 	Parade = Vector3.new(0, 2.5, 0),
 	Balloons = Vector3.new(2, 10, 0),
