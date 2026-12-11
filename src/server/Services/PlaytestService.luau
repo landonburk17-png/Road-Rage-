@@ -62,6 +62,10 @@ local record = {
 	bugs = {},
 	economy = {}, -- flagged players
 	income = {}, -- per snapshot: median 💵 and 🔩 per minute among players there for both
+	-- Per player (key = tostring(UserId)), seconds since the server started, for the playtest's
+	-- numbers: join, first time on the road, first honk, first neighbour (another driver within
+	-- voice range), first quick chat, first match, and minutes in the server (rejoins add up).
+	people = {},
 }
 
 -- Errors and [RoadRage] warnings since the last snapshot (LogService). Never print inside the
@@ -308,6 +312,8 @@ local function dataStoreBudget(): number?
 	return lowest
 end
 
+local settleMinutes: () -> () -- below, with the per-player timings
+
 local function save()
 	if not PC.Enabled or (STUDIO and not PC.SaveInStudio) then
 		return
@@ -318,6 +324,7 @@ local function save()
 	end
 	record.savedAt = os.time()
 	record.seconds = math.floor(os.clock() - started)
+	pcall(settleMinutes)
 	local ok, err = pcall(function()
 		target:SetAsync(serverKey, record)
 	end)
@@ -485,6 +492,125 @@ local function snapshot()
 end
 
 --------------------------------------------------------------------------------------------------
+-- Per-player timings (the playtest's "time to first conversation" and "how long they stayed")
+--------------------------------------------------------------------------------------------------
+
+local PEOPLE_MAX = 200 -- players kept per server record (a public server could see many)
+local peopleCount = 0
+local joinedAt = {} -- [Player] = os.clock() of this visit's join
+
+local function personOf(player: Player)
+	local key = tostring(player.UserId)
+	local person = record.people[key]
+	if not person then
+		if peopleCount >= PEOPLE_MAX then
+			return nil
+		end
+		peopleCount += 1
+		person = { name = cut(player.Name, 40), join = math.floor(os.clock() - started), minutes = 0, visits = 0 }
+		record.people[key] = person
+	end
+	return person
+end
+
+-- Sets a "first time" field once.
+local function first(player: Player, field: string)
+	local person = personOf(player)
+	if person and person[field] == nil then
+		person[field] = math.floor(os.clock() - started)
+	end
+end
+
+local function onJoin(player: Player)
+	local person = personOf(player)
+	if person then
+		person.visits += 1
+	end
+	joinedAt[player] = os.clock()
+end
+
+local function onLeave(player: Player)
+	local person = personOf(player)
+	local since = joinedAt[player]
+	joinedAt[player] = nil
+	if person and since then
+		person.minutes = round(person.minutes + (os.clock() - since) / 60, 1)
+		person.left = math.floor(os.clock() - started)
+	end
+end
+
+-- Every few seconds: who is on the road, next to another driver, or matched. Read-only.
+local function pollPeople()
+	local traffic = service("TrafficService")
+	local jam = service("JamService")
+	local match = service("MatchService")
+	for _, player in Players:GetPlayers() do
+		if traffic and traffic.getTrack and traffic.getTrack(player) ~= nil then
+			first(player, "road")
+		end
+		if jam and jam.getNeighbors then
+			local neighbours = jam.getNeighbors(player)
+			if type(neighbours) == "table" and #neighbours > 0 then
+				first(player, "neighbour")
+			end
+		end
+		if match and match.getPartner and match.getPartner(player) ~= nil then
+			first(player, "matched")
+		end
+	end
+end
+
+local function watchPeople()
+	Players.PlayerAdded:Connect(onJoin)
+	Players.PlayerRemoving:Connect(onLeave)
+	for _, player in Players:GetPlayers() do
+		onJoin(player)
+	end
+	-- Extra listeners on the game's own remotes, only to note the first honk and quick chat.
+	-- They never answer or change anything; JamService and RageService still handle the call.
+	task.spawn(function()
+		local folder = ReplicatedStorage:WaitForChild("RoadRageRemotes", 60)
+		local honk = folder and folder:WaitForChild("Honk", 30)
+		local action = folder and folder:WaitForChild("JamAction", 30)
+		if honk and honk:IsA("RemoteEvent") then
+			honk.OnServerEvent:Connect(function(player)
+				first(player, "honk")
+			end)
+		end
+		if action and action:IsA("RemoteEvent") then
+			action.OnServerEvent:Connect(function(player, kind)
+				if kind == "chat" then
+					first(player, "chat")
+				end
+			end)
+		end
+	end)
+	task.spawn(function()
+		while true do
+			task.wait(5)
+			local ok, err = pcall(pollPeople)
+			if not ok then
+				warn("[Playtest] Player timings failed: " .. tostring(err))
+				return -- once is enough: the rest of the monitor keeps going
+			end
+		end
+	end)
+end
+
+-- Before a save: add the time so far for everyone still here (the record must be right even if
+-- the server dies before they leave).
+settleMinutes = function()
+	local now = os.clock()
+	for player, since in joinedAt do
+		local person = personOf(player)
+		if person then
+			person.minutes = round(person.minutes + (now - since) / 60, 1)
+		end
+		joinedAt[player] = now
+	end
+end
+
+--------------------------------------------------------------------------------------------------
 -- /bug reports
 --------------------------------------------------------------------------------------------------
 
@@ -538,26 +664,42 @@ local function onBug(player: Player, text: string)
 end
 
 local function setupBugCommand()
+	-- Both ways are set up, whatever ChatVersion says: the place still reads LegacyChatService in
+	-- Studio, but Roblox runs every live server on TextChatService since the 2025 migration, so
+	-- trusting the property could leave /bug dead live. The same report arriving both ways (or
+	-- twice) within a few seconds is filed once.
+	local lastText = {} -- [Player] = { text, at }
+	local function report(player: Player, text: string)
+		local key = string.lower((text:gsub("^%s*/%a+%s*", "")))
+		local previous = lastText[player]
+		if previous and previous[1] == key and os.clock() - previous[2] < 5 then
+			return
+		end
+		lastText[player] = { key, os.clock() }
+		onBug(player, text)
+	end
+	Players.PlayerRemoving:Connect(function(player)
+		lastText[player] = nil
+	end)
 	-- TextChatService: a real chat command, so "/bug ..." isn't sent to everyone as a message.
-	if TextChatService.ChatVersion == Enum.ChatVersion.TextChatService then
+	pcall(function()
 		local command = Instance.new("TextChatCommand")
 		command.Name = "RoadRageBugCommand"
 		command.PrimaryAlias = "/bug"
 		command.Triggered:Connect(function(source, text)
 			local player = source and Players:GetPlayerByUserId(source.UserId)
 			if player then
-				onBug(player, text)
+				report(player, text)
 			end
 		end)
 		command.Parent = TextChatService
-		return
-	end
-	-- The legacy chat: plain messages that start with /bug.
+	end)
+	-- The legacy chat (and any chat that still fires Player.Chatted): plain messages that start with /bug.
 	local function watch(player: Player)
 		player.Chatted:Connect(function(message)
 			local lower = string.lower(message)
 			if string.sub(lower, 1, 4) == "/bug" then
-				onBug(player, message)
+				report(player, message)
 			end
 		end)
 	end
@@ -598,6 +740,45 @@ end
 --------------------------------------------------------------------------------------------------
 -- Reading results (Studio command bar)
 --------------------------------------------------------------------------------------------------
+
+-- The playtest's numbers, per player: minutes after THEY joined (not after the server started).
+local function addPeople(r, add)
+	local rows = {}
+	for userId, person in r.people or {} do
+		table.insert(rows, { id = userId, p = person })
+	end
+	if #rows > 0 then
+		table.sort(rows, function(a, b)
+			return (a.p.join or 0) < (b.p.join or 0)
+		end)
+		local function after(person, field): number?
+			local at = person[field]
+			return if at and person.join then round((at - person.join) / 60, 1) else nil
+		end
+		local medians = { road = {}, honk = {}, neighbour = {}, chat = {}, matched = {}, minutes = {} }
+		add(string.format("  Players (%d). Minutes after they joined: on the road, first honk, first neighbour, first quick chat, first match; then minutes played:", #rows))
+		for _, row in rows do
+			local person = row.p
+			local values = {}
+			for _, field in { "road", "honk", "neighbour", "chat", "matched" } do
+				local value = after(person, field)
+				values[field] = value
+				if value then
+					table.insert(medians[field], value)
+				end
+			end
+			table.insert(medians.minutes, person.minutes or 0)
+			add(string.format("    %-20s joined %s  road %s  honk %s  neighbour %s  chat %s  match %s  played %s min (%s visits)", tostring(person.name),
+				clock(person.join or 0), tostring(values.road or "-"), tostring(values.honk or "-"), tostring(values.neighbour or "-"),
+				tostring(values.chat or "-"), tostring(values.matched or "-"), tostring(person.minutes), tostring(person.visits)))
+		end
+		local function m(list)
+			return if #list > 0 then string.format("%s (%d of %d)", tostring(round(median(list), 1)), #list, #rows) else "-"
+		end
+		add(string.format("  Medians: road %s, first neighbour %s, first quick chat %s, first match %s, minutes played %s",
+			m(medians.road), m(medians.neighbour), m(medians.chat), m(medians.matched), m(medians.minutes)))
+	end
+end
 
 local function summary(r): string
 	local lines = {}
@@ -646,6 +827,10 @@ local function summary(r): string
 			local e = sorted[index]
 			add(string.format("    %dx %s (first at %s): %s", e.count, e.kind, clock(e.first or 0), e.message))
 		end
+	end
+	local listed, listError = pcall(addPeople, r, add)
+	if not listed then
+		add("  (player timings couldn't be listed: " .. tostring(listError) .. ")")
 	end
 	if #(r.bugs or {}) > 0 then
 		add("  Bug reports:")
@@ -698,9 +883,62 @@ function PlaytestService.report(key: string?)
 	return if encoded then json else r
 end
 
+-- returners(): who came back. Reads every saved server and lists each player with the UTC days
+-- they played on, so "came back the next day" can be counted without asking anyone.
+function PlaytestService.returners()
+	local target = getStore()
+	if not target then
+		warn("[Playtest] No DataStore. Open the PUBLISHED place and turn on Studio Access to API Services.")
+		return nil
+	end
+	local ok, rows = pcall(function()
+		return target:GetAsync(INDEX_KEY)
+	end)
+	if not ok or type(rows) ~= "table" then
+		print("[Playtest] No saved servers yet.")
+		return nil
+	end
+	local days = {} -- [userId] = { name, set = { [day] = minutes } }
+	for _, row in rows do
+		local read, r = pcall(function()
+			return target:GetAsync(row.key)
+		end)
+		if read and type(r) == "table" and type(r.people) == "table" then
+			for userId, person in r.people do
+				local day = os.date("!%Y-%m-%d", (r.startedAt or 0) + (person.join or 0))
+				local entry = days[userId] or { name = person.name, set = {} }
+				days[userId] = entry
+				entry.set[day] = (entry.set[day] or 0) + (person.minutes or 0)
+			end
+		end
+		task.wait(0.2) -- gentle on the DataStore budget
+	end
+	local total, back = 0, 0
+	local lines = {}
+	for _, entry in days do
+		total += 1
+		local list = {}
+		for day, minutes in entry.set do
+			table.insert(list, day .. " (" .. tostring(round(minutes, 1)) .. " min)")
+		end
+		table.sort(list)
+		if #list > 1 then
+			back += 1
+		end
+		table.insert(lines, string.format("  %-20s %s", tostring(entry.name), table.concat(list, ", ")))
+	end
+	table.sort(lines)
+	print(string.format("[Playtest] %d players seen, %d played on more than one day (UTC):", total, back))
+	for _, line in lines do
+		print(line)
+	end
+	return back, total
+end
+
 -- This server's summary so far (for the command bar during a Studio test, or the server console).
 function PlaytestService.now(): string
 	record.seconds = math.floor(os.clock() - started)
+	pcall(settleMinutes)
 	local text = summary(record)
 	print(text)
 	return text
@@ -736,6 +974,10 @@ function PlaytestService.start() end
 
 function PlaytestService.run()
 	setupBugCommand()
+	local watching, watchError = pcall(watchPeople)
+	if not watching then
+		warn("[Playtest] Player timings off: " .. tostring(watchError))
+	end
 	game:BindToClose(function()
 		record.closed = true
 		save()

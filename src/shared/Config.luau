@@ -18,6 +18,9 @@ Config.DebugSeamChecks = false -- loop roads: once a second, warn about a car wh
 -- bug with where they were. The record is saved to StoreName every SaveEvery snapshots and when the
 -- server closes, so it survives the server. Read it from Studio's command bar (API Services on):
 --   require(game.ServerScriptService.RoadRageServer.Services.PlaytestService).report()
+-- It also notes, per player, how soon they reached the road, honked, had another driver beside them,
+-- sent a quick chat and got matched, and how long they played (in report(key)); returners() lists
+-- who played on more than one day.
 -- Nothing in it changes the game. Enabled = false before launch.
 Config.Playtest = {
 	Enabled = true,
