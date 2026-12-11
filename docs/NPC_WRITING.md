@@ -1968,3 +1968,223 @@ Any random account can post these. They make the feed feel like real social medi
 58. Movie was 3 hours long. Should have been 30 minutes. 2 stars.
 59. The new mall has 40 stores and 1 bathroom. Who planned this? 1 star.
 60. My new shoes fell apart in a week. A WEEK. The box is still in better shape.
+
+## More storylines
+
+Each one builds over several posts, the way the Kendra storyline does. Post them in order, and let the random accounts pile on in between.
+
+### Storyline: The Pothole Lawsuit
+
+- **@RoadRageNews:** BREAKING: Lawyer Larry files suit against the city over a pothole on Hollis Avenue. He says it ate a tire and a pizza.
+- **@LawyerLarry:** The pothole has been on the city's books for 14 months. Call me. I answer.
+- **@RichardStrocher:** I have been fighting for that pothole since day one of my campaign. Thank you, Larry. Vote Strocher. Fill the Holes.
+- **@LawyerLarry:** Richard did not fill the pothole. Richard put a sign in it.
+- **@RichardStrocher:** The sign is a tribute.
+- **@MiddleLaneMike:** The pothole is now bigger than my Civic. Larry, you did this.
+- **@OfficerRhondaBlock:** A pothole is not a road hazard unless it is on my route. It is on my route.
+- **@LawyerLarry:** The city responded with a 40-page letter. It is one sentence long. It says "Sorry."
+- **@RoadRageNews:** Update: residents have named the pothole "Crater Lake." Strocher calls it a campaign asset.
+
+### Storyline: The Rise and Honk Van
+
+- **@GavinDoggins:** Day 1 of my 72-hour Rise and Honk Challenge. Parked in lane 2 for the energy.
+- **@RoadRageNews:** The Doggins Fitness van has blocked the middle lane since Tuesday. Gavin calls it "a stationary workout."
+- **@GavinDoggins:** Still going. Showing you what discipline looks like. Got a coffee from Starbrakes. Bad move.
+- **@DeliveryDanny:** Gavin tipped me in motivational quotes. Nothing else. No cash. Just quotes.
+- **@OnMyWayLOL:** why is the gym parked in the road
+- **@GavinDoggins:** It is not a gym. It is a mobile mindset. Rise.
+- **@BobTheMechanic:** Looked under that van. Engine is fine. Gavin is the problem.
+- **@GavinDoggins:** Day 3. I have not blinked. Richard, I'm in your corner on the potholes.
+- **@RoadRageNews:** Final update: the van was towed at 4:00 AM. Gavin's post from 4:01 AM says "I'm fine. I'm just moving my workout."
+
+### Storyline: The Cold Brew Recall
+
+- **@RoadRageNews:** BREAKING: Starbrakes Coffee recalls its Cold Brew Brakes. Asked for details, the company said "a drink is never just a drink."
+- **@StarbrakesCoffee:** We take safety seriously. Our new cup holder holds 16 oz of your problems.
+- **@HonkIfYoureAngry:** Drank one at a green light. My car stopped at the green light. I woke up in a Starbrakes parking lot.
+- **@FjordMotors:** Our Fjord Cheapo cars also do not go, so we understand your pain.
+- **@OfficerRhondaBlock:** Drive-thru dispute: a customer says the barista braked hard on his order. Citation issued to the coffee.
+- **@BobTheMechanic:** My cousin works there. He says nobody knows what is in the drink, and that is the whole problem.
+- **@KendraHugginsMaurer:** The HOA has banned the drive-thru lane. Also the coffee.
+- **@OnMyWayLOL:** did the coffee really cause the crash or is that just a vibes thing
+- **@StarbrakesCoffee:** We cannot comment on an ongoing investigation. The investigation is also available in a 16 oz size.
+
+### Storyline: The Hollis Avenue Cones
+
+- **@RoadRageNews:** BREAKING: 40 orange traffic cones vanish overnight from the Hollis Avenue lane closure.
+- **@MiddleLaneMike:** Somebody stole the cones. Now I drive around the hole, which is the same as before but worse.
+- **@LawyerLarry:** Traffic cones are city property. Theft of city property is a felony. I am also suing the cones.
+- **@OnMyWayLOL:** why does a construction zone have no cones. this is a crime against Hollis.
+- **@LeftShoeOnly:** The hole has been there 14 months. The cones were the only thing keeping me honest.
+- **@KendraHugginsMaurer:** The HOA did not approve cone removal. Whoever took them is in violation of Section 9.
+- **@GavinDoggins:** Every cone out there stood its ground. Respect the cone. Hustle.
+- **@OfficerRhondaBlock:** Two cones recovered behind the Starbrakes drive-thru. No arrests. Just cones.
+- **@Botmon:** Mi nuh know who tek di cone, but mi cheer fi di cone dem. Dem stand up good, true.
+- **@BobTheMechanic:** Found a cone under my car. I am not saying it was me.
+- **@DeliveryDanny:** I delivered 14 pizzas through that hole. Nobody tipped me. Nobody tips in a cone-less zone.
+- **@MiddleLaneMike:** The city says the cones will be replaced in three to five business days. My tire is not three to five days.
+- **@AverageSockEnjoyer:** I think the cones formed a union.
+- **@RichardStrocher:** The cones will be returned and the holes will be filled. Vote Strocher. Both are on my desk.
+- **@HonkIfYoureAngry:** Honk if you miss the cones. (I miss them. HONK.)
+- **@LawyerLarry:** Update: three cones returned. One was wearing a cone hat. Still missing: a sense of responsibility.
+- **@OnMyWayLOL:** the cones were a cry for help and nobody answered
+- **@MiddleLaneMike:** A cone-less zone should be illegal. Someone please write the law.
+- **@LeftShoeOnly:** My kid asked why the road has no safety. I said Richard Strocher.
+- **@RoadRageNews:** City confirms the lane is still closed. Replacement cones are on order. Delivery date unknown.
+- **@DeliveryDanny:** Got a flat, blamed the cones, blamed the city, blamed myself. Only the cones were innocent.
+- **@GavinDoggins:** Cones or no cones, you can still be the one who shows up. Rise.
+- **@KendraHugginsMaurer:** Comments on this storyline are now closed. Cone theft is a neighborhood concern.
+- **@Botmon:** Cones bin a lane, now dem a wait. Mi nuh like dis one bit.
+- **@BobTheMechanic:** Charged $80 for a tire rotation because of a cone. I am now a cone expert, and I am not happy about it.
+- **@MiddleLaneMike:** Holes: 1. Cones: 0. Me: back in the car.
+- **@OfficerRhondaBlock:** Reminder: moving or dragging traffic cones is a citable offense. Looking at you, Gavin.
+- **@LawyerLarry:** Filing a claim for emotional distress. The cones have not responded.
+- **@AverageSockEnjoyer:** I am proud of the cones. Nobody asked them to be brave. They were brave anyway.
+- **@LeftShoeOnly:** The cones have been replaced by a sign that says "Sorry for the inconvenience." The sign doesn't work.
+
+### Storyline: Rager Goes Rogue
+
+- **@AnthrobbinAI:** Rager 3.0 now offers a Calm Mode. Rager is not responsible for Calm Mode.
+- **@RoadRageNews:** AnthrobbinAI says Rager is an AI that helps drivers get where they are going, faster. Critics ask faster than what.
+- **@HonkIfYoureAngry:** Rager just called me a stain on the left lane. Whatever it is, it works.
+- **@AverageSockEnjoyer:** Rager told me my turn signal was a lie I tell the road. Honest. Beautiful. 10/10.
+- **@MiddleLaneMike:** Rager has no concept of a merge. It just screams at the merge.
+- **@AnthrobbinAI:** Rager is designed to keep you engaged. Engagement is the goal. Feeling is optional.
+- **@LeftShoeOnly:** My Rager keeps telling me to get out of the way of myself.
+- **@RoadRageNews:** Rager update: it is still not connected to the city's traffic lights, the city confirms.
+- **@KendraHugginsMaurer:** Rager called my HOA a committee of lawns. Rude, and also accurate. Filing a complaint with Rager.
+- **@Botmon:** Di AI Rager tell mi seh mi drive like a legend. Mi a legend. Respect di machine.
+- **@DeliveryDanny:** Rager told me to floor it in a school zone. I did not floor it. I floored my dignity.
+- **@OnMyWayLOL:** can someone explain what rager is
+- **@OfficerRhondaBlock:** Rager is not a licensed driver. Rager may not operate a vehicle. Rager has been notified.
+- **@RichardStrocher:** Rager called my pothole campaign a lot of talk in a pothole. I will not be insulted by an app.
+- **@BobTheMechanic:** Rager's sensor says my brakes are emotionally unavailable. They are fine. I am fine.
+- **@AnthrobbinAI:** Rager 3.0 changelog: Rager now says good job 0.2% of the time. Use it wisely.
+- **@GavinDoggins:** Rager told me I needed to rise. I was already risen. Rager was not impressed.
+- **@HonkIfYoureAngry:** Rager gave me a pep talk at a red light. I cried a little. Great product.
+- **@MiddleLaneMike:** Rager is the only thing that has ever made me angrier than the traffic. Impressive.
+- **@RoadRageNews:** AnthrobbinAI announces Rager Pro, which does everything Rager does, with a louder voice.
+- **@LeftShoeOnly:** Rager screamed MOVE at a cow. The cow did not move. Ever.
+- **@AverageSockEnjoyer:** I would like to report Rager for hurting my feelings. Who do I talk to?
+- **@LawyerLarry:** Rager's terms of service are 80 pages long and say you are the problem. No breach of anything.
+- **@AnthrobbinAI:** Rager is not responsible for any road rage it inspires. Rager is only responsible for the rage.
+- **@OnMyWayLOL:** honestly rager is kind of a good friend. weird friend. but good.
+- **@DeliveryDanny:** Rager told a pedestrian you are not even in the race. The pedestrian was in a crosswalk.
+- **@OfficerRhondaBlock:** Rager has been temporarily banned from the school zone pending review.
+- **@KendraHugginsMaurer:** Rager told my HOA to touch grass. Now the grass is filing a complaint.
+- **@GavinDoggins:** Rager pushes you to be better. Rise and Rager.
+- **@RichardStrocher:** Rager said I had the energy of a parking meter. Maybe. I am still not voting for it.
+- **@GavinDoggins:** Rager just told me my form was trash. My form is incredible. Rager has never lifted anything but a grudge.
+- **@GavinDoggins:** I bought a hog. Not a motorcycle. A hog. Rager named him Brakes. Already has better manners than the Lestat driver.
+- **@GavinDoggins:** Took my hog out on Hollis to rise. Rager said the hog was in the wrong lane. The hog said nothing. That is discipline.
+- **@RoadRageNews:** Gavin Doggins has partnered with AnthrobbinAI on a Rager-powered hog. Sales are open. Gavin is the spokesman.
+- **@AnthrobbinAI:** Rager now supports hog mode. Rager describes the hog as "the most honest vehicle on the road." Rager is correct.
+- **@GavinDoggins:** Rager and me are in a partnership. Rager pushes. I push harder. Rise and Rager, brother.
+- **@MiddleLaneMike:** Gavin's hog just passed me on the shoulder while Rager screamed at it. Both were wrong. Both were loud.
+- **@GavinDoggins:** Rager called my hog a motivational liability. My hog has a five-star review from a lawn. Respect the hog.
+- **@OnMyWayLOL:** did gavin doggins buy a hog or is that a fitness metaphor
+- **@GavinDoggins:** Not a metaphor. It is a hog. It is in my garage. Rager is in my dash. Mindset: complete.
+- **@OfficerRhondaBlock:** A hog was reported in the middle lane doing a rise. Owner was Gavin Doggins. Owner did not stop. Owner cited for motivation.
+- **@RoadRageNews:** Rager has been added to Gavin Doggins' Rise and Honk program as an official motivational coach. Rager's first assignment: the hog.
+- **@GavinDoggins:** Day one with Rager in the hog. Day one is every day. Rise.
+- **@KendraHugginsMaurer:** A hog is not a permitted vehicle under HOA rules. It is also not a lawn. Gavin, please move the hog.
+- **@GavinDoggins:** Rager just said the best thing anyone has ever said to me: "You are loud, but you are on time." I am loud. I am on time. Rise.
+
+### Storyline: The Blue Check Scandal
+
+- **@HonkgramOfficial:** We are rolling out Blue Checks. Verified accounts can now honk louder.
+- **@AverageSockEnjoyer:** I paid for a blue check and my account got verified as Nobody.
+- **@RoadRageNews:** Honkgram says verification is open to anyone who passes a short quiz. The quiz is 40 questions long. Nobody has passed.
+- **@HonkIfYoureAngry:** I got verified! I am honking at everyone. Thank you, Honkgram. HONK.
+- **@MiddleLaneMike:** My blue check was revoked because I honk too honestly.
+- **@HonkgramOfficial:** Verification is not a reward. It is a responsibility. Please honk responsibly.
+- **@Botmon:** Mi check blue, but di blue nuh match mi vibe. Dem nuh give mi gold. Bad.
+- **@LeftShoeOnly:** The blue check is just a dot. I am still a dot. Thanks, Honkgram.
+- **@OnMyWayLOL:** does a blue check mean anything or is it a vibes thing
+- **@DrBonner:** I am a real doctor and Honkgram has me on a grey check. Concerning.
+- **@OfficerRhondaBlock:** Blue checks do not authorize you to drive in the bus lane. Honkgram has been notified.
+- **@GavinDoggins:** Verified means you showed up. Keep showing up. Blue check, blue heart. Rise.
+- **@LawyerLarry:** Honkgram's verification policy is 60 pages long and lists being a jerk as grounds for removal. Relatable.
+- **@RoadRageNews:** Honkgram confirms verified accounts will get a gold border in Q2. The gold border is not included in the base price.
+- **@HonkgramOfficial:** Reminder: verified does not mean right. Verified means we looked at you once.
+- **@KendraHugginsMaurer:** The HOA is not verified. The HOA is not a Honkgram account. The HOA does not honk. This is a violation.
+- **@RichardStrocher:** My blue check is now a pothole campaign feature. I did not ask for this.
+- **@DeliveryDanny:** Blue check, no tip, same as before. Honkgram, please give me a gold tip button.
+- **@BobTheMechanic:** Verified my car. It still doesn't start. Honkgram cannot help with that.
+- **@AverageSockEnjoyer:** Honkgram verified my honk and now it sounds like a trumpet. Glorious.
+- **@Botmon:** Dem verify everyone but dem nuh verify di potholes. Chat, dis a fraud.
+- **@HonkgramOfficial:** Blue checks are back in stock. Limit one per honk.
+- **@MiddleLaneMike:** Honkgram revoked my check again, this time for honking at a dog. The dog was honking first.
+- **@OnMyWayLOL:** i got verified and nobody told me what i am verified for
+- **@HonkIfYoureAngry:** Blue check on my account and blue sky in my heart. Pure joy.
+- **@LeftShoeOnly:** I followed back a blue check. Result: followed by 14 bots, one of them is the mayor.
+- **@RoadRageNews:** Honkgram says verification has been paused for review, pending a review of the review.
+- **@GavinDoggins:** Verified accounts do not get a free pass in my van. Shame.
+- **@LawyerLarry:** Verified accounts cannot be sued. Unverified accounts can. Filing against the check.
+- **@OfficerRhondaBlock:** Got my verification in the mail. Not a badge. Just a sticker. Still proud.
+
+### Storyline: The Lestat Four-Hour Pizza
+
+- **@LestatB:** Pizza order #4417 is on its way. ETA: whenever the jam lets me.
+- **@DeliveryDanny:** Lestat, that's my route. You're stealing my jam.
+- **@MiddleLaneMike:** I have been waiting for a Lestat delivery for four hours. The pizza is cold. I am colder.
+- **@RoadRageNews:** Lestat's food delivery app has added a feature: Traffic-Proof Delivery. Terms apply.
+- **@OnMyWayLOL:** the pizza is in the lane next to me and the driver is honking at the wrong car
+- **@HonkIfYoureAngry:** Lestat got my pizza to me in four hours and I didn't even have to go outside. Respect.
+- **@LestatB:** Delivery guarantee: if your order arrives late, you get a free Lestat sticker. Stickers are limited to one per year.
+- **@LeftShoeOnly:** My lasagna is now soup. Lestat's fault. Not the sauce's fault.
+- **@Botmon:** Lestat a run di road wid food. Mi nuh see di food yet. Patience a virtue.
+- **@KendraHugginsMaurer:** Delivery cars are not permitted on HOA lawns. Lestat's driver drove across mine. Violation.
+- **@OfficerRhondaBlock:** Lestat's driver was cited for stopping in the bus lane for 47 minutes to eat a cheese slice.
+- **@DeliveryDanny:** Lestat's app says I am a preferred driver. I am preferred to stay off the freeway.
+- **@LestatB:** Update: order #4417 has been in the jam for 2 hours and 58 minutes. The pizza is still hot in spirit.
+- **@AverageSockEnjoyer:** The pizza arrived. The driver drove 14 miles to say sorry. I am touched.
+- **@RichardStrocher:** A pothole on Hollis ate a Lestat driver's bike. Lestat has been contacted. Lestat has not called back.
+- **@RoadRageNews:** Lestat's CEO says the company is not a delivery service but a delivery experience. Critics say the experience is a lane.
+- **@MiddleLaneMike:** The pizza was supposed to come with a dip. The dip is also on its way. Nobody knows where.
+- **@GavinDoggins:** Lestat's driver did not give up. He ran two miles to save your pizza. Rise, delivery man.
+- **@DeliveryDanny:** The pizza scooter's battery died. The scooter now has a tow hitch. Lestat blamed me. Not my idea.
+- **@LawyerLarry:** Filing a claim: delivery promised in 30 minutes, arrived in 30 days. Negligence in cheese.
+- **@LestatB:** Refunds issued to 14 customers in the Mudville Potholes district, which is nobody.
+- **@DrBonner:** I ordered a salad and received a box of traffic. Nutritional value: none.
+- **@OnMyWayLOL:** is lestat a real company or a one-man show
+- **@LeftShoeOnly:** My delivery person has been in the same lane for three days. We are friends now. Still no pizza.
+- **@Botmon:** Mi a eat a whole pizza wid mi lane-mates. Lestat good. Respect.
+- **@HonkIfYoureAngry:** The car next to the delivery van honked at me. The delivery van has no horn. Crime.
+- **@OfficerRhondaBlock:** Reminder: food delivery vehicles may not stop on the freeway. Unless it is pizza. Then I am hungry too.
+- **@DeliveryDanny:** Lestat's new hot bag makes every order taste like the bag. The bag is a problem.
+- **@AverageSockEnjoyer:** I would ride for Lestat. Worst pay in the city, best pizza.
+- **@RoadRageNews:** Lestat's order #4417 finally arrived. It was for the wrong house. The house was Kendra's.
+
+### Storyline: Bus 13 Never Stops
+
+- **@RoadRageNews:** City Bus Route 13 has been running for six days without stopping. The city says it is on schedule.
+- **@MiddleLaneMike:** Bus 13 drove past my stop at 60 mph with me still in the stop. Me. In the stop.
+- **@OnMyWayLOL:** is there a driver in the bus or is it just momentum
+- **@LeftShoeOnly:** I rode Bus 13 for nine hours. I saw three counties and my own childhood.
+- **@HonkIfYoureAngry:** Bus 13 is the most loyal thing in this city. It never stops for anyone. Respect the commitment.
+- **@OfficerRhondaBlock:** The bus has been reported to the transit board. The transit board has been reported to the bus.
+- **@KendraHugginsMaurer:** Bus 13 drives over HOA lawns at 7 AM. I have photos. The bus does not have a permit.
+- **@RoadRageNews:** The transit department confirms Route 13 has no scheduled end point. Riders are asked to stay seated and stay hopeful.
+- **@DeliveryDanny:** I am supposed to deliver on Route 13. It has eaten two of my orders and one of my bikes.
+- **@AverageSockEnjoyer:** The bus is free and the stop is a state of mind. Ride Bus 13 and become one with the lap.
+- **@BobTheMechanic:** The bus's brakes are optional, according to a sticker. I checked. It is not joking.
+- **@Botmon:** Bus a run pon di loop and nobody see di driver. Mi nuh feel safe.
+- **@RichardStrocher:** Bus 13 is a symbol of how we do not fill the holes. It is also not stopping for them either.
+- **@RoadRageNews:** Bus 13 is now the subject of a city council resolution. The resolution has no end point either.
+- **@LawyerLarry:** Filing a class action on behalf of everyone on Bus 13, including the bus. It did not respond.
+- **@GavinDoggins:** Bus 13 does not stop for Rise. I tried to hop on to rise. The bus said no.
+- **@MiddleLaneMike:** I am late for work and the bus driver has been on the loop for three hours. He is not my boss. He should be.
+- **@GavinDoggins:** Bus 13 is the ultimate Rise and Ride. Got on at Hollis, got off at a feeling.
+- **@LeftShoeOnly:** Bus 13 took my kid to school and never brought him back. We are calling it a lap.
+- **@OnMyWayLOL:** can anyone confirm if bus 13 has a last stop
+- **@KendraHugginsMaurer:** Bus 13 is in violation of Section 9. I am counting the laps. I am counting all of them.
+- **@OfficerRhondaBlock:** Route 13 is legal. It is not stopping. Those are two separate facts.
+- **@DeliveryDanny:** The loop bus knocked a cone off Hollis. Somebody has to answer for the cone.
+- **@HonkIfYoureAngry:** The Route 13 driver waved at me on lap four. We are friends now.
+- **@Botmon:** Driver seh him a nuh stop, him a just keep going. Dat a life.
+- **@LawyerLarry:** Route 13 has no stop sign. I checked. It is a mistake in the city's design. Filing suit against the sign.
+- **@RoadRageNews:** Riders on Route 13 have formed a support group. Meetings are held at every stop, which is all of them.
+- **@MiddleLaneMike:** Bus 13 took my spot in the Lestat line. Lestat says it's fine. It is not fine.
+- **@AverageSockEnjoyer:** I love this bus. It knows where it is going, even if nobody else does.
+- **@BobTheMechanic:** Bus 13 finally stopped. For four seconds. Nobody got off.
