@@ -632,7 +632,13 @@ local function relabelHostShopTile()
 		if hud.Name ~= "RoadRageHUD" then
 			return
 		end
-		local dock = hud:WaitForChild("Dock", 30)
+		-- The dock sits inside the HUD's Canvas, not straight under the ScreenGui.
+		local dock = hud:FindFirstChild("Dock", true)
+		local waited = 0
+		while not dock and waited < 30 and hud.Parent do
+			waited += task.wait(0.5)
+			dock = hud:FindFirstChild("Dock", true)
+		end
 		if not dock then
 			return
 		end
