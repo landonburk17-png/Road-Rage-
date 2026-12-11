@@ -539,8 +539,28 @@ local function onLeave(player: Player)
 	end
 end
 
+-- Honks come in through the host's RoadRageEvent as well as our Honk remote, so they're read from
+-- RageService.Honked (one fire per honk it accepted). Connected on the first poll, once the game's
+-- services have loaded.
+local honkConnected = false
+local function connectHonks()
+	if honkConnected then
+		return
+	end
+	local rage = service("RageService")
+	if rage and typeof(rage.Honked) == "Instance" and rage.Honked:IsA("BindableEvent") then
+		rage.Honked.Event:Connect(function(player)
+			if typeof(player) == "Instance" and player:IsA("Player") then
+				first(player, "honk")
+			end
+		end)
+		honkConnected = true
+	end
+end
+
 -- Every few seconds: who is on the road, next to another driver, or matched. Read-only.
 local function pollPeople()
+	connectHonks()
 	local traffic = service("TrafficService")
 	local jam = service("JamService")
 	local match = service("MatchService")
@@ -566,17 +586,12 @@ local function watchPeople()
 	for _, player in Players:GetPlayers() do
 		onJoin(player)
 	end
-	-- Extra listeners on the game's own remotes, only to note the first honk and quick chat.
-	-- They never answer or change anything; JamService and RageService still handle the call.
+	-- An extra listener on the game's own JamAction remote, only to note the first quick chat TAP
+	-- (before JamService's checks: cooldown, chat permission, filter). It never answers or changes
+	-- anything; JamService still handles the call.
 	task.spawn(function()
 		local folder = ReplicatedStorage:WaitForChild("RoadRageRemotes", 60)
-		local honk = folder and folder:WaitForChild("Honk", 30)
 		local action = folder and folder:WaitForChild("JamAction", 30)
-		if honk and honk:IsA("RemoteEvent") then
-			honk.OnServerEvent:Connect(function(player)
-				first(player, "honk")
-			end)
-		end
 		if action and action:IsA("RemoteEvent") then
 			action.OnServerEvent:Connect(function(player, kind)
 				if kind == "chat" then
@@ -590,8 +605,7 @@ local function watchPeople()
 			task.wait(5)
 			local ok, err = pcall(pollPeople)
 			if not ok then
-				warn("[Playtest] Player timings failed: " .. tostring(err))
-				return -- once is enough: the rest of the monitor keeps going
+				warnOnce("timings", "Player timings failed: " .. tostring(err)) -- and keep polling
 			end
 		end
 	end)
@@ -756,7 +770,7 @@ local function addPeople(r, add)
 			return if at and person.join then round((at - person.join) / 60, 1) else nil
 		end
 		local medians = { road = {}, honk = {}, neighbour = {}, chat = {}, matched = {}, minutes = {} }
-		add(string.format("  Players (%d). Minutes after they joined: on the road, first honk, first neighbour, first quick chat, first match; then minutes played:", #rows))
+		add(string.format("  Players (%d). Minutes after they joined: on the road, first honk, first neighbour, first quick chat tap, first match; then minutes played:", #rows))
 		for _, row in rows do
 			local person = row.p
 			local values = {}
@@ -775,8 +789,8 @@ local function addPeople(r, add)
 		local function m(list)
 			return if #list > 0 then string.format("%s (%d of %d)", tostring(round(median(list), 1)), #list, #rows) else "-"
 		end
-		add(string.format("  Medians: road %s, first neighbour %s, first quick chat %s, first match %s, minutes played %s",
-			m(medians.road), m(medians.neighbour), m(medians.chat), m(medians.matched), m(medians.minutes)))
+		add(string.format("  Medians: road %s, first honk %s, first neighbour %s, first quick chat tap %s, first match %s, minutes played %s",
+			m(medians.road), m(medians.honk), m(medians.neighbour), m(medians.chat), m(medians.matched), m(medians.minutes)))
 	end
 end
 
@@ -973,7 +987,10 @@ end
 function PlaytestService.start() end
 
 function PlaytestService.run()
-	setupBugCommand()
+	local bugReady, bugError = pcall(setupBugCommand)
+	if not bugReady then
+		warn("[Playtest] /bug is off: " .. tostring(bugError))
+	end
 	local watching, watchError = pcall(watchPeople)
 	if not watching then
 		warn("[Playtest] Player timings off: " .. tostring(watchError))
