@@ -102,6 +102,10 @@ local function onUpgrade(player: Player, name: any, currency: any)
 		return
 	end
 	local label = LABELS[name] or name
+	if ItemLevels.playtestMax() then
+		toast(player, "⬆️ Everything is max level for the playtest")
+		return
+	end
 	if not mayUse(player, name) then
 		toast(player, "⬆️ You don't have " .. label .. " yet")
 		return

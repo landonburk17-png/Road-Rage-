@@ -605,7 +605,9 @@ function PowersShopView.new(opts)
 		end
 		if maxed then
 			upTitle.Text = "⭐ MAX LEVEL"
-			upLine.Text = string.format("%s %g s: as short as it gets", word, cooldownOf(entry))
+			upLine.Text = if ItemLevels.playtestMax()
+				then string.format("%s %g s  ·  PLAYTEST: everyone is max", word, cooldownOf(entry))
+				else string.format("%s %g s: as short as it gets", word, cooldownOf(entry))
 			upBolts.Visible, upCash.Visible = false, false
 			return
 		end

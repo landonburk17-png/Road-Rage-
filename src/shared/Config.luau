@@ -1218,7 +1218,7 @@ Config.Powers = {
 	-- Bomb, Oil Slick and Oil Cannon (the Force Field alone took about 2 hours of Bolts). Nobody is given
 	-- a copy: the POWERS shop still shows BUY, and nothing is saved, so switching it off takes
 	-- every borrowed power away again.
-	EveryoneForPlaytest = true,
+	EveryoneForPlaytest = true, -- (and ItemLevels.MaxForPlaytest puts every item at max level: turn both off after)
 	-- ⚡ One power equipped at a time (PowerLoadout, Landon 2026-12-10: "you should only be able to
 	-- use one at a time with having to swap out what you have equipped through a menu"). The server
 	-- keeps the equipped one in the Player attribute RoadRagePower and saves it; only it may be used
@@ -1483,6 +1483,11 @@ Config.Boosts = {
 --   (The one other thing besides cars and crates sold for cash: Landon's ask.)
 Config.ItemLevels = {
 	Enabled = true, -- false = every item at the top level's cooldown, the UPGRADE panel hidden
+	-- ⚠️ PLAYTEST ONLY: TURN OFF (false) AFTER THE PLAYTEST (Landon 2026-12-12: "give everyone max
+	-- leveled items for the playtest"). Everyone's items and boosts count as level Max (today's
+	-- cooldowns), the UPGRADE buttons are off, and nothing is saved, so saved levels come back as
+	-- they were when this is false again. Goes with Powers.EveryoneForPlaytest.
+	MaxForPlaytest = true,
 	Max = 4,
 	Start = 1,
 	StartAt = { Shield = 3 } :: { [string]: number }, -- per item, overrides Start (the Field: 15 s recharge, one upgrade to go)
