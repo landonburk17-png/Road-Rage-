@@ -280,7 +280,7 @@ function Composer.new(opts)
 	local compact = opts.compact == true
 	local width = opts.width
 	local fieldHeight = if compact then 24 else 28
-	local textSize = if compact then 11 else 13
+	local textSize = if compact then 12 else 14 -- the status line under the box is one smaller
 	local sendWidth = if opts.sendLabel then (if compact then 44 else 56) else 0
 	local gap = if opts.sendLabel then 4 else 0
 

@@ -279,7 +279,7 @@ What a post is:
 
 What keeps players coming back:
 
-- **Reactions:** ❤️ 😂 💢 🤡, taps only, so they work for every player, including those who can't
+- **Reactions:** ❤️ 😂 😡 🤡, taps only, so they work for every player, including those who can't
   type.
 - **Comments:** flat typed comments on a post, for accounts Roblox lets chat (see "Typed text").
 - **Followers** that persist between sessions, shown on your profile and as a small badge over your
@@ -423,8 +423,9 @@ the server picks (`PhoneService.pickLook`) and stores as `post.look = { f, s, t,
 - **Format** (`f`, `PhoneCatalog.Formats`, drawn by `Controllers/Phone/Formats`): *photo* (the
   staged still with stickers and a comic sound word), *meme* (impact text top and bottom), *news*
   (BREAKING tab, headline, location and a scrolling ticker of traffic news), *split* (a drawn
-  EXPECTATION beside the REALITY still), *honker* (a text post card from the NPC's account) and
-  *quote* (the caption as an inspirational quote on the NPC's colour). Weights per kind of post are
+  EXPECTATION beside the REALITY still), *honker* (a text post: the caption is the post, written by the Feed at
+  reading size, no picture) and *quote* (the caption as an inspirational quote card on the NPC's
+  colour, as tall as its words, no picture either; `Formats.quoteCard`). Weights per kind of post are
   in `PhoneCatalog.Looks`; a format is dropped when its content is missing (no memes, headlines or
   expectations for that moment, or a caption longer than `Config.Phone.CardTextMax` for the cards).
 - **Shot** (`s`, `PhoneCatalog.Shots`): classic, Dutch tilt, low hero, telephoto, zoom, side, drone,
@@ -440,10 +441,15 @@ Rules: everything a phone draws comes from `post.look`, `post.seed` and `post.at
 look still draw (`PhoneCatalog.resolveLook` falls back on the seed). Picture text (memes, headlines,
 the ticker, the gantry sign) is seen by everyone and never uses `{me}` or `{them}`: the joke is on
 NPCs, traffic and the app (`PhoneCatalog.check()` enforces it). Names only reach the honker and quote
-cards through the post's own caption, which is masked per viewer; under those two the Feed shows
-only the hashtags. On phones the picture is full width with the caption on a shade over its bottom
+posts through the post's own caption, which is masked per viewer; under a quote card the Feed shows
+only the hashtags. Since 2026-12-11 those two formats are text, never a still (they were scaled into
+the picture's rectangle at 7 to 10 pixels, which Landon called "impossible to read"): the Feed's
+text sizes are its `TYPE` table and nothing is under 11. On phones the picture is full width with the caption on a shade over its bottom
 (`Config.Phone.CompactStillRatio`, `CompactShade`, `CompactCaptionSize`) and a tap shows the whole
-caption; computers add a 📍 location line. Not in this step: moving stills, carousels, selfie
+caption; computers put the caption above the picture, and a player's picture has its 📍 place
+under their name. The open phone is held close: on computers it is drawn `Config.Phone.HoldZoom`
+(1.3) times its design size (2026-12-12, Landon: "hold their phone closer to their face"), and the
+handset and hand in first person follow because they cover `Phone.frameRect`. Not in this step: moving stills, carousels, selfie
 insets, the GPS card and sponsored posts.
 
 ### Platform rules (non-negotiable)

@@ -2,26 +2,35 @@
 	Phone/Feed: HonkGram, the phone's social media app (the brief's "most important app").
 
 	What's on screen
-	  - The feed: every post in this server, newest first. A card is the author (avatar, name, "NPC"
-	    for the DriverPersonalities accounts, and on computers a 📍 line for where it was taken), the
-	    post's picture in the format the server picked (Phone/Formats: photo, meme, news, split,
-	    honker or quote, drawn from post.look), the caption the game wrote (PhoneCatalog.render)
-	    with its hashtags, the author's own typed caption if they added one, the reaction buttons
-	    (❤️ 😂 💢 🤡, taps only; no 🤡 on a post that names another player), a preview of the
-	    comments and "💬 N comments" (Phone/Comments). Card LayoutOrders: 1 header, 2 location
-	    (computers), 3-4 picture and game caption, 5 typed caption, 6 reactions, 7 comments, 9
-	    footer, 10 the caption box. Your own posts show 🗑️ Delete (and ✏️ Caption for
-	    Config.Phone.Text.CaptionEditSeconds after posting); posts that tag you show 🏷️ Untag me.
+	  - The feed: every post in this server, newest first, each as wide as the feed with a hairline
+	    under it (no box; only the pinned draft has an edge). Reworked 2026-12-11 (Landon: "impossible
+	    to read") so a post reads top to bottom the way a social feed does:
+	      1  the author row: avatar, name, how long ago, and under the name the NPC account's
+	         "@handle · NPC" or, for a player's picture, 📍 where it was taken
+	      3  what they said: the caption the game wrote (PhoneCatalog.render) with its hashtags
+	      4  the picture, in the format the server picked (Phone/Formats: photo, meme, news, split,
+	         drawn from post.look)
+	      5  the author's own typed caption, if they added one
+	      6  one row of chips: the reactions (❤️ 😂 😡 🤡, taps only; no 🤡 on a post that names
+	         another player) and 💬 with the number of comments (Phone/Comments)
+	      7  a preview of the last comments
+	      9  on your own posts 🗑️ Delete (and ✏️ Caption for Config.Phone.Text.CaptionEditSeconds
+	         after posting); on posts that tag you 🏷️ Untag me
+	      10 the caption box
+	    (the numbers are the card's LayoutOrders; 50 is the hairline).
+	  - Text posts: the honker and quote formats have no picture (Formats.textFormat). A honker post
+	    is its words at reading size (TYPE.post), a quote is Formats.quoteCard, as tall as its words
+	    need. Most of the city's accounts (shared/PhoneCityAccounts) post this way, so most of the
+	    feed is words; they used to be scaled into the picture's rectangle at 7 to 10 pixels.
+	  - Text sizes are the TYPE table below, and nothing is smaller than 11.
 	  - Typed text (captions and comments) is the only player-written text here. It's filtered and
 	    checked on the server (PhoneService) and drawn by Phone/Comments apart from the game's caption,
 	    under the writer's name; it never goes in the picture (Formats), the draft popup or a banner.
 	    The boxes are Phone/Composer (one caption or comment a minute, server side; shown only to
 	    accounts Roblox lets chat, everyone else keeps reactions).
-	    The honker and quote formats draw the caption in the picture, so under them only the
-	    hashtags show (Formats.captionMode).
-	  - On a phone (UI.Hud.phone.compact) the picture is full width and the caption sits on a dark
+	  - On a phone (UI.Hud.phone.compact) a picture is full width and the caption sits on a dark
 	    shade over its bottom (Config.Phone.CompactShade), about two lines; tapping the picture opens
-	    the whole caption under it. On a computer the caption is under the picture.
+	    the whole caption under it. On a computer the caption is above the picture.
 	  - Roblox blocks: posts by someone you blocked never show, anyone you blocked reads "someone",
 	    notifications from them are dropped, and the server is told ("blocks") so it keeps the two of
 	    you out of each other's posts.
@@ -69,6 +78,23 @@ local TX = PC.Text
 local DRAFT_ORDER = -2 ^ 30 -- the pinned draft sits above every post
 local STILL_RATIO = 0.56 -- still height / width (computers; phones use Config.Phone.CompactStillRatio)
 local AGO_EVERY = 30 -- seconds between refreshes of the "2m" labels
+local POST_PAD = 4 -- design pixels left empty either side of a post (posts are as wide as the feed)
+local SCROLL_GUTTER = 4 -- and this much more on the right, so the scroll bar never covers "2m" or a picture
+local LINE_HEIGHT = 1.12 -- TextLabel.LineHeight of wrapped words (captions, text posts, comments)
+local CHIP = UI.Colors.Steel -- reaction and comment chips (C.Blue once it's your reaction)
+
+-- Text sizes in design pixels: [1] computers, [2] the small phone on touch screens (api.compact).
+-- Nothing is under 11: handles and "2m" used to be 9 on a phone (Landon 2026-12-11: "impossible
+-- to read").
+local TYPE = {
+	name = { 15, 13 }, -- who posted
+	meta = { 12, 11 }, -- @handle, where it was taken, how long ago
+	post = { 16, 14 }, -- a text post's words (they are the post)
+	caption = { 14, 13 }, -- the caption of a picture, the hashtags under a quote card
+	chip = { 13, 12 }, -- reactions and the comments button
+	small = { 12, 11 }, -- Delete, Untag me, Edit caption
+	title = { 15, 13 }, -- the draft's "Post this?" headline
+}
 
 local api = nil -- the shell's callbacks (see PhoneController)
 local refs = {}
@@ -170,13 +196,54 @@ local function destroyCard(frame: Instance)
 	frame:Destroy()
 end
 
-local function textSize(normal: number): number
-	return if api and api.compact then normal - 2 else normal
+local function sizeOf(kind: string): number
+	return TYPE[kind][if api and api.compact then 2 else 1]
 end
 
--- The author line: name (and "you"), the NPC handle, and how long ago.
+-- Wrapped rich text as tall as it needs to be: a caption, a text post, a line of hashtags.
+-- `text` is already escaped (captionText).
+local function words(parent: Instance, name: string, text: string, size: number, width: number, order: number): TextLabel
+	return UI.label({
+		Name = name,
+		Text = text,
+		RichText = true,
+		TextScaled = false,
+		TextWrapped = true,
+		TextSize = size,
+		LineHeight = LINE_HEIGHT,
+		Font = UI.LightFont,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextYAlignment = Enum.TextYAlignment.Top,
+		Size = UDim2.new(0, width, 0, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		Visible = text ~= "",
+		LayoutOrder = order,
+		Parent = parent,
+	})
+end
+
+-- A small flat pill: a reaction, the comments button.
+local function chip(parent: Instance, name: string, text: string, width: number, height: number): TextButton
+	return UI.new("TextButton", {
+		Name = name,
+		Text = text,
+		Font = UI.BodyFont,
+		TextSize = sizeOf("chip"),
+		TextColor3 = C.Text,
+		BackgroundColor3 = CHIP,
+		BackgroundTransparency = 0.25,
+		BorderSizePixel = 0,
+		Size = UDim2.fromOffset(width, height),
+		Parent = parent,
+	}, { UI.round() })
+end
+
+-- The author row: the avatar, the name (and "you") with how long ago beside it, and under the name
+-- the NPC account's @handle or, for a player's picture, where it was taken.
 local function header(parent: Instance, post, order: number, rightText: string?)
-	local height = if api.compact then 22 else 28
+	local compact = api.compact
+	local height = if compact then 28 else 34
+	local nameSize, metaSize = sizeOf("name"), sizeOf("meta")
 	local row = UI.new("Frame", {
 		Name = "Header",
 		Size = UDim2.new(1, 0, 0, height),
@@ -185,7 +252,7 @@ local function header(parent: Instance, post, order: number, rightText: string?)
 		Parent = parent,
 	})
 	local author = authorOf(post)
-	Formats.avatar(row, author, height - 2).Position = UDim2.fromOffset(0, 1)
+	Formats.avatar(row, author, height)
 	local name = PhoneCatalog.actorName(author)
 	if author and author.k == "x" then
 		name = "Someone"
@@ -196,18 +263,24 @@ local function header(parent: Instance, post, order: number, rightText: string?)
 	if author and author.k == "n" then
 		local handle = PhoneCatalog.handleOf(author)
 		sub = (if handle then "@" .. handle .. " · " else "") .. "NPC"
+	elseif not Formats.textFormat(post) then
+		local place = PhoneCatalog.LocationNames[PhoneCatalog.resolveLook(post).c]
+		sub = if place then "📍 " .. place else nil
 	end
-	local left = height + 4
+	local left = height + 7
+	local agoWidth = if compact then 28 else 32
+	local nameHeight, subHeight = nameSize + 4, metaSize + 4
+	local top = math.max(0, math.floor((height - nameHeight - (if sub then subHeight else 0)) / 2))
 	UI.label({
 		Name = "Name",
 		Text = name,
 		TextScaled = false,
-		TextSize = textSize(14),
+		TextSize = nameSize,
 		Font = UI.Font,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		TextTruncate = Enum.TextTruncate.AtEnd,
-		Position = UDim2.fromOffset(left, 0),
-		Size = UDim2.new(1, -(left + 36), if sub then 0.58 else 1, 0),
+		Position = UDim2.fromOffset(left, top),
+		Size = UDim2.new(1, -(left + agoWidth + 4), 0, nameHeight),
 		Parent = row,
 	})
 	if sub then
@@ -215,13 +288,13 @@ local function header(parent: Instance, post, order: number, rightText: string?)
 			Name = "Handle",
 			Text = sub,
 			TextScaled = false,
-			TextSize = textSize(11),
+			TextSize = metaSize,
 			Font = UI.LightFont,
 			TextColor3 = C.Muted,
 			TextXAlignment = Enum.TextXAlignment.Left,
 			TextTruncate = Enum.TextTruncate.AtEnd,
-			Position = UDim2.new(0, left, 0.58, 0),
-			Size = UDim2.new(1, -(left + 36), 0.42, 0),
+			Position = UDim2.fromOffset(left, top + nameHeight),
+			Size = UDim2.new(1, -left, 0, subHeight),
 			Parent = row,
 		})
 	end
@@ -229,13 +302,13 @@ local function header(parent: Instance, post, order: number, rightText: string?)
 		Name = "Ago",
 		Text = rightText or ago(post.at),
 		TextScaled = false,
-		TextSize = textSize(11),
-		Font = UI.BodyFont,
+		TextSize = metaSize,
+		Font = UI.LightFont,
 		TextColor3 = C.Muted,
 		TextXAlignment = Enum.TextXAlignment.Right,
 		AnchorPoint = Vector2.new(1, 0),
-		Position = UDim2.fromScale(1, 0),
-		Size = UDim2.new(0, 34, 1, 0),
+		Position = UDim2.new(1, 0, 0, top),
+		Size = UDim2.fromOffset(agoWidth, nameHeight),
 		Parent = row,
 	})
 end
@@ -252,8 +325,8 @@ local function reactionsFor(post): { any }
 	return list
 end
 
--- The caption and its hashtags as rich text. mode "tags" (the picture already shows the caption:
--- honker, quote) gives only the hashtags, or "" when there are none.
+-- The caption and its hashtags as rich text. mode "tags" gives only the hashtags (under a quote
+-- card, which shows the caption itself), or "" when there are none.
 local function captionText(post, mode: string?): string
 	local caption, tags = PhoneCatalog.render(post)
 	local tagText = if #tags > 0 then string.format("<font color=\"%s\">%s</font>", UI.hex(C.Good), escape(table.concat(tags, " "))) else ""
@@ -267,39 +340,30 @@ local function captionText(post, mode: string?): string
 	return text
 end
 
--- Computers: where the picture was taken, under the author line ("📍 Rage River Bridge").
-local function locationLine(parent: Instance, post, order: number)
-	local look = PhoneCatalog.resolveLook(post)
-	local place = PhoneCatalog.LocationNames[look.c]
-	if not place then
-		return
-	end
-	UI.label({
-		Name = "Location",
-		Text = "📍 " .. place,
-		TextScaled = false,
-		TextSize = textSize(11),
-		Font = UI.LightFont,
-		TextColor3 = C.Muted,
-		TextXAlignment = Enum.TextXAlignment.Left,
-		TextTruncate = Enum.TextTruncate.AtEnd,
-		Size = UDim2.new(1, 0, 0, 14),
-		LayoutOrder = order,
-		Parent = parent,
-	})
-end
-
--- The picture and the caption. Returns the picture's holder and its size in design pixels.
---   Computer: the picture, then the caption under it (only the hashtags in "tags" mode).
---   Phone (UI.Hud.phone.compact): the picture full width with the caption on a dark shade over its
---   bottom (about two lines; Formats keeps stickers, HUD and card text above the shade), and a tap
---   on the picture opens the whole caption under it. Uses LayoutOrders `order` and `order + 1`.
+-- What a post shows under its author row. Returns the picture's holder and its size in design
+-- pixels, or nil when the post has no picture. Uses LayoutOrders `order` and `order + 1`.
+--   Text post (Formats.textFormat): the words themselves at reading size with their hashtags
+--   (honker), or the quote card with the hashtags under it (quote). Nothing is built later.
+--   Picture on a computer: the caption, then the picture under it, so a post reads top to bottom:
+--   who, what they said, the picture, the reactions.
+--   Picture on a phone (UI.Hud.phone.compact): the picture full width with the caption on a dark
+--   shade over its bottom (about two lines; Formats keeps stickers and HUD text above the shade),
+--   and a tap on the picture opens the whole caption under it.
 -- `draftCard` ("pinned" or "popup") is a phone's draft card: a shorter still (Config.Phone.
 -- CompactDraftStillRatio), so the card fits the phone's feed and the popup ends above the revenge
 -- pill, and no tap-to-expand in the popup (the whole caption would push it down onto the pill).
-local function body(parent: Instance, post, order: number, innerWidth: number, draftCard: string?): (Frame, number, number)
+local function body(parent: Instance, post, order: number, innerWidth: number, draftCard: string?): (Frame?, number, number)
 	local compact = api.compact
-	local mode = Formats.captionMode(post)
+	local format = Formats.textFormat(post)
+	if format == "quote" then
+		Formats.quoteCard(parent, post, innerWidth, { compact = compact, size = sizeOf("post") - 1 }).LayoutOrder = order
+		words(parent, "Caption", captionText(post, "tags"), sizeOf("caption"), innerWidth, order + 1)
+		return nil, 0, 0
+	elseif format then
+		words(parent, "Caption", captionText(post), sizeOf("post"), innerWidth, order)
+		return nil, 0, 0
+	end
+
 	local stillW = innerWidth
 	local ratio = if not compact then STILL_RATIO elseif draftCard then PC.CompactDraftStillRatio else PC.CompactStillRatio
 	local stillH = math.floor(innerWidth * ratio)
@@ -309,7 +373,7 @@ local function body(parent: Instance, post, order: number, innerWidth: number, d
 		BackgroundColor3 = C.Ink,
 		BorderSizePixel = 0,
 		ClipsDescendants = true,
-		LayoutOrder = order,
+		LayoutOrder = if compact then order else order + 1,
 		Parent = parent,
 	}, { UI.corner(UI.Radius.S) })
 	UI.new("Frame", { -- a placeholder until the still is built (and while it's off screen)
@@ -322,23 +386,7 @@ local function body(parent: Instance, post, order: number, innerWidth: number, d
 	})
 
 	if not compact then
-		local text = captionText(post, mode)
-		UI.label({
-			Name = "Caption",
-			Text = text,
-			RichText = true,
-			TextScaled = false,
-			TextWrapped = true,
-			TextSize = textSize(13),
-			Font = UI.BodyFont,
-			TextXAlignment = Enum.TextXAlignment.Left,
-			TextYAlignment = Enum.TextYAlignment.Top,
-			Size = UDim2.new(0, innerWidth, 0, 0),
-			AutomaticSize = Enum.AutomaticSize.Y,
-			Visible = text ~= "",
-			LayoutOrder = order + 1,
-			Parent = parent,
-		})
+		words(parent, "Caption", captionText(post), sizeOf("caption"), innerWidth, order)
 		return holder, stillW, stillH
 	end
 
@@ -357,15 +405,20 @@ local function body(parent: Instance, post, order: number, innerWidth: number, d
 		ZIndex = holder.ZIndex + 20,
 		Parent = holder,
 	}, {
+		-- Dark under the words from their first line down, clear only at the very top edge.
 		UI.new("UIGradient", {
 			Rotation = 90,
-			Transparency = NumberSequence.new(1, 0.15),
+			Transparency = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 1),
+				NumberSequenceKeypoint.new(0.3, 0.35),
+				NumberSequenceKeypoint.new(1, 0.1),
+			}),
 		}),
 	})
 	local lines = math.max(1, math.min(2, math.floor((shadeHeight - 6) / (size * 1.25))))
-	UI.label({
+	local caption = UI.label({
 		Name = "Caption",
-		Text = captionText(post, mode),
+		Text = captionText(post),
 		RichText = true,
 		TextScaled = false,
 		TextWrapped = true,
@@ -382,28 +435,15 @@ local function body(parent: Instance, post, order: number, innerWidth: number, d
 		ZIndex = holder.ZIndex + 21,
 		Parent = shade,
 	})
+	UI.textStroke(caption, 1, 0.45) -- an outline, so the words hold over a bright picture too
 
 	if draftCard == "popup" then
 		return holder, stillW, stillH
 	end
 
 	-- A tap on the picture opens (and closes) the whole caption under it.
-	local full = UI.label({
-		Name = "FullCaption",
-		Text = captionText(post),
-		RichText = true,
-		TextScaled = false,
-		TextWrapped = true,
-		TextSize = textSize(13),
-		Font = UI.BodyFont,
-		TextXAlignment = Enum.TextXAlignment.Left,
-		TextYAlignment = Enum.TextYAlignment.Top,
-		Size = UDim2.new(0, innerWidth, 0, 0),
-		AutomaticSize = Enum.AutomaticSize.Y,
-		Visible = false,
-		LayoutOrder = order + 1,
-		Parent = parent,
-	})
+	local full = words(parent, "FullCaption", captionText(post), sizeOf("caption"), innerWidth, order + 1)
+	full.Visible = false
 	local tap = UI.new("TextButton", {
 		Name = "Expand",
 		Text = "",
@@ -430,9 +470,11 @@ local function paintReactions(card, post)
 	for id, button in card.reactions do
 		local reaction = PhoneCatalog.ReactionById[id]
 		local count = (post.r or {})[id] or 0
-		button.Text = if count > 0 then reaction.emoji .. " " .. count else reaction.emoji
+		button.Text = if count > 0 then reaction.emoji .. " " .. math.min(count, 99) else reaction.emoji
 		local selected = post.mine == id
-		button.BackgroundColor3 = if selected then C.Blue elseif mineOwn then C.Panel else C.Steel
+		-- Yours is solid blue; on your own post the chips only show the counts (fainter, no press).
+		button.BackgroundColor3 = if selected then C.Blue else CHIP
+		button.BackgroundTransparency = if selected then 0 elseif mineOwn then 0.65 else 0.25
 		button.AutoButtonColor = not mineOwn
 	end
 end
@@ -567,10 +609,10 @@ local function addEditButton(card, post)
 		Name = "EditCaption",
 		Text = if post.t then "✏️ Edit caption" else "✏️ Add caption",
 		Font = UI.BodyFont,
-		TextSize = textSize(11),
+		TextSize = sizeOf("small"),
 		TextColor3 = C.Good,
 		BackgroundTransparency = 1,
-		Size = UDim2.fromOffset(0, 14),
+		Size = UDim2.fromOffset(0, 16),
 		AutomaticSize = Enum.AutomaticSize.X,
 		LayoutOrder = 1,
 		Parent = footer,
@@ -593,22 +635,25 @@ end
 
 local function buildCard(post)
 	removeCard(post.id)
-	local width = refs.cardWidth
-	local inner = width - 16
+	-- A post is as wide as the feed, with no box round it: more room for the words, and a hairline
+	-- under it instead (the pinned draft is the only card with an edge, so it stands out).
+	local width = refs.postWidth
+	local inner = width - 2 * POST_PAD - SCROLL_GUTTER
+	local side = UDim.new(0, POST_PAD)
 	local frame = UI.new("Frame", {
 		Name = "Post" .. post.id,
 		Size = UDim2.fromOffset(width, 0),
 		AutomaticSize = Enum.AutomaticSize.Y,
-		BackgroundColor3 = C.PanelLight,
+		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
 		LayoutOrder = -post.id,
 		Parent = refs.list,
-	}, { UI.corner(UI.Radius.M), UI.padding(8), UI.list(Enum.FillDirection.Vertical, 6) })
+	}, {
+		UI.new("UIPadding", { PaddingLeft = side, PaddingRight = UDim.new(0, POST_PAD + SCROLL_GUTTER), PaddingTop = UDim.new(0, 2) }),
+		UI.list(Enum.FillDirection.Vertical, if api.compact then 6 else 8),
+	})
 	local card = { frame = frame, reactions = {}, built = false, inner = inner }
 	card.ago = header(frame, post, 1)
-	if not api.compact then
-		locationLine(frame, post, 2)
-	end
 	card.holder, card.stillW, card.stillH = body(frame, post, 3, inner) -- orders 3 and 4
 
 	-- Typed text (Phone/Comments draws into these): the author's caption, then the comments.
@@ -629,43 +674,45 @@ local function buildCard(post)
 		Visible = false,
 		LayoutOrder = 7,
 		Parent = frame,
-	}, { UI.list(Enum.FillDirection.Vertical, 2) })
-	Comments.paintCard(card, post)
+	}, { UI.list(Enum.FillDirection.Vertical, 3) })
 
-	-- Reactions
-	local rowHeight = if api.compact then 22 else 26
+	-- One row of small chips: the reactions on the left, 💬 (the comments) on the right.
+	local rowHeight = if api.compact then 24 else 26
+	local gap = 4
 	local row = UI.new("Frame", {
 		Name = "Reactions",
 		Size = UDim2.new(1, 0, 0, rowHeight),
 		BackgroundTransparency = 1,
 		LayoutOrder = 6,
 		Parent = frame,
-	}, { UI.list(Enum.FillDirection.Horizontal, 4) })
+	})
 	local offered = reactionsFor(post)
-	local each = math.floor((inner - 4 * (#offered - 1)) / #offered)
-	for order, reaction in offered do
-		local button = UI.button({
-			Name = reaction.id,
-			Text = reaction.emoji,
-			TextScaled = false,
-			TextSize = textSize(13),
-			Size = UDim2.fromOffset(each, rowHeight),
-			LayoutOrder = order,
-			Parent = row,
-		})
+	local commentWidth = if api.compact then 42 else 48
+	local each = math.min(if api.compact then 40 else 42, math.floor((inner - commentWidth - gap * #offered) / #offered))
+	for index, reaction in offered do
+		local button = chip(row, reaction.id, reaction.emoji, each, rowHeight)
+		button.Position = UDim2.fromOffset((index - 1) * (each + gap), 0)
 		button.Activated:Connect(function()
 			react(posts[post.id] or post, reaction.id)
 		end)
 		card.reactions[reaction.id] = button
 	end
 	paintReactions(card, post)
+	-- Phone/Comments writes its count on this chip and hides it when there is nothing to open.
+	card.commentChip = chip(row, "OpenComments", "💬", commentWidth, rowHeight)
+	card.commentChip.AnchorPoint = Vector2.new(1, 0)
+	card.commentChip.Position = UDim2.fromScale(1, 0)
+	card.commentChip.Activated:Connect(function()
+		Comments.open(post.id)
+	end)
+	Comments.paintCard(card, post)
 
 	-- Delete (your post) or untag (a post about you), and ✏️ Caption on your post for a while.
 	local mine, tagged = isMine(post), tagsMe(post)
 	if mine or tagged then
 		local footer = UI.new("Frame", {
 			Name = "Footer",
-			Size = UDim2.new(1, 0, 0, 14),
+			Size = UDim2.new(1, 0, 0, 16),
 			BackgroundTransparency = 1,
 			LayoutOrder = 9,
 			Parent = frame,
@@ -678,11 +725,11 @@ local function buildCard(post)
 			Name = "Action",
 			Text = if mine then "🗑️ Delete" else "🏷️ Untag me",
 			Font = UI.BodyFont,
-			TextSize = textSize(11),
+			TextSize = sizeOf("small"),
 			TextColor3 = C.Muted,
 			TextXAlignment = Enum.TextXAlignment.Right,
 			BackgroundTransparency = 1,
-			Size = UDim2.fromOffset(0, 14),
+			Size = UDim2.fromOffset(0, 16),
 			AutomaticSize = Enum.AutomaticSize.X,
 			LayoutOrder = 2,
 			Parent = footer,
@@ -710,6 +757,16 @@ local function buildCard(post)
 			end
 		end)
 	end
+	-- The hairline between this post and the next one down.
+	UI.new("Frame", {
+		Name = "Rule",
+		Size = UDim2.new(1, 0, 0, 1),
+		BackgroundColor3 = C.Line,
+		BackgroundTransparency = 0.86,
+		BorderSizePixel = 0,
+		LayoutOrder = 50,
+		Parent = frame,
+	})
 	cards[post.id] = card
 	refreshVisible()
 end
@@ -803,6 +860,9 @@ local function updateVisible()
 	local height = list.AbsoluteSize.Y
 	for id, card in cards do
 		local holder = card.holder
+		if not holder then
+			continue -- a text post: nothing to build or clear
+		end
 		local y = holder.AbsolutePosition.Y - top
 		local h = holder.AbsoluteSize.Y
 		local near = shown and tab == "feed" and y + h > -height * 0.5 and y < height * 1.5
@@ -951,12 +1011,12 @@ local function buildDraftCard(parent: Instance, width: number, popup: boolean): 
 		Name = "Title",
 		Text = "📸 Post this? · " .. moment.emoji .. " " .. moment.label,
 		TextScaled = false,
-		TextSize = textSize(14),
+		TextSize = sizeOf("title"),
 		Font = UI.Font,
 		TextColor3 = C.Accent,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		TextTruncate = Enum.TextTruncate.AtEnd,
-		Size = UDim2.new(1, 0, 0, if api.compact then 16 else 18),
+		Size = UDim2.new(1, 0, 0, if api.compact then 16 else 20),
 		LayoutOrder = 1,
 		Parent = frame,
 	})
@@ -966,7 +1026,9 @@ local function buildDraftCard(parent: Instance, width: number, popup: boolean): 
 	-- (On a phone the picture starts at 5, so an opened caption box fits at 4, under the countdown
 	-- and in view, above the picture, away from where a phone's keyboard comes up.)
 	local holder, w, h = body(frame, draft, if compact then 5 else 2, inner, if popup then "popup" else "pinned")
-	if popup then
+	if not holder then
+		-- Words only (no moment offered as a draft is drawn that way today): nothing to build.
+	elseif popup then
 		-- A frame later, so the moment itself (Rage Mode, a sabotage landing) doesn't hitch.
 		local post = draft
 		queueStill(holder, post, w, h, function()
@@ -1009,10 +1071,10 @@ local function buildDraftCard(parent: Instance, width: number, popup: boolean): 
 	if canCaption then
 		post.Size = UDim2.fromOffset(inner - 2 * buttonHeight - 12, buttonHeight)
 		local pen = UI.button({
-			Name = "Caption",
+			Name = "Pen", -- not "Caption": the card's caption label has that name
 			Text = "✏️",
 			TextScaled = false,
-			TextSize = textSize(14),
+			TextSize = sizeOf("title"),
 			BackgroundColor3 = C.Steel,
 			Size = UDim2.fromOffset(buttonHeight, buttonHeight),
 			LayoutOrder = 2,
@@ -1122,9 +1184,9 @@ local function renderActivity()
 			Text = "Nothing yet. Post something and see who laughs. 😂",
 			TextScaled = false,
 			TextWrapped = true,
-			TextSize = textSize(13),
+			TextSize = sizeOf("caption"),
 			TextColor3 = C.Muted,
-			Font = UI.BodyFont,
+			Font = UI.LightFont,
 			Size = UDim2.new(1, 0, 0, 60),
 			Parent = list,
 		})
@@ -1138,28 +1200,30 @@ local function renderActivity()
 			BorderSizePixel = 0,
 			LayoutOrder = order,
 			Parent = list,
-		}, { UI.corner(UI.Radius.S), UI.padding(6) })
+		}, { UI.corner(UI.Radius.S), UI.padding(7, 8) })
 		UI.label({
 			Text = entry.text,
 			TextScaled = false,
 			TextWrapped = true,
-			TextSize = textSize(13),
-			Font = UI.BodyFont,
+			TextSize = sizeOf("caption"),
+			LineHeight = LINE_HEIGHT,
+			Font = UI.LightFont,
 			TextXAlignment = Enum.TextXAlignment.Left,
-			Size = UDim2.new(1, -34, 0, 0),
+			TextYAlignment = Enum.TextYAlignment.Top,
+			Size = UDim2.new(1, -36, 0, 0),
 			AutomaticSize = Enum.AutomaticSize.Y,
 			Parent = row,
 		})
 		UI.label({
 			Text = ago(entry.at),
 			TextScaled = false,
-			TextSize = textSize(11),
-			Font = UI.BodyFont,
+			TextSize = sizeOf("meta"),
+			Font = UI.LightFont,
 			TextColor3 = C.Muted,
 			TextXAlignment = Enum.TextXAlignment.Right,
 			AnchorPoint = Vector2.new(1, 0),
 			Position = UDim2.fromScale(1, 0),
-			Size = UDim2.fromOffset(32, 14),
+			Size = UDim2.fromOffset(32, 16),
 			Parent = row,
 		})
 	end
@@ -1303,35 +1367,37 @@ function Feed.build(screen: Frame, width: number, shell)
 		BackgroundTransparency = 1,
 		Parent = screen,
 	})
+	-- The name alone (the 📰 is on the home screen's icon): with it, the title ran under the tabs.
+	local feedWidth, bellWidth = if compact then 40 else 44, if compact then 38 else 42
 	UI.label({
-		Text = "📰 HonkGram",
+		Text = "HonkGram",
 		Font = UI.DisplayFont,
 		TextScaled = false,
-		TextSize = if compact then 15 else 19,
+		TextSize = if compact then 16 else 20,
 		TextColor3 = C.Text,
 		TextXAlignment = Enum.TextXAlignment.Left,
-		Position = UDim2.fromOffset(4, 0),
-		Size = UDim2.new(1, -100, 1, 0),
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		Position = UDim2.fromOffset(POST_PAD, 1),
+		Size = UDim2.new(1, -(feedWidth + bellWidth + 12 + POST_PAD), 1, 0),
 		Parent = top,
 	})
-	local tabWidth = if compact then 40 else 46
 	refs.feedTab = UI.button({
 		Text = "Feed",
 		TextScaled = false,
-		TextSize = textSize(12),
+		TextSize = sizeOf("chip"),
 		AnchorPoint = Vector2.new(1, 0.5),
-		Position = UDim2.new(1, -(tabWidth + 6), 0.5, 0),
-		Size = UDim2.fromOffset(tabWidth, headerHeight - 6),
+		Position = UDim2.new(1, -(bellWidth + 6), 0.5, 0),
+		Size = UDim2.fromOffset(feedWidth, headerHeight - 6),
 		BackgroundColor3 = C.Blue,
 		Parent = top,
 	})
 	refs.bellTab = UI.button({
 		Text = "🔔",
 		TextScaled = false,
-		TextSize = textSize(12),
+		TextSize = sizeOf("chip"),
 		AnchorPoint = Vector2.new(1, 0.5),
 		Position = UDim2.new(1, -2, 0.5, 0),
-		Size = UDim2.fromOffset(tabWidth, headerHeight - 6),
+		Size = UDim2.fromOffset(bellWidth, headerHeight - 6),
 		BackgroundColor3 = C.Steel,
 		Parent = top,
 	})
@@ -1356,12 +1422,13 @@ function Feed.build(screen: Frame, width: number, shell)
 			ScrollingDirection = Enum.ScrollingDirection.Y,
 			Selectable = false,
 			Parent = screen,
-		}, { UI.list(Enum.FillDirection.Vertical, 8, { HorizontalAlignment = Enum.HorizontalAlignment.Center }) })
+		}, { UI.list(Enum.FillDirection.Vertical, if compact then 8 else 10, { HorizontalAlignment = Enum.HorizontalAlignment.Center }) })
 	end
 	refs.list = scroller("Posts")
 	refs.activity = scroller("Activity")
 	refs.activity.Visible = false
-	refs.cardWidth = width - 8
+	refs.postWidth = width -- a post fills the feed's width
+	refs.cardWidth = width - 8 -- the pinned draft keeps a margin for its pulsing edge
 	refs.list:GetPropertyChangedSignal("CanvasPosition"):Connect(refreshVisible)
 	refs.list:GetPropertyChangedSignal("AbsoluteSize"):Connect(refreshVisible)
 
@@ -1370,9 +1437,9 @@ function Feed.build(screen: Frame, width: number, shell)
 		Text = "Nothing posted yet.\nGo get brake checked. 😈",
 		TextScaled = false,
 		TextWrapped = true,
-		TextSize = textSize(13),
+		TextSize = sizeOf("caption"),
 		TextColor3 = C.Muted,
-		Font = UI.BodyFont,
+		Font = UI.LightFont,
 		Size = UDim2.new(1, 0, 0, 60),
 		LayoutOrder = 1e9,
 		Parent = refs.list,
@@ -1573,7 +1640,7 @@ function Feed.handle(kind: string, data: any)
 		Comments.refreshOpen()
 		if draft and refs.list and not draftComposer then
 			local pinned = refs.list:FindFirstChild("Draft")
-			if pinned and (pinned:FindFirstChild("Caption", true) ~= nil) ~= (Composer.canType() == true) then
+			if pinned and (pinned:FindFirstChild("Pen", true) ~= nil) ~= (Composer.canType() == true) then
 				-- Rebuilt with (or without) the ✏️ button; its picture is built again when shown.
 				local index = table.find(draftCards, pinned)
 				if index then

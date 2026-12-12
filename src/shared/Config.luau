@@ -2181,7 +2181,15 @@ Config.Phone = {
 	-- ends above the revenge pill at y 214. Card = 80 px + still; 0.4 x 204 px gives a 161 px popup.
 	CompactDraftStillRatio = 0.4,
 	CompactShade = 0.32, -- fraction of the still's height the caption shade covers (stickers keep out)
-	CompactCaptionSize = 11, -- text size of the caption on the shade
+	CompactCaptionSize = 12, -- text size of the caption on the shade (outlined, so it holds over a bright picture)
+
+	-- How near the face the phone is held: the open phone (the flat one, and the handset and hand in
+	-- first person, which cover the same rectangle) is drawn this many times its design size, from
+	-- its own corner of the screen. Landon 2026-12-12: "hold their phone closer to their face so its
+	-- more readable". 1 = the old size (250 x 440 design pixels on a computer). PhoneController keeps
+	-- it between 1 and 1.5: past that the top runs off a 760-pixel-high screen.
+	HoldZoom = 1.3,
+	HoldZoomTouch = 1, -- phones and tablets: the phone sits between the wallet and AUTO, with no room to grow
 
 	-- Typed text (2026-12-04, Landon's OK): an optional caption on your own post and flat comments on
 	-- posts. Roblox's chat guidelines allow "comments or bulletin boards" outside TextChatService
