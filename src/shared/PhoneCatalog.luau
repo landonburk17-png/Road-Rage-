@@ -174,7 +174,7 @@ PhoneCatalog.Apps = {
 PhoneCatalog.Reactions = {
 	{ id = "love", emoji = "❤️" },
 	{ id = "lol", emoji = "😂" },
-	{ id = "rage", emoji = "💢" },
+	{ id = "rage", emoji = "😡" }, -- was 💢, which is dark red and vanished on the dark chips
 	{ id = "clown", emoji = "🤡", notOnOthers = true },
 } :: { Reaction }
 

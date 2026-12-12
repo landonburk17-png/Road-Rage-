@@ -7,7 +7,8 @@
 	What's here
 	  - paintCard(card, post): under a post's picture, the author's typed caption (post.t; one line on
 	    a phone, a tap shows all of it), a preview of the last comments (post.c: one line on a phone,
-	    Config.Phone.Text.CommentsShown on a computer) and "💬 N comments", which opens the sheet.
+	    Config.Phone.Text.CommentsShown on a computer) and the count on the card's 💬 chip (the Feed
+	    puts it at the end of the reactions row), which opens the sheet.
 	  - The comments sheet: covers the feed inside the phone. Back, the box to add a comment at the
 	    TOP (a phone's keyboard covers the bottom of the screen), then every comment, oldest first.
 	    Flat on purpose: no reply button, no quoting, no @mentions (Roblox's rules for comments:
@@ -112,13 +113,14 @@ end
 -- Under a post card
 --------------------------------------------------------------------------------------------------
 
--- card = Feed's card: { frame, said (Frame, LayoutOrder 5), talk (Frame, LayoutOrder 7), inner }.
+-- card = Feed's card: { frame, said (Frame, LayoutOrder 5), talk (Frame, LayoutOrder 7), inner,
+-- commentChip (the 💬 button in the reactions row) }.
 function Comments.paintCard(card, post)
 	if not card or not card.said or not post then
 		return
 	end
 	local compact = ctx.api.compact
-	local size = if compact then 11 else 13
+	local size = if compact then 12 else 14
 	clear(card.said)
 	clear(card.talk)
 
@@ -148,10 +150,10 @@ function Comments.paintCard(card, post)
 			BackgroundColor3 = C.Ink,
 			BackgroundTransparency = 0.35,
 			BorderSizePixel = 0,
-			Size = UDim2.fromOffset(card.inner, if compact then size + 8 else 0),
+			Size = UDim2.fromOffset(card.inner, if compact then size + 10 else 0),
 			AutomaticSize = if compact then Enum.AutomaticSize.None else Enum.AutomaticSize.Y,
 			Parent = card.said,
-		}, { UI.corner(UI.Radius.S), UI.padding(4, 6) })
+		}, { UI.corner(UI.Radius.S), UI.padding(5, 8) })
 		if compact then
 			-- One line on a phone; a tap opens all of it (and closes it again).
 			box.Activated:Connect(function()
@@ -159,13 +161,13 @@ function Comments.paintCard(card, post)
 				box.TextWrapped = open
 				box.TextTruncate = if open then Enum.TextTruncate.None else Enum.TextTruncate.AtEnd
 				box.AutomaticSize = if open then Enum.AutomaticSize.Y else Enum.AutomaticSize.None
-				box.Size = UDim2.fromOffset(card.inner, if open then 0 else size + 8)
+				box.Size = UDim2.fromOffset(card.inner, if open then 0 else size + 10)
 				ctx.refreshVisible()
 			end)
 		end
 	end
 
-	-- The last comment or two, then the button that opens them all.
+	-- The last comment or two; the 💬 chip in the reactions row opens them all.
 	local list = Comments.visible(post)
 	local preview = if compact then 1 else TX.CommentsShown
 	for index = math.max(1, #list - preview + 1), #list do
@@ -176,45 +178,25 @@ function Comments.paintCard(card, post)
 			RichText = true,
 			TextScaled = false,
 			TextSize = size - 1,
-			Font = UI.BodyFont,
+			Font = UI.LightFont,
 			TextXAlignment = Enum.TextXAlignment.Left,
 			TextYAlignment = Enum.TextYAlignment.Top,
 			TextWrapped = not compact,
 			TextTruncate = if compact then Enum.TextTruncate.AtEnd else Enum.TextTruncate.None,
-			Size = UDim2.fromOffset(card.inner, if compact then size + 2 else 0),
+			Size = UDim2.fromOffset(card.inner, if compact then size + 3 else 0),
 			AutomaticSize = if compact then Enum.AutomaticSize.None else Enum.AutomaticSize.Y,
 			LayoutOrder = index,
 			Parent = card.talk,
 		})
 	end
-	local total = count(post)
-	if total > 0 or Composer.canType() == true then
-		local label
-		if total == 0 then
-			label = "💬 Comment"
-		elseif compact then
-			label = "💬 " .. total
-		else
-			label = "💬 " .. total .. (if total == 1 then " comment" else " comments")
-		end
-		local button = UI.new("TextButton", {
-			Name = "OpenComments",
-			Text = label,
-			Font = UI.BodyFont,
-			TextSize = size - 1,
-			TextColor3 = C.Good,
-			TextXAlignment = Enum.TextXAlignment.Left,
-			BackgroundTransparency = 1,
-			Size = UDim2.fromOffset(card.inner, if compact then 14 else 16),
-			LayoutOrder = 1000,
-			Parent = card.talk,
-		})
-		local id = post.id
-		button.Activated:Connect(function()
-			Comments.open(id)
-		end)
+	card.talk.Visible = #list > 0
+	local chip = card.commentChip
+	if chip then
+		-- Shown when there is something to read, or this phone may write the first one.
+		local total = count(post)
+		chip.Text = if total > 0 then "💬 " .. math.min(total, 99) else "💬"
+		chip.Visible = total > 0 or Composer.canType() == true
 	end
-	card.talk.Visible = #card.talk:GetChildren() > 1 -- more than its UIListLayout
 end
 
 --------------------------------------------------------------------------------------------------
@@ -225,10 +207,10 @@ local function smallButton(parent: Instance, text: string, color: Color3, order:
 	local button = UI.new("TextButton", {
 		Text = text,
 		Font = UI.BodyFont,
-		TextSize = if ctx.api.compact then 10 else 11,
+		TextSize = if ctx.api.compact then 11 else 12,
 		TextColor3 = color,
 		BackgroundTransparency = 1,
-		Size = UDim2.fromOffset(0, 14),
+		Size = UDim2.fromOffset(0, 16),
 		AutomaticSize = Enum.AutomaticSize.X,
 		LayoutOrder = order,
 		Parent = parent,
@@ -255,7 +237,7 @@ local function renderSheet()
 		return
 	end
 	local compact = ctx.api.compact
-	local size = if compact then 11 else 13
+	local size = if compact then 12 else 14
 	local list = Comments.visible(post)
 	sheet.title.Text = "💬 Comments" .. (if #list > 0 then " · " .. #list else "")
 	clear(sheet.list)
@@ -279,14 +261,14 @@ local function renderSheet()
 			BorderSizePixel = 0,
 			LayoutOrder = order,
 			Parent = sheet.list,
-		}, { UI.corner(UI.Radius.S), UI.padding(5), UI.list(Enum.FillDirection.Vertical, 2) })
+		}, { UI.corner(UI.Radius.S), UI.padding(6, 8), UI.list(Enum.FillDirection.Vertical, 3) })
 		UI.label({
 			Text = nameText(comment, post) .. " " .. ctx.escape(comment.s),
 			RichText = true,
 			TextScaled = false,
 			TextWrapped = true,
-			TextSize = size - 1,
-			Font = UI.BodyFont,
+			TextSize = size,
+			Font = UI.LightFont,
 			TextXAlignment = Enum.TextXAlignment.Left,
 			TextYAlignment = Enum.TextYAlignment.Top,
 			Size = UDim2.new(1, 0, 0, 0),
@@ -295,7 +277,7 @@ local function renderSheet()
 			Parent = row,
 		})
 		local actions = UI.new("Frame", {
-			Size = UDim2.new(1, 0, 0, 14),
+			Size = UDim2.new(1, 0, 0, 16),
 			BackgroundTransparency = 1,
 			LayoutOrder = 2,
 			Parent = row,
@@ -334,7 +316,7 @@ local function renderSheet()
 		Text = (if #list == 0 then "No comments yet.\n" else "") .. "🚩 To report someone, open the Roblox menu and pick Report.",
 		TextScaled = false,
 		TextWrapped = true,
-		TextSize = size - 2,
+		TextSize = if compact then 11 else 12,
 		Font = UI.LightFont,
 		TextColor3 = C.Muted,
 		TextXAlignment = Enum.TextXAlignment.Left,
@@ -459,7 +441,7 @@ function Comments.init(context)
 		Name = "Title",
 		Text = "💬 Comments",
 		TextScaled = false,
-		TextSize = if compact then 12 else 14,
+		TextSize = if compact then 13 else 15,
 		Font = UI.Font,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		TextTruncate = Enum.TextTruncate.AtEnd,
@@ -479,7 +461,7 @@ function Comments.init(context)
 		Text = "",
 		TextScaled = false,
 		TextWrapped = true,
-		TextSize = if compact then 10 else 12,
+		TextSize = if compact then 11 else 13,
 		Font = UI.LightFont,
 		TextColor3 = C.Muted,
 		TextXAlignment = Enum.TextXAlignment.Left,

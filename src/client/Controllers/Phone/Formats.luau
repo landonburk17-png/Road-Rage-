@@ -9,12 +9,18 @@
 	  news    the still dressed as a breaking-news broadcast: tab, LIVE, headline, location strip
 	          and a scrolling ticker of traffic news
 	  split   EXPECTATION (a drawn sunny empty road) beside REALITY (the still)
-	  honker  a text post card from the NPC's account: avatar, handle, the caption, counts
-	  quote   the caption as an inspirational quote card on the NPC's colour
+	  honker  a text post: the caption is the post, and there is no picture
+	  quote   the caption as an inspirational quote card on the NPC's colour, no picture either
 
-	Everything the format adds goes in one Frame named "Format" in the holder (the still itself is
-	Stage's "StageRoot"), and Formats.clear takes both out and cancels the looping tweens (the news
-	ticker) through Stage.track / Stage.clear.
+	The four picture formats put everything they add in one Frame named "Format" in the holder (the
+	still itself is Stage's "StageRoot"), and Formats.clear takes both out and cancels the looping
+	tweens (the news ticker) through Stage.track / Stage.clear.
+
+	The two text formats (Formats.textFormat) are not pictures (2026-12-11, Landon: "impossible to
+	read"). They used to be drawn inside the still's small rectangle with scaled text, which came out
+	at 7 to 10 pixels; now the Feed writes a honker post's words itself at reading size, and
+	Formats.quoteCard builds the quote card as tall as its words need. Formats.build draws a plain
+	photo if it's ever handed one of them.
 
 	Picture text (memes, headlines, the ticker) is shown to everyone, so it never names a player:
 	PhoneCatalog.check() keeps {me} / {them} out of it. Names only reach the honker and quote cards
@@ -55,11 +61,8 @@ local SALT = {
 	splitShot = 13,
 	headline = 14,
 	expect = 15,
-	rehonks = 30,
-	likes = 31,
 	quoteAngle = 32,
 	paint = 33,
-	device = 34,
 }
 
 --------------------------------------------------------------------------------------------------
@@ -157,13 +160,6 @@ local function formatFrame(holder: Frame, opaque: boolean): Frame
 		end
 	end
 	return frame
-end
-
--- "1,234"
-local function commas(n: number): string
-	local text = tostring(math.floor(n))
-	local result = string.reverse((string.gsub(string.reverse(text), "(%d%d%d)", "%1,")))
-	return (string.gsub(result, "^,", ""))
 end
 
 -- Clock hours when the post was made (WorldClock), or a seeded daytime hour if the clock isn't
@@ -601,125 +597,65 @@ function BUILDERS.split(holder: Frame, post, look, w: number, h: number, opts)
 	return info
 end
 
--- A text post from the NPC's Honker account.
-function BUILDERS.honker(holder: Frame, post, look, w: number, h: number, opts)
-	local seed = seedOf(post)
-	local caption = PhoneCatalog.render(post)
-	local frame = formatFrame(holder, true)
-	frame.BackgroundTransparency = 0
-	frame.BackgroundColor3 = WHITE
-	gradient(frame, rgb(20, 24, 34), rgb(40, 46, 64))
-	local z = frame.ZIndex
-	local bottom = 1 - math.clamp(tonumber(opts.safeBottom) or 0, 0, 0.6)
-	local cardTop = if opts.compact then 0.05 else 0.08
-	local cardHeight = (if opts.compact then bottom - 0.03 else 0.92) - cardTop
-	local card = newFrame(frame, {
-		Name = "Card",
-		Position = UDim2.fromScale(0.06, cardTop),
-		Size = UDim2.fromScale(0.88, cardHeight),
-		BackgroundColor3 = WHITE,
-		ZIndex = z + 1,
-	})
-	corner(card, 0, math.max(4, math.floor(8 * w / DESIGN_WIDTH)))
-	local cardW, cardH = w * 0.88, h * cardHeight
-	local showFooter = not opts.compact
-	local headerH = if showFooter then 0.22 else 0.3
+--------------------------------------------------------------------------------------------------
+-- Text formats (honker, quote): words at reading size, never a still
+--------------------------------------------------------------------------------------------------
 
-	-- Header: avatar, name (✔️ for NPC accounts), @handle, 📯.
-	local author = authorOf(post)
-	local avatarSize = math.max(10, math.floor(cardH * headerH * 0.8))
-	local pad = math.max(3, math.floor(cardW * 0.04))
-	local avatar = Formats.avatar(card, author, avatarSize)
-	avatar.AnchorPoint = Vector2.new(0, 0.5)
-	avatar.Position = UDim2.new(0, pad, headerH / 2 + 0.02, 0)
-	avatar.ZIndex = z + 2
-	for _, child in avatar:GetDescendants() do
-		if child:IsA("GuiObject") then
-			child.ZIndex = z + 3
-		end
+-- Relative luminance (0 black to 1 white), for picking colours white text stays readable on.
+local function luminance(color: Color3): number
+	local function linear(c: number): number
+		return if c <= 0.03928 then c / 12.92 else ((c + 0.055) / 1.055) ^ 2.4
 	end
-	local npc = type(author) == "table" and author.k == "n"
-	local name = if type(author) == "table" and author.k == "x" then "Someone" else PhoneCatalog.actorName(author)
-	local account = npc and PhoneCatalog.handleOf(author) or nil -- its "@handle" line, when it has one
-	local textLeft = pad * 2 + avatarSize
-	local nameWidth = UDim2.new(1, -(textLeft + pad + math.floor(cardH * headerH)), 0, 0)
-	newText(card, w, 11, {
-		Name = "Name",
-		Position = UDim2.new(0, textLeft, 0.03, 0),
-		Size = nameWidth + UDim2.fromScale(0, headerH * (if account then 0.55 else 0.9)),
-		Text = name .. (if npc then " ✔️" else ""),
-		TextColor3 = INK,
-		TextXAlignment = Enum.TextXAlignment.Left,
-		TextTruncate = Enum.TextTruncate.AtEnd,
-		ZIndex = z + 2,
-	})
-	if account then
-		newText(card, w, 9, {
-			Name = "Handle",
-			Position = UDim2.new(0, textLeft, 0.03 + headerH * 0.55, 0),
-			Size = nameWidth + UDim2.fromScale(0, headerH * 0.4),
-			Font = Enum.Font.BuilderSansMedium,
-			Text = "@" .. account,
-			TextColor3 = rgb(120, 125, 135),
-			TextXAlignment = Enum.TextXAlignment.Left,
-			TextTruncate = Enum.TextTruncate.AtEnd,
-			ZIndex = z + 2,
-		})
-	end
-	newText(card, w, 13, {
-		Name = "Horn",
-		AnchorPoint = Vector2.new(1, 0),
-		Position = UDim2.new(1, -pad, 0.03, 0),
-		Size = UDim2.new(0, math.floor(cardH * headerH * 0.8), headerH * 0.8, 0),
-		Text = "📯",
-		ZIndex = z + 2,
-	})
-
-	-- Body: the caption (already masked for this viewer).
-	local bodyTop = headerH + 0.04
-	local bodyHeight = if showFooter then 0.5 else 1 - bodyTop - 0.05
-	newText(card, w, 13, {
-		Name = "Body",
-		Position = UDim2.new(0, pad, bodyTop, 0),
-		Size = UDim2.new(1, -pad * 2, bodyHeight, 0),
-		Font = Enum.Font.BuilderSansBold,
-		Text = caption,
-		TextColor3 = INK,
-		TextXAlignment = Enum.TextXAlignment.Left,
-		TextYAlignment = Enum.TextYAlignment.Top,
-		ZIndex = z + 2,
-	})
-
-	if showFooter then
-		local devices = PhoneCatalog.HonkerDevices
-		local device = if #devices > 0 then devices[roll(seed, SALT.device, #devices)] else "Steering Wheel"
-		local grey = rgb(120, 125, 135)
-		newText(card, w, 8, {
-			Name = "When",
-			Position = UDim2.new(0, pad, 0.78, 0),
-			Size = UDim2.new(1, -pad * 2, 0.09, 0),
-			Font = Enum.Font.BuilderSansMedium,
-			Text = clockText(post, seed) .. " · Honker for " .. device,
-			TextColor3 = grey,
-			TextXAlignment = Enum.TextXAlignment.Left,
-			ZIndex = z + 2,
-		})
-		newText(card, w, 8, {
-			Name = "Counts",
-			Position = UDim2.new(0, pad, 0.88, 0),
-			Size = UDim2.new(1, -pad * 2, 0.09, 0),
-			Font = Enum.Font.BuilderSansBold,
-			Text = commas(roll(seed, SALT.rehonks, 999)) .. " Rehonks · " .. commas(roll(seed, SALT.likes, 9999)) .. " Likes",
-			TextColor3 = INK,
-			TextXAlignment = Enum.TextXAlignment.Left,
-			ZIndex = z + 2,
-		})
-	end
-	return nil
+	return 0.2126 * linear(color.R) + 0.7152 * linear(color.G) + 0.0722 * linear(color.B)
 end
 
--- The caption as an inspirational quote on the NPC's colour.
-function BUILDERS.quote(holder: Frame, post, look, w: number, h: number, opts)
+-- The quote card's two gradient colours and its ink, from the account's colour (a white car's
+-- quote used to be white words on pale pink):
+--   a bright, strong colour (the barber's yellow, a taxi) stays as it is, with dark words on it;
+--   any other colour keeps its hue, made rich and dark enough for white words;
+--   a grey, black or white has no hue to keep, so it gets one of QUOTE_HUES by the post's seed.
+local QUOTE_HUES = { 0.60, 0.78, 0.94, 0.03, 0.47, 0.36, 0.67, 0.86 }
+local QUOTE_MAX_LUMINANCE = 0.16 -- white on this is about 5 : 1
+local QUOTE_BRIGHT_LUMINANCE = 0.42 -- INK on this (the card's darker end) is about 8 : 1
+local function quoteColors(base: Color3, seed: number): (Color3, Color3, Color3)
+	local hue, saturation, value = base:ToHSV()
+	if saturation < 0.25 or value < 0.2 then
+		hue = QUOTE_HUES[roll(seed, SALT.paint, #QUOTE_HUES)]
+	else
+		local low = Color3.fromHSV(hue, saturation, value * 0.86)
+		if luminance(low) >= QUOTE_BRIGHT_LUMINANCE then
+			return base, low, INK
+		end
+	end
+	saturation = math.clamp(saturation, 0.6, 0.9)
+	value = 0.78
+	local top = Color3.fromHSV(hue, saturation, value)
+	while luminance(top) > QUOTE_MAX_LUMINANCE and value > 0.3 do
+		value -= 0.04
+		top = Color3.fromHSV(hue, saturation, value)
+	end
+	return top, Color3.fromHSV(hue, saturation, value * 0.55), WHITE
+end
+
+-- "honker" or "quote" when the post is words only (the Feed draws no still for it), else nil.
+function Formats.textFormat(post): string?
+	if type(post) ~= "table" then
+		return nil
+	end
+	local look = PhoneCatalog.resolveLook(post)
+	local spec = PhoneCatalog.Formats[look.f]
+	return if spec and spec.captionInPicture then look.f else nil
+end
+
+--[[
+	The quote format: the caption (already masked for this viewer) as an inspirational quote on the
+	account's colour, `width` design pixels wide and as tall as the words need. Returns the card.
+	opts: compact (the phone's small feed: smaller words), size (the words' text size).
+	The text is plain, never RichText, so a name in the caption can't be read as markup.
+]]
+function Formats.quoteCard(parent: Instance, post, width: number, opts): Frame
+	opts = if type(opts) == "table" then opts else {}
+	local compact = opts.compact == true
 	local seed = seedOf(post)
 	local caption = PhoneCatalog.render(post)
 	local id, personality = personalityOf(post)
@@ -728,77 +664,88 @@ function BUILDERS.quote(holder: Frame, post, look, w: number, h: number, opts)
 		local paint = PhoneCatalog.Paint
 		base = if #paint > 0 then paint[roll(seed, SALT.paint, #paint)] else rgb(90, 110, 160)
 	end
-	local top, low = base, UI.darken(base, 0.4)
-	local luminance = 0.2126 * base.R + 0.7152 * base.G + 0.0722 * base.B
-	if luminance > 0.85 then
-		top, low = rgb(255, 190, 200), rgb(255, 220, 170)
-	end
-	local frame = formatFrame(holder, true)
-	frame.BackgroundTransparency = 0
-	frame.BackgroundColor3 = WHITE
-	gradient(frame, top, low, roll(seed, SALT.quoteAngle, 4) * 45)
-	local z = frame.ZIndex
-	local bottom = 1 - math.clamp(tonumber(opts.safeBottom) or 0, 0, 0.6)
+	local top, low, ink = quoteColors(base, seed)
+	local padX = if compact then 10 else 14
+	local padY = if compact then 10 else 14
+	local card = newFrame(parent, {
+		Name = "Quote",
+		Size = UDim2.fromOffset(width, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		BackgroundColor3 = WHITE,
+		ClipsDescendants = true,
+	})
+	corner(card, 0, UI.Radius.M)
+	gradient(card, top, low, 90 + (roll(seed, SALT.quoteAngle, 3) - 2) * 35)
+	local layout = Instance.new("UIListLayout")
+	layout.FillDirection = Enum.FillDirection.Vertical
+	layout.SortOrder = Enum.SortOrder.LayoutOrder
+	layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	layout.Padding = UDim.new(0, 0)
+	layout.Parent = card
+	local padding = Instance.new("UIPadding")
+	padding.PaddingLeft = UDim.new(0, padX)
+	padding.PaddingRight = UDim.new(0, padX)
+	padding.PaddingTop = UDim.new(0, padY)
+	padding.PaddingBottom = UDim.new(0, padY - 2)
+	padding.Parent = card
 
-	-- The big faded emoji behind the words.
-	local markSize = math.floor(h * 1.2)
+	-- The big faded emoji behind the words. It hangs off a frame with no height, so the list layout
+	-- places that frame and the card's height follows only the words.
+	local anchor = newFrame(card, { Name = "Mark", Size = UDim2.new(1, 0, 0, 0), BackgroundTransparency = 1, LayoutOrder = 1 })
+	local markSize = if compact then 64 else 84
 	local mark = Instance.new("TextLabel")
-	mark.Name = "Mark"
+	mark.Name = "Emoji"
 	mark.BackgroundTransparency = 1
-	mark.AnchorPoint = Vector2.new(0.5, 0.5)
-	mark.Position = UDim2.fromScale(0.78, 0.6)
+	mark.AnchorPoint = Vector2.new(1, 0)
+	mark.Position = UDim2.new(1, padX + 6, 0, -padY + 4)
 	mark.Size = UDim2.fromOffset(markSize, markSize)
-	mark.Rotation = -15
+	mark.Rotation = -12
 	mark.TextScaled = true
 	mark.Text = if personality then personality.emoji else "🚗"
-	mark.TextTransparency = 0.85
-	mark.ZIndex = z + 1
-	mark.Parent = frame
+	mark.TextTransparency = 0.82
+	mark.Parent = anchor
 
 	local account = id and PhoneCatalog.Accounts[id] or nil
-	local font = (account and account.quoteFont) or Enum.Font.Merriweather
-	local textBottom = if opts.compact then bottom - 0.04 else 0.7
-	local words = newText(frame, w, 16, {
-		Name = "Quote",
-		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.fromScale(0.5, 0.08),
-		Size = UDim2.fromScale(0.84, math.max(0.2, textBottom - 0.08)),
-		Font = font,
-		Text = "\"" .. caption .. "\"",
-		ZIndex = z + 2,
-	})
-	outline(words, rgb(20, 20, 30), math.max(1, w / 160), 0.6)
+	local words = Instance.new("TextLabel")
+	words.Name = "Words"
+	words.BackgroundTransparency = 1
+	words.Size = UDim2.new(1, 0, 0, 0)
+	words.AutomaticSize = Enum.AutomaticSize.Y
+	words.Font = (account and account.quoteFont) or Enum.Font.Merriweather
+	words.Text = "\"" .. caption .. "\""
+	words.RichText = false
+	words.TextSize = tonumber(opts.size) or (if compact then 13 else 15)
+	words.LineHeight = 1.15
+	words.TextWrapped = true
+	words.TextColor3 = ink
+	words.TextXAlignment = Enum.TextXAlignment.Center
+	words.TextYAlignment = Enum.TextYAlignment.Top
+	words.LayoutOrder = 2
+	words.ZIndex = card.ZIndex + 1
+	words.Parent = card
 
-	if not opts.compact then
-		local author = personality and personality.name or PhoneCatalog.actorName(authorOf(post))
-		local byline = newText(frame, w, 9, {
-			Name = "Byline",
-			AnchorPoint = Vector2.new(0.5, 0),
-			Position = UDim2.fromScale(0.5, 0.74),
-			Size = UDim2.fromScale(0.84, 0.11),
-			Font = Enum.Font.BuilderSansMedium,
-			Text = "— " .. author .. ", " .. locationOf(look),
-			ZIndex = z + 2,
-		})
-		outline(byline, rgb(20, 20, 30), 1, 0.6)
-	end
-	return nil
+	local name = personality and personality.name or PhoneCatalog.actorName(authorOf(post))
+	local byline = Instance.new("TextLabel")
+	byline.Name = "Byline"
+	byline.BackgroundTransparency = 1
+	byline.Size = UDim2.new(1, 0, 0, if compact then 18 else 22)
+	byline.Font = Enum.Font.BuilderSansMedium
+	byline.Text = "— " .. name
+	byline.TextSize = if compact then 11 else 12
+	byline.TextColor3 = ink
+	byline.TextTransparency = 0.2
+	byline.TextTruncate = Enum.TextTruncate.AtEnd
+	byline.TextXAlignment = Enum.TextXAlignment.Center
+	byline.TextYAlignment = Enum.TextYAlignment.Bottom
+	byline.LayoutOrder = 3
+	byline.ZIndex = card.ZIndex + 1
+	byline.Parent = card
+	return card
 end
 
 --------------------------------------------------------------------------------------------------
 -- Public
 --------------------------------------------------------------------------------------------------
-
--- "tags" when the format draws the caption itself (honker, quote): the Feed shows only the
--- hashtags under it. "full" otherwise.
-function Formats.captionMode(post): string
-	if type(post) ~= "table" then
-		return "full"
-	end
-	local look = PhoneCatalog.resolveLook(post)
-	local spec = PhoneCatalog.Formats[look.f]
-	return if spec and spec.captionInPicture then "tags" else "full"
-end
 
 -- Takes out everything a post put in `holder`: the format, the still (also the split format's
 -- REALITY still) and every looping tween they registered (the news ticker, the REC blink).
@@ -819,8 +766,9 @@ end
 	  compact     the phone's small feed: shorter texts, no ticker, no honker footer
 	  safeBottom  fraction of the height covered at the bottom (the Feed's caption shade); the
 	              still's stickers and HUD and the cards' text keep above it
-	Returns Stage's info for the still, or nil for the card formats (honker, quote). A format that
-	can't be drawn (its content is missing, or it errors) falls back to a plain photo.
+	Returns Stage's info for the still. A format that can't be drawn (its content is missing, or it
+	errors) falls back to a plain photo, and so do the text formats (honker, quote), which have no
+	still: the Feed never asks for one (Formats.textFormat).
 ]]
 function Formats.build(holder: Frame, post, w: number, h: number, opts)
 	opts = if type(opts) == "table" then opts else {}

@@ -70,6 +70,11 @@ local BEZEL = if COMPACT then 5 else 7
 local STATUS_HEIGHT = if COMPACT then 14 else 18
 local HOME_BAR = if COMPACT then 12 else 16
 local ARCADE_ON = Config.Arcade.Enabled == true
+-- How near the face the phone is held (Config.Phone.HoldZoom): the phone and its stand-in sit in a
+-- frame with a UIScale of this (refs.hold), so the flat phone is drawn bigger and frameRect, which
+-- HeldPhone's handset and first person's hand cover, grows with it. The phone's own design pixels
+-- (SLOT.panel.size, what HeldPhone's canvas is made from) don't change.
+local ZOOM = math.clamp(tonumber(if COMPACT then PC.HoldZoomTouch else PC.HoldZoom) or 1, 1, 1.5)
 
 local controllers = nil
 local refs = {}
@@ -118,6 +123,12 @@ end
 
 local function offsetBy(position: UDim2, dy: number): UDim2
 	return UDim2.new(position.X.Scale, position.X.Offset, position.Y.Scale, position.Y.Offset - dy)
+end
+
+-- A slot position for a child of refs.hold: its UIScale multiplies offsets too, so they are divided
+-- first and the phone's corner stays where UI.Hud.phone puts it.
+local function held(position: UDim2): UDim2
+	return UDim2.new(position.X.Scale, position.X.Offset / ZOOM, position.Y.Scale, position.Y.Offset / ZOOM)
 end
 
 local function hudToast(text: string)
@@ -525,8 +536,8 @@ function Phone.mount(holder: GuiObject?): boolean
 		phone.Position = UDim2.fromScale(p.anchor.X, p.anchor.Y)
 		phone.Parent = holder
 	else
-		phone.Position = offsetBy(p.position, lift)
-		phone.Parent = refs.root
+		phone.Position = held(offsetBy(p.position, lift))
+		phone.Parent = refs.hold
 	end
 	mountedIn = holder
 	return true
@@ -670,15 +681,28 @@ local function build()
 
 	-- The phone
 	local p = SLOT.panel
+	-- Laid out at (canvas / ZOOM) and drawn at ZOOM from the phone's corner, so it fills the canvas
+	-- (like UI.canvas itself). See-through and not Active: it takes no input.
+	local hold = UI.new("Frame", {
+		Name = "PhoneHold",
+		AnchorPoint = p.anchor,
+		Position = UDim2.fromScale(p.anchor.X, p.anchor.Y),
+		Size = UDim2.fromScale(1 / ZOOM, 1 / ZOOM),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Active = false,
+		Parent = root,
+	}, { UI.new("UIScale", { Name = "HoldZoom", Scale = ZOOM }) })
+	refs.hold = hold
 	local phone = UI.new("Frame", {
 		Name = "Phone",
 		Size = UDim2.fromOffset(p.size.X, p.size.Y),
 		AnchorPoint = p.anchor,
-		Position = p.position,
+		Position = held(p.position),
 		BackgroundColor3 = C.Ink,
 		BorderSizePixel = 0,
 		Visible = false,
-		Parent = root,
+		Parent = hold,
 	}, { UI.corner(UI.Radius.XL + 4) })
 	UI.stroke(C.Steel, 3, 0).Parent = phone
 	refs.phone = phone
@@ -688,11 +712,11 @@ local function build()
 		Name = "PhoneSlot",
 		Size = UDim2.fromOffset(p.size.X, p.size.Y),
 		AnchorPoint = p.anchor,
-		Position = p.position,
+		Position = held(p.position),
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
 		Active = false,
-		Parent = root,
+		Parent = hold,
 	})
 	local screen = UI.new("Frame", {
 		Name = "Screen",
@@ -895,9 +919,9 @@ local function watch()
 			lift = raise
 			refs.button.Position = offsetBy(baseButton, lift)
 			if not mountedIn then -- on the handset it fills the canvas; Phone.mount(nil) puts it here
-				refs.phone.Position = offsetBy(basePanel, lift)
+				refs.phone.Position = held(offsetBy(basePanel, lift))
 			end
-			refs.slot.Position = offsetBy(basePanel, lift)
+			refs.slot.Position = held(offsetBy(basePanel, lift))
 			refs.popup.Position = offsetBy(basePanel, lift)
 		end
 
