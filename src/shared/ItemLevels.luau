@@ -62,8 +62,13 @@ function ItemLevels.clamp(value: any, name: string?): number
 	return math.clamp(math.floor(value), start, top)
 end
 
+-- ⚠️ The playtest switch (Config.ItemLevels.MaxForPlaytest): everyone at max, saves untouched.
+function ItemLevels.playtestMax(): boolean
+	return IL ~= nil and IL.MaxForPlaytest == true
+end
+
 function ItemLevels.level(player: Player, name: string): number
-	if not ItemLevels.enabled() then
+	if not ItemLevels.enabled() or ItemLevels.playtestMax() then
 		return ItemLevels.max()
 	end
 	return ItemLevels.clamp(player:GetAttribute(ItemLevels.attr(name)), name)
