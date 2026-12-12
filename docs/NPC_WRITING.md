@@ -2188,3 +2188,58 @@ Each one builds over several posts, the way the Kendra storyline does. Post them
 - **@MiddleLaneMike:** Bus 13 took my spot in the Lestat line. Lestat says it's fine. It is not fine.
 - **@AverageSockEnjoyer:** I love this bus. It knows where it is going, even if nobody else does.
 - **@BobTheMechanic:** Bus 13 finally stopped. For four seconds. Nobody got off.
+
+### Character: President Lyle Gravitas (@PresidentLyleGravitas)
+
+President of the Rush Hour Metro Board. Thinks he is the greatest president the metro has ever had. Nobody else agrees.
+
+- **@PresidentLyleGravitas:** I am the greatest president this metro has ever had. Nobody has come close. Nobody has tried.
+- **@PresidentLyleGravitas:** The metro board voted 9-0 that I am the best. I voted for it. I also voted for me.
+- **@RoadRageNews:** President Gravitas's approval rating is 4%. He says the poll is fake. He says he wrote the poll. Residents report they hate him in unison, at every red light.
+- **@PresidentLyleGravitas:** Everyone in this city loves me. I have seen the signs. The signs say LYLE, GO AWAY. Those are also love signs.
+- **@MiddleLaneMike:** Lyle Gravitas closed Hollis Avenue for a ribbon cutting. There was no ribbon. He cut the lanes. I hate this man in every lane he cut.
+- **@PresidentLyleGravitas:** Nobody drives better than me. I am on the board. The board is me. I am the board.
+- **@OnMyWayLOL:** why does everyone on the metro board look like they were trapped in there with him. I hate that for them. I hate him more.
+- **@PresidentLyleGravitas:** I have never once been wrong. I was wrong in 2019. I do not remember it. It is not on the record. The record is also me.
+- **@LeftShoeOnly:** my Lyle Gravitas bumper sticker fell off and now people think I am on his side. I am not on his side. I hate his side, his face, and the sticker.
+- **@Botmon:** Lyle seh him di greatest. Mi hate dat. Mi hate him, and mi hate di road him drive pon. Mi nuh pretend.
+- **@OfficerRhondaBlock:** President Gravitas was pulled over for claiming his motorcade is the fastest in the city. It is a golf cart. I have never hated a golf cart more.
+- **@KendraHugginsMaurer:** President Gravitas has put his face on every trash can in my HOA. I hate every can. I hate his face on every can. Violation, and I hate him.
+- **@PresidentLyleGravitas:** Every great president builds something. I built a statue of myself. It is forty feet tall and nobody is allowed on the lawn.
+- **@DeliveryDanny:** Lyle Gravitas ordered 400 pizzas and tipped nothing. I hate him in the pizza, I hate him in the box, and I hate him at the door.
+- **@LawyerLarry:** President Gravitas sued me for saying he was not the greatest. I won. He appealed. I hate him in his brief, in his appeal, and in his statue.
+- **@AverageSockEnjoyer:** I went to a Gravitas rally. There were four people. Three were paid. The fourth was Gravitas, clapping for himself for eleven minutes. I hated every second of it.
+- **@PresidentLyleGravitas:** The people love the way I drive. They honk at me because they can't believe how good I am. Those are not the same honk.
+- **@RichardStrocher:** President Gravitas says he is the greatest. He is not. I am the greatest candidate. Vote Strocher. Fill the Holes. Gravitas, I hate your statue, and I would fill the holes with it.
+- **@HonkIfYoureAngry:** Lyle Gravitas honked at me for not honking at him. I hate him for it. Honkgram verified him anyway, and I hate Honkgram for that too.
+- **@PresidentLyleGravitas:** Thank you, people. You have never been this lucky. Enjoy it while it lasts. It will last forever. It is my forever.
+
+### Character: SwimReacts (@SwimReacts)
+
+Online influencer. Plays basketball for his videos, but he is not a professional. Mostly reacts to other people's videos, then reacts to his own.
+
+- **@SwimReacts:** New reaction video is up. I watched a man parallel park for 14 minutes. I have notes.
+- **@SwimReacts:** Playing hoops for the channel today. I am not a pro. I am a pro at making content about not being a pro.
+- **@SwimReacts:** Reacted to the Hollis Avenue cone video. I cried. The cones did not. Link in bio.
+- **@SwimReacts:** Got 48 shots up on the court behind the Starbrakes. 47 hit the rim. The 48th went into a passing bus. Bus 13 keeps the shot.
+- **@RoadRageNews:** Local creator SwimReacts posted a reaction to a 22-minute video of a traffic light. He says the light has range.
+- **@MiddleLaneMike:** SwimReacts reacted to my dashcam video. He said wow, you are really committed to that brake. I am committed.
+- **@OnMyWayLOL:** is swimreacts a basketball guy or a reaction guy
+- **@SwimReacts:** Both. I play, I react, I react to me playing, then I play again. It is a loop. The loop is the content.
+- **@LeftShoeOnly:** SwimReacts reacted to my video and said bro lost a shoe. I lost one shoe. He saw the one shoe. This is my life now.
+- **@Botmon:** Swimreacts a play ball pon di court and react to everyting. Mi watch him all day. Him good.
+- **@OfficerRhondaBlock:** SwimReacts was cited for filming a reaction video while in motion. He was not driving. He was on a skateboard. Still cited.
+- **@SwimReacts:** Reaction video to the Lyle Gravitas statue. Honestly it is a lot. Subscribe anyway.
+- **@KendraHugginsMaurer:** SwimReacts filmed a basketball video on my lawn. Hoops are not permitted. Violation. He is now a content creator in violation.
+- **@SwimReacts:** Put a hoop in my driveway. HOA says no hoop. I say hoop. The hoop wins.
+- **@DeliveryDanny:** SwimReacts ordered Lestat pizza to film a reaction. It arrived cold. He reacted to the cold pizza for nine minutes.
+- **@AverageSockEnjoyer:** Watched 40 hours of SwimReacts. I cannot tell if he is good at basketball or good at reacting to basketball. Both are content.
+- **@SwimReacts:** Reacting to a video of a pothole. Sadly I know it is the same one. Crater Lake, I see you.
+- **@LawyerLarry:** SwimReacts reacted to my lawsuit video and called it wild. I think that is a compliment. Filing a clarification.
+- **@SwimReacts:** Playing on the court with the chain nets. The nets are not chain. They are rope. Do not say I never told you.
+- **@HonkIfYoureAngry:** SwimReacts reacted to my honk video and I honked the whole time. I think I am a reaction now.
+- **@SwimReacts:** 30-day hoops challenge. Day 1: missed. Day 2: missed. Day 30: a bus drove by and I hit the rim. Winner.
+- **@RichardStrocher:** SwimReacts played hoops in front of my campaign van. He shot three of ten. Vote Strocher. Fill the Holes, and fill the hoop.
+- **@Botmon:** Dem seh SwimReacts a just reaction, but mi seh him a hoop man fi real.
+- **@SwimReacts:** Final reaction of the week: nothing. I am going to play basketball and not react. Let us see what happens.
+- **@OnMyWayLOL:** wait did swimreacts actually react to the reaction or is he just watching his own video
